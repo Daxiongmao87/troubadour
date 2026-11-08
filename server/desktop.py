@@ -50,11 +50,15 @@ async def proxy_ws(ws: WebSocket):
     if not port:
         await ws.close(code=4402)
         return
-    await ws.accept()
+    subprotocols = [p.strip() for p in
+                    ws.headers.get("sec-websocket-protocol", "").split(",")
+                    if p.strip()] or None
     try:
         async with websockets.connect(
                 f"ws://127.0.0.1:{port}/websockify",
+                subprotocols=subprotocols,
                 max_size=2**24, compression=None) as up:
+            await ws.accept(subprotocol=up.subprotocol)
 
             async def upump():
                 while True:

@@ -187,13 +187,15 @@ async function renderShell() {
   pHead.appendChild(pClose);
   const pBody = el('div', 'pane__body');
   const frame = el('iframe', 'pane__frame');
-  frame.src = '/desktop/vnc.html?autoconnect=true&resize=scale'
-    + '&path=desktop/websockify';
+  frame.style.display = 'none';
   frame.allow = 'clipboard-read; clipboard-write';
+  const hint = el('div', 'pane__hint', 'Sandbox stopped — press Start to launch the desktop.');
   const pStatus = el('div', 'pane__status');
   const dot = el('span', 'dot dot--off');
   pStatus.append(dot, el('span', null, 'checking…'));
   const pCtl = el('div', 'pane__controls');
+  const start = el('button', 'btn btn--sm btn--primary', 'Start');
+  start.onclick = async () => { toast('starting sandbox…'); await api('/api/sandbox/start', { body: {} }); refreshSandbox(); };
   const tk = el('button', 'btn btn--sm btn--ghost', 'Take control');
   tk.onclick = async () => {
     await api('/api/sandbox/takeover', { body: { on: !state.takeover } });
@@ -202,8 +204,8 @@ async function renderShell() {
   };
   const stop = el('button', 'btn btn--sm btn--danger-ghost', 'Stop');
   stop.onclick = async () => { await api('/api/sandbox/stop', { body: {} }); refreshSandbox(); };
-  pCtl.append(tk, stop);
-  pBody.append(frame, pStatus, pCtl);
+  pCtl.append(start, tk, stop);
+  pBody.append(frame, hint, pStatus, pCtl);
   pane.append(pHead, pBody);
   shell.append(pane);
   app.appendChild(shell);
@@ -605,6 +607,13 @@ async function refreshSandbox() {
       statusEl.append(dot(state), document.createTextNode(
         `${state.sandboxStatus}${state.takeover ? ' · you have control' : ''}`));
     }
+    const frame = $('.pane__frame'), hint = $('.pane__hint');
+    if (frame) {
+      frame.style.display = s.status === 'running' ? '' : 'none';
+      if (s.status === 'running' && !frame.getAttribute('src'))
+        frame.src = '/desktop/vnc.html?autoconnect=true&resize=scale&path=desktop/websockify';
+    }
+    if (hint) hint.style.display = s.status === 'running' ? 'none' : '';
   } catch (e) { /* auth races */ }
 }
 

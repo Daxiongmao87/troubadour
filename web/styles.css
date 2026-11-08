@@ -574,6 +574,15 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   background: #0b0d10;
   min-height: 300px;
 }
+.pane__hint {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 20px;
+}
 .pane__status {
   padding: 8px 14px;
   font-size: 13px;
