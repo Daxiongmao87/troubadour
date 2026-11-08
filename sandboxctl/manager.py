@@ -1,0 +1,403 @@
+"""Per-account Docker container lifecycle for a Troubadour user.
+
+SandboxManager owns exactly one Linux-desktop container per account. It
+talks to the Docker *CLI* via subprocess only (no docker SDK) and exposes
+container create/start/stop/status, per-user exec, dynamic port mapping,
+an idle reaper, and per-account takeover. It also hands out
+:class:`~sandboxctl.cdp.CdpPage` handles that drive chromium running inside
+the container.
+
+Container identity and flags follow the binding contract:
+
+* container name ``troubadour-<user_id>``
+* host volume ``SANDBOX_ROOT/<user_id>/config`` -> ``/config``
+* published only on loopback: ``-p 127.0.0.1:0:6080 -p 127.0.0.1:0:9223``
+* limits ``--shm-size=1g --memory=4g --cpus=4 --pids-limit=1024``
+* ``--restart unless-stopped`` on the custom ``troubadour`` bridge
+
+The default bridge network is intentionally *not* used: on this host
+``docker0`` is absent, so containers are attached to the custom
+``troubadour`` bridge, created idempotently on first use.
+
+Runtime configuration comes from the constructor arguments (or the
+documented environment fallbacks), never from module-level singletons, so
+the server can inject values and tests can pass their own.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from .cdp import CdpPage
+
+_CONTAINER_PREFIX = "troubadour-"
+_NETWORK = "troubadour"
+_VNCPATH = "/vnc.html?autoconnect=true"
+
+# Documented environment fallbacks. The server's config.py supplies these
+# explicitly; these exist so the manager is usable and testable standalone.
+_DEFAULT_IMAGE = "troubadour-sandbox:latest"
+_DEFAULT_ROOT = "/srv/troubadour/sandboxes"
+_DEFAULT_IDLE_S = 1800
+_DEFAULT_DISK_FLOOR_GB = 30
+_REAPER_MIN_S = 5.0
+_REAPER_MAX_S = 30.0
+
+
+class SandboxError(RuntimeError):
+    """Raised for sandbox lifecycle failures (create, disk floor, docker)."""
+
+
+@dataclass(frozen=True)
+class SandboxInfo:
+    """Snapshot of a running sandbox returned by :meth:`SandboxManager.ensure`.
+
+    ``vnc_url`` and ``cdp_url`` embed the dynamically assigned host ports
+    read back from the container's port bindings.
+    """
+
+    name: str
+    status: str
+    vnc_url: str
+    cdp_url: str
+
+
+class SandboxManager:
+    """Owns one persistent Linux-desktop container per account.
+
+    Lifecycle is lazy: :meth:`ensure` creates and starts the container on
+    first need and refuses when the host volume root is below the disk
+    floor. Idle containers are stopped by a background reaper thread once
+    they have been untouched for :attr:`idle_s` seconds.
+    """
+
+    def __init__(
+        self,
+        image: Optional[str] = None,
+        root: Optional[str] = None,
+        idle_s: Optional[int] = None,
+        disk_floor_gb: Optional[int] = None,
+    ) -> None:
+        """Configure the manager.
+
+        Any argument left ``None`` falls back to its environment variable,
+        then to the module default. ``idle_s`` and ``disk_floor_gb`` are
+        coerced to int so callers may pass strings.
+        """
+        self.image = image or os.getenv("SANDBOX_IMAGE", _DEFAULT_IMAGE)
+        self.root = Path(root or os.getenv("SANDBOX_ROOT", _DEFAULT_ROOT))
+        self.idle_s = int(idle_s or os.getenv("SANDBOX_IDLE_S", _DEFAULT_IDLE_S))
+        self.disk_floor_gb = int(
+            disk_floor_gb or os.getenv("DISK_FLOOR_GB", _DEFAULT_DISK_FLOOR_GB)
+        )
+        self._lock = threading.Lock()
+        self._takeovers: dict[int, bool] = {}
+        self._last_active: dict[int, float] = {}
+        self._network_ensured = False
+        self._reaper_stop = threading.Event()
+        self._reaper_interval = max(
+            _REAPER_MIN_S, min(_REAPER_MAX_S, self.idle_s / 10.0)
+        )
+        self._reaper = threading.Thread(
+            target=self._reaper_loop, name="tb-reaper", daemon=True
+        )
+        self._reaper.start()
+
+    # ------------------------------------------------------------------ #
+    # Public lifecycle
+    # ------------------------------------------------------------------ #
+    def ensure(self, user_id: int) -> SandboxInfo:
+        """Create+start (or restart) the sandbox and return its info.
+
+        Refuses to create when SANDBOX_ROOT is below the disk floor. If the
+        container is missing it is created; if present but stopped it is
+        started; if already running its idle timer is reset.
+        """
+        self._check_disk()
+        if self.status(user_id) == "missing":
+            self._create(user_id)
+            ports = self._wait_ports(user_id)
+        elif self.status(user_id) == "stopped":
+            self.start(user_id)
+            ports = self._wait_ports(user_id)
+        else:
+            self._touch(user_id)
+            ports = self.port_map(user_id)
+        return self._info(user_id, ports)
+
+    def run(
+        self,
+        user_id: int,
+        cmd: str,
+        cwd: Optional[str] = None,
+        timeout: int = 120,
+    ) -> dict:
+        """Run cmd inside the container as user ``guest``; return {rc,out,err}.
+
+        Mirrors ``docker exec -i --user guest <name> bash -lc <cmd>``. This
+        is the contract's ``exec`` (``exec`` is a reserved word and cannot be
+        a method name). A nonzero command exit is reported as ``rc``, not
+        raised; only docker-invocation failures raise SandboxError.
+        """
+        name = self._container(user_id)
+        args = ["docker", "exec", "-i", "--user", "guest", name]
+        if cwd:
+            args += ["-w", cwd]
+        args += ["bash", "-lc", cmd]
+        try:
+            proc = subprocess.run(
+                args, capture_output=True, text=True, timeout=timeout
+            )
+        except FileNotFoundError:
+            raise SandboxError("docker CLI not found on host")
+        except subprocess.TimeoutExpired as exc:
+            return {
+                "rc": 124,
+                "out": exc.stdout or "",
+                "err": exc.stderr or "timeout",
+            }
+        return {
+            "rc": proc.returncode,
+            "out": proc.stdout or "",
+            "err": proc.stderr or "",
+        }
+
+    def exec_detached(self, user_id: int, cmd: str) -> None:
+        """Run cmd inside the container detached (``docker exec -d``).
+
+        Used to fire chromium and other long-running processes without
+        blocking the agent loop.
+        """
+        name = self._container(user_id)
+        self._run(
+            ["docker", "exec", "-d", "--user", "guest", name, "bash", "-lc", cmd]
+        )
+
+    def stop(self, user_id: int) -> None:
+        """Stop the container if running, and forget its idle state."""
+        if self.status(user_id) == "running":
+            self._run(["docker", "stop", self._container(user_id)])
+        self._forget_idle(user_id)
+
+    def start(self, user_id: int) -> None:
+        """Start a stopped container and reset its idle timer."""
+        self._run(["docker", "start", self._container(user_id)])
+        self._touch(user_id)
+
+    def status(self, user_id: int) -> str:
+        """Return ``running``, ``stopped``, or ``missing`` for the account."""
+        name = self._container(user_id)
+        try:
+            proc = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Status}}", name],
+                capture_output=True,
+                text=True,
+            )
+        except FileNotFoundError:
+            raise SandboxError("docker CLI not found on host")
+        if proc.returncode != 0:
+            return "missing"
+        state = proc.stdout.strip()
+        return "running" if state == "running" else "stopped"
+
+    def touch(self, user_id: int) -> None:
+        """Reset this account's idle timer so the reaper will not stop it."""
+        self._touch(user_id)
+
+    def set_takeover(self, user_id: int, on: bool) -> None:
+        """Record whether the user has taken interactive control."""
+        with self._lock:
+            self._takeovers[user_id] = bool(on)
+
+    def get_takeover(self, user_id: int) -> bool:
+        """Return whether the user currently holds interactive control."""
+        with self._lock:
+            return self._takeovers.get(user_id, False)
+
+    def port_map(self, user_id: int) -> dict:
+        """Map container ports to the host ports docker published.
+
+        Reads ``docker port <name>``; keys are container ports
+        (``"6080"``, ``"9223"``), values are the host ports as strings.
+        Empty if the container is not running.
+        """
+        proc = subprocess.run(
+            ["docker", "port", self._container(user_id)],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            return {}
+        ports: dict[str, str] = {}
+        for line in proc.stdout.splitlines():
+            if "->" not in line:
+                continue
+            local, _remote = line.strip().split("->", 1)
+            container_port = local.strip().split("/", 1)[0]
+            host = _remote.strip().rsplit(":", 1)[-1]
+            ports[container_port] = host
+        return ports
+
+    def cdp_page(self, user_id: int) -> CdpPage:
+        """Return a CDP client bound to this account's chromium.
+
+        Launches chromium inside the container (if the debugging endpoint is
+        not already up) and binds to its per-page session.
+        """
+        base = f"http://127.0.0.1:{self.port_map(user_id).get('9223', '')}/json"
+        if not self._cdp_alive(base):
+            self.exec_detached(
+                user_id,
+                "DISPLAY=:1 nohup chromium --no-sandbox "
+                "--remote-debugging-port=9222 "
+                "--no-first-run --no-default-browser-check &",
+            )
+            base = self._wait_cdp(base)
+        ws_url, target_id = CdpPage.discover(base)
+        return CdpPage(ws_url=ws_url, target_id=target_id, base_url=base)
+
+    # ------------------------------------------------------------------ #
+    # Internals: names, disk, network, create
+    # ------------------------------------------------------------------ #
+    def _container(self, user_id: int) -> str:
+        return _CONTAINER_PREFIX + str(user_id)
+
+    def _volume(self, user_id: int) -> str:
+        return str(self.root / str(user_id) / "config")
+
+    def _check_disk(self) -> None:
+        """Refuse to create when SANDBOX_ROOT is below the disk floor."""
+        usage = shutil.disk_usage(self.root)
+        free_gb = usage.free // (1024 ** 3)
+        if usage.free < self.disk_floor_gb * 1024 ** 3:
+            raise SandboxError(
+                "refusing to create sandbox: "
+                f"{self.root} has {free_gb} GB free, "
+                f"needs at least {self.disk_floor_gb} GB"
+            )
+
+    def _ensure_network(self) -> None:
+        """Create the custom bridge once; ignore 'already exists'."""
+        if self._network_ensured:
+            return
+        try:
+            self._run(["docker", "network", "create", _NETWORK])
+        except SandboxError as exc:
+            if "already exists" not in str(exc).lower():
+                raise
+        self._network_ensured = True
+
+    def _create(self, user_id: int) -> None:
+        """Create the volume dir and start a fresh container."""
+        self._ensure_network()
+        os.makedirs(self._volume(user_id), exist_ok=True)
+        self._run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                self._container(user_id),
+                "--restart",
+                "unless-stopped",
+                "--network",
+                _NETWORK,
+                "--shm-size",
+                "1g",
+                "--memory",
+                "4g",
+                "--cpus",
+                "4",
+                "--pids-limit",
+                "1024",
+                "-p",
+                "127.0.0.1:0:6080",
+                "-p",
+                "127.0.0.1:0:9223",
+                "-v",
+                f"{self._volume(user_id)}:/config",
+                self.image,
+            ]
+        )
+        self._touch(user_id)
+
+    # ------------------------------------------------------------------ #
+    # Internals: ports, CDP liveness, reaper, idle bookkeeping
+    # ------------------------------------------------------------------ #
+    def _info(self, user_id: int, ports: dict) -> SandboxInfo:
+        return SandboxInfo(
+            name=self._container(user_id),
+            status=self.status(user_id),
+            vnc_url=(
+                f"http://127.0.0.1:{ports.get('6080', '')}{_VNCPATH}"
+            ),
+            cdp_url=f"http://127.0.0.1:{ports.get('9223', '')}",
+        )
+
+    def _wait_ports(self, user_id: int, timeout: float = 60.0) -> dict:
+        """Poll until both ports are published; return whatever exists."""
+        deadline = time.monotonic() + timeout
+        while True:
+            ports = self.port_map(user_id)
+            if ports.get("6080") and ports.get("9223"):
+                return ports
+            if time.monotonic() > deadline:
+                return ports
+            time.sleep(0.25)
+
+    def _cdp_alive(self, base: str) -> bool:
+        """True if the CDP endpoint answers; a side-effect-free probe."""
+        try:
+            with __import__("urllib.request").urlopen(base + "/version", 5) as resp:
+                return resp.status == 200
+        except Exception:
+            return False
+
+    def _wait_cdp(self, base: str, timeout: float = 60.0) -> str:
+        """Block until chromium's CDP endpoint answers, else raise."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self._cdp_alive(base):
+                return base
+            time.sleep(0.5)
+        raise SandboxError(f"chromium CDP did not come up at {base}")
+
+    def _reaper_loop(self) -> None:
+        """Stop containers untouched past the idle timeout, on a timer."""
+        while not self._reaper_stop.wait(self._reaper_interval):
+            now = time.monotonic()
+            with self._lock:
+                idle = {uid: now - last for uid, last in self._last_active.items()}
+            for uid, age in idle.items():
+                if age >= self.idle_s and self.status(uid) == "running":
+                    self.stop(uid)
+
+    def _touch(self, user_id: int) -> None:
+        with self._lock:
+            self._last_active[user_id] = time.monotonic()
+
+    def _forget_idle(self, user_id: int) -> None:
+        with self._lock:
+            self._last_active.pop(user_id, None)
+
+    def _run(self, args: list[str]) -> subprocess.CompletedProcess:
+        """Run a docker command; raise SandboxError on any nonzero exit."""
+        try:
+            proc = subprocess.run(
+                args, capture_output=True, text=True
+            )
+        except FileNotFoundError:
+            raise SandboxError("docker CLI not found on host")
+        if proc.returncode != 0:
+            raise SandboxError(
+                f"command failed ({proc.returncode}): "
+                f"{' '.join(args)}\n{proc.stderr.strip()}"
+            )
+        return proc

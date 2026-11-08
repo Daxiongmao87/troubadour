@@ -21,8 +21,7 @@ import time
 import requests
 import websockets
 
-BASE = os.environ.get("TB_BASE", "http://127.0.0.1:8090")
-FAKE_PORT = 8099
+BASE = os.environ.get("TB_BASE", "http://127.0.0.1:8123")
 EMAIL = f"e2e{int(time.time())}@x.io"
 PASSWORD = "e2e-pass-123"
 API_KEY = "sk-e2e-secret-9999"
@@ -64,7 +63,9 @@ def drive_message(s: requests.Session, chat_id: int, text: str,
 
     async def run() -> None:
         url = f"{BASE.replace('http', 'ws')}/ws/chat/{chat_id}"
-        async with websockets.connect(url) as ws:
+        cookie = s.cookies.get("tb_session", "")
+        async with websockets.connect(
+                url, additional_headers={"Cookie": f"tb_session={cookie}"}) as ws:
             await ws.send(json.dumps({"type": "user_message", "text": text}))
             end = time.time() + timeout
             while time.time() < end:

@@ -1,0 +1,115 @@
+# Dockerfile.sandbox - Troubadour per-account virtual desktop image.
+#
+# A minimal XFCE Linux desktop, streamed to the user's browser over
+# noVNC (port 6080), with chromium running on the virtual display
+# (:1) so the agent can drive it via CDP (port 9222). Supervisord runs
+# Xvfb, x11vnc and websockify together as the container's single process.
+#
+# Build:
+#   docker build -t troubadour-sandbox:latest -f scripts/Dockerfile.sandbox scripts/
+#
+# NOTE: the exact apt package names (xfce4 xvfb x11vnc novnc
+# python3-websockify chromium xdotool scrot curl git python3 nodejs nano
+# supervisor) MUST be verified against the Debian bookworm mirror at the
+# first image build. If the package set changes, update this file before
+# the next build. No build is performed as part of development.
+
+FROM debian:bookworm-slim
+
+LABEL org.opencontainers.image.description="Troubadour virtual desktop sandbox"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    DISPLAY=:1 \
+    PYTHONUNBUFFERED=1
+
+# --- Desktop, streaming, and browser tooling ---------------------------------
+# Installed as a single group so apt fails loudly (and early) if the set
+# is invalid at build time. Package names must match bookworm.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        xfce4 \
+        xfce4-terminal \
+        dbus-x11 \
+        xvfb \
+        x11vnc \
+        novnc \
+        python3-websockify \
+        chromium \
+        xdotool \
+        scrot \
+        curl \
+        git \
+        python3 \
+        nodejs \
+        nano \
+        supervisor \
+        socat \
+    && rm -rf /var/lib/apt/lists/*
+
+# --- supervisord config -----------------------------------------------------
+# Runs, with -n (foreground) as the container ENTRYPOINT:
+#   xfb    Xvfb :1 at 1600x900x24 (the virtual display chromium uses)
+#   x11vnc serves :1 on 5900 (loopback; the manager binds 127.0.0.1)
+#   noVNC  websockify bridges 6080 (loopback) -> 5900 and serves noVNC
+#   # The supervisor user root owns these; guest uses DISPLAY=:1 to reach :1
+RUN install -d -m 0755 /etc/supervisor/conf.d /var/log/supervisor \
+    && cat > /etc/supervisor/conf.d/sandbox.conf <<'EOF'
+[supervisord]
+nodaemon=true
+user=root
+
+[program:xfb]
+command=/usr/bin/Xvfb :1 -screen 0 1600x900x24 -ac
+user=guest
+autostart=true
+autorestart=true
+stdout_logfile=/var/log/supervisor/xfb.log
+stderr_logfile=/var/log/supervisor/xfb-err.log
+
+[program:desktop]
+command=/usr/bin/dbus-launch --exit-with-session /usr/bin/startxfce4
+user=guest
+priority=100
+autostart=true
+autorestart=true
+stdout_logfile=/var/log/supervisor/desktop.log
+stderr_logfile=/var/log/supervisor/desktop-err.log
+
+[program:x11vnc]
+command=/usr/bin/x11vnc -rfbport 5900 -localhost -display :1 -forever -shared
+user=guest
+priority=200
+autostart=true
+autorestart=true
+stdout_logfile=/var/log/supervisor/x11vnc.log
+stderr_logfile=/var/log/supervisor/x11vnc-err.log
+
+[program:noVNC]
+command=/usr/bin/websockify 6080 localhost:5900 --web /usr/share/novnc
+priority=300
+autostart=true
+autorestart=true
+stdout_logfile=/var/log/supervisor/novnc.log
+stderr_logfile=/var/log/supervisor/novnc-err.log
+
+[program:cdpfwd]
+command=/usr/bin/socat TCP-LISTEN:9223,fork,reuseaddr TCP:127.0.0.1:9222
+priority=400
+autostart=true
+autorestart=true
+stdout_logfile=/var/log/supervisor/cdpfwd.log
+stderr_logfile=/var/log/supervisor/cdpfwd-err.log
+EOF
+
+# --- application user -------------------------------------------------------
+# root owns supervisord; the container runs commands (and chromium) as
+# guest. guest can reach the desktop via DISPLAY=:1.
+RUN groupadd -g 1000 guest \
+    && useradd -m -u 1000 -g 1000 guest
+
+
+# Ports: 6080 (noVNC) and 9223 (CDP forward; chromium binds 9222 loopback
+# only inside the container, socat re-publishes it on all interfaces).
+EXPOSE 6080 9223
+
+ENTRYPOINT ["supervisord", "-n"]
