@@ -1,0 +1,26 @@
+# agent artifacts — never committed
+AGENTS.md
+CLAUDE.md
+.agents/
+.omp/
+.claude/
+.opencode/
+.cursor/
+
+# configuration and environment — real values never committed
+.env
+.env.*
+!.env.example
+*.local
+
+# build/runtime artifacts
+__pycache__/
+*.pyc
+.venv/
+data/
+*.sqlite3
+*.log
+
+# ephemeral verification evidence
+shots/
+*.png.tmp
