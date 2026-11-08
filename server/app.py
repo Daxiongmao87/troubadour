@@ -1,0 +1,53 @@
+"""FastAPI app factory: REST, WS chat, desktop proxy, static web/."""
+import asyncio
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, WebSocket
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config
+from .bus import Hub
+from .deps import engine, hub
+from .desktop import router as desktop_router
+from .routes import router
+from .ws import ws_chat
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    hub.bind_loop(asyncio.get_running_loop())
+    stop = threading.Event()
+    cron = threading.Thread(target=engine.cron_loop, args=(stop,),
+                            name="tb-cron", daemon=True)
+    cron.start()
+    yield
+    stop.set()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Troubadour", lifespan=lifespan)
+    app.include_router(router)
+    app.include_router(desktop_router)
+
+    @app.websocket("/ws/chat/{chat_id}")
+    async def ws_chat_route(ws: WebSocket, chat_id: int):
+        await ws_chat(ws, chat_id, hub, engine)
+
+    @app.get("/")
+    def index():
+        return FileResponse(WEB_DIR / "index.html")
+
+    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    return app
+
+
+app = create_app()
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host=config.BIND, port=config.PORT)

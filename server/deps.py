@@ -1,0 +1,20 @@
+"""Singleton app dependencies: store, sandbox manager, hub, engine."""
+import sandboxctl.manager as _manager_mod
+from sandboxctl.manager import SandboxManager
+
+from . import config
+from .db import Store
+
+config.ensure_paths()
+
+store = Store(config.DB_PATH)
+manager = SandboxManager(
+    image=config.SANDBOX_IMAGE,
+    root=config.SANDBOX_ROOT,
+    idle_s=config.SANDBOX_IDLE_S,
+    disk_floor_gb=config.DISK_FLOOR_GB,
+)
+from .bus import Hub          # noqa: E402  (after store/manager exist)
+from .engine import Engine    # noqa: E402
+hub = Hub()
+engine = Engine(store=store, manager=manager, hub=hub)

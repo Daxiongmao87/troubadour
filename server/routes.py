@@ -1,0 +1,322 @@
+"""REST API per contract. Auth = cookie session; 401 otherwise."""
+from pathlib import Path
+
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from . import config
+from .auth import user_from_request
+from .deps import engine, manager, store
+
+router = APIRouter(prefix="/api")
+
+KIND_TYPES = {"md": "text/markdown", "txt": "text/plain",
+              "html": "text/html", "json": "application/json",
+              "py": "text/x-python", "sh": "text/x-shellscript"}
+
+
+def _err(status: int, detail: str):
+    return JSONResponse({"detail": detail}, status_code=status)
+
+
+def _set_cookie(resp, token):
+    resp.set_cookie(config.COOKIE_NAME, token, httponly=True,
+                    samesite="lax", path="/",
+                    max_age=config.SESSION_TTL_S)
+
+
+@router.post("/register", status_code=201)
+def register(body: dict, request: Request):
+    try:
+        uid = store.create_user(body.get("email", ""),
+                                body.get("password", ""))
+    except Exception as exc:  # StoreError
+        return _err(400, str(exc))
+    resp = JSONResponse({"email": body.get("email", "").lower().strip()},
+                        status_code=201)
+    _set_cookie(resp, store.new_session(uid))
+    return resp
+
+
+@router.post("/login")
+def login(body: dict):
+    row = store.get_user_by_email(body.get("email", ""))
+    if not store.check_password(row, body.get("password", "")):
+        return _err(401, "invalid email or password")
+    resp = JSONResponse({"email": row["email"]})
+    _set_cookie(resp, store.new_session(row["id"]))
+    return resp
+
+
+@router.post("/logout")
+def logout(request: Request):
+    store.drop_session(request.cookies.get(config.COOKIE_NAME, ""))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(config.COOKIE_NAME, path="/")
+    return resp
+
+
+@router.get("/me")
+def me(request: Request):
+    user = user_from_request(request)
+    return {"email": user["email"]}
+
+
+@router.get("/settings")
+def settings_get(request: Request):
+    user = user_from_request(request)
+    s = dict(store.settings_get(user["id"]))
+    key = s.pop("api_key", "")
+    s["api_key"] = "****" + key[-4:] if key else ""
+    s["api_key_set"] = bool(key)
+    return s
+
+
+@router.put("/settings")
+def settings_put(body: dict, request: Request):
+    user = user_from_request(request)
+    store.settings_put(user["id"], base_url=body.get("base_url"),
+                       api_key=body.get("api_key"),
+                       model=body.get("model"),
+                       policy=body.get("policy"))
+    return {"ok": True}
+
+
+@router.get("/chats")
+def chats_list(request: Request):
+    user = user_from_request(request)
+    return store.chats_list(user["id"])
+
+
+@router.post("/chats")
+def chats_create(body: dict, request: Request):
+    user = user_from_request(request)
+    return store.chat_create(user["id"], body.get("title") or "New chat",
+                             body.get("kind") or "main")
+
+
+@router.get("/chats/{chat_id}/events")
+def chat_events(chat_id: int, request: Request, after: int = 0):
+    user = user_from_request(request)
+    if store.chat_get(user["id"], chat_id) is None:
+        return _err(404, "chat not found")
+    return store.events_after(chat_id, after)
+
+
+@router.delete("/chats/{chat_id}")
+def chat_delete(chat_id: int, request: Request):
+    user = user_from_request(request)
+    try:
+        store.chat_delete(user["id"], chat_id)
+    except Exception as exc:
+        return _err(404, str(exc))
+    return {"ok": True}
+
+
+@router.get("/goals")
+def goals_list(request: Request):
+    user = user_from_request(request)
+    return store.goal_list(user["id"])
+
+
+@router.post("/goals")
+def goal_add(body: dict, request: Request):
+    user = user_from_request(request)
+    return {"id": store.goal_add(user["id"], body.get("title", ""),
+                                 body.get("subtitle", ""),
+                                 body.get("section", "goal"))}
+
+
+@router.post("/goals/{goal_id}")
+def goal_patch_post(goal_id: int, body: dict, request: Request):
+    return goal_patch(goal_id, body, request)
+
+
+@router.patch("/goals/{goal_id}")
+def goal_patch(goal_id: int, body: dict, request: Request):
+    user = user_from_request(request)
+    try:
+        store.goal_update(user["id"], goal_id, done=body.get("done"),
+                          subtitle=body.get("subtitle"))
+    except Exception as exc:
+        return _err(404, str(exc))
+    return {"ok": True}
+
+
+@router.delete("/goals/{goal_id}")
+def goal_delete(goal_id: int, request: Request):
+    user = user_from_request(request)
+    try:
+        store.goal_delete(user["id"], goal_id)
+    except Exception as exc:
+        return _err(404, str(exc))
+    return {"ok": True}
+
+
+@router.get("/ideas")
+def ideas_list(request: Request):
+    user = user_from_request(request)
+    return store.idea_list(user["id"])
+
+
+@router.post("/ideas")
+def idea_add(body: dict, request: Request):
+    user = user_from_request(request)
+    return {"id": store.idea_add(user["id"], body.get("title", ""),
+                                 body.get("body", ""))}
+
+
+@router.delete("/ideas/{idea_id}")
+def idea_delete(idea_id: int, request: Request):
+    user = user_from_request(request)
+    try:
+        store.idea_delete(user["id"], idea_id)
+    except Exception as exc:
+        return _err(404, str(exc))
+    return {"ok": True}
+
+
+@router.get("/crons")
+def crons_list(request: Request):
+    user = user_from_request(request)
+    return store.cron_list(user["id"])
+
+
+@router.post("/crons")
+def cron_add(body: dict, request: Request):
+    user = user_from_request(request)
+    try:
+        return {"id": store.cron_add(user["id"], body.get("prompt", ""),
+                                     body.get("cron", ""))}
+    except Exception as exc:
+        return _err(400, str(exc))
+
+
+@router.delete("/crons/{cron_id}")
+def cron_delete(cron_id: int, request: Request):
+    user = user_from_request(request)
+    try:
+        store.cron_delete(user["id"], cron_id)
+    except Exception as exc:
+        return _err(404, str(exc))
+    return {"ok": True}
+
+
+@router.get("/artifacts")
+def artifacts_list(request: Request):
+    user = user_from_request(request)
+    return store.artifacts_list(user["id"])
+
+
+@router.get("/artifacts/{artifact_id}/raw")
+def artifact_raw(artifact_id: int, request: Request):
+    user = user_from_request(request)
+    row = store.artifact_get(artifact_id)
+    if row is None or row["user_id"] != user["id"]:
+        return _err(404, "artifact not found")
+    path = store.artifact_abs_path(row)
+    if not path.is_file():
+        return _err(404, "file missing")
+    kind = (row["kind"] or "").lstrip(".").lower()
+    return FileResponse(path, media_type=KIND_TYPES.get(
+        kind, "application/octet-stream"), filename=row["title"])
+
+
+@router.get("/memory/{name}")
+def memory_get(name: str, request: Request):
+    user = user_from_request(request)
+    try:
+        return {"text": store.memory_read(user["id"], name.upper())}
+    except Exception as exc:
+        return _err(400, str(exc))
+
+
+@router.put("/memory/{name}")
+def memory_put(name: str, body: dict, request: Request):
+    user = user_from_request(request)
+    try:
+        store.memory_write(user["id"], name.upper(), body.get("text", ""))
+    except Exception as exc:
+        return _err(400, str(exc))
+    return {"ok": True}
+
+
+@router.get("/skills")
+def skills_list(request: Request):
+    user = user_from_request(request)
+    return store.skills_list(user["id"])
+
+
+@router.post("/skills")
+def skill_add(body: dict, request: Request):
+    user = user_from_request(request)
+    sid = (body.get("skill_id") or "").strip()
+    if not sid or any(c in sid for c in "/\\.") or ".." in sid:
+        return _err(400, "invalid skill_id")
+    skills_dir = Path(config.SANDBOX_ROOT) / str(user["id"]) / "config" \
+        / ".troubadour" / "skills" / sid
+    skills_dir.mkdir(parents=True, exist_ok=True)
+    (skills_dir / "SKILL.md").write_text(
+        f"---\nname: {sid}\ndescription: {body.get('description', '')}\n"
+        f"---\n{body.get('body', '')}\n")
+    store.skills_upsert(user["id"], sid, body.get("description", ""),
+                        f".troubadour/skills/{sid}/SKILL.md")
+    return {"ok": True}
+
+
+@router.delete("/skills/{skill_id}")
+def skill_delete(skill_id: str, request: Request):
+    user = user_from_request(request)
+    try:
+        store.skills_delete(user["id"], skill_id)
+    except Exception as exc:
+        return _err(404, str(exc))
+    return {"ok": True}
+
+
+@router.get("/approvals")
+def approvals_list(request: Request):
+    user = user_from_request(request)
+    return store.approvals_list(user["id"])
+
+
+@router.post("/approvals/{approval_id}")
+def approval_resolve(approval_id: int, body: dict, request: Request):
+    user = user_from_request(request)
+    try:
+        engine.resolve_approval(user["id"], approval_id,
+                                body.get("decision", "deny"))
+    except LookupError:
+        return _err(404, "approval not found")
+    except Exception as exc:
+        return _err(400, str(exc))
+    return {"ok": True}
+
+
+@router.get("/sandbox")
+def sandbox_status(request: Request):
+    user = user_from_request(request)
+    return {"status": manager.status(user["id"]),
+            "takeover": manager.get_takeover(user["id"])}
+
+
+@router.post("/sandbox/start")
+async def sandbox_start(request: Request):
+    user = user_from_request(request)
+    info = await run_in_threadpool(manager.ensure, user["id"])
+    return {"status": info.status, "vnc_url": info.vnc_url}
+
+
+@router.post("/sandbox/stop")
+def sandbox_stop(request: Request):
+    user = user_from_request(request)
+    manager.stop(user["id"])
+    return {"ok": True}
+
+
+@router.post("/sandbox/takeover")
+def sandbox_takeover(body: dict, request: Request):
+    user = user_from_request(request)
+    manager.set_takeover(user["id"], bool(body.get("on")))
+    return {"takeover": manager.get_takeover(user["id"])}

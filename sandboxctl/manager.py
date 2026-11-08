@@ -297,7 +297,8 @@ class SandboxManager:
     def _create(self, user_id: int) -> None:
         """Create the volume dir and start a fresh container."""
         self._ensure_network()
-        os.makedirs(self._volume(user_id), exist_ok=True)
+        os.makedirs(os.path.join(self._volume(user_id), "workspace"),
+                    exist_ok=True)
         self._run(
             [
                 "docker",

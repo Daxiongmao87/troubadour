@@ -1,0 +1,642 @@
+"""Persistent state for Troubadour, backed by stdlib sqlite3.
+
+:class:`Store` is the single DB owner (contract): auth, sessions,
+settings, chats, events, goals, ideas, crons, artifacts, skills,
+approvals, grants, and the MEMORY/SOUL/IDENTITY memory files. Timestamps
+are epoch ints. Password hashing: hashlib.scrypt, stored as
+"scrypt$<salt-hex>$<dk-hex>".
+"""
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+from . import config
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MEMORY_NAMES = ("MEMORY", "SOUL", "IDENTITY")
+_MEMORY_TEMPLATE = "# {name}\n"
+
+
+class StoreError(RuntimeError):
+    """Raised for store-level failures (auth, not-found, persistence)."""
+
+
+def _hash_password(password):
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(password.encode(), salt=salt, n=1 << 14, r=8,
+                        p=1, dklen=32)
+    return f"scrypt${salt.hex()}${dk.hex()}"
+
+
+def _verify_password(password, stored):
+    try:
+        scheme, salt_hex, dk_hex = stored.split("$", 2)
+        dk = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex),
+                            n=1 << 14, r=8, p=1,
+                            dklen=len(bytes.fromhex(dk_hex)))
+        return scheme == "scrypt" and hmac.compare_digest(dk.hex(), dk_hex)
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+class Store:
+    """Owns all persistent state for the Troubadour server."""
+
+    def __init__(self, db_path):
+        self._lock = threading.RLock()
+        path = Path(db_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._create_schema()
+
+    def _create_schema(self):
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT UNIQUE NOT NULL,
+                pass_hash TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                user_id INTEGER PRIMARY KEY,
+                base_url TEXT NOT NULL DEFAULT '',
+                api_key TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT '',
+                policy TEXT NOT NULL DEFAULT 'standard',
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS chats (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'main',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL,
+                seq INTEGER NOT NULL,
+                type TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE (chat_id, seq),
+                FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS approvals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                chat_id INTEGER,
+                tool TEXT NOT NULL,
+                class TEXT NOT NULL,
+                args TEXT NOT NULL DEFAULT '{}',
+                purpose TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                decision TEXT,
+                created_at INTEGER NOT NULL,
+                resolved_at INTEGER,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS grants (
+                user_id INTEGER NOT NULL,
+                tool TEXT NOT NULL,
+                grant TEXT NOT NULL DEFAULT 'always',
+                PRIMARY KEY (user_id, tool),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS goals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                subtitle TEXT NOT NULL DEFAULT '',
+                section TEXT NOT NULL DEFAULT 'goal',
+                done INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS ideas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS artifacts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                chat_id INTEGER,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'file',
+                path TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS crons (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                prompt TEXT NOT NULL,
+                cron TEXT NOT NULL,
+                next_run REAL,
+                expires REAL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS skills (
+                user_id INTEGER NOT NULL,
+                skill_id TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                path TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY (user_id, skill_id),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            """
+        )
+        self._conn.commit()
+
+    @staticmethod
+    def _now():
+        return int(time.time())
+
+    # -- users / sessions / settings ---------------------------------------------
+
+    def create_user(self, email, password):
+        email = (email or "").strip().lower()
+        if not _EMAIL_RE.match(email):
+            raise StoreError("invalid email")
+        if not password or len(password) < 6:
+            raise StoreError("password must be at least 6 characters")
+        with self._lock:
+            try:
+                cur = self._conn.execute(
+                    "INSERT INTO users (email, pass_hash, created_at) "
+                    "VALUES (?, ?, ?)",
+                    (email, _hash_password(password), self._now()))
+            except sqlite3.IntegrityError:
+                raise StoreError("email already registered")
+            user_id = cur.lastrowid
+            self._conn.execute(
+                "INSERT INTO settings (user_id) VALUES (?)", (user_id,))
+            self._conn.commit()
+        return user_id
+
+    def get_user_by_email(self, email):
+        row = self._conn.execute(
+            "SELECT id, email, pass_hash, created_at FROM users "
+            "WHERE email = ?", ((email or "").strip().lower(),)).fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def check_password(user_row, password):
+        return bool(user_row) and _verify_password(
+            password or "", user_row["pass_hash"])
+
+    def get_user(self, user_id):
+        row = self._conn.execute(
+            "SELECT id, email, created_at FROM users WHERE id = ?",
+            (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def new_session(self, user_id):
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO sessions (token_hash, user_id, created_at) "
+                "VALUES (?, ?, ?)",
+                (self._token_hash(token), user_id, self._now()))
+            self._conn.commit()
+        return token
+
+    def session_user(self, token):
+        if not token:
+            return None
+        row = self._conn.execute(
+            "SELECT u.id, u.email, u.created_at FROM sessions s "
+            "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+            (self._token_hash(token),)).fetchone()
+        if row is None:
+            return None
+        if self._now() - row["created_at"] > config.SESSION_TTL_S:
+            self.drop_session(token)
+            return None
+        return dict(row)
+
+    def drop_session(self, token):
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM sessions WHERE token_hash = ?",
+                (self._token_hash(token),))
+            self._conn.commit()
+
+    @staticmethod
+    def _token_hash(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def settings_get(self, user_id):
+        row = self._conn.execute(
+            "SELECT base_url, api_key, model, policy FROM settings "
+            "WHERE user_id = ?", (user_id,)).fetchone()
+        if row is None:
+            raise StoreError("user not found")
+        return dict(row)
+
+    def settings_put(self, user_id, base_url=None, api_key=None,
+                     model=None, policy=None):
+        cur = self.settings_get(user_id)
+        vals = {
+            "base_url": base_url if base_url not in (None, "")
+                        else cur["base_url"],
+            "api_key": api_key if api_key not in (None, "")
+                       else cur["api_key"],
+            "model": model if model not in (None, "") else cur["model"],
+            "policy": policy or cur["policy"],
+        }
+        if vals["policy"] not in ("standard", "cautious"):
+            raise StoreError("policy must be standard or cautious")
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
+                "policy = ? WHERE user_id = ?",
+                (vals["base_url"], vals["api_key"], vals["model"],
+                 vals["policy"], user_id))
+            self._conn.commit()
+
+    # -- chats + events ------------------------------------------------------------
+
+    def chats_list(self, user_id):
+        rows = self._conn.execute(
+            "SELECT id, title, kind, updated_at FROM chats "
+            "WHERE user_id = ? ORDER BY updated_at DESC",
+            (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def chat_create(self, user_id, title, kind="main"):
+        now = self._now()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO chats (user_id, title, kind, created_at, "
+                "updated_at) VALUES (?, ?, ?, ?, ?)",
+                (user_id, title or "New chat", kind, now, now))
+            self._conn.commit()
+        return self.chat_get(user_id, cur.lastrowid)
+
+    def chat_get(self, user_id, chat_id):
+        row = self._conn.execute(
+            "SELECT id, user_id, title, kind, created_at, updated_at "
+            "FROM chats WHERE id = ? AND user_id = ?",
+            (chat_id, user_id)).fetchone()
+        return dict(row) if row else None
+
+    def chat_delete(self, user_id, chat_id):
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM chats WHERE id = ? AND user_id = ?",
+                (chat_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("chat not found")
+
+    def ensure_main_chat(self, user_id):
+        row = self._conn.execute(
+            "SELECT id FROM chats WHERE user_id = ? ORDER BY updated_at "
+            "DESC LIMIT 1", (user_id,)).fetchone()
+        if row:
+            return row["id"]
+        return self.chat_create(user_id, "Assistant")["id"]
+
+    def events_append(self, chat_id, type, payload):
+        with self._lock:
+            seq = self._conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM events "
+                "WHERE chat_id = ?", (chat_id,)).fetchone()[0]
+            now = self._now()
+            cur = self._conn.execute(
+                "INSERT INTO events (chat_id, seq, type, payload, "
+                "created_at) VALUES (?, ?, ?, ?, ?)",
+                (chat_id, seq, type, json.dumps(payload), now))
+            self._conn.execute(
+                "UPDATE chats SET updated_at = ? WHERE id = ?",
+                (now, chat_id))
+            self._conn.commit()
+        return {"id": cur.lastrowid, "chat_id": chat_id, "seq": seq,
+                "type": type, "payload": payload, "created_at": now}
+
+    def events_after(self, chat_id, after_seq=0):
+        rows = self._conn.execute(
+            "SELECT id, chat_id, seq, type, payload, created_at FROM "
+            "events WHERE chat_id = ? AND seq > ? ORDER BY seq ASC",
+            (chat_id, after_seq)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["payload"] = json.loads(d["payload"])
+            out.append(d)
+        return out
+
+    # -- goals / ideas ---------------------------------------------------------------
+
+    def goal_add(self, user_id, title, subtitle="", section="goal"):
+        if not title:
+            raise StoreError("goal title required")
+        if section not in ("goal", "tracking"):
+            section = "goal"
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO goals (user_id, title, subtitle, section, "
+                "created_at) VALUES (?, ?, ?, ?, ?)",
+                (user_id, title, subtitle or "", section, self._now()))
+            self._conn.commit()
+            return cur.lastrowid
+
+    def goal_list(self, user_id):
+        rows = self._conn.execute(
+            "SELECT id, title, subtitle, section, done, created_at "
+            "FROM goals WHERE user_id = ? ORDER BY created_at DESC",
+            (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def goal_update(self, user_id, goal_id, done=None, subtitle=None):
+        sets, vals = [], []
+        if done is not None:
+            sets.append("done = ?")
+            vals.append(1 if done else 0)
+        if subtitle is not None:
+            sets.append("subtitle = ?")
+            vals.append(subtitle)
+        if not sets:
+            return
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE goals SET {', '.join(sets)} "
+                "WHERE id = ? AND user_id = ?", (*vals, goal_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("goal not found")
+
+    def goal_delete(self, user_id, goal_id):
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM goals WHERE id = ? AND user_id = ?",
+                (goal_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("goal not found")
+
+    def idea_add(self, user_id, title, body=""):
+        if not title:
+            raise StoreError("idea title required")
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO ideas (user_id, title, body, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (user_id, title, body or "", self._now()))
+            self._conn.commit()
+            return cur.lastrowid
+
+    def idea_list(self, user_id):
+        rows = self._conn.execute(
+            "SELECT id, title, body, created_at FROM ideas "
+            "WHERE user_id = ? ORDER BY created_at DESC",
+            (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def idea_delete(self, user_id, idea_id):
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM ideas WHERE id = ? AND user_id = ?",
+                (idea_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("idea not found")
+
+    # -- crons ------------------------------------------------------------------------
+
+    def cron_add(self, user_id, prompt, cron, expires=None):
+        if not prompt:
+            raise StoreError("cron prompt required")
+        cron = str(cron)
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO crons (user_id, prompt, cron, next_run, "
+                "expires, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, prompt, cron, self._next_run(cron), expires,
+                 self._now()))
+            self._conn.commit()
+            return cur.lastrowid
+
+    @staticmethod
+    def _next_run(cron, after=None):
+        """v1 cron formats: integer seconds, or 'HH:MM' daily."""
+        now = time.time() if after is None else after
+        cron = str(cron).strip()
+        if cron.isdigit():
+            return now + int(cron)
+        if re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", cron):
+            h, m = (int(x) for x in cron.split(":"))
+            lt = time.localtime(now)
+            candidate = time.mktime(
+                (lt.tm_year, lt.tm_mon, lt.tm_mday, h, m, 0, 0, 0, -1))
+            if candidate <= now:
+                candidate += 86400
+            return candidate
+        raise StoreError("cron must be seconds or HH:MM")
+
+    def cron_list(self, user_id):
+        rows = self._conn.execute(
+            "SELECT id, prompt, cron, next_run, expires, created_at "
+            "FROM crons WHERE user_id = ? ORDER BY next_run",
+            (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def cron_delete(self, user_id, cron_id):
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM crons WHERE id = ? AND user_id = ?",
+                (cron_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("cron not found")
+
+    def crons_due(self, now=None):
+        now = now or time.time()
+        rows = self._conn.execute(
+            "SELECT id, user_id, prompt, cron, next_run, expires "
+            "FROM crons WHERE next_run <= ? AND "
+            "(expires IS NULL OR expires > ?)",
+            (now, now)).fetchall()
+        return [dict(r) for r in rows]
+
+    def cron_mark_run(self, cron_id, cron_spec=None):
+        spec = cron_spec or self._conn.execute(
+            "SELECT cron FROM crons WHERE id = ?",
+            (cron_id,)).fetchone()["cron"]
+        with self._lock:
+            self._conn.execute(
+                "UPDATE crons SET next_run = ? WHERE id = ?",
+                (self._next_run(spec), cron_id))
+            self._conn.commit()
+
+    # -- artifacts ----------------------------------------------------------------------
+
+    def artifacts_add(self, user_id, chat_id, title, kind, path):
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO artifacts (user_id, chat_id, title, kind, "
+                "path, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, chat_id, title, kind, path, self._now()))
+            self._conn.commit()
+            return cur.lastrowid
+
+    def artifacts_list(self, user_id):
+        rows = self._conn.execute(
+            "SELECT id, chat_id, title, kind, path, created_at "
+            "FROM artifacts WHERE user_id = ? ORDER BY created_at DESC",
+            (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def artifact_get(self, artifact_id):
+        row = self._conn.execute(
+            "SELECT id, user_id, chat_id, title, kind, path, created_at "
+            "FROM artifacts WHERE id = ?", (artifact_id,)).fetchone()
+        return dict(row) if row else None
+
+    def artifact_abs_path(self, row):
+        return Path(config.SANDBOX_ROOT) / str(row["user_id"]) / "config" \
+            / row["path"]
+
+    # -- skills ---------------------------------------------------------------------------
+
+    def skills_list(self, user_id):
+        rows = self._conn.execute(
+            "SELECT skill_id, description, path, enabled FROM skills "
+            "WHERE user_id = ? AND enabled = 1 ORDER BY skill_id",
+            (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def skills_upsert(self, user_id, skill_id, description, path):
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO skills (user_id, skill_id, description, path) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT(user_id, skill_id) DO "
+                "UPDATE SET description = excluded.description, "
+                "path = excluded.path",
+                (user_id, skill_id, description or "", path or ""))
+            self._conn.commit()
+
+    def skills_delete(self, user_id, skill_id):
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM skills WHERE user_id = ? AND skill_id = ?",
+                (user_id, skill_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("skill not found")
+
+    # -- memory files -----------------------------------------------------------------------
+
+    @staticmethod
+    def _memory_path(user_id, name):
+        if name not in MEMORY_NAMES:
+            raise StoreError("unknown memory file")
+        base = (Path(config.SANDBOX_ROOT) / str(user_id) / "config"
+                / "workspace")
+        base.mkdir(parents=True, exist_ok=True)
+        return base / f"{name}.md"
+
+    def memory_read(self, user_id, name):
+        path = self._memory_path(user_id, name)
+        if not path.exists():
+            path.write_text(_MEMORY_TEMPLATE.format(name=name))
+        return path.read_text()
+
+    def memory_write(self, user_id, name, text):
+        self._memory_path(user_id, name).write_text(text or "")
+
+    # -- approvals + grants -------------------------------------------------------------------
+
+    def approvals_create(self, user_id, chat_id, tool, class_, args,
+                         purpose):
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO approvals (user_id, chat_id, tool, class, "
+                "args, purpose, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user_id, chat_id, tool, class_, json.dumps(args),
+                 purpose or "", self._now()))
+            self._conn.commit()
+            return cur.lastrowid
+
+    def approvals_get(self, approval_id):
+        row = self._conn.execute(
+            "SELECT id, user_id, chat_id, tool, class, args, purpose, "
+            "status, decision, created_at, resolved_at FROM approvals "
+            "WHERE id = ?", (approval_id,)).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        d["args"] = json.loads(d["args"])
+        return d
+
+    def approvals_list(self, user_id):
+        rows = self._conn.execute(
+            "SELECT id, chat_id, tool, class, args, purpose, status, "
+            "decision, created_at, resolved_at FROM approvals "
+            "WHERE user_id = ? ORDER BY created_at DESC LIMIT 200",
+            (user_id,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["args"] = json.loads(d["args"])
+            out.append(d)
+        return out
+
+    def approvals_set(self, approval_id, decision):
+        if decision not in ("allow_once", "always", "deny"):
+            raise StoreError("invalid decision")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, user_id, tool, status FROM approvals "
+                "WHERE id = ?", (approval_id,)).fetchone()
+            if row is None:
+                raise StoreError("approval not found")
+            if row["status"] != "pending":
+                raise StoreError("approval already resolved")
+            self._conn.execute(
+                "UPDATE approvals SET status = 'resolved', decision = ?, "
+                "resolved_at = ? WHERE id = ?",
+                (decision, self._now(), approval_id))
+            if decision == "always":
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO grants (user_id, tool) "
+                    "VALUES (?, ?)", (row["user_id"], row["tool"]))
+            self._conn.commit()
+
+    def grant_check(self, user_id, tool):
+        row = self._conn.execute(
+            "SELECT 1 FROM grants WHERE user_id = ? AND tool = ?",
+            (user_id, tool)).fetchone()
+        return row is not None
+
+    def grant_add(self, user_id, tool):
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO grants (user_id, tool) "
+                "VALUES (?, ?)", (user_id, tool))
+            self._conn.commit()

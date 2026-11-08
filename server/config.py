@@ -58,6 +58,12 @@ ENABLE_MESSAGE_ECHO = _env("TROUBADOUR_ENABLE_MESSAGE_ECHO", "true") == "true"
 
 #: When true, the cron runner thread starts with the app.
 CRON_ENABLED = _env("TROUBADOUR_CRON_ENABLED", "true") == "true"
+#: Seconds between cron runner passes.
+CRON_TICK_S = int(_env("TROUBADOUR_CRON_TICK_S", "30"))
+#: Per-LLM-call timeout in seconds.
+LLM_TIMEOUT_S = int(_env("TROUBADOUR_LLM_TIMEOUT_S", "300"))
+#: Concurrent subagents allowed per turn.
+SUBAGENT_MAX = int(_env("TROUBADOUR_SUBAGENT_MAX", "4"))
 
 
 def ensure_paths():

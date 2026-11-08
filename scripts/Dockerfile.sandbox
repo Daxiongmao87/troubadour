@@ -105,7 +105,8 @@ EOF
 # root owns supervisord; the container runs commands (and chromium) as
 # guest. guest can reach the desktop via DISPLAY=:1.
 RUN groupadd -g 1000 guest \
-    && useradd -m -u 1000 -g 1000 guest
+    && useradd -m -u 1000 -g 1000 guest \
+    && ln -sfn /config/workspace /home/guest/workspace
 
 
 # Ports: 6080 (noVNC) and 9223 (CDP forward; chromium binds 9222 loopback

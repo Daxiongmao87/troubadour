@@ -167,6 +167,7 @@ async function renderShell() {
   paneBtn.onclick = () => {
     state.paneOpen = !state.paneOpen;
     localStorage.setItem('tb-pane', state.paneOpen ? '1' : '0');
+    pane.style.display = state.paneOpen ? 'flex' : 'none';
     draw();
   };
   header.append(burger, tabs, av, paneBtn);
@@ -186,7 +187,8 @@ async function renderShell() {
   pHead.appendChild(pClose);
   const pBody = el('div', 'pane__body');
   const frame = el('iframe', 'pane__frame');
-  frame.src = '/desktop/vnc.html?autoconnect=true&resize=scale';
+  frame.src = '/desktop/vnc.html?autoconnect=true&resize=scale'
+    + '&path=desktop/websockify';
   frame.allow = 'clipboard-read; clipboard-write';
   const pStatus = el('div', 'pane__status');
   const dot = el('span', 'dot dot--off');
@@ -544,7 +546,7 @@ async function drawSettings(root) {
   g1.appendChild(f);
   const save = el('button', 'btn btn--primary btn--sm', 'Save');
   save.onclick = async () => {
-    await api('/api/settings', { body: { base_url: url.value, api_key: key.value,
+    await api('/api/settings', { method: 'PUT', body: { base_url: url.value, api_key: key.value,
       model: model.value, policy: pol.value } });
     toast('saved');
   };
@@ -580,7 +582,8 @@ async function drawSettings(root) {
   });
   const saveMem = el('button', 'btn btn--sm btn--primary', 'Save memory');
   saveMem.onclick = async () => {
-    await api(`/api/memory/${state.memName}`, { body: { text: ta.value } });
+    await api(`/api/memory/${state.memName}`,
+      { method: 'PUT', body: { text: ta.value } });
     toast('memory saved');
   };
   g3.append(tabs, ta, saveMem);

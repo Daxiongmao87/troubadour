@@ -25,6 +25,7 @@ BASE = os.environ.get("TB_BASE", "http://127.0.0.1:8123")
 EMAIL = f"e2e{int(time.time())}@x.io"
 PASSWORD = "e2e-pass-123"
 API_KEY = "sk-e2e-secret-9999"
+FAKE_PORT = int(os.environ.get("TB_FAKE_PORT", "8099"))
 
 FAKE_STEPS = [
     {"role": "assistant", "content": None, "tool_calls": [
@@ -58,7 +59,12 @@ def reset_fake() -> None:
 
 def drive_message(s: requests.Session, chat_id: int, text: str,
                   approve: bool, timeout: float = 75) -> list[dict]:
-    """WS-drive one user_message; return collected events."""
+    """WS-drive one user_message; return only the NEW events.
+
+    Connects, drains the replay backlog (events with seq <= max_replay),
+    then sends and collects events with seq > max_replay until the turn's
+    final assistant_message.
+    """
     events: list[dict] = []
 
     async def run() -> None:
@@ -66,7 +72,18 @@ def drive_message(s: requests.Session, chat_id: int, text: str,
         cookie = s.cookies.get("tb_session", "")
         async with websockets.connect(
                 url, additional_headers={"Cookie": f"tb_session={cookie}"}) as ws:
-            await ws.send(json.dumps({"type": "user_message", "text": text}))
+            replay_max = 0
+            end = time.time() + 5
+            while time.time() < end:
+                try:
+                    raw = await asyncio.wait_for(
+                        ws.recv(), timeout=max(0.1, end - time.time()))
+                except (asyncio.TimeoutError, TimeoutError):
+                    break
+                replay_max = max(replay_max,
+                                 json.loads(raw).get("seq", 0))
+            await ws.send(json.dumps({"type": "user_message",
+                                      "text": text}))
             end = time.time() + timeout
             while time.time() < end:
                 try:
@@ -75,6 +92,8 @@ def drive_message(s: requests.Session, chat_id: int, text: str,
                 except (asyncio.TimeoutError, TimeoutError):
                     break
                 ev = json.loads(raw)
+                if ev.get("seq", 0) <= replay_max:
+                    continue
                 events.append(ev)
                 p = ev.get("payload", ev)
                 if approve and ev.get("type") == "approval_request":
