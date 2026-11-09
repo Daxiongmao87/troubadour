@@ -610,8 +610,16 @@ async function refreshSandbox() {
     const frame = $('.pane__frame'), hint = $('.pane__hint');
     if (frame) {
       frame.style.display = s.status === 'running' ? '' : 'none';
-      if (s.status === 'running' && !frame.getAttribute('src'))
-        frame.src = '/desktop/vnc.html?autoconnect=true&resize=scale&path=desktop/websockify';
+      if (s.status === 'running' && !frame.getAttribute('src')) {
+        fetch('/desktop/vnc.html')
+          .then(r => {
+            if (r.ok)
+              frame.src = '/desktop/vnc.html?autoconnect=true&resize=scale&path=desktop/websockify';
+            else
+              setTimeout(refreshSandbox, 2000);
+          })
+          .catch(() => setTimeout(refreshSandbox, 2000));
+      }
     }
     if (hint) hint.style.display = s.status === 'running' ? 'none' : '';
   } catch (e) { /* auth races */ }

@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -343,15 +344,45 @@ class SandboxManager:
         )
 
     def _wait_ports(self, user_id: int, timeout: float = 60.0) -> dict:
-        """Poll until both ports are published; return whatever exists."""
+        """Poll until both ports are published and noVNC answers.
+
+        Docker publishes the port map seconds before supervisor's websockify
+        binds 6080; returning early lets callers proxy to a refused socket.
+        """
         deadline = time.monotonic() + timeout
         while True:
             ports = self.port_map(user_id)
-            if ports.get("6080") and ports.get("9223"):
+            if (ports.get("6080") and ports.get("9223")
+                    and self._novnc_ready(ports["6080"])
+                    and self._vncd_ready(user_id)):
                 return ports
             if time.monotonic() > deadline:
                 return ports
             time.sleep(0.25)
+
+    @staticmethod
+    def _novnc_ready(port: str) -> bool:
+        """GET the published noVNC port; 200 only once websockify serves."""
+        try:
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/vnc.html", timeout=1.0) as r:
+                return r.status == 200
+        except (OSError, ValueError):
+            return False
+
+    def _vncd_ready(self, user_id: int) -> bool:
+        """True once x11vnc listens on 5900 inside the container.
+
+        websockify answers HTTP before x11vnc binds its display, so an
+        early client handshake is closed with no banner.
+        """
+        proc = subprocess.run(
+            ["docker", "exec", self._container(user_id), "sh", "-c",
+             "(ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null)"
+             " | grep -q ':5900 '"],
+            capture_output=True,
+        )
+        return proc.returncode == 0
 
     def _cdp_alive(self, base: str) -> bool:
         """True if the CDP endpoint answers; a side-effect-free probe."""

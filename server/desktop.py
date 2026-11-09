@@ -1,5 +1,6 @@
 """/desktop/* reverse proxy to the account's noVNC port (HTTP + WS)."""
 import asyncio
+import logging
 
 import requests
 import websockets
@@ -29,10 +30,13 @@ def proxy_http(path: str, request: Request):
         base = _base(user["id"])
     except LookupError:
         return Response("sandbox not running", status_code=502)
-    upstream = requests.request(
-        request.method, f"{base}/{path}",
-        params=dict(request.query_params),
-        headers={"Host": "127.0.0.1"}, stream=True, timeout=30)
+    try:
+        upstream = requests.request(
+            request.method, f"{base}/{path}",
+            params=dict(request.query_params),
+            headers={"Host": "127.0.0.1"}, stream=True, timeout=30)
+    except requests.RequestException:
+        return Response("sandbox not reachable", status_code=502)
     headers = {k: v for k, v in upstream.headers.items()
                if k.lower() not in _HOPS}
     return StreamingResponse(upstream.iter_content(65536),
@@ -76,8 +80,8 @@ async def proxy_ws(ws: WebSocket):
                                  asyncio.create_task(dpump())],
                                 return_when=asyncio.FIRST_COMPLETED)
             await done
-    except Exception:  # noqa: BLE001 - close either side on any break
-        pass
+    except Exception:  # noqa: BLE001 - log, then close either side
+        logging.getLogger("troubadour.desktop").exception("desktop ws proxy")
     finally:
         try:
             await ws.close()
