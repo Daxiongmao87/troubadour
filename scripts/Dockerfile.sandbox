@@ -67,8 +67,11 @@ stdout_logfile=/var/log/supervisor/xfb.log
 stderr_logfile=/var/log/supervisor/xfb-err.log
 
 [program:desktop]
-command=/usr/bin/dbus-launch --exit-with-session /usr/bin/startxfce4
+; startxfce4's session manager hangs on Xvfb (no children spawn;
+; xfce4-session sits at its splash). Launch the components directly.
+command=/usr/bin/dbus-run-session -- /bin/sh -c "xfwm4 & sleep 1; xfsettingsd & xfdesktop & xfce4-panel & wait"
 user=guest
+environment=HOME="/home/guest",USER="guest",LOGNAME="guest"
 priority=100
 autostart=true
 autorestart=true

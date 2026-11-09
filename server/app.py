@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from . import config
 from .bus import Hub
 from .deps import engine, hub
-from .desktop import router as desktop_router
+from .desktop import proxy_ws, router as desktop_router
 from .routes import router
 from .ws import ws_chat
 
@@ -37,6 +37,10 @@ def create_app() -> FastAPI:
     @app.websocket("/ws/chat/{chat_id}")
     async def ws_chat_route(ws: WebSocket, chat_id: int):
         await ws_chat(ws, chat_id, hub, engine)
+
+    @app.websocket("/websockify")
+    async def ws_desktop_root(ws: WebSocket):
+        await proxy_ws(ws)
 
     @app.get("/")
     def index():

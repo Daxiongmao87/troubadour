@@ -228,15 +228,17 @@ class Store:
     def session_user(self, token):
         if not token:
             return None
-        row = self._conn.execute(
-            "SELECT u.id, u.email, u.created_at FROM sessions s "
-            "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
-            (self._token_hash(token),)).fetchone()
-        if row is None:
-            return None
-        if self._now() - row["created_at"] > config.SESSION_TTL_S:
-            self.drop_session(token)
-            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT u.id, u.email, u.created_at, "
+                "s.created_at AS session_created FROM sessions s "
+                "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+                (self._token_hash(token),)).fetchone()
+            if row is None:
+                return None
+            if self._now() - row["session_created"] > config.SESSION_TTL_S:
+                self.drop_session(token)
+                return None
         return dict(row)
 
     def drop_session(self, token):
