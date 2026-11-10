@@ -545,10 +545,11 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   width: var(--pane-w);
   border-left: 1px solid var(--border);
   background: var(--surface);
-  display: flex;
+  display: none;
   flex-direction: column;
   min-height: 0;
 }
+.pane.open { display: flex; }
 .pane__head {
   display: flex;
   align-items: center;
@@ -859,6 +860,7 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
 
 @media (max-width: 767px) {
   .pane {
+    display: flex;
     position: fixed;
     left: 0; right: 0; bottom: 0;
     height: 66vh;

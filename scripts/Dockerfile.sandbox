@@ -46,6 +46,11 @@ RUN apt-get update \
         socat \
     && rm -rf /var/lib/apt/lists/*
 
+# noVNC version stub: ui.js fetches package.json for its version display;
+# Debian's novnc package omits the npm metadata file (probe: file absent
+# under /usr/share/novnc, dpkg novnc 1:1.3.0-1).
+RUN echo '{"name":"novnc","version":"1.3.0"}' > /usr/share/novnc/package.json
+
 # --- supervisord config -----------------------------------------------------
 # Runs, with -n (foreground) as the container ENTRYPOINT:
 #   xfb    Xvfb :1 at 1600x900x24 (the virtual display chromium uses)

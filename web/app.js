@@ -178,7 +178,7 @@ async function renderShell() {
   paneBtn.onclick = () => {
     state.paneOpen = !state.paneOpen;
     localStorage.setItem('tb-pane', state.paneOpen ? '1' : '0');
-    pane.style.display = state.paneOpen ? 'flex' : 'none';
+    pane.classList.toggle('open', state.paneOpen);
     draw();
   };
   header.append(burger, tabs, av, paneBtn);
@@ -190,7 +190,7 @@ async function renderShell() {
   shell.append(side, main);
   /* pane */
   const pane = el('aside', 'pane');
-  pane.style.display = state.paneOpen ? 'flex' : 'none';
+  if (state.paneOpen) pane.classList.add('open');
   const pHead = el('div', 'pane__head');
   pHead.appendChild(el('h3', null, 'Sandbox desktop'));
   const pClose = el('button', 'pane__close', '✕');
