@@ -150,7 +150,18 @@ async function renderShell() {
   const main = el('main', 'main');
   const header = el('header', 'header');
   const burger = el('button', 'hamburger', '☰');
-  burger.onclick = () => side.classList.toggle('is-open');
+  const closeSide = () => {
+    side.classList.remove('open');
+    const s = side.nextElementSibling;
+    if (s && s.classList.contains('sidebar__scrim')) s.remove();
+  };
+  burger.onclick = () => {
+    if (side.classList.contains('open')) { closeSide(); return; }
+    side.classList.add('open');
+    const scrim = el('div', 'sidebar__scrim');
+    scrim.onclick = closeSide;
+    side.after(scrim);
+  };
   const tabs = el('nav', 'header__tabs');
   TABS.forEach((t) => {
     const b = el('button', 'tab', t[0].toUpperCase() + t.slice(1));
@@ -239,6 +250,12 @@ async function loadChats() {
 }
 
 function draw() {
+  const sb = document.querySelector('.sidebar');
+  if (sb) {
+    sb.classList.remove('open');
+    const sc = sb.nextElementSibling;
+    if (sc && sc.classList.contains('sidebar__scrim')) sc.remove();
+  }
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   const inner = draw._inner;
   if (!inner) return;
