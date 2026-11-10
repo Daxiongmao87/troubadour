@@ -33,10 +33,10 @@ async function api(path, opts = {}) {
     headers: opts.body ? { 'Content-Type': 'application/json' } : {},
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
-  if (res.status === 401) { state.user = null; renderAuth(); throw new Error('401'); }
   if (!res.ok) {
     let d = '';
     try { d = (await res.json()).detail || ''; } catch (e) { /* keep */ }
+    if (res.status === 401) { state.user = null; renderAuth(); throw new Error(d || 'not signed in'); }
     throw new Error(`${res.status} ${d}`);
   }
   return res.status === 204 ? null : res.json();
