@@ -399,6 +399,15 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   white-space: pre-wrap;
   word-wrap: break-word;
 }
+
+/* markdown bubble content */
+.codeblock { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; overflow-x: auto; font: 12px/1.5 ui-monospace, monospace; margin: 6px 0; white-space: pre; }
+.b__body code { background: var(--surface-2); border-radius: 4px; padding: 1px 4px; font: 12.5px ui-monospace, monospace; }
+.b__body .md__p { margin: 0; }
+.b__body .md__p + .md__p { margin-top: 6px; }
+.b__body .md__list { margin: 6px 0; padding-left: 22px; }
+.b__body .md__h { margin: 8px 0 4px; font-size: 14px; }
+.b__body a { color: inherit; text-decoration: underline; }
 .bubble--agent .b__body {
   background: var(--card);
   border: 1px solid var(--border);

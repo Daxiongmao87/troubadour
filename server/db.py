@@ -316,6 +316,24 @@ class Store:
             if cur.rowcount == 0:
                 raise StoreError("chat not found")
 
+    def chat_rename(self, user_id, chat_id, title):
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE chats SET title = ?, updated_at = ? WHERE id = ? "
+                "AND user_id = ?", (title, self._now(), chat_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("chat not found")
+        return self.chat_get(user_id, chat_id)
+
+    def chat_set_title_if_default(self, user_id, chat_id, title):
+        with self._lock:
+            self._conn.execute(
+                "UPDATE chats SET title = ?, updated_at = ? WHERE id = ? "
+                "AND user_id = ? AND title = 'New chat'",
+                (title, self._now(), chat_id, user_id))
+            self._conn.commit()
+
     def ensure_main_chat(self, user_id):
         row = self._conn.execute(
             "SELECT id FROM chats WHERE user_id = ? ORDER BY updated_at "

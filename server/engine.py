@@ -39,9 +39,14 @@ class Engine:
     def submit_user_message(self, user_id: int, chat_id: int,
                             text: str) -> None:
         text = (text or "").strip()
-        if not text or self.store.chat_get(user_id, chat_id) is None:
+        chat = self.store.chat_get(user_id, chat_id)
+        if not text or chat is None:
             return
         self.emit(chat_id, "user_message", {"text": text})
+        if chat["title"] == "New chat":
+            first = " ".join(text.splitlines()[0].split())[:48].strip()
+            if first:
+                self.store.chat_set_title_if_default(user_id, chat_id, first)
         with self._lock:
             if chat_id in self._busy:
                 self.emit(chat_id, "error",

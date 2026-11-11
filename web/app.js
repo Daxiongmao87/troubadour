@@ -109,6 +109,7 @@ function handleEvent(ev) {
   handleEvent.seen.add(key);
   state.events.push(ev);
   if (ev.chat_id === state.chatId && state.view === 'chat') renderChat();
+  if (ev.type === 'user_message' && ev.chat_id === state.chatId) loadChats();
   if (ev.type === 'status' || ev.type === 'error') setStatus(ev.type, ev.payload?.text || '');
 }
 handleEvent.seen = new Set();
@@ -243,7 +244,16 @@ async function loadChats() {
       if (state.chatId === c.id) state.chatId = null;
       await loadChats(); connectWs();
     };
-    row.appendChild(del);
+    const ren = el('span', 'thread__del', '✎');
+    ren.onclick = async (e) => {
+      e.stopPropagation();
+      const t = prompt('Chat title', c.title || 'Chat');
+      if (t && t.trim()) {
+        await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { title: t.trim() } });
+        await loadChats();
+      }
+    };
+    row.append(ren, del);
     row.onclick = () => { state.chatId = c.id; state.view = 'chat'; connectWs(); draw(); };
     list.appendChild(row);
   });
@@ -308,6 +318,9 @@ function drawChat(root) {
 }
 
 async function fetchEvents() {
+  for (const k of handleEvent.seen) {
+    if (k.startsWith(`${state.chatId}:`)) handleEvent.seen.delete(k);
+  }
   const evs = await api(`/api/chats/${state.chatId}/events?after=0`);
   (Array.isArray(evs) ? evs : evs.events || []).forEach((ev) => handleEvent(ev));
   return state.events.filter((e) => e.chat_id === state.chatId)
@@ -335,7 +348,9 @@ function renderEvent(ev) {
         : t === 'error' ? 'bubble bubble--error'
           : 'bubble bubble--system';
     const b = el('div', cls);
-    b.appendChild(el('div', 'b__body', p.text || ''));
+    const body = el('div', 'b__body');
+    body.appendChild(renderMarkdown(p.text || ''));
+    b.appendChild(body);
     if (t === 'assistant_message' || t === 'user_message') {
       b.appendChild(el('div', 'b__meta', new Date(ev.created_at * 1000)
         .toLocaleTimeString()));

@@ -114,6 +114,18 @@ def chat_delete(chat_id: int, request: Request):
     return {"ok": True}
 
 
+@router.patch("/chats/{chat_id}")
+def chat_rename(chat_id: int, body: dict, request: Request):
+    user = user_from_request(request)
+    title = str(body.get("title") or "").strip()
+    if not title or len(title) > 80:
+        return _err(400, "title must be 1..80 chars")
+    try:
+        return store.chat_rename(user["id"], chat_id, title)
+    except Exception as exc:
+        return _err(404, str(exc))
+
+
 @router.get("/goals")
 def goals_list(request: Request):
     user = user_from_request(request)
