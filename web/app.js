@@ -5,7 +5,7 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const state = {
-  user: null, chats: [], chatId: null, ws: null, view: 'chat',
+  user: null, chats: [], chatId: null, ws: null, view: 'chat', busy: {},
   events: [], theme: localStorage.getItem('tb-theme') || 'light',
   paneOpen: localStorage.getItem('tb-pane') === '1',
   takeover: false, sandboxStatus: 'missing', memName: 'MEMORY',
@@ -108,6 +108,9 @@ function handleEvent(ev) {
   if (handleEvent.seen.has(key)) return;
   handleEvent.seen.add(key);
   state.events.push(ev);
+  if (ev.type === 'user_message') state.busy[ev.chat_id] = true;
+  if (ev.type === 'assistant_message' || ev.type === 'error') state.busy[ev.chat_id] = false;
+  state.refreshSend?.();
   if (ev.chat_id === state.chatId && state.view === 'chat') renderChat();
   if (ev.type === 'user_message' && ev.chat_id === state.chatId) {
     const c = state.chats.find((x) => x.id === state.chatId);
@@ -234,6 +237,7 @@ async function renderShell() {
 
 async function loadChats() {
   state.chats = await api('/api/chats');
+  state.busy = Object.fromEntries(state.chats.map((c) => [c.id, !!c.busy]));
   const list = draw._list;
   if (!list) return;
   list.textContent = '';
@@ -302,6 +306,12 @@ function drawChat(root) {
   ta.placeholder = 'Message your agent…';
   ta.rows = 1;
   const send = el('button', 'composer__send', '➤');
+  const refreshSend = () => {
+    const stopMode = !!state.busy[state.chatId] && !ta.value.trim();
+    send.textContent = stopMode ? '■' : '➤';
+    send.classList.toggle('composer__stop', stopMode);
+  };
+  state.refreshSend = refreshSend;
   const submit = () => {
     const text = ta.value.trim();
     if (!text || !state.ws || state.ws.readyState !== 1) return;
@@ -309,8 +319,14 @@ function drawChat(root) {
     ta.value = '';
   };
   ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } };
-  send.onclick = submit;
+  send.onclick = () => {
+    if (send.classList.contains('composer__stop')) {
+      api('/api/chats/' + state.chatId + '/stop', { method: 'POST' });
+    } else submit();
+  };
   box.append(ta, send);
+  ta.oninput = refreshSend;
+  refreshSend();
   cInner.append(box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'));
   comp.appendChild(cInner);
   chat.append(scroll, comp);

@@ -86,7 +86,10 @@ def settings_put(body: dict, request: Request):
 @router.get("/chats")
 def chats_list(request: Request):
     user = user_from_request(request)
-    return store.chats_list(user["id"])
+    chats = store.chats_list(user["id"])
+    for c in chats:
+        c["busy"] = engine.is_busy(c["id"])
+    return chats
 
 
 @router.post("/chats")
@@ -124,6 +127,14 @@ def chat_rename(chat_id: int, body: dict, request: Request):
         return store.chat_rename(user["id"], chat_id, title)
     except Exception as exc:
         return _err(404, str(exc))
+
+
+@router.post("/chats/{chat_id}/stop")
+def chat_stop(chat_id: int, request: Request):
+    user = user_from_request(request)
+    if store.chat_get(user["id"], chat_id) is None:
+        return _err(404, "chat not found")
+    return {"stopped": engine.stop(user["id"], chat_id)}
 
 
 @router.get("/goals")

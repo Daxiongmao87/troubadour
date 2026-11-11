@@ -53,6 +53,10 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                   store)}] + _replay(store, chat_id)
     takeover_notified = False
     while True:
+        stop = cfg.get("_stop")
+        if stop is not None and stop.is_set():
+            emit("assistant_message", {"text": "Stopped."})
+            return
         resp = client.chat(cfg, messages, tools.TOOL_SCHEMAS)
         calls = resp.get("tool_calls") or []
         content = resp.get("content")

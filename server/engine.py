@@ -20,6 +20,7 @@ class Engine:
         self.hub = hub
         self._pending: dict[int, dict] = {}
         self._busy: set[int] = set()
+        self._stops: dict[int, threading.Event] = {}
         self._lock = threading.Lock()
 
     # -- events -----------------------------------------------------------------
@@ -53,6 +54,7 @@ class Engine:
                           {"text": "a turn is already running in this chat"})
                 return
             self._busy.add(chat_id)
+            self._stops[chat_id] = threading.Event()
         threading.Thread(target=self._run_turn, daemon=True,
                          args=(user_id, chat_id, text)).start()
 
@@ -66,6 +68,7 @@ class Engine:
     def _run_turn(self, user_id: int, chat_id: int, text: str) -> None:
         from agentcore.loop import run_turn
         cfg = self._cfg(user_id)
+        cfg["_stop"] = self._stops.get(chat_id)
         if not cfg["base_url"] or not cfg["model"]:
             self.emit(chat_id, "error",
                       {"text": "set the LLM base URL and model in Settings"})
@@ -93,6 +96,22 @@ class Engine:
     def _release(self, chat_id: int) -> None:
         with self._lock:
             self._busy.discard(chat_id)
+            self._stops.pop(chat_id, None)
+
+    def stop(self, user_id: int, chat_id: int) -> bool:
+        """Signal a running turn to halt; True if one was running."""
+        if self.store.chat_get(user_id, chat_id) is None:
+            return False
+        with self._lock:
+            ev = self._stops.get(chat_id)
+            running = chat_id in self._busy
+        if ev and running:
+            ev.set()
+        return bool(ev and running)
+
+    def is_busy(self, chat_id: int) -> bool:
+        with self._lock:
+            return chat_id in self._busy
 
     # -- approval gate ---------------------------------------------------------------
 
