@@ -1,6 +1,7 @@
 # agent artifacts — never committed
 AGENTS.md
 CLAUDE.md
+SPEC.json
 .agents/
 .omp/
 .claude/
@@ -18,6 +19,7 @@ __pycache__/
 *.pyc
 .venv/
 data/
+tmp/
 *.sqlite3
 *.log
 

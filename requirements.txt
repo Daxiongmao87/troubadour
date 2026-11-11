@@ -1,0 +1,7 @@
+# fastapi/uvicorn/starlette: HTTP + WS surface (server/).
+# websockets: sandbox noVNC ticket relay (server/desktop.py).
+# requests: docker SDK-free daemon API calls (sandboxctl/manager.py).
+fastapi==0.133.1
+uvicorn==0.41.0
+websockets==17.0.1
+requests==2.34.2
