@@ -140,15 +140,15 @@ class SandboxManager:
         cwd: Optional[str] = None,
         timeout: int = 120,
     ) -> dict:
-        """Run cmd inside the container as user ``guest``; return {rc,out,err}.
+        """Run cmd inside the container as root; return {rc,out,err}.
 
-        Mirrors ``docker exec -i --user guest <name> bash -lc <cmd>``. This
+        Mirrors ``docker exec -i --user root <name> bash -lc <cmd>``. This
         is the contract's ``exec`` (``exec`` is a reserved word and cannot be
         a method name). A nonzero command exit is reported as ``rc``, not
         raised; only docker-invocation failures raise SandboxError.
         """
         name = self._container(user_id)
-        args = ["docker", "exec", "-i", "--user", "guest", name]
+        args = ["docker", "exec", "-i", "--user", "root", name]
         if cwd:
             args += ["-w", cwd]
         args += ["bash", "-lc", cmd]
@@ -178,7 +178,7 @@ class SandboxManager:
         """
         name = self._container(user_id)
         self._run(
-            ["docker", "exec", "-d", "--user", "guest", name, "bash", "-lc", cmd]
+            ["docker", "exec", "-d", "--user", "root", name, "bash", "-lc", cmd]
         )
 
     def stop(self, user_id: int) -> None:

@@ -2,15 +2,14 @@
 
 Contract: run_turn(user_id, chat_id, text, *, store, sandbox, cfg,
 emit, gate, depth=0). The caller persists user_message before calling.
-Messages are rebuilt from stored events every turn; the model runs at
-most MAX_STEPS steps.
+Messages are rebuilt from stored events every turn; the loop is
+unbounded — a turn ends only when the model stops calling tools.
 """
 import json
 import time
 
 from . import client, prompts, tools
 
-MAX_STEPS = 40
 
 
 def _replay(store, chat_id):
@@ -53,7 +52,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     messages = [{"role": "system", "content": prompts.system(user_id,
                   store)}] + _replay(store, chat_id)
     takeover_notified = False
-    for _step in range(MAX_STEPS):
+    while True:
         resp = client.chat(cfg, messages, tools.TOOL_SCHEMAS)
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
@@ -97,5 +96,3 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                  "output": str(out)[:4000]})
             messages.append({"role": "tool", "tool_call_id": c["id"],
                              "content": f"ok={ok} {out}"[:6000]})
-    emit("assistant_message",
-         {"text": "Stopping: reached the per-turn step limit."})

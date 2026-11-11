@@ -110,8 +110,9 @@ stderr_logfile=/var/log/supervisor/cdpfwd-err.log
 EOF
 
 # --- application user -------------------------------------------------------
-# root owns supervisord; the container runs commands (and chromium) as
-# guest. guest can reach the desktop via DISPLAY=:1.
+# root owns supervisord; the manager execs agent commands (and chromium)
+# as root via ``docker exec --user root``. The desktop stack runs as
+# guest and reaches the display via DISPLAY=:1.
 RUN groupadd -g 1000 guest \
     && useradd -m -u 1000 -g 1000 guest \
     && ln -sfn /config/workspace /home/guest/workspace
