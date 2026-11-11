@@ -39,6 +39,8 @@ RUN apt-get update \
         scrot \
         xclip \
         wmctrl \
+        fonts-noto-cjk \
+        fonts-noto-color-emoji \
         curl \
         git \
         python3 \
