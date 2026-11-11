@@ -109,7 +109,10 @@ function handleEvent(ev) {
   handleEvent.seen.add(key);
   state.events.push(ev);
   if (ev.chat_id === state.chatId && state.view === 'chat') renderChat();
-  if (ev.type === 'user_message' && ev.chat_id === state.chatId) loadChats();
+  if (ev.type === 'user_message' && ev.chat_id === state.chatId) {
+    const c = state.chats.find((x) => x.id === state.chatId);
+    if (c && c.title === 'New chat') loadChats();
+  }
   if (ev.type === 'status' || ev.type === 'error') setStatus(ev.type, ev.payload?.text || '');
 }
 handleEvent.seen = new Set();
