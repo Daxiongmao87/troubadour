@@ -1,8 +1,8 @@
 """Tool registry: OpenAI function schemas, classes, and execution.
 
 Paths default under /home/guest/workspace inside the sandbox (volume-
-backed, host-visible). fs/shell run via sandbox.run(); browser tools
-reuse one CdpPage per user so snapshot uids stay valid.
+backed, host-visible). fs/shell run via sandbox.run(); desktop.* tools
+drive the sandbox X display through :mod:`agentcore.desktop`.
 """
 import base64
 import re
@@ -10,13 +10,12 @@ import shlex
 import threading
 import time
 
+from . import desktop
 from . import skills as skills_mod
 
 WS = "/home/guest/workspace"
 _READONLY_FIRST = {"ls", "cat", "grep", "head", "tail", "wc", "find",
                    "pwd", "whoami", "git", "du", "df", "file"}
-_pages: dict[int, object] = {}
-_pages_lock = threading.Lock()
 _sem: threading.Semaphore | None = None
 _sem_lock = threading.Lock()
 
@@ -29,6 +28,8 @@ def _fn(name, desc, props=None, required=None):
 
 
 _P = {"type": "string"}
+_I = {"type": "integer"}
+_XY = {"x": _I, "y": _I}
 TOOL_SCHEMAS = [
     _fn("fs.list", "List files at path (default workspace root).",
         {"path": _P}),
@@ -39,20 +40,31 @@ TOOL_SCHEMAS = [
         ["cmd"]),
     _fn("shell.readonly", "Run an allowlisted read-only command.",
         {"cmd": _P}, ["cmd"]),
-    _fn("browser.open", "Navigate the sandbox browser to a URL.",
-        {"url": _P}, ["url"]),
-    _fn("browser.snapshot", "Accessibility snapshot with clickable uids."),
-    _fn("browser.click", "Click element by uid from snapshot.",
-        {"uid": _P}, ["uid"]),
-    _fn("browser.type", "Type text into element by uid.",
-        {"uid": _P, "text": _P}, ["uid", "text"]),
-    _fn("browser.scroll", "Scroll page by dy pixels.",
-        {"dy": {"type": "integer"}}),
-    _fn("browser.back", "Navigate back."),
-    _fn("browser.newtab", "Open a new browser tab at url.", {"url": _P}),
-    _fn("browser.submit", "Press Return in the focused element."),
-    _fn("browser.screenshot", "Screenshot the browser page."),
     _fn("desktop.screenshot", "Screenshot the whole virtual desktop."),
+    _fn("desktop.click", "Click at desktop pixel x,y (1600x900). "
+        "button 1=left 2=middle 3=right; clicks=2 double-clicks.",
+        {**_XY, "button": _I, "clicks": _I}, ["x", "y"]),
+    _fn("desktop.key", "Press a key combo, xdotool syntax "
+        "(e.g. Return, ctrl+l, alt+F4).", {"combo": _P}, ["combo"]),
+    _fn("desktop.type", "Type text into the focused window.",
+        {"text": _P}, ["text"]),
+    _fn("desktop.scroll", "Scroll at x,y by amount notches.",
+        {**_XY, "direction": {"type": "string",
+                              "enum": ["up", "down", "left", "right"]},
+         "amount": _I}, ["x", "y", "direction"]),
+    _fn("desktop.move", "Move the pointer to x,y.", _XY, ["x", "y"]),
+    _fn("desktop.drag", "Drag with left button from x1,y1 to x2,y2.",
+        {"x1": _I, "y1": _I, "x2": _I, "y2": _I},
+        ["x1", "y1", "x2", "y2"]),
+    _fn("desktop.cursor", "Report the pointer location."),
+    _fn("desktop.windows", "List windows: id, desktop, pid, geometry, "
+        "title."),
+    _fn("desktop.focus", "Activate a window by id from desktop.windows.",
+        {"id": _P}, ["id"]),
+    _fn("desktop.open", "Launch an app command on the desktop.",
+        {"app": _P}, ["app"]),
+    _fn("desktop.zoom", "Screenshot a w x h region at x,y for detail.",
+        {**_XY, "w": _I, "h": _I}, ["x", "y", "w", "h"]),
     _fn("goal.add", "Track a goal or tracking item.",
         {"title": _P, "subtitle": _P,
          "section": {"type": "string", "enum": ["goal", "tracking"]}},
@@ -74,14 +86,15 @@ TOOL_SCHEMAS = [
 
 TOOL_CLASS = {
     "fs.list": "read", "fs.read": "read", "shell.readonly": "read",
-    "browser.snapshot": "read", "browser.screenshot": "read",
-    "desktop.screenshot": "read", "read_skill": "read",
-    "shell": "write", "fs.write": "write", "browser.open": "write",
-    "browser.click": "write", "browser.type": "write",
-    "browser.scroll": "write", "browser.back": "write",
-    "browser.newtab": "write", "goal.add": "write", "idea.add": "write",
+    "desktop.screenshot": "read", "desktop.cursor": "read",
+    "desktop.windows": "read", "desktop.zoom": "read", "read_skill": "read",
+    "shell": "write", "fs.write": "write", "desktop.click": "write",
+    "desktop.key": "write", "desktop.type": "write",
+    "desktop.scroll": "write", "desktop.move": "write",
+    "desktop.drag": "write", "desktop.focus": "write",
+    "desktop.open": "write", "goal.add": "write", "idea.add": "write",
     "cron.add": "write", "memory.write": "write", "artifact.save": "write",
-    "subagent.spawn": "write", "browser.submit": "sensitive-write",
+    "subagent.spawn": "write",
 }
 
 
@@ -97,20 +110,6 @@ def _out(res):
     return res.get("rc") == 0, text[:6000]
 
 
-def _page(user_id, sandbox):
-    with _pages_lock:
-        page = _pages.get(user_id)
-        if page is None:
-            page = sandbox.cdp_page(user_id)
-            _pages[user_id] = page
-        return page
-
-
-def _drop_page(user_id):
-    with _pages_lock:
-        _pages.pop(user_id, None)
-
-
 def _write_b64(sandbox, user_id, path, data: bytes):
     b64 = base64.b64encode(data).decode()
     q = shlex.quote(path)
@@ -122,7 +121,9 @@ def _write_b64(sandbox, user_id, path, data: bytes):
 
 def _screenshot_to_file(sandbox, user_id, png: bytes, prefix):
     name = f"{prefix}-{int(time.time())}.png"
-    return _write_b64(sandbox, user_id, f"{WS}/screenshots/{name}", png)
+    path = f"{WS}/screenshots/{name}"
+    ok, text = _write_b64(sandbox, user_id, path, png)
+    return ok, (path if ok else text)
 
 
 def execute(user_id, name, args, store, sandbox, cfg, chat_id):
@@ -160,8 +161,8 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
             return ok, out
         store.artifacts_add(user_id, chat_id, a["title"], kind, rel)
         return True, f"saved artifact: {rel}"
-    if name.startswith("browser.") or name == "desktop.screenshot":
-        return _browser(user_id, name, a, sandbox)
+    if name.startswith("desktop."):
+        return desktop.execute(name, a, sandbox, user_id)
     if name == "goal.add":
         gid = store.goal_add(user_id, a["title"], a.get("subtitle", ""),
                              a.get("section", "goal"))
@@ -184,49 +185,6 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
     if name == "subagent.spawn":
         return _subagent(user_id, a["task"], store, sandbox, cfg)
     return False, f"unknown tool {name}"
-
-
-def _browser(user_id, name, a, sandbox):
-    global _pages
-    if name == "desktop.screenshot":
-        res = sandbox.run(
-            user_id, "DISPLAY=:1 scrot -o /tmp/d.png && base64 -w0 "
-            "/tmp/d.png")
-        if res.get("rc") != 0:
-            return _out(res)
-        png = base64.b64decode((res["out"] or "").strip())
-        return _screenshot_to_file(sandbox, user_id, png, "desktop")
-    try:
-        page = _page(user_id, sandbox)
-        if name == "browser.open":
-            page.navigate(a["url"])
-        elif name == "browser.snapshot":
-            return True, page.snapshot()
-        elif name == "browser.click":
-            page.click(int(a["uid"]))
-        elif name == "browser.type":
-            page.type_text(int(a["uid"]), a["text"])
-        elif name == "browser.scroll":
-            page.scroll(int(a.get("dy", -600)))
-        elif name == "browser.back":
-            page.back()
-        elif name == "browser.newtab":
-            import requests
-            base = page.base_url.rstrip("/")
-            requests.put(base + "/new?url=" + a.get("url", "about:blank"),
-                         timeout=10)
-            _drop_page(user_id)
-        elif name == "browser.submit":
-            page.press_key("Return")
-        elif name == "browser.screenshot":
-            png = page.screenshot()
-            return _screenshot_to_file(sandbox, user_id, png, "page")
-        else:
-            return False, f"unknown browser tool {name}"
-        return True, "ok"
-    except Exception as exc:  # noqa: BLE001 - stale page ref, retry once
-        _drop_page(user_id)
-        return False, f"browser error: {exc!r}"[:300]
 
 
 def _subagent(user_id, task, store, sandbox, cfg):

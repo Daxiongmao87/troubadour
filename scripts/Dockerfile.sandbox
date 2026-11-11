@@ -37,6 +37,8 @@ RUN apt-get update \
         chromium \
         xdotool \
         scrot \
+        xclip \
+        wmctrl \
         curl \
         git \
         python3 \
@@ -99,14 +101,6 @@ autostart=true
 autorestart=true
 stdout_logfile=/var/log/supervisor/novnc.log
 stderr_logfile=/var/log/supervisor/novnc-err.log
-
-[program:cdpfwd]
-command=/usr/bin/socat TCP-LISTEN:9223,fork,reuseaddr TCP:127.0.0.1:9222
-priority=400
-autostart=true
-autorestart=true
-stdout_logfile=/var/log/supervisor/cdpfwd.log
-stderr_logfile=/var/log/supervisor/cdpfwd-err.log
 EOF
 
 # --- application user -------------------------------------------------------

@@ -1,21 +1,17 @@
 """Sandbox control layer for Troubadour.
 
 Exposes :class:`~sandboxctl.manager.SandboxManager` (per-account Docker
-container lifecycle, exec, port map, idle reaping, takeover) and
-:class:`~sandboxctl.cdp.CdpPage` (a dependency-free CDP client over the
-`websockets` library that drives chromium running inside a sandbox).
+container lifecycle, exec, port map, idle reaping, takeover).
 
 The public surface is small on purpose: the server talks to a container
-only through SandboxManager and to chromium only through CdpPage.
+only through SandboxManager; the agent drives the desktop by running
+xdotool/scrot commands through its ``run``/``exec_detached``.
 """
 
-from .cdp import CdpError, CdpPage
 from .manager import SandboxError, SandboxInfo, SandboxManager
 
 __all__ = [
     "SandboxManager",
     "SandboxInfo",
     "SandboxError",
-    "CdpPage",
-    "CdpError",
 ]

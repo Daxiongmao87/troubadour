@@ -3,15 +3,15 @@
 SandboxManager owns exactly one Linux-desktop container per account. It
 talks to the Docker *CLI* via subprocess only (no docker SDK) and exposes
 container create/start/stop/status, per-user exec, dynamic port mapping,
-an idle reaper, and per-account takeover. It also hands out
-:class:`~sandboxctl.cdp.CdpPage` handles that drive chromium running inside
-the container.
+an idle reaper, and per-account takeover. The agent drives the desktop
+inside the container by running xdotool/scrot commands through
+:meth:`SandboxManager.run` and :meth:`SandboxManager.exec_detached`.
 
 Container identity and flags follow the binding contract:
 
 * container name ``troubadour-<user_id>``
 * host volume ``SANDBOX_ROOT/<user_id>/config`` -> ``/config``
-* published only on loopback: ``-p 127.0.0.1:0:6080 -p 127.0.0.1:0:9223``
+* published only on loopback: ``-p 127.0.0.1:0:6080``
 * limits ``--shm-size=1g --memory=4g --cpus=4 --pids-limit=1024``
 * ``--restart unless-stopped`` on the custom ``troubadour`` bridge
 
@@ -36,8 +36,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from .cdp import CdpPage
-
 _CONTAINER_PREFIX = "troubadour-"
 _NETWORK = "troubadour"
 _VNCPATH = "/vnc.html?autoconnect=true"
@@ -60,14 +58,13 @@ class SandboxError(RuntimeError):
 class SandboxInfo:
     """Snapshot of a running sandbox returned by :meth:`SandboxManager.ensure`.
 
-    ``vnc_url`` and ``cdp_url`` embed the dynamically assigned host ports
-    read back from the container's port bindings.
+    ``vnc_url`` embeds the dynamically assigned host port read back from
+    the container's port bindings.
     """
 
     name: str
     status: str
     vnc_url: str
-    cdp_url: str
 
 
 class SandboxManager:
@@ -226,7 +223,7 @@ class SandboxManager:
         """Map container ports to the host ports docker published.
 
         Reads ``docker port <name>``; keys are container ports
-        (``"6080"``, ``"9223"``), values are the host ports as strings.
+        (e.g. ``"6080"``), values are the host ports as strings.
         Empty if the container is not running.
         """
         proc = subprocess.run(
@@ -245,24 +242,6 @@ class SandboxManager:
             host = _remote.strip().rsplit(":", 1)[-1]
             ports[container_port] = host
         return ports
-
-    def cdp_page(self, user_id: int) -> CdpPage:
-        """Return a CDP client bound to this account's chromium.
-
-        Launches chromium inside the container (if the debugging endpoint is
-        not already up) and binds to its per-page session.
-        """
-        base = f"http://127.0.0.1:{self.port_map(user_id).get('9223', '')}/json"
-        if not self._cdp_alive(base):
-            self.exec_detached(
-                user_id,
-                "DISPLAY=:1 nohup chromium --no-sandbox "
-                "--remote-debugging-port=9222 "
-                "--no-first-run --no-default-browser-check &",
-            )
-            base = self._wait_cdp(base)
-        ws_url, target_id = CdpPage.discover(base)
-        return CdpPage(ws_url=ws_url, target_id=target_id, base_url=base)
 
     # ------------------------------------------------------------------ #
     # Internals: names, disk, network, create
@@ -321,8 +300,6 @@ class SandboxManager:
                 "1024",
                 "-p",
                 "127.0.0.1:0:6080",
-                "-p",
-                "127.0.0.1:0:9223",
                 "-v",
                 f"{self._volume(user_id)}:/config",
                 self.image,
@@ -331,7 +308,7 @@ class SandboxManager:
         self._touch(user_id)
 
     # ------------------------------------------------------------------ #
-    # Internals: ports, CDP liveness, reaper, idle bookkeeping
+    # Internals: ports, reaper, idle bookkeeping
     # ------------------------------------------------------------------ #
     def _info(self, user_id: int, ports: dict) -> SandboxInfo:
         return SandboxInfo(
@@ -340,11 +317,10 @@ class SandboxManager:
             vnc_url=(
                 f"http://127.0.0.1:{ports.get('6080', '')}{_VNCPATH}"
             ),
-            cdp_url=f"http://127.0.0.1:{ports.get('9223', '')}",
         )
 
     def _wait_ports(self, user_id: int, timeout: float = 60.0) -> dict:
-        """Poll until both ports are published and noVNC answers.
+        """Poll until the noVNC port is published and answers.
 
         Docker publishes the port map seconds before supervisor's websockify
         binds 6080; returning early lets callers proxy to a refused socket.
@@ -352,7 +328,7 @@ class SandboxManager:
         deadline = time.monotonic() + timeout
         while True:
             ports = self.port_map(user_id)
-            if (ports.get("6080") and ports.get("9223")
+            if (ports.get("6080")
                     and self._novnc_ready(ports["6080"])
                     and self._vncd_ready(user_id)):
                 return ports
@@ -383,23 +359,6 @@ class SandboxManager:
             capture_output=True,
         )
         return proc.returncode == 0
-
-    def _cdp_alive(self, base: str) -> bool:
-        """True if the CDP endpoint answers; a side-effect-free probe."""
-        try:
-            with __import__("urllib.request").urlopen(base + "/version", 5) as resp:
-                return resp.status == 200
-        except Exception:
-            return False
-
-    def _wait_cdp(self, base: str, timeout: float = 60.0) -> str:
-        """Block until chromium's CDP endpoint answers, else raise."""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if self._cdp_alive(base):
-                return base
-            time.sleep(0.5)
-        raise SandboxError(f"chromium CDP did not come up at {base}")
 
     def _reaper_loop(self) -> None:
         """Stop containers untouched past the idle timeout, on a timer."""

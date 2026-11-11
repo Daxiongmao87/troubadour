@@ -6,9 +6,13 @@ Messages are rebuilt from stored events every turn; the loop is
 unbounded — a turn ends only when the model stops calling tools.
 """
 import json
+import re
+import shlex
 import time
 
 from . import client, prompts, tools
+
+_SHOT = re.compile(r"(/home/guest/workspace/screenshots/\S+\.png)")
 
 
 
@@ -43,6 +47,34 @@ def _replay(store, chat_id):
     return messages
 
 
+def _attach_shot(messages, sandbox, user_id, path, label, idx=None):
+    """Append the screenshot at ``path`` as a vision part, text first;
+    replace the previously attached shot so only the newest survives."""
+    res = sandbox.run(user_id, f"base64 -w0 {shlex.quote(path)}")
+    b64 = (res.get("out") or "").strip()
+    if res.get("rc") != 0 or not b64:
+        return idx
+    if idx is not None:
+        messages[idx] = {"role": "user", "content": "[prior screenshot]"}
+    messages.append({"role": "user", "content": [
+        {"type": "text", "text": label},
+        {"type": "image_url",
+         "image_url": {"url": f"data:image/png;base64,{b64}"}}]})
+    return len(messages) - 1
+
+
+def _attach_latest_shot(messages, sandbox, user_id):
+    """Attach the newest screenshot path found in replayed tool results."""
+    for msg in reversed(messages):
+        content = msg.get("content")
+        if msg.get("role") == "tool" and isinstance(content, str):
+            m = _SHOT.search(content)
+            if m:
+                return _attach_shot(messages, sandbox, user_id, m.group(1),
+                                    "desktop (latest)")
+    return None
+
+
 def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
              gate, depth=0):
     cfg = dict(cfg)
@@ -51,6 +83,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     policy = cfg.get("policy", "standard")
     messages = [{"role": "system", "content": prompts.system(user_id,
                   store)}] + _replay(store, chat_id)
+    shot_idx = _attach_latest_shot(messages, sandbox, user_id) \
+        if cfg.get("vision", True) else None
     takeover_notified = False
     while True:
         stop = cfg.get("_stop")
@@ -100,3 +134,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                  "output": str(out)[:4000]})
             messages.append({"role": "tool", "tool_call_id": c["id"],
                              "content": f"ok={ok} {out}"[:6000]})
+            m = _SHOT.search(str(out)) if ok else None
+            if m and cfg.get("vision", True):
+                shot_idx = _attach_shot(messages, sandbox, user_id,
+                                        m.group(1), name, shot_idx)
