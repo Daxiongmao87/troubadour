@@ -136,9 +136,13 @@ class SandboxManager:
         cmd: str,
         cwd: Optional[str] = None,
         timeout: int = 120,
+        stdin: Optional[str] = None,
     ) -> dict:
         """Run cmd inside the container as root; return {rc,out,err}.
 
+        ``stdin`` (a string) is piped to the command's standard input;
+        use it instead of embedding large payloads in ``cmd`` (a single
+        exec arg above ~128KB raises OSError E2BIG on the host).
         Mirrors ``docker exec -i --user root <name> bash -lc <cmd>``. This
         is the contract's ``exec`` (``exec`` is a reserved word and cannot be
         a method name). A nonzero command exit is reported as ``rc``, not
@@ -151,7 +155,8 @@ class SandboxManager:
         args += ["bash", "-lc", cmd]
         try:
             proc = subprocess.run(
-                args, capture_output=True, text=True, timeout=timeout
+                args, capture_output=True, text=True, timeout=timeout,
+                input=stdin
             )
         except FileNotFoundError:
             raise SandboxError("docker CLI not found on host")

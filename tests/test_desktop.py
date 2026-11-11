@@ -42,9 +42,11 @@ class FakeSandbox:
 
     def __init__(self):
         self.calls: list[tuple[str, str]] = []
+        self.payloads: list = []
 
-    def run(self, user_id, cmd):
+    def run(self, user_id, cmd, stdin=None):
         self.calls.append(("run", cmd))
+        self.payloads.append(stdin)
         if "scrot" in cmd:
             return {"rc": 0, "out": base64.b64encode(FAKE_PNG).decode(),
                     "err": ""}
@@ -183,6 +185,19 @@ def main() -> int:
               "assert_no_browser did not raise")
     except AssertionError:
         check("negative control: browser.x detected", True)
+
+    # large-payload write: base64 must stream on stdin, never in the
+    # command string (real crash: docker exec bash -lc arg exceeds the
+    # ~128KB MAX_ARG_STRLEN limit -> OSError Errno 7 on big screenshots)
+    sb = FakeSandbox()
+    big = b"\x89PNG" + b"x" * 2_000_000
+    ok, _ = tools._write_b64(sb, "u1", "/tmp/big.png", big)
+    check("large write: payload not in argv", len(runs(sb)[-1]) < 4096,
+          f"cmd len {len(runs(sb)[-1])}")
+    check("large write: payload on stdin",
+          bool(sb.payloads) and sb.payloads[-1] is not None
+          and len(sb.payloads[-1]) > 2_000_000)
+    check("large write: ok flag", ok)
 
     failed = [n for n, ok in RESULTS if not ok]
     print(f"{len(RESULTS) - len(failed)}/{len(RESULTS)} passed")

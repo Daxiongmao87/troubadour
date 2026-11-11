@@ -53,7 +53,9 @@ TOOL_SCHEMAS = [
                               "enum": ["up", "down", "left", "right"]},
          "amount": _I}, ["x", "y", "direction"]),
     _fn("desktop.move", "Move the pointer to x,y.", _XY, ["x", "y"]),
-    _fn("desktop.drag", "Drag with left button from x1,y1 to x2,y2.",
+    _fn("desktop.drag", "Drag with left button from x1,y1 to x2,y2; "
+        "acts on application content (WM titlebars ignore synthetic "
+        "drags on this display).",
         {"x1": _I, "y1": _I, "x2": _I, "y2": _I},
         ["x1", "y1", "x2", "y2"]),
     _fn("desktop.cursor", "Report the pointer location."),
@@ -111,11 +113,10 @@ def _out(res):
 
 
 def _write_b64(sandbox, user_id, path, data: bytes):
-    b64 = base64.b64encode(data).decode()
     q = shlex.quote(path)
-    res = sandbox.run(user_id, f"mkdir -p $(dirname {q}) && "
-                               f"printf %s {shlex.quote(b64)} | "
-                               f"base64 -d > {q}")
+    res = sandbox.run(
+        user_id, f"mkdir -p $(dirname {q}) && base64 -d > {q}",
+        stdin=base64.b64encode(data).decode())
     return _out(res)
 
 
