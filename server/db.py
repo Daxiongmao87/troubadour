@@ -260,17 +260,22 @@ class Store:
             raise StoreError("user not found")
         return dict(row)
 
-    def settings_put(self, user_id, base_url=None, api_key=None,
-                     model=None, policy=None):
+    def settings_put(self, user_id, fields):
+        """Update only keys present in ``fields``; "" clears a value.
+
+        An api_key that looks like the GET display mask (leading ****,
+        what the Settings UI round-trips back) keeps the stored key
+        instead of being written (gh #3). Absent keys keep their value
+        (gh #6: presence, not emptiness, means "change").
+        """
         cur = self.settings_get(user_id)
-        vals = {
-            "base_url": base_url if base_url not in (None, "")
-                        else cur["base_url"],
-            "api_key": api_key if api_key not in (None, "")
-                       else cur["api_key"],
-            "model": model if model not in (None, "") else cur["model"],
-            "policy": policy or cur["policy"],
-        }
+        fields = dict(fields)
+        if str(fields.get("api_key", "")).startswith("****"):
+            fields.pop("api_key")
+        vals = dict(cur)
+        for k, v in fields.items():
+            if k in vals:
+                vals[k] = str(v)
         if vals["policy"] not in ("standard", "cautious"):
             raise StoreError("policy must be standard or cautious")
         with self._lock:

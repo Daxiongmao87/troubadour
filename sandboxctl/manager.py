@@ -27,6 +27,7 @@ the server can inject values and tests can pass their own.
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import subprocess
 import threading
@@ -289,6 +290,8 @@ class SandboxManager:
                 "docker",
                 "run",
                 "-d",
+                "-e",
+                f"VNC_PASSWORD={self.vnc_password(user_id)}",
                 "--name",
                 self._container(user_id),
                 "--restart",
@@ -311,6 +314,27 @@ class SandboxManager:
             ]
         )
         self._touch(user_id)
+
+    def vnc_password(self, user_id: int) -> str:
+        """Per-container x11vnc password, created on first use (0600).
+
+        Gates the published loopback 6080 port (gh #1): x11vnc starts
+        with -passwd and only the authenticated owner-scoped route
+        GET /api/desktop/password hands the value to the viewer. Lives
+        under root/<uid>/, outside the /config mount, so the sandbox
+        itself never carries the file.
+        """
+        path = self.root / str(user_id) / "vnc.pass"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                             0o600)
+                with os.fdopen(fd, "w") as fh:
+                    fh.write(secrets.token_hex(16))
+            except FileExistsError:
+                pass  # concurrent create won; read the winner
+        return path.read_text().strip()
 
     # ------------------------------------------------------------------ #
     # Internals: ports, reaper, idle bookkeeping

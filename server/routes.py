@@ -76,10 +76,9 @@ def settings_get(request: Request):
 @router.put("/settings")
 def settings_put(body: dict, request: Request):
     user = user_from_request(request)
-    store.settings_put(user["id"], base_url=body.get("base_url"),
-                       api_key=body.get("api_key"),
-                       model=body.get("model"),
-                       policy=body.get("policy"))
+    store.settings_put(user["id"], {k: body[k] for k in
+                       ("base_url", "api_key", "model", "policy")
+                       if k in body})
     return {"ok": True}
 
 
@@ -343,3 +342,14 @@ def sandbox_takeover(body: dict, request: Request):
     user = user_from_request(request)
     manager.set_takeover(user["id"], bool(body.get("on")))
     return {"takeover": manager.get_takeover(user["id"])}
+
+
+@router.get("/desktop/password")
+def desktop_password(request: Request):
+    """Per-sandbox x11vnc password for the desktop viewer iframe (gh #1).
+
+    The published loopback port now rejects unauthenticated RFB; only
+    this authenticated, owner-scoped route hands the value to the pane.
+    """
+    user = user_from_request(request)
+    return {"password": manager.vnc_password(user["id"])}

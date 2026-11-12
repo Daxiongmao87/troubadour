@@ -13,6 +13,9 @@ async def ws_chat(ws: WebSocket, chat_id: int, hub, engine) -> None:
     if user is None:
         await ws.close(code=4401)
         return
+    if engine.store.chat_get(user["id"], chat_id) is None:
+        await ws.close(code=4404)
+        return
     await ws.accept()
     q = hub.subscribe(chat_id)
     try:
