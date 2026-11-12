@@ -9,6 +9,7 @@ const state = {
   events: [], theme: localStorage.getItem('tb-theme') || 'light',
   paneOpen: localStorage.getItem('tb-pane') === '1',
   takeover: false, sandboxStatus: 'missing', memName: 'MEMORY',
+  chatScroll: {}, errors: [], llmSet: true, clipRead: false,
 };
 
 function el(tag, cls, text) {
@@ -18,12 +19,30 @@ function el(tag, cls, text) {
   return n;
 }
 
-function toast(msg) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.hidden = false;
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => { t.hidden = true; }, 3500);
+/* Toast stack (gh #12): errors get role=alert, a red style, a longer
+   window, click-to-dismiss, a persistent error log, and an optional
+   action button (used by delete-undo). Max 3 on screen. */
+function toast(msg, opts = {}) {
+  const box = $('#toasts');
+  const t = el('div', 'toast' + (opts.error ? ' toast--error' : ''));
+  t.appendChild(document.createTextNode(msg));
+  if (opts.error) {
+    t.setAttribute('role', 'alert');
+    state.errors.push({ at: Date.now(), msg });
+    if (state.errors.length > 30) state.errors.shift();
+  }
+  let dead = false;
+  const kill = () => { if (!dead) { dead = true; t.remove(); } };
+  if (opts.action) {
+    const b = el('button', 'toast__action', opts.action.label);
+    b.onclick = (e) => { e.stopPropagation(); opts.action.fn(); kill(); };
+    t.appendChild(b);
+  } else {
+    t.onclick = kill;
+  }
+  box.appendChild(t);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(kill, opts.ms || (opts.error ? 9000 : 3500));
 }
 
 async function api(path, opts = {}) {
@@ -37,9 +56,30 @@ async function api(path, opts = {}) {
     let d = '';
     try { d = (await res.json()).detail || ''; } catch (e) { /* keep */ }
     if (res.status === 401) { state.user = null; renderAuth(); throw new Error(d || 'not signed in'); }
-    throw new Error(`${res.status} ${d}`);
+    throw new Error(d || res.statusText || String(res.status));
   }
   return res.status === 204 ? null : res.json();
+}
+
+/* Small custom modal replacing window.prompt (gh #10). */
+function promptModal(title, value, onok) {
+  const ov = el('div', 'overlay');
+  const card = el('div', 'modal__card');
+  card.appendChild(el('h3', null, title));
+  const i = el('input'); i.value = value || '';
+  card.appendChild(i);
+  const row = el('div', 'modal__row');
+  const no = el('button', 'btn btn--ghost btn--sm', 'Cancel');
+  const ok = el('button', 'btn btn--primary btn--sm', 'Save');
+  no.onclick = () => ov.remove();
+  ok.onclick = () => { ov.remove(); onok(i.value); };
+  i.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok.onclick(); } };
+  row.append(no, ok);
+  card.appendChild(row);
+  ov.appendChild(card);
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  document.body.appendChild(ov);
+  i.focus();
 }
 
 /* ---------------- auth ---------------- */
@@ -58,26 +98,45 @@ function renderAuth() {
     head.appendChild(el('h1', null, mode === 'login' ? 'Sign in' : 'Create account'));
     head.appendChild(el('p', 'auth__sub', 'Your personal agent sandbox'));
     card.appendChild(head);
-    const email = el('input'); email.type = 'email'; email.placeholder = 'email';
-    const pass = el('input'); pass.type = 'password'; pass.placeholder = 'password';
-    const g1 = el('div', 'auth__group'); g1.appendChild(email); card.appendChild(g1);
-    const g2 = el('div', 'auth__group'); g2.appendChild(pass); card.appendChild(g2);
-    const actions = el('div', 'auth__actions');
+    /* gh #5: a real <form> gives Enter-to-submit and required-field
+       validation; toggle is a keyboard-reachable button; copy carries
+       no raw status codes (api() strips them). */
+    const form = el('form');
+    const email = el('input');
+    email.type = 'email'; email.placeholder = 'email';
+    email.required = true; email.autocomplete = 'username';
+    const pass = el('input');
+    pass.type = 'password'; pass.placeholder = 'password';
+    pass.required = true;
+    pass.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+    if (mode === 'register') pass.minLength = 6;
+    const g1 = el('div', 'auth__group'); g1.appendChild(email); form.appendChild(g1);
+    const g2 = el('div', 'auth__group');
+    g2.appendChild(pass);
+    if (mode === 'register') g2.appendChild(el('div', 'field__hint', '6+ characters'));
+    form.appendChild(g2);
     const btn = el('button', 'btn btn--primary', mode === 'login' ? 'Sign in' : 'Sign up');
-    btn.onclick = async () => {
+    btn.type = 'submit';
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!email.value || !pass.value) {
+        toast('enter your email and password', { error: true }); return;
+      }
       btn.disabled = true;
       try {
         await api(`/api/${mode}`, { body: { email: email.value, password: pass.value } });
         state.user = await api('/api/me');
+        if (mode === 'register') state.view = 'settings';
         renderShell();
-      } catch (e) { toast(String(e.message || e)); }
+      } catch (e2) { toast(String(e2.message || e2), { error: true }); }
       btn.disabled = false;
     };
-    actions.appendChild(btn);
-    card.appendChild(actions);
+    form.appendChild(btn);
+    card.appendChild(form);
     const toggle = el('p', 'auth__toggle');
     toggle.appendChild(document.createTextNode(mode === 'login' ? 'No account? ' : 'Have one? '));
-    const link = el('a', null, mode === 'login' ? 'Sign up' : 'Sign in');
+    const link = el('button', 'linkbtn', mode === 'login' ? 'Sign up' : 'Sign in');
+    link.type = 'button';
     link.onclick = () => { mode = mode === 'login' ? 'register' : 'login'; draw(); };
     toggle.appendChild(link);
     card.appendChild(toggle);
@@ -122,7 +181,11 @@ handleEvent.seen = new Set();
 
 function setStatus(kind, text) {
   const s = $('.avatar__status');
-  if (s) { s.textContent = text || (kind === 'status' ? 'working…' : 'error'); }
+  if (!s) return;
+  const txt = text || (kind === 'status' ? 'working…' : 'error');
+  s.textContent = txt;
+  s.title = txt;              /* gh #15: full text on hover */
+  s.setAttribute('aria-label', txt);
 }
 
 /* ---------------- shell ---------------- */
@@ -179,6 +242,9 @@ async function renderShell() {
   const av = el('button', 'avatar');
   const circle = el('span', 'avatar__circle', (state.user?.email || '?')[0].toUpperCase());
   const st = el('span', 'avatar__status', 'ready');
+  st.title = 'ready';
+  st.setAttribute('aria-label', 'ready');
+  st.setAttribute('aria-live', 'polite');
   av.append(circle, st);
   av.onclick = showActivity;
   const paneBtn = el('button', 'header__toggle', '🖥 Sandbox');
@@ -193,6 +259,12 @@ async function renderShell() {
   const content = el('div', 'content');
   const inner = el('div', 'content__inner');
   content.appendChild(inner);
+  /* gh #18: .content is the real scroller; remember per-chat position */
+  content.addEventListener('scroll', () => {
+    if (state.view === 'chat' && state.chatId) {
+      state.chatScroll[state.chatId] = content.scrollTop;
+    }
+  });
   main.appendChild(content);
   shell.append(side, main);
   /* pane */
@@ -206,14 +278,19 @@ async function renderShell() {
   const pBody = el('div', 'pane__body');
   const frame = el('iframe', 'pane__frame');
   frame.style.display = 'none';
-  frame.allow = 'clipboard-read; clipboard-write';
+  /* gh #14: clipboard-read only after an explicit user grant below */
+  frame.allow = 'clipboard-write';
   const hint = el('div', 'pane__hint', 'Sandbox stopped — press Start to launch the desktop.');
   const pStatus = el('div', 'pane__status');
   const dot = el('span', 'dot dot--off');
   pStatus.append(dot, el('span', null, 'checking…'));
   const pCtl = el('div', 'pane__controls');
   const start = el('button', 'btn btn--sm btn--primary', 'Start');
-  start.onclick = async () => { toast('starting sandbox…'); await api('/api/sandbox/start', { body: {} }); refreshSandbox(); };
+  start.onclick = async () => {
+    toast('starting sandbox…');
+    try { await api('/api/sandbox/start', { body: {} }); } catch (e) { toast(String(e.message || e), { error: true }); }
+    refreshSandbox();
+  };
   const tk = el('button', 'btn btn--sm btn--ghost', 'Take control');
   tk.onclick = async () => {
     await api('/api/sandbox/takeover', { body: { on: !state.takeover } });
@@ -222,12 +299,29 @@ async function renderShell() {
   };
   const stop = el('button', 'btn btn--sm btn--danger-ghost', 'Stop');
   stop.onclick = async () => { await api('/api/sandbox/stop', { body: {} }); refreshSandbox(); };
-  pCtl.append(start, tk, stop);
+  const clip = el('button', 'btn btn--sm btn--ghost',
+    `Paste access: ${state.clipRead ? 'on' : 'off'}`);
+  clip.onclick = () => {
+    state.clipRead = !state.clipRead;
+    frame.allow = state.clipRead
+      ? 'clipboard-read; clipboard-write' : 'clipboard-write';
+    clip.textContent = `Paste access: ${state.clipRead ? 'on' : 'off'}`;
+    if (frame.getAttribute('src')) frame.src = frame.src;
+    toast(state.clipRead
+      ? 'sandbox can read the clipboard until you toggle this off'
+      : 'clipboard read off');
+  };
+  pCtl.append(start, tk, stop, clip);
   pBody.append(frame, hint, pStatus, pCtl);
   pane.append(pHead, pBody);
   shell.append(pane);
   app.appendChild(shell);
   draw._list = list; draw._inner = inner;
+  /* gh #4: first-run gate — is a model endpoint configured at all? */
+  try {
+    const set = await api('/api/settings');
+    state.llmSet = !!(set.base_url && set.model);
+  } catch (e) { state.llmSet = false; }
   await loadChats();
   if (!state.chatId && state.chats.length) state.chatId = state.chats[0].id;
   connectWs();
@@ -244,21 +338,37 @@ async function loadChats() {
   state.chats.forEach((c) => {
     const row = el('button', 'thread' + (c.id === state.chatId ? ' is-active' : ''));
     row.appendChild(el('span', 'thread__title', c.title || 'Chat'));
-    const del = el('span', 'thread__del', '✕');
+    /* gh #9: chat delete is reversible — 5 s undo toast, DELETE after */
+    const del = el('span', 'thread__del', '🗑');
+    del.title = 'Delete chat';
     del.onclick = async (e) => {
       e.stopPropagation();
-      await api(`/api/chats/${c.id}`, { method: 'DELETE' });
-      if (state.chatId === c.id) state.chatId = null;
-      await loadChats(); connectWs();
+      const id = c.id;
+      state.chats = state.chats.filter((x) => x.id !== id);
+      if (state.chatId === id) state.chatId = state.chats[0] ? state.chats[0].id : null;
+      loadChats(); draw();
+      let undone = false;
+      toast('Chat deleted', {
+        ms: 5200,
+        action: { label: 'Undo', fn: () => { undone = true; loadChats(); } },
+      });
+      setTimeout(async () => {
+        if (undone) return;
+        await api(`/api/chats/${id}`, { method: 'DELETE' });
+        if (state.chatId === id) { state.chatId = null; connectWs(); }
+        loadChats();
+      }, 5000);
     };
     const ren = el('span', 'thread__del', '✎');
-    ren.onclick = async (e) => {
+    ren.title = 'Rename chat';
+    ren.onclick = (e) => {
       e.stopPropagation();
-      const t = prompt('Chat title', c.title || 'Chat');
-      if (t && t.trim()) {
-        await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { title: t.trim() } });
-        await loadChats();
-      }
+      promptModal('Chat title', c.title || 'Chat', async (t) => {
+        if (t && t.trim()) {
+          await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { title: t.trim() } });
+          await loadChats();
+        }
+      });
     };
     row.append(ren, del);
     row.onclick = () => { state.chatId = c.id; state.view = 'chat'; connectWs(); draw(); };
@@ -289,6 +399,17 @@ function draw() {
 
 function drawChat(root) {
   if (!state.chatId) {
+    if (!state.llmSet) {
+      /* gh #4: first-run dead end — offer the one action that works */
+      const c = el('div', 'empty');
+      c.append(el('div', 'empty__title', 'No model configured'),
+        el('p', null, 'Point Troubadour at an OpenAI-compatible endpoint to start.'));
+      const b = el('button', 'btn btn--primary btn--sm', 'Configure model');
+      b.onclick = () => { state.view = 'settings'; draw(); };
+      c.appendChild(b);
+      root.appendChild(c);
+      return;
+    }
     const e = el('div', 'empty');
     e.append(el('div', 'empty__title', 'Start a chat'),
       el('p', null, 'New chat in the sidebar — your agent answers through it.'));
@@ -299,6 +420,14 @@ function drawChat(root) {
   const scroll = el('div', 'chat__scroll');
   const inner = el('div', 'chat__inner');
   scroll.appendChild(inner);
+  /* gh #18: pill when new replies arrive off-screen */
+  const pill = el('button', 'newmsg', '↓ new messages');
+  pill.hidden = true;
+  pill.onclick = () => {
+    const sc = $('.content');
+    sc.scrollTop = sc.scrollHeight;
+    pill.hidden = true;
+  };
   const comp = el('div', 'composer');
   const cInner = el('div', 'composer__inner');
   const box = el('div', 'composer__box');
@@ -306,6 +435,11 @@ function drawChat(root) {
   ta.placeholder = 'Message your agent…';
   ta.rows = 1;
   const send = el('button', 'composer__send', '➤');
+  /* gh #17: auto-grow with the text, cap 160px then scroll internally */
+  const grow = () => {
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
+  };
   const refreshSend = () => {
     const stopMode = !!state.busy[state.chatId] && !ta.value.trim();
     send.textContent = stopMode ? '■' : '➤';
@@ -317,6 +451,7 @@ function drawChat(root) {
     if (!text || !state.ws || state.ws.readyState !== 1) return;
     state.ws.send(JSON.stringify({ type: 'user_message', text }));
     ta.value = '';
+    grow();
   };
   ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } };
   send.onclick = () => {
@@ -325,15 +460,20 @@ function drawChat(root) {
     } else submit();
   };
   box.append(ta, send);
-  ta.oninput = refreshSend;
+  ta.oninput = () => { grow(); refreshSend(); };
   refreshSend();
   cInner.append(box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'));
   comp.appendChild(cInner);
-  chat.append(scroll, comp);
+  chat.append(scroll, pill, comp);
   root.textContent = '';
   root.appendChild(chat);
   state.events = state.events.filter((e) => e.chat_id !== state.chatId);
-  fetchEvents().then(renderChat);
+  fetchEvents().then(() => {
+    renderChat();
+    const sc = $('.content');
+    const saved = state.chatScroll[state.chatId];
+    sc.scrollTop = saved != null ? saved : sc.scrollHeight;
+  });
 }
 
 async function fetchEvents() {
@@ -346,15 +486,24 @@ async function fetchEvents() {
     .sort((a, b) => a.seq - b.seq);
 }
 
+/* gh #18: the scroller is .content, not .chat__scroll (which never
+   overflows). Pin to bottom only when the user was already there;
+   otherwise surface the new-messages pill. */
 function renderChat() {
   const inner = $('.chat__inner');
   if (!inner) return;
+  const sc = $('.content');
+  const wasBottom = !sc
+    || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
   inner.textContent = '';
   const evs = state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
   evs.forEach((ev) => inner.appendChild(renderEvent(ev)));
-  const sc = $('.chat__scroll');
-  if (sc) sc.scrollTop = sc.scrollHeight;
+  const pill = $('.newmsg');
+  if (wasBottom) {
+    if (sc) sc.scrollTop = sc.scrollHeight;
+    if (pill) pill.hidden = true;
+  } else if (pill) pill.hidden = false;
 }
 
 function renderEvent(ev) {
@@ -370,6 +519,13 @@ function renderEvent(ev) {
     const body = el('div', 'b__body');
     body.appendChild(renderMarkdown(p.text || ''));
     b.appendChild(body);
+    if (t === 'error' && /Settings/i.test(p.text || '')) {
+      /* gh #4: the LLM-not-configured error carries its fix */
+      const go = el('button', 'btn btn--sm btn--ghost bubble__fix',
+        'Open Settings →');
+      go.onclick = () => { state.view = 'settings'; draw(); };
+      b.appendChild(go);
+    }
     if (t === 'assistant_message' || t === 'user_message') {
       b.appendChild(el('div', 'b__meta', new Date(ev.created_at * 1000)
         .toLocaleTimeString()));
@@ -411,7 +567,7 @@ function renderApproval(ev, p) {
       actions.textContent = '';
       actions.appendChild(el('span', `chip chip--${decision === 'deny'
         ? 'deny' : decision === 'always' ? 'always' : 'allow'}`, decision));
-    } catch (e) { toast(String(e.message || e)); }
+    } catch (e) { toast(String(e.message || e), { error: true }); }
   };
   const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
   deny.onclick = () => resolve('deny');
@@ -435,6 +591,9 @@ async function drawFeed(root) {
   const s1 = el('section', 'section');
   s1.appendChild(el('h2', 'section__title', 'Ideas'));
   const grid = el('div', 'idea-grid');
+  if (!(ideas || []).length) {
+    grid.appendChild(el('div', 'empty--section', 'No ideas yet — add one under Ideas.'));
+  }
   (ideas || []).forEach((i) => grid.appendChild(ideaCard(i)));
   s1.appendChild(grid);
   const s2 = el('section', 'section');
@@ -444,6 +603,11 @@ async function drawFeed(root) {
     row.appendChild(el('span', null, `${c.prompt} — every ${c.cron}s`));
     s2.appendChild(row);
   });
+  if (!(crons || []).length) {
+    /* gh #13: crons are created by the agent; say so instead of blank */
+    s2.appendChild(el('div', 'empty--section',
+      'Nothing scheduled yet — ask your agent to schedule something.'));
+  }
   root.append(s1, s2);
 }
 
@@ -452,14 +616,52 @@ function ideaCard(i) {
   card.append(el('div', 'card__title', i.title), el('div', 'card__body', i.body || ''),
     el('div', 'card__meta', new Date(i.created_at * 1000).toLocaleDateString()));
   const act = el('div', 'idea-actions');
+  /* gh #7: "Let's do it" submits for real — create a chat if needed */
   const go = el('button', 'btn btn--sm btn--primary', "Let's do it");
-  go.onclick = () => { state.view = 'chat'; draw(); const ta = $('.composer__ta');
-    if (ta) { ta.value = `Let's do this: ${i.title}. ${i.body || ''}`; ta.focus(); } };
-  const del = el('button', 'btn btn--sm btn--ghost', '✕');
+  go.onclick = async () => {
+    const text = `Let's do this: ${i.title}. ${i.body || ''}`;
+    if (!state.chatId) {
+      const c = await api('/api/chats', { body: { title: 'New chat' } });
+      await loadChats(); state.chatId = c.id; connectWs();
+    }
+    state.view = 'chat'; draw();
+    const sendNow = (n) => {
+      if (state.ws && state.ws.readyState === 1) {
+        state.ws.send(JSON.stringify({ type: 'user_message', text }));
+      } else if (n > 0) {
+        setTimeout(() => sendNow(n - 1), 300);
+      } else {
+        const ta = $('.composer__ta');
+        if (ta) { ta.value = text; ta.focus(); }
+      }
+    };
+    sendNow(6);
+  };
+  const del = el('button', 'btn btn--sm btn--ghost', '🗑');
+  del.title = 'Delete idea';
   del.onclick = async () => { await api(`/api/ideas/${i.id}`, { method: 'DELETE' }); draw(); };
   act.append(go, del);
   card.appendChild(act);
   return card;
+}
+
+/* gh #8: add rows submit on Enter and say why an empty submit did
+   nothing, instead of silence. */
+function bindAddRow(t, addFn) {
+  const hint = el('div', 'field__hint create-row__hint', 'type something first');
+  hint.hidden = true;
+  const run = async () => {
+    if (!t.value.trim()) {
+      t.focus();
+      hint.hidden = false;
+      clearTimeout(run._t);
+      run._t = setTimeout(() => { hint.hidden = true; }, 1600);
+      return;
+    }
+    await addFn(t.value.trim());
+  };
+  t.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); run(); } };
+  return { add: run, hint };
 }
 
 async function drawIdeas(root) {
@@ -469,16 +671,48 @@ async function drawIdeas(root) {
   const create = el('div', 'create-row');
   const t = el('input'); t.type = 'text'; t.placeholder = 'New idea…';
   const add = el('button', 'btn btn--sm btn--primary', 'Add');
-  add.onclick = async () => {
-    if (!t.value.trim()) return;
-    await api('/api/ideas', { body: { title: t.value.trim(), body: '' } });
+  const row = bindAddRow(t, async (v) => {
+    await api('/api/ideas', { body: { title: v, body: '' } });
     draw();
-  };
-  create.append(t, add);
+  });
+  add.onclick = row.add;
+  create.append(t, add, row.hint);
   const grid = el('div', 'idea-grid');
+  if (!(ideas || []).length) {
+    grid.appendChild(el('div', 'empty--section', 'No ideas yet — add one above.'));
+  }
   (ideas || []).forEach((i) => grid.appendChild(ideaCard(i)));
   sec.append(create, grid);
   root.appendChild(sec);
+}
+
+/* gh #9: goal "⋯" opens a real menu; Delete asks once inline. */
+function goalMenu(anchor, x) {
+  document.querySelectorAll('.menu').forEach((m) => m.remove());
+  const m = el('div', 'menu');
+  const done = el('button', null, x.done ? 'Reopen' : 'Complete');
+  done.onclick = async () => {
+    await api(`/api/goals/${x.id}`, { body: { done: !x.done } });
+    m.remove(); draw();
+  };
+  const mv = el('button', null,
+    x.section === 'goal' ? 'Move to Tracking' : 'Move to Goals');
+  mv.onclick = async () => {
+    await api(`/api/goals/${x.id}`, { body: { section: x.section === 'goal' ? 'tracking' : 'goal' } });
+    m.remove(); draw();
+  };
+  const del = el('button', 'danger', 'Delete');
+  del.onclick = async () => {
+    if (del.dataset.c) {
+      await api(`/api/goals/${x.id}`, { method: 'DELETE' });
+      m.remove(); draw();
+    } else {
+      del.dataset.c = '1'; del.textContent = 'Confirm delete?';
+    }
+  };
+  m.append(done, mv, del);
+  anchor.parentElement.appendChild(m);
+  setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }), 0);
 }
 
 async function drawGoals(root) {
@@ -492,12 +726,12 @@ async function drawGoals(root) {
     sel.appendChild(o);
   });
   const add = el('button', 'btn btn--sm btn--primary', 'Add');
-  add.onclick = async () => {
-    if (!t.value.trim()) return;
-    await api('/api/goals', { body: { title: t.value.trim(), section: sel.value } });
+  const row = bindAddRow(t, async (v) => {
+    await api('/api/goals', { body: { title: v, section: sel.value } });
     draw();
-  };
-  create.append(t, sel, add);
+  });
+  add.onclick = row.add;
+  create.append(t, sel, add, row.hint);
   sec.appendChild(el('h2', 'section__title', 'Goals'));
   sec.appendChild(create);
   [['tracking', 'Tracking', 'dot dot--ok'], ['goal', 'Goals', 'dot']].forEach(
@@ -506,8 +740,9 @@ async function drawGoals(root) {
       const title = el('h3', 'section__title');
       title.append(el('span', dotCls), document.createTextNode(' ' + label));
       g.appendChild(title);
-      (goals || []).filter((x) => x.section === key).forEach((x) => {
-        const row = el('div', 'goal-row' + (x.done ? ' is-done' : ''));
+      const rows = (goals || []).filter((x) => x.section === key);
+      rows.forEach((x) => {
+        const r = el('div', 'goal-row' + (x.done ? ' is-done' : ''));
         const lab = el('label');
         const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!x.done;
         cb.onchange = async () => {
@@ -519,11 +754,14 @@ async function drawGoals(root) {
           el('div', 'g__sub', x.subtitle || new Date(x.created_at * 1000)
             .toLocaleDateString()));
         const del = el('button', 'goal__del', '⋯');
-        del.onclick = async () => { await api(`/api/goals/${x.id}`,
-          { method: 'DELETE' }); draw(); };
-        row.append(lab, mainEl, del);
-        g.appendChild(row);
+        del.title = 'Goal options';
+        del.onclick = (e) => { e.stopPropagation(); goalMenu(del, x); };
+        r.append(lab, mainEl, del);
+        g.appendChild(r);
       });
+      if (!rows.length) {
+        g.appendChild(el('div', 'empty--section', 'Nothing here yet.'));
+      }
       sec.appendChild(g);
     });
   root.appendChild(sec);
@@ -536,6 +774,8 @@ async function drawLibrary(root) {
   const grid = el('div', 'lib-grid');
   if (!(arts || []).length) {
     grid.appendChild(el('div', 'empty__title', 'Nothing created yet'));
+    grid.appendChild(el('div', 'empty--section',
+      'Files your agent produces land here automatically.'));
   }
   (arts || []).forEach((a) => {
     const card = el('a', 'lib-card');
@@ -566,8 +806,8 @@ async function drawApprovals(root) {
           : 'allow'}`, a.status === 'pending' ? 'pending' : a.decision));
     sec.appendChild(item);
   });
-  if (!(approvals || []).length) sec.appendChild(el('div', 'empty__title',
-    'No approvals yet'));
+  if (!(approvals || []).length) sec.appendChild(el('div', 'empty--section',
+    'Nothing yet — your agent asks here before it acts.'));
   root.appendChild(sec);
 }
 
@@ -575,21 +815,51 @@ async function drawSettings(root) {
   const s = await api('/api/settings');
   const g1 = el('div', 'settings-group');
   g1.appendChild(el('h3', null, 'LLM endpoint'));
-  const mk = (label, val, hint) => {
+  /* gh #11: labels bound by for/id; key masked with show/hide;
+     gh #3: the key field is empty unless you type — the display mask
+     never round-trips through Save again. */
+  let n = 0;
+  const mk = (label, val, hint, opts = {}) => {
     const f = el('div', 'field');
-    f.appendChild(el('label', null, label));
-    const i = el('input'); i.value = val || '';
+    const id = 'set-' + (++n);
+    const lab = el('label', null, label);
+    lab.htmlFor = id;
+    f.appendChild(lab);
+    const i = el('input');
+    i.id = id; i.value = val || '';
+    if (opts.type) i.type = opts.type;
+    if (opts.placeholder) i.placeholder = opts.placeholder;
+    if (opts.autocomplete) i.autocomplete = opts.autocomplete;
     f.appendChild(i);
+    if (opts.toggle) {
+      const b = el('button', 'btn btn--sm btn--ghost field__toggle', 'Show');
+      b.type = 'button';
+      b.onclick = () => {
+        const p = i.type === 'password';
+        i.type = p ? 'text' : 'password';
+        b.textContent = p ? 'Hide' : 'Show';
+      };
+      f.appendChild(b);
+    }
     if (hint) f.appendChild(el('div', 'field__hint', hint));
     g1.appendChild(f);
     return i;
   };
-  const url = mk('Base URL', s.base_url, 'OpenAI-compatible, e.g. http://host:8080/v1');
-  const key = mk('API key', s.api_key, 'stored as-is; accounts are the boundary');
-  const model = mk('Model', s.model);
+  const url = mk('Base URL', s.base_url, 'OpenAI-compatible, e.g. http://host:8080/v1',
+    { placeholder: 'http://host:8080/v1', autocomplete: 'off' });
+  const key = mk('API key', '',
+    s.api_key_set ? 'a key is saved — type to replace, leave empty to keep it'
+      : 'stored as-is; accounts are the boundary',
+    { type: 'password', autocomplete: 'new-password', toggle: true,
+      placeholder: s.api_key_set ? '•••• (saved)' : 'sk-…' });
+  const model = mk('Model', s.model, '',
+    { placeholder: 'model name', autocomplete: 'off' });
   const f = el('div', 'field');
-  f.appendChild(el('label', null, 'Policy'));
+  const plab = el('label', null, 'Policy');
+  plab.htmlFor = 'set-policy';
+  f.appendChild(plab);
   const pol = el('select');
+  pol.id = 'set-policy';
   ['standard', 'cautious'].forEach((p) => {
     const o = el('option', null, p); o.value = p;
     if (s.policy === p) o.selected = true;
@@ -599,9 +869,12 @@ async function drawSettings(root) {
   g1.appendChild(f);
   const save = el('button', 'btn btn--primary btn--sm', 'Save');
   save.onclick = async () => {
-    await api('/api/settings', { method: 'PUT', body: { base_url: url.value, api_key: key.value,
-      model: model.value, policy: pol.value } });
-    toast('saved');
+    const body = { base_url: url.value, model: model.value, policy: pol.value };
+    if (key.value) body.api_key = key.value;
+    try {
+      await api('/api/settings', { method: 'PUT', body });
+      toast('saved');
+    } catch (e) { toast(String(e.message || e), { error: true }); }
   };
   g1.appendChild(save);
   const g2 = el('div', 'settings-group');
@@ -628,9 +901,9 @@ async function drawSettings(root) {
     const m = await api(`/api/memory/${name}`);
     ta.value = m.text || '';
   };
-  ['MEMORY', 'SOUL', 'IDENTITY'].forEach((n) => {
-    const b = el('button', null, n);
-    b.onclick = () => load(n);
+  ['MEMORY', 'SOUL', 'IDENTITY'].forEach((n2) => {
+    const b = el('button', null, n2);
+    b.onclick = () => load(n2);
     tabs.appendChild(b);
   });
   const saveMem = el('button', 'btn btn--sm btn--primary', 'Save memory');
@@ -664,10 +937,24 @@ async function refreshSandbox() {
       if (s.status === 'running' && !frame.getAttribute('src')) {
         fetch('/desktop/vnc.html')
           .then(r => {
-            if (r.ok)
-              frame.src = '/desktop/vnc.html?autoconnect=true&resize=scale&path=desktop/websockify';
-            else
+            if (r.ok) {
+              const q = 'autoconnect=true&resize=scale&path=desktop/websockify';
+              frame.src = '/desktop/vnc.html?' + q;
+              frame.addEventListener('load', () => {
+                /* gh #1: the noVNC pane authenticates with the
+                   per-sandbox password (owner-scoped endpoint). */
+                api('/api/desktop/password')
+                  .then((p) => {
+                    try {
+                      frame.contentWindow.postMessage(
+                        { type: 'password', password: p.password }, '*');
+                    } catch (e) { /* cross-origin: no auth needed */ }
+                  })
+                  .catch(() => { /* not owner/absent: leave as-is */ });
+              }, { once: true });
+            } else {
               setTimeout(refreshSandbox, 2000);
+            }
           })
           .catch(() => setTimeout(refreshSandbox, 2000));
       }
@@ -708,6 +995,18 @@ async function showActivity() {
           undefined, { hour: '2-digit', minute: '2-digit' })),
         el('span', 'panel__text',
           ev.type === 'tool_call' ? `⚙ ${ev.payload.name}` : ev.payload.text || ''));
+      body.appendChild(e);
+    });
+  }
+  /* gh #12: errors survive their toast — last N live in this panel */
+  if (state.errors.length) {
+    body.appendChild(el('div', 'panel__group-title', 'Recent errors'));
+    state.errors.slice().reverse().forEach((er) => {
+      const e = el('div', 'panel__event');
+      e.append(
+        el('span', 'panel__time', new Date(er.at).toLocaleTimeString(
+          undefined, { hour: '2-digit', minute: '2-digit' })),
+        el('span', 'panel__text', er.msg));
       body.appendChild(e);
     });
   }
