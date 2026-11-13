@@ -331,10 +331,33 @@ async function renderShell() {
     try { await api('/api/sandbox/start', { body: {} }); } catch (e) { toast(String(e.message || e), { error: true }); }
     refreshSandbox();
   };
-  const tk = el('button', 'btn btn--sm btn--ghost', 'Take control');
+  /* gh #27: never toggle against the client cache — derive the
+     desired state from a fresh GET at click time, toast from the
+     POST response, and disable the button while the desktop is
+     not running (tooltip tells the user to start it first). */
+  const tk = el('button', 'btn btn--sm btn--ghost pane__takeover', 'Take control');
+  tk.disabled = true;
+  tk.title = 'start the sandbox first';
   tk.onclick = async () => {
-    await api('/api/sandbox/takeover', { body: { on: !state.takeover } });
-    toast(state.takeover ? 'hand back sent' : 'takeover on — agent paused');
+    let s;
+    try {
+      s = await api('/api/sandbox');
+    } catch (e) {
+      toast(String(e.message || e), { error: true });
+      return;
+    }
+    state.sandboxStatus = s.status;
+    state.takeover = !!s.takeover;
+    if (s.status !== 'running') {
+      tk.disabled = true;
+      tk.title = 'start the sandbox first';
+      toast('sandbox is not running', { error: true });
+      return;
+    }
+    const on = !s.takeover;
+    const r = await api('/api/sandbox/takeover', { body: { on } });
+    state.takeover = !!r.takeover;
+    toast(state.takeover ? 'takeover on — agent paused' : 'hand back sent');
     refreshSandbox();
   };
   const stop = el('button', 'btn btn--sm btn--danger-ghost', 'Stop');
@@ -1032,6 +1055,12 @@ async function refreshSandbox() {
   try {
     const s = await api('/api/sandbox');
     state.sandboxStatus = s.status; state.takeover = !!s.takeover;
+    const tkEl = $('.pane__takeover');
+    if (tkEl) {
+      const live = s.status === 'running';
+      tkEl.disabled = !live;
+      tkEl.title = live ? '' : 'start the sandbox first';
+    }
     const statusEl = $('.pane__status');
     if (statusEl) {
       statusEl.querySelector('.dot').className =
