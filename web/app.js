@@ -747,7 +747,25 @@ function goalMenu(anchor, x) {
   };
   m.append(done, mv, del);
   anchor.parentElement.appendChild(m);
-  setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }), 0);
+  /* gh #25: the old { once: true } listener fired on the bubbled first
+     Delete click and destroyed the menu before the inline confirm could
+     run. Dismiss only on clicks outside the menu; Escape always closes.
+     Registered synchronously: the opening click is stopped at the "⋯"
+     button, and a deferred register raced real keypresses (live probe —
+     Escape landed before the next macrotask and hit no listener). */
+  const dismiss = () => {
+    m.remove();
+    document.removeEventListener('click', off);
+    document.removeEventListener('keydown', esc);
+  };
+  const off = (e) => {
+    if (!m.contains(e.target)) dismiss();
+  };
+  const esc = (e) => {
+    if (e.key === 'Escape') dismiss();
+  };
+  document.addEventListener('click', off);
+  document.addEventListener('keydown', esc);
 }
 
 async function drawGoals(root) {
