@@ -57,6 +57,9 @@ def check(name, ok, extra=""):
 
 def _free(port):
     with socket.socket() as s:
+        # uvicorn binds with SO_REUSEADDR (config.py:534, 0.41.0); the
+        # probe must agree or TIME_WAIT fakes a busy port.
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind(("127.0.0.1", port))
 
 

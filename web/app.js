@@ -327,9 +327,11 @@ async function renderShell() {
   av.append(circle, st);
   av.onclick = showActivity;
   const paneBtn = el('button', 'header__toggle', '🖥 Sandbox');
+  paneBtn.setAttribute('aria-pressed', String(!!state.paneOpen));
   paneBtn.onclick = () => memGuard(() => {
     state.paneOpen = !state.paneOpen;
     localStorage.setItem('tb-pane', state.paneOpen ? '1' : '0');
+    paneBtn.setAttribute('aria-pressed', String(state.paneOpen));
     pane.classList.toggle('open', state.paneOpen);
     draw();
   });
@@ -355,6 +357,7 @@ async function renderShell() {
   const pHead = el('div', 'pane__head');
   pHead.appendChild(el('h3', null, 'Sandbox desktop'));
   const pClose = el('button', 'pane__close', '✕');
+  pClose.title = pClose.ariaLabel = 'Close the sandbox pane';
   pClose.onclick = paneBtn.onclick;
   pHead.appendChild(pClose);
   const pBody = el('div', 'pane__body');
@@ -441,13 +444,19 @@ async function loadChats() {
   if (!list) return;
   list.textContent = '';
   state.chats.forEach((c) => {
-    const row = el('button', 'thread' + (c.id === state.chatId ? ' is-active' : ''));
-    row.appendChild(el('span', 'thread__title', c.title || 'Chat'));
+    const row = el('div', 'thread' + (c.id === state.chatId ? ' is-active' : ''));
+    /* gh #29: three sibling buttons, no nesting - Tab reaches open /
+       rename / delete and each carries its own accessible name. */
+    const title = el('button', 'thread__title', c.title || 'Chat');
+    title.title = 'Open chat';
+    title.onclick = () => memGuard(() => {
+      state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
+    });
+    row.appendChild(title);
     /* gh #9: chat delete is reversible — 5 s undo toast, DELETE after */
-    const del = el('span', 'thread__del', '🗑');
-    del.title = 'Delete chat';
-    del.onclick = (e) => {
-      e.stopPropagation();
+    const del = el('button', 'thread__del', '🗑');
+    del.title = del.ariaLabel = 'Delete chat';
+    del.onclick = () => {
       memGuard(async () => {
         const id = c.id;
         state.chats = state.chats.filter((x) => x.id !== id);
@@ -466,10 +475,9 @@ async function loadChats() {
         }, 5000);
       });
     };
-    const ren = el('span', 'thread__del', '✎');
-    ren.title = 'Rename chat';
-    ren.onclick = (e) => {
-      e.stopPropagation();
+    const ren = el('button', 'thread__del', '✎');
+    ren.title = ren.ariaLabel = 'Rename chat';
+    ren.onclick = () => {
       promptModal('Chat title', c.title || 'Chat', async (t) => {
         if (t && t.trim()) {
           await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { title: t.trim() } });
@@ -478,9 +486,6 @@ async function loadChats() {
       });
     };
     row.append(ren, del);
-    row.onclick = () => memGuard(() => {
-      state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
-    });
     list.appendChild(row);
   });
 }
@@ -563,9 +568,13 @@ function drawChat(root) {
     ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
   };
   const refreshSend = () => {
+    /* gh #29: icon-only primary control - the name flips with the icon */
     const stopMode = !!state.busy[state.chatId] && !ta.value.trim();
     send.textContent = stopMode ? '■' : '➤';
     send.classList.toggle('composer__stop', stopMode);
+    const lbl = stopMode ? 'Stop the running turn' : 'Send message';
+    send.title = lbl;
+    send.setAttribute('aria-label', lbl);
   };
   state.refreshSend = refreshSend;
   const submit = () => {
@@ -1301,6 +1310,7 @@ async function showActivity() {
   const head = el('div', 'panel__head');
   head.appendChild(el('h3', null, 'Today'));
   const close = el('button', 'pane__close', '✕');
+  close.title = close.ariaLabel = 'Close activity panel';
   close.onclick = () => overlay.remove();
   head.appendChild(close);
   const body = el('div', 'panel__body');

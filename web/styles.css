@@ -126,10 +126,8 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 10px;
+  padding: 0 8px 0 0; /* gh #29: the title button carries the row pad */
   border-radius: 10px;
-  cursor: pointer;
-  color: var(--text);
   width: 100%; /* buttons shrink-to-fit; without this the hover icons
                    sat in the row's center strip and stole the click */
 }
@@ -139,12 +137,16 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  /* gh #29: a real button - inherits the text look, keeps the pad */
+  background: none; border: none; color: inherit; font: inherit;
+  font-size: 14px; text-align: left; padding: 9px 10px;
+  cursor: pointer; border-radius: 10px;
 }
 .thread.is-active { background: var(--surface-2); }
 .thread:hover { background: var(--surface-2); }
 .thread__del {
   opacity: 0; pointer-events: none;
+  font: inherit; /* gh #29: buttons do not inherit fonts by default */
   border: none;
   background: transparent;
   color: var(--muted);
@@ -152,7 +154,10 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   padding: 2px 4px;
   border-radius: 6px;
 }
-.thread:hover .thread__del { opacity: 1; pointer-events: auto; }
+/* reveal on hover or keyboard focus - a focused invisible icon is no
+   affordance at all (gh #29) */
+.thread:hover .thread__del,
+.thread__del:focus { opacity: 1; pointer-events: auto; }
 .thread__del:hover { color: var(--danger); background: var(--surface); }
 
 .sidebar__foot {
