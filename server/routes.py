@@ -137,6 +137,35 @@ def chat_stop(chat_id: int, request: Request):
     return {"stopped": engine.stop(user["id"], chat_id)}
 
 
+@router.get("/chats/{chat_id}/queued")
+def chat_queued(chat_id: int, request: Request):
+    """Pending mid-turn messages (gh #24) — live session state."""
+    user = user_from_request(request)
+    if store.chat_get(user["id"], chat_id) is None:
+        return _err(404, "chat not found")
+    return engine.queued(user["id"], chat_id)
+
+
+@router.delete("/chats/{chat_id}/queue/{qid}")
+def chat_queue_delete(chat_id: int, qid: int, request: Request):
+    user = user_from_request(request)
+    if store.chat_get(user["id"], chat_id) is None:
+        return _err(404, "chat not found")
+    if not engine.queue_cancel(user["id"], chat_id, qid):
+        return _err(404, "not queued")
+    return {"cancelled": qid}
+
+
+@router.post("/chats/{chat_id}/queue/{qid}/force")
+def chat_queue_force(chat_id: int, qid: int, request: Request):
+    user = user_from_request(request)
+    if store.chat_get(user["id"], chat_id) is None:
+        return _err(404, "chat not found")
+    if not engine.queue_force(user["id"], chat_id, qid):
+        return _err(404, "not queued")
+    return {"forced": qid}
+
+
 @router.get("/goals")
 def goals_list(request: Request):
     user = user_from_request(request)

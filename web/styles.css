@@ -130,6 +130,8 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   border-radius: 10px;
   cursor: pointer;
   color: var(--text);
+  width: 100%; /* buttons shrink-to-fit; without this the hover icons
+                   sat in the row's center strip and stole the click */
 }
 .thread__title {
   flex: 1 1 auto;
@@ -142,7 +144,7 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
 .thread.is-active { background: var(--surface-2); }
 .thread:hover { background: var(--surface-2); }
 .thread__del {
-  opacity: 0;
+  opacity: 0; pointer-events: none;
   border: none;
   background: transparent;
   color: var(--muted);
@@ -150,7 +152,7 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   padding: 2px 4px;
   border-radius: 6px;
 }
-.thread:hover .thread__del { opacity: 1; }
+.thread:hover .thread__del { opacity: 1; pointer-events: auto; }
 .thread__del:hover { color: var(--danger); background: var(--surface); }
 
 .sidebar__foot {
@@ -1051,3 +1053,18 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
 .bubble--stream .b__body::after { content: '\258D'; margin-left: 1px;
   animation: stream-caret 1s steps(2, start) infinite; }
 @keyframes stream-caret { 50% { opacity: 0; } }
+
+/* gh #24: pending queued message row — a dimmed draft awaiting its
+   turn, pinned below the live output until the drain or a cancel. */
+.queued-row { display: flex; align-items: center; gap: 8px;
+  margin: 4px 0; padding: 8px 12px; border: 1px dashed var(--border);
+  border-radius: var(--radius-sm); background: var(--surface);
+  color: var(--muted); }
+.queued-row__text { flex: 1 1 auto; min-width: 0; font-size: 14px;
+  white-space: pre-wrap; word-wrap: break-word; }
+.queued-row__acts { flex: 0 0 auto; display: flex; gap: 6px; }
+.queued-row__btn { padding: 4px 9px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg);
+  color: var(--muted); font-size: 12.5px; font-weight: 540;
+  cursor: pointer; }
+.queued-row__btn:hover { color: var(--text); background: var(--surface-2); }

@@ -10,6 +10,7 @@ const state = {
   paneOpen: localStorage.getItem('tb-pane') === '1',
   takeover: false, sandboxStatus: 'missing', memName: 'MEMORY', memBase: null,
   chatScroll: {}, tabScroll: {}, streamNode: null, errors: [], llmSet: true,
+  queued: [],
 };
 
 function el(tag, cls, text) {
@@ -202,14 +203,21 @@ function connectWs() {
 }
 
 function handleEvent(ev) {
-  /* gh #23: token deltas bypass dedupe/history (seq null, never stored). */
+  /* gh #23/#24: transient frames bypass dedupe/history (seq null, never
+     stored): deltas paint the stream bubble, queue frames own the rows. */
   if (ev.type === 'assistant_delta') { streamAppend(ev); return; }
+  if (ev.type === 'queued') { queueSet(ev); return; }
+  if (ev.type === 'unqueued') { queueDel(ev.payload.qid); return; }
   const key = `${ev.chat_id}:${ev.seq}`;
   if (handleEvent.seen.has(key)) return;
   handleEvent.seen.add(key);
   state.events.push(ev);
   if (ev.chat_id === state.chatId) streamClear();
   if (ev.type === 'user_message') state.busy[ev.chat_id] = true;
+  /* gh #24: the drain echoes the queued text with its qid; the real
+     user bubble replaces the pending row. */
+  if (ev.type === 'user_message' && ev.payload && ev.payload.qid != null)
+    queueDel(ev.payload.qid);
   if (ev.type === 'assistant_message' || ev.type === 'error') state.busy[ev.chat_id] = false;
   if (ev.type === 'approval_request' || ev.type === 'approval_resolved')
     refreshApprovalBadge();
@@ -582,12 +590,18 @@ function drawChat(root) {
   root.textContent = '';
   root.appendChild(chat);
   state.events = state.events.filter((e) => e.chat_id !== state.chatId);
-  fetchEvents().then(() => {
-    renderChat();
-    const sc = $('.content');
-    const saved = state.chatScroll[state.chatId];
-    sc.scrollTop = saved != null ? saved : sc.scrollHeight;
-  });
+  state.queued = [];
+  const qcid = state.chatId;
+  Promise.all([fetchEvents(),
+    api(`/api/chats/${qcid}/queued`).catch(() => [])])
+    .then(([, q]) => {
+      /* gh #24 reload parity: live engine queue paints the same rows. */
+      if (state.chatId === qcid) state.queued = Array.isArray(q) ? q : [];
+      renderChat();
+      const sc = $('.content');
+      const saved = state.chatScroll[state.chatId];
+      sc.scrollTop = saved != null ? saved : sc.scrollHeight;
+    });
 }
 
 async function fetchEvents() {
@@ -633,6 +647,7 @@ function renderChat() {
   const evs = state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
   evs.forEach((ev) => inner.appendChild(renderEvent(ev)));
+  renderQueued();
   pinOrPill(sc, wasBottom);
 }
 /* gh #20: one appended node per live event; a full renderChat() on every
@@ -642,7 +657,7 @@ function appendEvent(ev) {
   const sc = $('.content');
   if (!inner) return;
   const wasBottom = atBottom(sc);
-  inner.appendChild(renderEvent(ev));
+  insertAboveQueued(inner, renderEvent(ev));
   pinOrPill(sc, wasBottom);
 }
 
@@ -660,7 +675,7 @@ function streamAppend(ev) {
   if (!state.streamNode) {
     state.streamNode = el('div', 'bubble bubble--agent bubble--stream');
     state.streamNode.appendChild(el('div', 'b__body'));
-    inner.appendChild(state.streamNode);
+    insertAboveQueued(inner, state.streamNode);
   }
   state.streamNode.firstChild.textContent +=
     (ev.payload && ev.payload.text) || '';
@@ -670,6 +685,58 @@ function streamAppend(ev) {
 function streamClear() {
   if (state.streamNode) state.streamNode.remove();
   state.streamNode = null;
+}
+
+/* gh #24: bubbles and the live stream insert above the pending rows,
+   so rows hold the bottom of the column without per-token re-append
+   churn (the churn made rows flicker out from under real clicks). */
+function insertAboveQueued(inner, node) {
+  const first = inner.querySelector('.queued-row');
+  if (first) inner.insertBefore(node, first);
+  else inner.appendChild(node);
+}
+
+/* gh #24: messages sent while a turn runs wait as pending rows below
+   the live output. Rows mirror engine state: a queued frame adds one;
+   cancel (unqueued) or the drain echo (user_message carrying qid)
+   removes it; drawChat refetches the snapshot so a reload matches. */
+function queueSet(ev) {
+  if (!state.chatId || ev.chat_id !== state.chatId) return;
+  const p = ev.payload || {};
+  state.queued = state.queued.filter((i) => i.qid !== p.qid);
+  state.queued.push({ qid: p.qid, text: p.text });
+  renderQueued();
+}
+
+function queueDel(qid) {
+  const n = state.queued.length;
+  state.queued = state.queued.filter((i) => i.qid !== qid);
+  if (state.queued.length !== n) renderQueued();
+}
+
+function renderQueued() {
+  const inner = $('.chat__inner');
+  if (!inner) return;
+  inner.querySelectorAll('.queued-row').forEach((n) => n.remove());
+  const act = (path, method) => api(path, { method }).catch((e) => {
+    if (!/not queued/.test(e.message)) toast(e.message, { error: true });
+  });
+  for (const item of state.queued) {
+    const row = el('div', 'queued-row');
+    row.append(el('div', 'queued-row__text', item.text));
+    const acts = el('div', 'queued-row__acts');
+    const send = el('button', 'queued-row__btn', 'Send now');
+    send.title = 'Stop this turn and send it next';
+    send.onclick = () => act(
+      `/api/chats/${state.chatId}/queue/${item.qid}/force`, 'POST');
+    const kill = el('button', 'queued-row__btn', '✕');
+    kill.title = 'Cancel this queued message';
+    kill.onclick = () => act(
+      `/api/chats/${state.chatId}/queue/${item.qid}`, 'DELETE');
+    acts.append(send, kill);
+    row.append(acts);
+    inner.appendChild(row);
+  }
 }
 
 /* gh #20: placeholder rows painted synchronously; draw() removes them

@@ -1,8 +1,9 @@
 """Agent engine: turn submission, event emission, approval gate, cron.
 
-One turn per chat at a time; turns run in threads because the agent
-loop is blocking (requests + docker). Events append to the Store and
-fan out through the hub.
+One turn per chat at a time; a message sent mid-turn joins a FIFO
+queue (gh #24) and runs when the running turn releases. Turns run in
+threads because the agent loop is blocking (requests + docker). Events
+append to the Store and fan out through the hub.
 """
 import logging
 import threading
@@ -11,6 +12,9 @@ import time
 from . import config
 
 log = logging.getLogger("troubadour.engine")
+
+# UI-only event frames: published live, never stored (gh #23, #24).
+_TRANSIENT = {"assistant_delta", "queued", "unqueued"}
 
 
 class Engine:
@@ -21,15 +25,17 @@ class Engine:
         self._pending: dict[int, dict] = {}
         self._busy: set[int] = set()
         self._stops: dict[int, threading.Event] = {}
+        self._queue: dict[int, list[dict]] = {}
+        self._qid = 0
         self._lock = threading.Lock()
 
     # -- events -----------------------------------------------------------------
 
     def emit(self, chat_id: int, type: str, payload: dict) -> dict:
-        if type == "assistant_delta":
-            # gh #23: UI-only token frame. Never stored — one row per
-            # chunk would flood the log and every replay; the final
-            # assistant_message row carries the authoritative text.
+        if type in _TRANSIENT:
+            # gh #23/#24: UI-only frames. Never stored — deltas would
+            # flood the log, and queued rows live in the engine plus
+            # the snapshot endpoint; stored rows stay the transcript.
             self.hub.publish(chat_id, {"id": None, "chat_id": chat_id,
                                        "seq": None, "type": type,
                                        "payload": payload,
@@ -48,22 +54,39 @@ class Engine:
 
     def submit_user_message(self, user_id: int, chat_id: int,
                             text: str) -> None:
+        """Run now, or queue the message if a turn is running (#24)."""
         text = (text or "").strip()
         chat = self.store.chat_get(user_id, chat_id)
         if not text or chat is None:
             return
-        self.emit(chat_id, "user_message", {"text": text})
+        item = None
+        with self._lock:
+            if chat_id in self._busy:
+                self._qid += 1
+                item = {"qid": self._qid, "user_id": user_id,
+                        "text": text}
+                self._queue.setdefault(chat_id, []).append(item)
+            else:
+                self._busy.add(chat_id)
+                self._stops[chat_id] = threading.Event()
+        if item is not None:
+            self.emit(chat_id, "queued", {"qid": item["qid"],
+                                          "text": item["text"]})
+            return
+        self._start_turn(user_id, chat_id, text, chat)
+
+    def _start_turn(self, user_id: int, chat_id: int, text: str,
+                    chat: dict, qid: int | None = None) -> None:
+        """Caller claimed busy: echo, auto-title, run in a thread."""
+        payload: dict = {"text": text}
+        if qid is not None:
+            payload["qid"] = qid
+        self.emit(chat_id, "user_message", payload)
         if chat["title"] == "New chat":
             first = " ".join(text.splitlines()[0].split())[:48].strip()
             if first:
-                self.store.chat_set_title_if_default(user_id, chat_id, first)
-        with self._lock:
-            if chat_id in self._busy:
-                self.emit(chat_id, "error",
-                          {"text": "a turn is already running in this chat"})
-                return
-            self._busy.add(chat_id)
-            self._stops[chat_id] = threading.Event()
+                self.store.chat_set_title_if_default(user_id, chat_id,
+                                                     first)
         threading.Thread(target=self._run_turn, daemon=True,
                          args=(user_id, chat_id, text)).start()
 
@@ -103,12 +126,34 @@ class Engine:
             self._release(chat_id)
 
     def _release(self, chat_id: int) -> None:
+        nxt = None
         with self._lock:
             self._busy.discard(chat_id)
             self._stops.pop(chat_id, None)
+            q = self._queue.get(chat_id)
+            if q:
+                nxt = q.pop(0)
+                if not q:
+                    self._queue.pop(chat_id, None)
+                # Re-claim under the same lock: the drained message is
+                # already a running turn, so submits cannot jump it.
+                self._busy.add(chat_id)
+                self._stops[chat_id] = threading.Event()
+        if nxt is None:
+            return
+        chat = self.store.chat_get(nxt["user_id"], chat_id)
+        if chat is None:
+            self._release(chat_id)
+            return
+        self._start_turn(nxt["user_id"], chat_id, nxt["text"], chat,
+                         qid=nxt["qid"])
 
     def stop(self, user_id: int, chat_id: int) -> bool:
-        """Signal a running turn to halt; True if one was running."""
+        """Signal the running turn to halt; True if one was running.
+
+        Queued messages are untouched: Stop stops the current turn
+        only (same semantics as force-send); cancel rows individually.
+        """
         if self.store.chat_get(user_id, chat_id) is None:
             return False
         with self._lock:
@@ -117,6 +162,45 @@ class Engine:
         if ev and running:
             ev.set()
         return bool(ev and running)
+
+    def queued(self, user_id: int, chat_id: int) -> list[dict]:
+        """Pending messages for this chat (gh #24), oldest first."""
+        with self._lock:
+            return [{"qid": i["qid"], "text": i["text"]}
+                    for i in self._queue.get(chat_id, [])
+                    if i["user_id"] == user_id]
+
+    def queue_cancel(self, user_id: int, chat_id: int,
+                     qid: int) -> bool:
+        """Drop a pending message; True if it was still waiting."""
+        with self._lock:
+            q = self._queue.get(chat_id) or []
+            item = next((i for i in q if i["qid"] == qid
+                         and i["user_id"] == user_id), None)
+            if item is None:
+                return False
+            q.remove(item)
+            if not q:
+                self._queue.pop(chat_id, None)
+        self.emit(chat_id, "unqueued", {"qid": qid})
+        return True
+
+    def queue_force(self, user_id: int, chat_id: int, qid: int) -> bool:
+        """Move a pending message to the front and stop the running
+        turn so it is the next one to run (gh #24)."""
+        with self._lock:
+            q = self._queue.get(chat_id) or []
+            item = next((i for i in q if i["qid"] == qid
+                         and i["user_id"] == user_id), None)
+            if item is None:
+                return False
+            self._queue[chat_id] = [item] + [i for i in q
+                                             if i["qid"] != qid]
+            ev = self._stops.get(chat_id)
+            running = chat_id in self._busy
+        if ev is not None and running:
+            ev.set()
+        return True
 
     def is_busy(self, chat_id: int) -> bool:
         with self._lock:
