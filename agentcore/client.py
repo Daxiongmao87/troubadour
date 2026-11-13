@@ -81,11 +81,15 @@ def chat(cfg, messages, tools=None, on_delta=None):
         except requests.RequestException:
             pass
         raise LLMError(f"LLM HTTP {resp.status_code}: {excerpt}")
-    if on_delta is not None:
+    if on_delta is not None and \
+            "event-stream" in (resp.headers.get("content-type") or ""):
         try:
             return _collect_stream(resp, on_delta)
         finally:
             resp.close()  # gh #23: Stop aborts mid-stream; free the conn
+    # Endpoint ignored stream=true and answered plain JSON (or gave no
+    # callback): parse normally. SSE-parsing a JSON body truncates the
+    # turn to empty content and zero tool_calls.
     body = resp.json()
     msg = body["choices"][0]["message"]
     calls = []
