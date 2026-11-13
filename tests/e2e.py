@@ -81,7 +81,7 @@ def drive_message(s: requests.Session, chat_id: int, text: str,
                 except (asyncio.TimeoutError, TimeoutError):
                     break
                 replay_max = max(replay_max,
-                                 json.loads(raw).get("seq", 0))
+                                 json.loads(raw).get("seq") or 0)
             await ws.send(json.dumps({"type": "user_message",
                                       "text": text}))
             end = time.time() + timeout
@@ -92,7 +92,7 @@ def drive_message(s: requests.Session, chat_id: int, text: str,
                 except (asyncio.TimeoutError, TimeoutError):
                     break
                 ev = json.loads(raw)
-                if ev.get("seq", 0) <= replay_max:
+                if (ev.get("seq") or 0) <= replay_max:
                     continue
                 events.append(ev)
                 p = ev.get("payload", ev)

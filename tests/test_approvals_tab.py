@@ -25,7 +25,18 @@ import websockets
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("TB_BASE", "http://127.0.0.1:8123")
-FAKE_PORT = int(os.environ.get("TB_FAKE_PORT", "8097"))
+
+
+def _free_port() -> int:
+    """OS-assigned free port; a fixed default once collided with a foreign
+    uvicorn on 8097 and killed this suite at startup (P=0 = crash, not red)."""
+    import socket
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+FAKE_PORT = int(os.environ.get("TB_FAKE_PORT", "0")) or _free_port()
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 STEPS = [
