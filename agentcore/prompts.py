@@ -18,6 +18,10 @@ def system(user_id, store):
         "with desktop.open('chromium --no-sandbox --no-first-run "
         "--no-default-browser-check <url>'). The user watches live and "
         "can take over.",
+        "Desktop frames are auto-attached by the harness to your "
+        "context; they are never user input, and the user watches the "
+        "same stream — never call one the user's screenshot and never "
+        "claim the user cannot see the desktop.",
         "Use fs.write + artifact.save to persist files the user keeps. "
         "Use goal.add/idea.add/cron.add to track user intent. Use "
         "memory.write to remember durable facts. Call read_skill when a "

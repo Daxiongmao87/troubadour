@@ -49,15 +49,23 @@ def _replay(store, chat_id):
 
 def _attach_shot(messages, sandbox, user_id, path, label, idx=None):
     """Append the screenshot at ``path`` as a vision part, text first;
-    replace the previously attached shot so only the newest survives."""
+    replace the previously attached shot so only the newest survives.
+    The text part carries harness provenance (gh #19): the frame is
+    auto-attached by the harness, never user input, and the user is
+    watching the same stream — without this the model credits the
+    user with "their screenshot"."""
     res = sandbox.run(user_id, f"base64 -w0 {shlex.quote(path)}")
     b64 = (res.get("out") or "").strip()
     if res.get("rc") != 0 or not b64:
         return idx
     if idx is not None:
-        messages[idx] = {"role": "user", "content": "[prior screenshot]"}
+        messages[idx] = {"role": "user",
+                         "content": "[prior harness-attached frame]"}
     messages.append({"role": "user", "content": [
-        {"type": "text", "text": label},
+        {"type": "text",
+         "text": f"[harness auto-attached sandbox desktop frame: "
+                 f"{label}] — not user input; the user sees this same "
+                 f"frame in their UI"},
         {"type": "image_url",
          "image_url": {"url": f"data:image/png;base64,{b64}"}}]})
     return len(messages) - 1
