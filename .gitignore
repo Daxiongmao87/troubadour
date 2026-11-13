@@ -7,6 +7,7 @@ SPEC.json
 .claude/
 .opencode/
 .cursor/
+TODO.md
 
 # configuration and environment — real values never committed
 .env
