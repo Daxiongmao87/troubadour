@@ -1,5 +1,6 @@
 """REST API per contract. Auth = cookie session; 401 otherwise."""
 from pathlib import Path
+import threading
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -333,7 +334,9 @@ async def sandbox_start(request: Request):
 @router.post("/sandbox/stop")
 def sandbox_stop(request: Request):
     user = user_from_request(request)
-    manager.stop(user["id"])
+    # gh #20: docker stop takes seconds; keep it off the request path
+    threading.Thread(target=manager.stop, args=(user["id"],),
+                     daemon=True).start()
     return {"ok": True}
 
 

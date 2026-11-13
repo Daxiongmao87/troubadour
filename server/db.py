@@ -52,11 +52,27 @@ class Store:
         self._lock = threading.RLock()
         path = Path(db_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(path), check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._db_path = str(path)
+        self._local = threading.local()
         self._create_schema()
+
+    @property
+    def _conn(self):
+        """This thread's sqlite connection, opened lazily.
+
+        gh #20: one shared connection serialized every REST read behind
+        engine-thread writes and exposed uncommitted rows mid-
+        transaction; per-thread connections under WAL give readers
+        snapshots instead. ``_lock`` remains for multi-statement writes.
+        """
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self._db_path)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            self._local.conn = conn
+        return conn
 
     def _create_schema(self):
         self._conn.executescript(

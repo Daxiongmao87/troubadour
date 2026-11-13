@@ -1019,3 +1019,11 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
 .create-row__hint { flex: 0 0 auto; color: var(--danger); }
 .field .btn { width: auto; align-self: flex-start; }
 .bubble__fix { align-self: flex-start; margin-top: 4px; }
+
+/* gh #20: first-paint skeleton while async views fetch */
+.skeleton { display: grid; gap: 12px; padding: 18px 4px; }
+.skeleton__row { height: 16px; border-radius: 8px;
+  background: var(--border); animation: sk-pulse 1.1s ease-in-out infinite; }
+.skeleton__row:nth-child(2) { width: 72%; }
+.skeleton__row:nth-child(3) { width: 48%; }
+@keyframes sk-pulse { 50% { opacity: .45; } }

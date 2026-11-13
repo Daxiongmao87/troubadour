@@ -99,6 +99,8 @@ class SandboxManager:
         self._lock = threading.Lock()
         self._takeovers: dict[int, bool] = {}
         self._last_active: dict[int, float] = {}
+        self._status_cache: dict[int, tuple[float, str]] = {}
+        self._status_ttl = float(os.getenv("SANDBOX_STATUS_TTL_S", "1.5"))
         self._network_ensured = False
         self._reaper_stop = threading.Event()
         self._reaper_interval = max(
@@ -189,14 +191,31 @@ class SandboxManager:
         if self.status(user_id) == "running":
             self._run(["docker", "stop", self._container(user_id)])
         self._forget_idle(user_id)
+        self._status_cache.pop(user_id, None)
 
     def start(self, user_id: int) -> None:
         """Start a stopped container and reset its idle timer."""
         self._run(["docker", "start", self._container(user_id)])
+        self._status_cache.pop(user_id, None)
         self._touch(user_id)
 
     def status(self, user_id: int) -> str:
-        """Return ``running``, ``stopped``, or ``missing`` for the account."""
+        """Return ``running``, ``stopped``, or ``missing`` for the account.
+
+        Cached for ``SANDBOX_STATUS_TTL_S`` seconds (gh #20): every
+        pane poll shelled a ``docker inspect`` inside the request;
+        lifecycle actions (create/start/stop) invalidate the entry.
+        """
+        now = time.monotonic()
+        hit = self._status_cache.get(user_id)
+        if hit and now - hit[0] < self._status_ttl:
+            return hit[1]
+        state = self._status_uncached(user_id)
+        self._status_cache[user_id] = (now, state)
+        return state
+
+    def _status_uncached(self, user_id: int) -> str:
+        """Shell ``docker inspect`` for the live container state."""
         name = self._container(user_id)
         try:
             proc = subprocess.run(
@@ -314,6 +333,7 @@ class SandboxManager:
             ]
         )
         self._touch(user_id)
+        self._status_cache.pop(user_id, None)
 
     def vnc_password(self, user_id: int) -> str:
         """Per-container x11vnc password, created on first use (0600).

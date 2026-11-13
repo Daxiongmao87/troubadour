@@ -170,7 +170,8 @@ function handleEvent(ev) {
   if (ev.type === 'user_message') state.busy[ev.chat_id] = true;
   if (ev.type === 'assistant_message' || ev.type === 'error') state.busy[ev.chat_id] = false;
   state.refreshSend?.();
-  if (ev.chat_id === state.chatId && state.view === 'chat') renderChat();
+  if (!handleEvent.pause && ev.chat_id === state.chatId
+      && state.view === 'chat') appendEvent(ev);
   if (ev.type === 'user_message' && ev.chat_id === state.chatId) {
     const c = state.chats.find((x) => x.id === state.chatId);
     if (c && c.title === 'New chat') loadChats();
@@ -387,12 +388,15 @@ function draw() {
   const inner = draw._inner;
   if (!inner) return;
   inner.textContent = '';
+  const sk = drawSkeleton();
+  inner.appendChild(sk);
   document.querySelectorAll('.tab').forEach((b) =>
     b.classList.toggle('is-active', b.dataset.tab === state.view));
-  ({
+  const done = ({
     chat: drawChat, feed: drawFeed, ideas: drawIdeas, goals: drawGoals,
     library: drawLibrary, approvals: drawApprovals, settings: drawSettings,
   }[state.view] || drawChat)(inner);
+  Promise.resolve(done).finally(() => sk.remove());
 }
 
 /* ---------------- chat ---------------- */
@@ -480,8 +484,15 @@ async function fetchEvents() {
   for (const k of handleEvent.seen) {
     if (k.startsWith(`${state.chatId}:`)) handleEvent.seen.delete(k);
   }
-  const evs = await api(`/api/chats/${state.chatId}/events?after=0`);
-  (Array.isArray(evs) ? evs : evs.events || []).forEach((ev) => handleEvent(ev));
+  /* gh #20: replay fills state.events only; renderChat paints once. */
+  handleEvent.pause = true;
+  try {
+    const evs = await api(`/api/chats/${state.chatId}/events?after=0`);
+    (Array.isArray(evs) ? evs : evs.events || [])
+      .forEach((ev) => handleEvent(ev));
+  } finally {
+    handleEvent.pause = false;
+  }
   return state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
 }
@@ -504,6 +515,30 @@ function renderChat() {
     if (sc) sc.scrollTop = sc.scrollHeight;
     if (pill) pill.hidden = true;
   } else if (pill) pill.hidden = false;
+}
+/* gh #20: one appended node per live event; a full renderChat() on every
+   WS event re-rendered every bubble (markdown included) per token. */
+function appendEvent(ev) {
+  const inner = $('.chat__inner');
+  const sc = $('.content');
+  if (!inner) return;
+  const wasBottom = !sc
+    || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
+  inner.appendChild(renderEvent(ev));
+  const pill = $('.newmsg');
+  if (wasBottom) {
+    if (sc) sc.scrollTop = sc.scrollHeight;
+    if (pill) pill.hidden = true;
+  } else if (pill) pill.hidden = false;
+}
+
+/* gh #20: placeholder rows painted synchronously; draw() removes them
+   when the async view resolves, so tab switches never flash blank. */
+function drawSkeleton() {
+  const wrap = el('div', 'skeleton');
+  wrap.append(el('div', 'skeleton__row'), el('div', 'skeleton__row'),
+    el('div', 'skeleton__row'));
+  return wrap;
 }
 
 function renderEvent(ev) {
@@ -953,10 +988,10 @@ async function refreshSandbox() {
                   .catch(() => { /* not owner/absent: leave as-is */ });
               }, { once: true });
             } else {
-              setTimeout(refreshSandbox, 2000);
+              setTimeout(refreshSandbox, 5000);
             }
           })
-          .catch(() => setTimeout(refreshSandbox, 2000));
+          .catch(() => setTimeout(refreshSandbox, 5000));
       }
     }
     if (hint) hint.style.display = s.status === 'running' ? 'none' : '';

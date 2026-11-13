@@ -1,0 +1,130 @@
+"""Regression tests for gh #20 (client render path, via Playwright).
+
+Pins the mechanisms, not the symptom:
+  1. A live WS event appends exactly one node; existing bubble nodes are
+     NOT rebuilt (expando property survives the append).
+  2. Scrolled-up: a new event shows the pill and does not move scrollTop.
+     Pinned: a new event keeps the view at the bottom and hides the pill.
+  3. Tab switch paints the skeleton synchronously, before the view's
+     /api fetch resolves (delayed route; skeleton visible while pending).
+
+Script-style like the other tests/: PASS/FAIL per check, exit non-zero on
+any FAIL. Needs the live server ($TB_BASE, default 127.0.0.1:8123).
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+
+import requests
+from playwright.sync_api import sync_playwright
+
+BASE = os.environ.get("TB_BASE", "http://127.0.0.1:8123")
+TS = int(time.time())
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((name, ok))
+    print(f"{'PASS' if ok else 'FAIL'} {name} {detail[:160]}")
+
+
+def main() -> None:
+    s = requests.Session()
+    r = s.post(f"{BASE}/api/register",
+               json={"email": f"render{TS}@x.io", "password": "pass-123"},
+               timeout=10)
+    assert r.status_code == 201, r.text
+    cookie = s.cookies.get("tb_session")
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.evaluate(
+            "c => document.cookie = 'tb_session=' + c + '; path=/'", cookie)
+        page.goto(BASE, wait_until="networkidle")
+        page.wait_for_selector(".sidebar__new", timeout=5000)
+        page.click(".sidebar__new")
+        page.wait_for_selector(".composer__hint", timeout=5000)
+        chat_id = page.evaluate("state.chatId")
+
+        # Seed 80 events client-side (same path a live WS flood takes).
+        page.evaluate(
+            """(cid) => {
+              for (let i = 1; i <= 80; i++) {
+                handleEvent({ chat_id: cid, seq: i, type: 'assistant_message',
+                  payload: { text: 'bubble ' + i + ' with some words to render' },
+                  created_at: Date.now() / 1000 });
+              }
+            }""", chat_id)
+        page.wait_for_selector(".chat__inner > *", timeout=5000)
+        n0 = page.evaluate("document.querySelectorAll('.chat__inner > *').length")
+
+        # 1. Append-one-node without rebuilding existing nodes.
+        page.evaluate(
+            """(cid) => {
+              const inner = document.querySelector('.chat__inner');
+              inner.lastElementChild.__mark = 'keep';
+              window.__before = inner.childElementCount;
+              handleEvent({ chat_id: cid, seq: 999, type: 'user_message',
+                payload: { text: 'live' }, created_at: Date.now() / 1000 });
+              window.__after = inner.childElementCount;
+              window.__kept = inner.children[window.__before - 1]?.__mark;
+            }""", chat_id)
+        grew = page.evaluate("__after - __before")
+        kept = page.evaluate("__kept")
+        check("append_exactly_one_node", grew == 1, f"grew={grew}")
+        check("existing_nodes_not_rebuilt", kept == "keep", f"mark={kept}")
+
+        # 2a. Scrolled up: pill shows, scrollTop untouched.
+        page.evaluate("document.querySelector('.content').scrollTop = 0")
+        page.evaluate(
+            """(cid) => {
+              handleEvent({ chat_id: cid, seq: 1000, type: 'assistant_message',
+                payload: { text: 'while away' }, created_at: Date.now() / 1000 });
+            }""", chat_id)
+        pill_up = page.evaluate("!document.querySelector('.newmsg').hidden")
+        st = page.evaluate("document.querySelector('.content').scrollTop")
+        check("scrolled_up_shows_pill", pill_up)
+        check("scrolled_up_keeps_position", st == 0, f"scrollTop={st}")
+
+        # 2b. Pinned at bottom: stays pinned, pill hidden.
+        page.evaluate(
+            """() => { const c = document.querySelector('.content');
+                        c.scrollTop = c.scrollHeight; }""")
+        page.evaluate("() => { document.querySelector('.newmsg').hidden = true; }")
+        page.evaluate(
+            """(cid) => {
+              handleEvent({ chat_id: cid, seq: 1001, type: 'assistant_message',
+                payload: { text: 'at bottom' }, created_at: Date.now() / 1000 });
+            }""", chat_id)
+        pinned = page.evaluate(
+            """() => { const c = document.querySelector('.content');
+                       return c.scrollHeight - c.scrollTop - c.clientHeight < 4; }""")
+        pill_hidden = page.evaluate("document.querySelector('.newmsg').hidden")
+        check("bottom_stays_pinned", pinned)
+        check("pinned_hides_pill", pill_hidden)
+
+        # 3. Skeleton paints synchronously on tab switch (delayed /api/feed).
+        def delay(route):
+            time.sleep(0.8)
+            route.continue_()
+
+        page.route("**/api/feed", delay)
+        page.click("button.tab[data-tab='feed']")
+        skel = page.evaluate("!!document.querySelector('.skeleton')")
+        check("skeleton_painted_before_data", skel)
+        page.unroute("**/api/feed")
+        page.wait_for_selector(".skeleton", state="detached", timeout=5000)
+
+        browser.close()
+
+    fails = [r for r in RESULTS if not r[1]]
+    print(f"TOTAL {len(RESULTS)} FAIL {len(fails)}")
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()
