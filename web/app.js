@@ -9,7 +9,7 @@ const state = {
   events: [], theme: localStorage.getItem('tb-theme') || 'light',
   paneOpen: localStorage.getItem('tb-pane') === '1',
   takeover: false, sandboxStatus: 'missing', memName: 'MEMORY', memBase: null,
-  chatScroll: {}, errors: [], llmSet: true, clipRead: false,
+  chatScroll: {}, tabScroll: {}, errors: [], llmSet: true, clipRead: false,
 };
 
 function el(tag, cls, text) {
@@ -331,6 +331,9 @@ async function renderShell() {
   content.addEventListener('scroll', () => {
     if (state.view === 'chat' && state.chatId) {
       state.chatScroll[state.chatId] = content.scrollTop;
+    } else if (state.view !== 'chat') {
+      /* gh #22: tabs are companion context — remember where you were. */
+      state.tabScroll[state.view] = content.scrollTop;
     }
   });
   main.appendChild(content);
@@ -481,6 +484,10 @@ function draw() {
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   const inner = draw._inner;
   if (!inner) return;
+  /* gh #22: capture the target position BEFORE the rebuild; the
+     shrink-to-zero scroll this clear causes fires the listener under
+     the NEW view, which would clobber the saved value. */
+  const keepScroll = state.view !== 'chat' ? state.tabScroll[state.view] : null;
   inner.textContent = '';
   const sk = drawSkeleton();
   inner.appendChild(sk);
@@ -490,7 +497,13 @@ function draw() {
     chat: drawChat, feed: drawFeed, ideas: drawIdeas, goals: drawGoals,
     library: drawLibrary, approvals: drawApprovals, settings: drawSettings,
   }[state.view] || drawChat)(inner);
-  Promise.resolve(done).finally(() => sk.remove());
+  Promise.resolve(done).finally(() => {
+    sk.remove();
+    if (state.view !== 'chat') {
+      const sc = $('.content');
+      if (sc && keepScroll != null) sc.scrollTop = keepScroll;
+    }
+  });
 }
 
 /* ---------------- chat ---------------- */
@@ -770,13 +783,18 @@ function ideaCard(i) {
       const c = await api('/api/chats', { body: { title: 'New chat' } });
       await loadChats(); state.chatId = c.id; connectWs();
     }
-    nav('chat');
     const sendNow = (n) => {
       if (state.ws && state.ws.readyState === 1) {
         state.ws.send(JSON.stringify({ type: 'user_message', text }));
+        /* gh #22: the work is cross-pane; navigation is not part of
+           sending. The toast carries the way back, the browse stays. */
+        toast('Sent to chat', {
+          action: { label: 'Open chat', fn: () => nav('chat') },
+        });
       } else if (n > 0) {
         setTimeout(() => sendNow(n - 1), 300);
       } else {
+        nav('chat');
         const ta = $('.composer__ta');
         if (ta) { ta.value = text; ta.focus(); }
       }
