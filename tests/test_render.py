@@ -125,6 +125,40 @@ def main() -> None:
         check("bottom_stays_pinned", pinned)
         check("pinned_hides_pill", pill_hidden)
 
+        # 2d. gh #28/#37: a bare URL renders as a link and does not crash
+        #     the renderer (the uncaptured bare-URL group read as m[6]).
+        errs = []
+        page.on("pageerror", lambda e: errs.append(str(e)))
+        page.evaluate(
+            """(cid) => { handleEvent({ chat_id: cid, seq: 1100,
+              type: 'assistant_message',
+              payload: { text: 'see https://example.com/a, ok' },
+              created_at: Date.now() / 1000 }); }""", chat_id)
+        href = page.evaluate(
+            """() => { const as = document.querySelectorAll(
+                         '.bubble--agent a');
+                       return as.length
+                           ? as[as.length - 1].getAttribute('href')
+                           : null; }""")
+        check("bare_url_renders_as_link",
+              href == "https://example.com/a", f"href={href}")
+        check("bare_url_renders_without_pageerror", not errs,
+              f"errs={errs[:1]}")
+
+        # 2e. gh #21: mobile. The media block restyles .content padding
+        # AFTER the chat override; the composer must still seat flush at
+        # the viewport bottom with history overflowing above it.
+        page.set_viewport_size({"width": 375, "height": 667})
+        page.evaluate("document.querySelector('.content').scrollTop = 0")
+        page.wait_for_timeout(300)
+        mgap = page.evaluate(
+            """() => { const r = document.querySelector('.composer')
+                           .getBoundingClientRect();
+                       return Math.round(innerHeight - r.bottom); }""")
+        check("composer_flush_bottom_mobile", abs(mgap) <= 4, f"gap={mgap}")
+        page.set_viewport_size({"width": 1280, "height": 900})
+        page.wait_for_timeout(200)
+
         # 3. Skeleton paints synchronously on tab switch (delayed /api/feed).
         def delay(route):
             time.sleep(0.8)
