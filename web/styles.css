@@ -1027,3 +1027,11 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
 .skeleton__row:nth-child(2) { width: 72%; }
 .skeleton__row:nth-child(3) { width: 48%; }
 @keyframes sk-pulse { 50% { opacity: .45; } }
+
+/* gh #31: expanded tool payload — capped scroll region, subtle toggle. */
+.tool__more { margin-top: 4px; }
+.tool__more summary { cursor: pointer; color: var(--muted); font-size: 12px;
+  user-select: none; }
+.tool__more pre { max-height: 340px; overflow: auto; margin: 4px 0 0;
+  white-space: pre-wrap; word-break: break-word;
+  color: var(--muted); font-size: 12.5px; line-height: 1.55; }

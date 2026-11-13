@@ -607,6 +607,10 @@ function drawSkeleton() {
   return wrap;
 }
 
+function fmtSize(n) {
+  return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
+}
+
 function renderEvent(ev) {
   const p = ev.payload || {};
   const t = ev.type;
@@ -634,16 +638,28 @@ function renderEvent(ev) {
     return b;
   }
   if (t === 'tool_call' || t === 'tool_result') {
+    /* gh #31: never silently truncate — preview 600 chars, full text
+       in a scrollable <details> (args pretty-printed when expanded),
+       and the head always carries the payload size. */
+    const full = t === 'tool_call'
+      ? JSON.stringify(p.args === undefined ? null : p.args)
+      : String(p.output || '');
     const card = el('div', 'tool');
     const head = el('div', 'tool__head');
-    head.appendChild(el('span', null, t === 'tool_call'
-      ? `⚙ ${p.name}` : `↩ ${p.ok ? 'ok' : 'failed'}`));
+    head.appendChild(el('span', null, (t === 'tool_call'
+      ? `⚙ ${p.name}` : `↩ ${p.ok ? 'ok' : 'failed'}`)
+      + ` · ${fmtSize(full.length)}`));
     card.appendChild(head);
-    const body = el('div', 'tool__body');
-    body.textContent = t === 'tool_call'
-      ? JSON.stringify(p.args).slice(0, 400)
-      : String(p.output || '').slice(0, 600);
-    card.appendChild(body);
+    if (full.length > 600) {
+      card.appendChild(el('div', 'tool__body', full.slice(0, 600)));
+      const det = el('details', 'tool__more');
+      det.appendChild(el('summary', null, '… show more'));
+      det.appendChild(el('pre', null, t === 'tool_call'
+        ? JSON.stringify(p.args, null, 2) : full));
+      card.appendChild(det);
+    } else {
+      card.appendChild(el('div', 'tool__body', full));
+    }
     return card;
   }
   if (t === 'approval_request') return renderApproval(ev, p);
