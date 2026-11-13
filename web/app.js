@@ -8,7 +8,7 @@ const state = {
   user: null, chats: [], chatId: null, ws: null, view: 'chat', busy: {},
   events: [], theme: localStorage.getItem('tb-theme') || 'light',
   paneOpen: localStorage.getItem('tb-pane') === '1',
-  takeover: false, sandboxStatus: 'missing', memName: 'MEMORY',
+  takeover: false, sandboxStatus: 'missing', memName: 'MEMORY', memBase: null,
   chatScroll: {}, errors: [], llmSet: true, clipRead: false,
 };
 
@@ -81,6 +81,45 @@ function promptModal(title, value, onok) {
   document.body.appendChild(ov);
   i.focus();
 }
+
+/* gh #26: unsaved memory text is silently destroyed by any re-render
+   of the Settings view — tab clicks, sidebar actions, and the pane
+   toggle all rebuild the textarea. memGuard gates every such redraw
+   behind a confirm; beforeunload covers closing the tab. The modal
+   mirrors promptModal (gh #10 replaced native dialogs). */
+function confirmModal(title, okLabel, onok) {
+  const ov = el('div', 'overlay');
+  const card = el('div', 'modal__card');
+  card.appendChild(el('h3', null, title));
+  const row = el('div', 'modal__row');
+  const no = el('button', 'btn btn--ghost btn--sm', 'Keep editing');
+  const ok = el('button', 'btn btn--danger-ghost btn--sm', okLabel);
+  no.onclick = () => ov.remove();
+  ok.onclick = () => { ov.remove(); onok(); };
+  row.append(no, ok);
+  card.appendChild(row);
+  ov.appendChild(card);
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  document.body.appendChild(ov);
+  no.focus();
+}
+function memDirty() {
+  const ta = $('.memory__ta');
+  return !!ta && typeof state.memBase === 'string'
+    && ta.value !== state.memBase;
+}
+function memGuard(fn) {
+  if (!memDirty()) { fn(); return; }
+  confirmModal(`Discard changes to ${state.memName}?`, 'Discard', fn);
+}
+/* gh #26: one choke point for view changes — any redraw of Settings
+   while dirty asks instead of discarding. */
+function nav(view) {
+  memGuard(() => { state.view = view; draw(); });
+}
+window.onbeforeunload = (e) => {
+  if (memDirty()) { e.preventDefault(); e.returnValue = ''; }
+};
 
 /* ---------------- auth ---------------- */
 
@@ -202,17 +241,17 @@ async function renderShell() {
   const sHead = el('div', 'sidebar__head');
   sHead.appendChild(el('span', 'wordmark', 'T'));
   const newBtn = el('button', 'sidebar__new', '＋ New chat');
-  newBtn.onclick = async () => {
+  newBtn.onclick = () => memGuard(async () => {
     const c = await api('/api/chats', { body: { title: 'New chat' } });
     await loadChats(); state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
-  };
+  });
   sHead.appendChild(newBtn);
   side.appendChild(sHead);
   const list = el('nav', 'sidebar__list');
   side.appendChild(list);
   const foot = el('div', 'sidebar__foot');
   const setBtn = el('button', null, '⚙ Settings');
-  setBtn.onclick = () => { state.view = 'settings'; draw(); };
+  setBtn.onclick = () => nav('settings');
   const outBtn = el('button', null, '⎋ Sign out');
   outBtn.onclick = async () => { await api('/api/logout', { method: 'POST' }); renderAuth(); };
   foot.append(setBtn, outBtn);
@@ -237,7 +276,7 @@ async function renderShell() {
   TABS.forEach((t) => {
     const b = el('button', 'tab', t[0].toUpperCase() + t.slice(1));
     b.dataset.tab = t;
-    b.onclick = () => { state.view = t; draw(); };
+    b.onclick = () => nav(t);
     tabs.appendChild(b);
   });
   const av = el('button', 'avatar');
@@ -249,12 +288,12 @@ async function renderShell() {
   av.append(circle, st);
   av.onclick = showActivity;
   const paneBtn = el('button', 'header__toggle', '🖥 Sandbox');
-  paneBtn.onclick = () => {
+  paneBtn.onclick = () => memGuard(() => {
     state.paneOpen = !state.paneOpen;
     localStorage.setItem('tb-pane', state.paneOpen ? '1' : '0');
     pane.classList.toggle('open', state.paneOpen);
     draw();
-  };
+  });
   header.append(burger, tabs, av, paneBtn);
   main.appendChild(header);
   const content = el('div', 'content');
@@ -342,23 +381,25 @@ async function loadChats() {
     /* gh #9: chat delete is reversible — 5 s undo toast, DELETE after */
     const del = el('span', 'thread__del', '🗑');
     del.title = 'Delete chat';
-    del.onclick = async (e) => {
+    del.onclick = (e) => {
       e.stopPropagation();
-      const id = c.id;
-      state.chats = state.chats.filter((x) => x.id !== id);
-      if (state.chatId === id) state.chatId = state.chats[0] ? state.chats[0].id : null;
-      loadChats(); draw();
-      let undone = false;
-      toast('Chat deleted', {
-        ms: 5200,
-        action: { label: 'Undo', fn: () => { undone = true; loadChats(); } },
+      memGuard(async () => {
+        const id = c.id;
+        state.chats = state.chats.filter((x) => x.id !== id);
+        if (state.chatId === id) state.chatId = state.chats[0] ? state.chats[0].id : null;
+        loadChats(); draw();
+        let undone = false;
+        toast('Chat deleted', {
+          ms: 5200,
+          action: { label: 'Undo', fn: () => { undone = true; loadChats(); } },
+        });
+        setTimeout(async () => {
+          if (undone) return;
+          await api(`/api/chats/${id}`, { method: 'DELETE' });
+          if (state.chatId === id) { state.chatId = null; connectWs(); }
+          loadChats();
+        }, 5000);
       });
-      setTimeout(async () => {
-        if (undone) return;
-        await api(`/api/chats/${id}`, { method: 'DELETE' });
-        if (state.chatId === id) { state.chatId = null; connectWs(); }
-        loadChats();
-      }, 5000);
     };
     const ren = el('span', 'thread__del', '✎');
     ren.title = 'Rename chat';
@@ -372,7 +413,9 @@ async function loadChats() {
       });
     };
     row.append(ren, del);
-    row.onclick = () => { state.chatId = c.id; state.view = 'chat'; connectWs(); draw(); };
+    row.onclick = () => memGuard(() => {
+      state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
+    });
     list.appendChild(row);
   });
 }
@@ -409,7 +452,7 @@ function drawChat(root) {
       c.append(el('div', 'empty__title', 'No model configured'),
         el('p', null, 'Point Troubadour at an OpenAI-compatible endpoint to start.'));
       const b = el('button', 'btn btn--primary btn--sm', 'Configure model');
-      b.onclick = () => { state.view = 'settings'; draw(); };
+      b.onclick = () => nav('settings');
       c.appendChild(b);
       root.appendChild(c);
       return;
@@ -558,7 +601,7 @@ function renderEvent(ev) {
       /* gh #4: the LLM-not-configured error carries its fix */
       const go = el('button', 'btn btn--sm btn--ghost bubble__fix',
         'Open Settings →');
-      go.onclick = () => { state.view = 'settings'; draw(); };
+      go.onclick = () => nav('settings');
       b.appendChild(go);
     }
     if (t === 'assistant_message' || t === 'user_message') {
@@ -659,7 +702,7 @@ function ideaCard(i) {
       const c = await api('/api/chats', { body: { title: 'New chat' } });
       await loadChats(); state.chatId = c.id; connectWs();
     }
-    state.view = 'chat'; draw();
+    nav('chat');
     const sendNow = (n) => {
       if (state.ws && state.ws.readyState === 1) {
         state.ws.send(JSON.stringify({ type: 'user_message', text }));
@@ -945,27 +988,40 @@ async function drawSettings(root) {
   const g3 = el('div', 'settings-group');
   g3.appendChild(el('h3', null, 'Memory files'));
   const tabs = el('div', 'memory-tabs');
+  /* gh #26: bound label + filename-aware aria/Save; memBase holds the
+     loaded/saved text so memDirty can see unsaved edits. */
+  const memField = el('div', 'field');
+  const memLab = el('label', null, 'Text of MEMORY');
+  memLab.htmlFor = 'memory-ta';
   const ta = el('textarea', 'memory__ta');
   ta.rows = 8;
+  ta.id = 'memory-ta';
+  ta.setAttribute('aria-label', 'Memory file MEMORY');
+  memField.append(memLab, ta);
+  const saveMem = el('button', 'btn btn--sm btn--primary', 'Save MEMORY');
   const load = async (name) => {
     state.memName = name;
     tabs.querySelectorAll('button').forEach((b) =>
       b.classList.toggle('is-active', b.textContent === name));
     const m = await api(`/api/memory/${name}`);
     ta.value = m.text || '';
+    state.memBase = ta.value;
+    memLab.textContent = 'Text of ' + name;
+    ta.setAttribute('aria-label', 'Memory file ' + name);
+    saveMem.textContent = 'Save ' + name;
   };
   ['MEMORY', 'SOUL', 'IDENTITY'].forEach((n2) => {
     const b = el('button', null, n2);
-    b.onclick = () => load(n2);
+    b.onclick = () => memGuard(() => load(n2));
     tabs.appendChild(b);
   });
-  const saveMem = el('button', 'btn btn--sm btn--primary', 'Save memory');
   saveMem.onclick = async () => {
     await api(`/api/memory/${state.memName}`,
       { method: 'PUT', body: { text: ta.value } });
+    state.memBase = ta.value;
     toast('memory saved');
   };
-  g3.append(tabs, ta, saveMem);
+  g3.append(tabs, memField, saveMem);
   root.append(g1, g2, g3);
   load('MEMORY');
 }
