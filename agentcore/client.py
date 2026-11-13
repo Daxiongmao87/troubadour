@@ -82,7 +82,10 @@ def chat(cfg, messages, tools=None, on_delta=None):
             pass
         raise LLMError(f"LLM HTTP {resp.status_code}: {excerpt}")
     if on_delta is not None:
-        return _collect_stream(resp, on_delta)
+        try:
+            return _collect_stream(resp, on_delta)
+        finally:
+            resp.close()  # gh #23: Stop aborts mid-stream; free the conn
     body = resp.json()
     msg = body["choices"][0]["message"]
     calls = []

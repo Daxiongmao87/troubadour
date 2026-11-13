@@ -26,6 +26,15 @@ class Engine:
     # -- events -----------------------------------------------------------------
 
     def emit(self, chat_id: int, type: str, payload: dict) -> dict:
+        if type == "assistant_delta":
+            # gh #23: UI-only token frame. Never stored — one row per
+            # chunk would flood the log and every replay; the final
+            # assistant_message row carries the authoritative text.
+            self.hub.publish(chat_id, {"id": None, "chat_id": chat_id,
+                                       "seq": None, "type": type,
+                                       "payload": payload,
+                                       "created_at": time.time()})
+            return {}
         row = self.store.events_append(chat_id, type, payload)
         self.hub.publish(chat_id, row)
         return row

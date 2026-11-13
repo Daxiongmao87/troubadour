@@ -12,13 +12,14 @@ Usage:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import threading
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 app = FastAPI()
 _lock = threading.Lock()
@@ -55,18 +56,58 @@ def _reply(message: dict[str, Any]) -> JSONResponse:
     )
 
 
+def _chunks(text: str) -> list[str]:
+    """Split content into FAKE_STREAM_CHUNK-char pieces (default: whole)."""
+    n = int(os.environ.get("FAKE_STREAM_CHUNK", "0"))
+    if n <= 0 or len(text) <= n:
+        return [text]
+    return [text[i:i + n] for i in range(0, len(text), n)]
+
+
+def _tc(c: dict, i: int) -> dict:
+    """One scripted tool call as an SSE delta; accepts both the flat
+    {name, arguments} and the OpenAI-nested {function: {...}} shapes."""
+    fn = c.get("function") or {}
+    return {"index": i, "id": c.get("id") or f"call_{i}",
+            "function": {"name": fn.get("name") or c.get("name", ""),
+                         "arguments": fn.get("arguments")
+                         or c.get("arguments", "")}}
+
+
+async def _sse(message: dict[str, Any]):
+    """One assistant message as an OpenAI-style SSE completion. Content
+    streams in FAKE_STREAM_CHUNK pieces spaced by FAKE_STREAM_DELAY_S;
+    tool_calls arrive whole in one delta (arguments not fragmented)."""
+    delay = float(os.environ.get("FAKE_STREAM_DELAY_S", "0"))
+    content = message.get("content") or ""
+    for piece in (_chunks(content) if content else []):
+        yield "data: " + json.dumps(
+            {"choices": [{"delta": {"content": piece}}]}) + "\n\n"
+        if delay:
+            await asyncio.sleep(delay)
+    calls = message.get("tool_calls")
+    if calls:
+        yield "data: " + json.dumps({"choices": [{"delta": {"tool_calls":
+            [_tc(c, i) for i, c in enumerate(calls)]}}]}) + "\n\n"
+    yield "data: [DONE]\n\n"
+
+
 @app.post("/v1/chat/completions")
-async def completions(request: Request) -> JSONResponse:
-    """Return the next scripted assistant message, in call order."""
+async def completions(request: Request):
+    """Return the next scripted assistant message, in call order;
+    stream it as SSE when the request asks for stream=true."""
     global _step
-    await request.json()
+    body = await request.json()
     steps = _steps()
     with _lock:
         idx = _step
         _step += 1
-    if idx < len(steps):
-        return _reply(steps[idx])
-    return _reply({"role": "assistant", "content": "All scripted steps done."})
+    message = (steps[idx] if idx < len(steps) else
+               {"role": "assistant", "content": "All scripted steps done."})
+    if body.get("stream"):
+        return StreamingResponse(_sse(message),
+                                 media_type="text/event-stream")
+    return _reply(message)
 
 
 @app.post("/v1/chat/completions/reset")

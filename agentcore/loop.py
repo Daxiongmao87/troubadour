@@ -14,6 +14,10 @@ from . import client, prompts, tools
 
 _SHOT = re.compile(r"(/home/guest/workspace/screenshots/\S+\.png)")
 
+class _StopStream(Exception):
+    """Raised from the delta callback when Stop fires mid-stream."""
+
+
 
 
 def _replay(store, chat_id):
@@ -94,12 +98,26 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     shot_idx = _attach_latest_shot(messages, sandbox, user_id) \
         if cfg.get("vision", True) else None
     takeover_notified = False
+
+    def on_delta(piece):
+        """Stream one content chunk; abort the call if Stop fired
+        (gh #23: pre-fix, stop was only checked between whole calls)."""
+        stop = cfg.get("_stop")
+        if stop is not None and stop.is_set():
+            raise _StopStream()
+        emit("assistant_delta", {"text": piece})
+
     while True:
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
             emit("assistant_message", {"text": "Stopped."})
             return
-        resp = client.chat(cfg, messages, tools.TOOL_SCHEMAS)
+        try:
+            resp = client.chat(cfg, messages, tools.TOOL_SCHEMAS,
+                               on_delta=on_delta)
+        except _StopStream:
+            emit("assistant_message", {"text": "Stopped."})
+            return
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
         if not calls:

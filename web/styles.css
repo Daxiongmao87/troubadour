@@ -1044,3 +1044,10 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   display: inline-block; text-align: center; }
 .tab__badge[hidden] { display: none; }
 .list-item .approval__actions { margin-left: auto; }
+
+/* gh #23: provisional token-stream bubble - raw text while deltas arrive;
+   the caret marks "still generating". */
+.bubble--stream .b__body { white-space: pre-wrap; }
+.bubble--stream .b__body::after { content: '\258D'; margin-left: 1px;
+  animation: stream-caret 1s steps(2, start) infinite; }
+@keyframes stream-caret { 50% { opacity: 0; } }

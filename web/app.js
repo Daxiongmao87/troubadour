@@ -9,7 +9,7 @@ const state = {
   events: [], theme: localStorage.getItem('tb-theme') || 'light',
   paneOpen: localStorage.getItem('tb-pane') === '1',
   takeover: false, sandboxStatus: 'missing', memName: 'MEMORY', memBase: null,
-  chatScroll: {}, tabScroll: {}, errors: [], llmSet: true, clipRead: false,
+  chatScroll: {}, tabScroll: {}, streamNode: null, errors: [], llmSet: true,
 };
 
 function el(tag, cls, text) {
@@ -202,10 +202,13 @@ function connectWs() {
 }
 
 function handleEvent(ev) {
+  /* gh #23: token deltas bypass dedupe/history (seq null, never stored). */
+  if (ev.type === 'assistant_delta') { streamAppend(ev); return; }
   const key = `${ev.chat_id}:${ev.seq}`;
   if (handleEvent.seen.has(key)) return;
   handleEvent.seen.add(key);
   state.events.push(ev);
+  if (ev.chat_id === state.chatId) streamClear();
   if (ev.type === 'user_message') state.busy[ev.chat_id] = true;
   if (ev.type === 'assistant_message' || ev.type === 'error') state.busy[ev.chat_id] = false;
   if (ev.type === 'approval_request' || ev.type === 'approval_resolved')
@@ -603,6 +606,19 @@ async function fetchEvents() {
   return state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
 }
+/* gh #18/#23: one owner for "pin to bottom only if already there, else
+   pill" - renderChat, appendEvent and the token stream share it. */
+function atBottom(sc) {
+  return !sc || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
+}
+
+function pinOrPill(sc, wasBottom) {
+  const pill = $('.newmsg');
+  if (wasBottom) {
+    if (sc) sc.scrollTop = sc.scrollHeight;
+    if (pill) pill.hidden = true;
+  } else if (pill) pill.hidden = false;
+}
 
 /* gh #18: the scroller is .content, not .chat__scroll (which never
    overflows). Pin to bottom only when the user was already there;
@@ -611,17 +627,13 @@ function renderChat() {
   const inner = $('.chat__inner');
   if (!inner) return;
   const sc = $('.content');
-  const wasBottom = !sc
-    || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
+  const wasBottom = atBottom(sc);
+  streamClear();
   inner.textContent = '';
   const evs = state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
   evs.forEach((ev) => inner.appendChild(renderEvent(ev)));
-  const pill = $('.newmsg');
-  if (wasBottom) {
-    if (sc) sc.scrollTop = sc.scrollHeight;
-    if (pill) pill.hidden = true;
-  } else if (pill) pill.hidden = false;
+  pinOrPill(sc, wasBottom);
 }
 /* gh #20: one appended node per live event; a full renderChat() on every
    WS event re-rendered every bubble (markdown included) per token. */
@@ -629,14 +641,35 @@ function appendEvent(ev) {
   const inner = $('.chat__inner');
   const sc = $('.content');
   if (!inner) return;
-  const wasBottom = !sc
-    || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
+  const wasBottom = atBottom(sc);
   inner.appendChild(renderEvent(ev));
-  const pill = $('.newmsg');
-  if (wasBottom) {
-    if (sc) sc.scrollTop = sc.scrollHeight;
-    if (pill) pill.hidden = true;
-  } else if (pill) pill.hidden = false;
+  pinOrPill(sc, wasBottom);
+}
+
+/* gh #23: live token paint. assistant_delta frames are transient (the
+   engine publishes but never stores them); they accumulate in one
+   provisional bubble that the first persisted event of the turn replaces.
+   Reload replays persisted rows only - live view and history match. */
+function streamAppend(ev) {
+  if (!state.chatId || ev.chat_id !== state.chatId || state.view !== 'chat')
+    return;
+  const inner = $('.chat__inner');
+  if (!inner) return;
+  const sc = $('.content');
+  const wasBottom = atBottom(sc);
+  if (!state.streamNode) {
+    state.streamNode = el('div', 'bubble bubble--agent bubble--stream');
+    state.streamNode.appendChild(el('div', 'b__body'));
+    inner.appendChild(state.streamNode);
+  }
+  state.streamNode.firstChild.textContent +=
+    (ev.payload && ev.payload.text) || '';
+  pinOrPill(sc, wasBottom);
+}
+
+function streamClear() {
+  if (state.streamNode) state.streamNode.remove();
+  state.streamNode = null;
 }
 
 /* gh #20: placeholder rows painted synchronously; draw() removes them
