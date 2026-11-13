@@ -50,6 +50,13 @@ def main() -> None:
         page.wait_for_selector(".composer__hint", timeout=5000)
         chat_id = page.evaluate("state.chatId")
 
+        # gh #21: a fresh chat (no overflow yet) must still seat the
+        # composer at the viewport bottom, not float it under the header.
+        gap = page.evaluate(
+            """() => { const r = document.querySelector('.composer')
+                           .getBoundingClientRect();
+                       return Math.round(innerHeight - r.bottom); }""")
+        check("composer_bottom_in_empty_chat", abs(gap) <= 4, f"gap={gap}")
         # Seed 80 events client-side (same path a live WS flood takes).
         page.evaluate(
             """(cid) => {
@@ -89,6 +96,17 @@ def main() -> None:
         st = page.evaluate("document.querySelector('.content').scrollTop")
         check("scrolled_up_shows_pill", pill_up)
         check("scrolled_up_keeps_position", st == 0, f"scrollTop={st}")
+
+        # 2c. gh #21: history scrolls; the composer must stay on screen.
+        vis = page.evaluate(
+            """() => { const c = document.querySelector('.composer');
+                       if (!c) return 'missing';
+                       const r = c.getBoundingClientRect();
+                       return (r.top >= 0 && r.bottom <= innerHeight)
+                           ? 'pinned'
+                           : 'off:' + r.top.toFixed(0) + ',' + r.bottom.toFixed(0); }""")
+        check("composer_pinned_while_scrolled_up", vis == "pinned",
+              f"state={vis}")
 
         # 2b. Pinned at bottom: stays pinned, pill hidden.
         page.evaluate(

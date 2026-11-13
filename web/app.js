@@ -500,6 +500,13 @@ function draw() {
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   const inner = draw._inner;
   if (!inner) return;
+  /* gh #21: the chat view pins its composer to the scrollport bottom;
+     every other view keeps the padded scrolling surface. */
+  const cont = $('.content');
+  if (cont) {
+    cont.classList.toggle('content--chat',
+      state.view === 'chat' && !!state.chatId);
+  }
   /* gh #22: capture the target position BEFORE the rebuild; the
      shrink-to-zero scroll this clear causes fires the listener under
      the NEW view, which would clobber the saved value. */

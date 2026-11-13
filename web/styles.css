@@ -291,6 +291,20 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
 }
 .content__inner { max-width: 820px; margin: 0 auto; }
 
+/* gh #21: with a chat open the composer stays pinned at the scroller
+   bottom while history scrolls beneath it. .content remains the scroll
+   owner (gh #18/#20), so this pins inside it instead of re-parenting.
+   The stretch (inner fills the scroller, chat fills the inner) seats
+   the composer at the viewport bottom in SHORT chats too, where sticky
+   is inert because there is nothing to scroll. */
+/* two classes: the mobile media block restyles .content padding after
+   this rule at equal specificity and would restore the bottom gap */
+.content.content--chat { padding-bottom: 0; }
+.content--chat .content__inner { min-height: 100%; display: flex;
+  flex-direction: column; }
+.content--chat .chat { flex: 1 1 auto; min-height: 0; height: auto; }
+.content--chat .composer { position: sticky; bottom: 0; z-index: 5; }
+
 .empty {
   text-align: center;
   color: var(--muted);
