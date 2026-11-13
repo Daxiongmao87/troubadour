@@ -208,6 +208,8 @@ function handleEvent(ev) {
   state.events.push(ev);
   if (ev.type === 'user_message') state.busy[ev.chat_id] = true;
   if (ev.type === 'assistant_message' || ev.type === 'error') state.busy[ev.chat_id] = false;
+  if (ev.type === 'approval_request' || ev.type === 'approval_resolved')
+    refreshApprovalBadge();
   state.refreshSend?.();
   if (!handleEvent.pause && ev.chat_id === state.chatId
       && state.view === 'chat') appendEvent(ev);
@@ -226,6 +228,32 @@ function setStatus(kind, text) {
   s.textContent = txt;
   s.title = txt;              /* gh #15: full text on hover */
   s.setAttribute('aria-label', txt);
+}
+
+/* gh #32: pending approvals must be visible from any view: a badge on
+   the Approvals tab and the count in the document title. The socket
+   only covers the active chat, so a poll keeps other chats' counts
+   honest; ws events refresh it instantly for the chat we are on. */
+const TITLE_BASE = document.title;
+const APPROVAL_POLL_MS = 8000;
+function setApprovalBadge(n) {
+  const tab = document.querySelector('[data-tab="approvals"]');
+  if (tab) {
+    let b = tab.querySelector('.tab__badge');
+    if (!b) { b = el('span', 'tab__badge'); tab.appendChild(b); }
+    b.textContent = String(n);
+    b.hidden = n <= 0;
+  }
+  document.title = n > 0 ? `(${n}) ${TITLE_BASE}` : TITLE_BASE;
+}
+async function refreshApprovalBadge() {
+  if (!state.user) return;
+  let n = 0;
+  try {
+    const rows = await api('/api/approvals');
+    n = (rows || []).filter((a) => a.status === 'pending').length;
+  } catch (e) { return; }
+  setApprovalBadge(n);
 }
 
 /* ---------------- shell ---------------- */
@@ -684,6 +712,7 @@ function renderApproval(ev, p) {
       actions.textContent = '';
       actions.appendChild(el('span', `chip chip--${decision === 'deny'
         ? 'deny' : decision === 'always' ? 'always' : 'allow'}`, decision));
+      refreshApprovalBadge();
     } catch (e) { toast(String(e.message || e), { error: true }); }
   };
   const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
@@ -935,10 +964,37 @@ async function drawApprovals(root) {
     const mainEl = el('div', 'list-item__main');
     mainEl.append(el('div', 'list-item__tool', a.tool),
       el('div', 'list-item__sub', a.purpose || ''));
-    item.append(mainEl,
-      el('span', `chip chip--${a.status === 'pending' ? 'pending'
-        : a.decision === 'deny' ? 'deny' : a.decision === 'always' ? 'always'
-          : 'allow'}`, a.status === 'pending' ? 'pending' : a.decision));
+    const chipCls = (pend, dec) => `chip chip--${pend ? 'pending'
+      : dec === 'deny' ? 'deny' : dec === 'always' ? 'always' : 'allow'}`;
+    const pend = a.status === 'pending';
+    const chip = el('span', chipCls(pend, a.decision), pend ? 'pending' : a.decision);
+    item.append(mainEl, chip);
+    if (pend) {
+      /* gh #32: act from the list itself — a blocked turn must be
+         releasable wherever its request is visible, not only from the
+         source chat's inline card. */
+      const acts = el('div', 'approval__actions');
+      const decide = async (decision) => {
+        try {
+          await api(`/api/approvals/${a.id}`, { body: { decision } });
+          acts.remove();
+          chip.className = chipCls(false, decision);
+          chip.textContent = decision;
+          refreshApprovalBadge();
+        } catch (e) { toast(String(e.message || e), { error: true }); }
+      };
+      const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
+      deny.onclick = () => decide('deny');
+      const allow = el('button', 'btn btn--sm btn--primary', 'Allow');
+      allow.onclick = () => decide('allow_once');
+      acts.append(deny, allow);
+      if (a.class !== 'sensitive-write') {
+        const always = el('button', 'btn btn--sm btn--ghost', 'Allow always');
+        always.onclick = () => decide('always');
+        acts.appendChild(always);
+      }
+      item.appendChild(acts);
+    }
     sec.appendChild(item);
   });
   if (!(approvals || []).length) sec.appendChild(el('div', 'empty--section',
@@ -1173,6 +1229,8 @@ async function showActivity() {
   try {
     state.user = await api('/api/me');
     renderShell();
+    refreshApprovalBadge();
+    setInterval(refreshApprovalBadge, APPROVAL_POLL_MS);
   } catch (e) {
     renderAuth();
   }

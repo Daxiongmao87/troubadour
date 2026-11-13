@@ -1035,3 +1035,12 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
 .tool__more pre { max-height: 340px; overflow: auto; margin: 4px 0 0;
   white-space: pre-wrap; word-break: break-word;
   color: var(--muted); font-size: 12.5px; line-height: 1.55; }
+
+/* gh #32: pending-approval count rides the Approvals tab button;
+   act buttons align right inside the list row. */
+.tab__badge { min-width: 16px; padding: 0 5px; margin-left: 5px;
+  border-radius: var(--pill); background: var(--danger); color: #fff;
+  font-size: 11px; font-weight: 600; line-height: 16px;
+  display: inline-block; text-align: center; }
+.tab__badge[hidden] { display: none; }
+.list-item .approval__actions { margin-left: auto; }
