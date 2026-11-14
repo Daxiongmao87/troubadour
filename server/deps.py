@@ -13,6 +13,9 @@ manager = SandboxManager(
     root=config.SANDBOX_ROOT,
     idle_s=config.SANDBOX_IDLE_S,
     disk_floor_gb=config.DISK_FLOOR_GB,
+    # gh #40: the reaper asks whether this user's agent is mid-turn.
+    # The lambda resolves at call time; engine is constructed below.
+    is_agent_active=lambda uid: engine.user_busy(uid),
 )
 from .bus import Hub          # noqa: E402  (after store/manager exist)
 from .engine import Engine    # noqa: E402

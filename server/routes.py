@@ -350,7 +350,8 @@ def approval_resolve(approval_id: int, body: dict, request: Request):
 def sandbox_status(request: Request):
     user = user_from_request(request)
     return {"status": manager.status(user["id"]),
-            "takeover": manager.get_takeover(user["id"])}
+            "takeover": manager.get_takeover(user["id"]),
+            "last_active": manager.last_active(user["id"])}
 
 
 @router.post("/sandbox/start")

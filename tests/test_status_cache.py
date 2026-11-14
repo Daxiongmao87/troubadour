@@ -45,7 +45,11 @@ def fake_run(args, **kw):
 
 mgr.subprocess.run = fake_run
 
+# gh #40: construction now shells one docker ps (adoption of running
+# containers into the persisted idle clock). The pin below is about
+# status() alone, so start the count after construction.
 m = mgr.SandboxManager(root=tempfile.mkdtemp(), idle_s=36000)
+CALLS.clear()
 m.status(7)
 m.status(7)
 check("ttl_cache_single_spawn", len(CALLS) == 1, f"calls={len(CALLS)}")

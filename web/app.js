@@ -1336,8 +1336,9 @@ async function refreshSandbox() {
       statusEl.querySelector('.dot').className =
         `dot ${s.status === 'running' ? 'dot--ok' : 'dot--off'}`;
       statusEl.textContent = '';
+      const act = s.last_active ? ' · last activity ' + ago(s.last_active) : '';
       statusEl.append(dot(state), document.createTextNode(
-        `${state.sandboxStatus}${state.takeover ? ' · you have control' : ''}`));
+        `${state.sandboxStatus}${state.takeover ? ' · you have control' : ''}${act}`));
     }
     const frame = $('.pane__frame'), hint = $('.pane__hint');
     if (frame) {
@@ -1373,6 +1374,13 @@ async function refreshSandbox() {
 
 function dot(ok) {
   return el('span', `dot ${state.sandboxStatus === 'running' ? 'dot--ok' : 'dot--off'}`);
+}
+
+function ago(epoch) {
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
+  if (s < 45) return 'just now';
+  if (s < 3600) return Math.round(s / 60) + 'm ago';
+  return Math.round(s / 3600) + 'h ago';
 }
 
 async function showActivity() {

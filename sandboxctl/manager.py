@@ -26,6 +26,7 @@ the server can inject values and tests can pass their own.
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import shutil
@@ -35,7 +36,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 _CONTAINER_PREFIX = "troubadour-"
 _NETWORK = "troubadour"
@@ -49,6 +50,8 @@ _DEFAULT_IDLE_S = 1800
 _DEFAULT_DISK_FLOOR_GB = 30
 _REAPER_MIN_S = 5.0
 _REAPER_MAX_S = 30.0
+_ACTIVITY_FILE = "activity.json"
+_PERSIST_MIN_GAP_S = 1.0
 
 
 class SandboxError(RuntimeError):
@@ -83,12 +86,15 @@ class SandboxManager:
         root: Optional[str] = None,
         idle_s: Optional[int] = None,
         disk_floor_gb: Optional[int] = None,
+        is_agent_active: Optional[Callable[[int], bool]] = None,
     ) -> None:
         """Configure the manager.
 
         Any argument left ``None`` falls back to its environment variable,
         then to the module default. ``idle_s`` and ``disk_floor_gb`` are
-        coerced to int so callers may pass strings.
+        coerced to int so callers may pass strings. ``is_agent_active``
+        (gh #40) answers "is this user's agent driving right now" for the
+        reaper guard; the takeover flag stays the manager's own state.
         """
         self.image = image or os.getenv("SANDBOX_IMAGE", _DEFAULT_IMAGE)
         self.root = Path(root or os.getenv("SANDBOX_ROOT", _DEFAULT_ROOT))
@@ -102,6 +108,11 @@ class SandboxManager:
         self._status_cache: dict[int, tuple[float, str]] = {}
         self._status_ttl = float(os.getenv("SANDBOX_STATUS_TTL_S", "1.5"))
         self._network_ensured = False
+        self._is_agent_active = is_agent_active or (lambda uid: False)
+        self._activity_path = self.root / _ACTIVITY_FILE
+        self._persist_at = 0.0
+        self._clock_dirty = False
+        self._load_activity()
         self._reaper_stop = threading.Event()
         self._reaper_interval = max(
             _REAPER_MIN_S, min(_REAPER_MAX_S, self.idle_s / 10.0)
@@ -152,6 +163,7 @@ class SandboxManager:
         raised; only docker-invocation failures raise SandboxError.
         """
         name = self._container(user_id)
+        self._touch(user_id)  # agent tool work resets the idle clock (#40)
         args = ["docker", "exec", "-i", "--user", "root", name]
         if cwd:
             args += ["-w", cwd]
@@ -182,6 +194,7 @@ class SandboxManager:
         blocking the agent loop.
         """
         name = self._container(user_id)
+        self._touch(user_id)  # detached tool work is activity too (#40)
         self._run(
             ["docker", "exec", "-d", "--user", "root", name, "bash", "-lc", cmd]
         )
@@ -233,6 +246,15 @@ class SandboxManager:
     def touch(self, user_id: int) -> None:
         """Reset this account's idle timer so the reaper will not stop it."""
         self._touch(user_id)
+
+    def last_active(self, user_id: int) -> Optional[float]:
+        """Wall-clock epoch of the last touch, or None if untracked (#40).
+
+        Surfaced through GET /api/sandbox so the client can show when
+        the reaper will next consider this sandbox stale.
+        """
+        with self._lock:
+            return self._last_active.get(user_id)
 
     def set_takeover(self, user_id: int, on: bool) -> None:
         """Record whether the user has taken interactive control."""
@@ -410,22 +432,101 @@ class SandboxManager:
         return proc.returncode == 0
 
     def _reaper_loop(self) -> None:
-        """Stop containers untouched past the idle timeout, on a timer."""
+        """Stop idle containers on a timer; flush the persisted clock."""
         while not self._reaper_stop.wait(self._reaper_interval):
-            now = time.monotonic()
-            with self._lock:
-                idle = {uid: now - last for uid, last in self._last_active.items()}
-            for uid, age in idle.items():
-                if age >= self.idle_s and self.status(uid) == "running":
-                    self.stop(uid)
+            self._reap_once()
+            if self._clock_dirty:
+                self._persist_clock()
+
+    def _reap_once(self) -> None:
+        """One sweep (gh #40): past idle AND neither human nor agent on.
+
+        Takeover is the manager's own flag; agent activity arrives as
+        an injected callable so sandboxctl never imports the server.
+        """
+        now = time.time()
+        with self._lock:
+            idle = {uid: now - last for uid, last in self._last_active.items()}
+        for uid, age in idle.items():
+            if age < self.idle_s:
+                continue
+            if self.get_takeover(uid) or self._is_agent_active(uid):
+                continue
+            if self.status(uid) == "running":
+                self.stop(uid)
 
     def _touch(self, user_id: int) -> None:
         with self._lock:
-            self._last_active[user_id] = time.monotonic()
+            self._last_active[user_id] = time.time()
+        self._persist_clock()
 
     def _forget_idle(self, user_id: int) -> None:
         with self._lock:
             self._last_active.pop(user_id, None)
+        self._persist_clock(force=True)
+
+    def _persist_clock(self, force: bool = False) -> None:
+        """Write <root>/activity.json, at most one write per second (#40).
+
+        A throttled skip marks the clock dirty; the next reaper tick
+        flushes it. stop/forget force. A failed write also marks dirty:
+        the worst case re-degrades to age=now adoption, never to an
+        untracked orphan.
+        """
+        if (not force
+                and time.monotonic() - self._persist_at < _PERSIST_MIN_GAP_S):
+            self._clock_dirty = True
+            return
+        with self._lock:
+            snap = {str(uid): last
+                    for uid, last in self._last_active.items()}
+        tmp = self.root / (_ACTIVITY_FILE + ".tmp")
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(snap))
+            tmp.replace(self._activity_path)
+        except OSError:
+            self._clock_dirty = True
+            return
+        self._persist_at = time.monotonic()
+        self._clock_dirty = False
+
+    def _load_activity(self) -> None:
+        """Seed the idle clock from activity.json (gh #40).
+
+        Future-dated records clamp to now (a clock jump must not make a
+        container immortal). Containers seen running with no record
+        adopt age = now: full grace, then the normal rule - reaped
+        per rules, never orphan-kept. The docker call runs before the
+        reaper thread exists, so holding the lock over it is safe.
+        """
+        try:
+            data = json.loads(self._activity_path.read_text())
+        except (OSError, ValueError):
+            data = {}
+        now = time.time()
+        try:
+            proc = subprocess.run(
+                ["docker", "ps", "--format", "{{.Names}}"],
+                capture_output=True, text=True, timeout=10)
+            names = proc.stdout.split() if proc.returncode == 0 else []
+        except (OSError, subprocess.TimeoutExpired):
+            names = []
+        with self._lock:
+            for key, val in data.items():
+                try:
+                    uid, stamp = int(key), float(val)
+                except ValueError:
+                    continue
+                self._last_active[uid] = stamp if stamp <= now else now
+            for name in names:
+                if not name.startswith(_CONTAINER_PREFIX):
+                    continue
+                try:
+                    uid = int(name[len(_CONTAINER_PREFIX):])
+                except ValueError:
+                    continue
+                self._last_active.setdefault(uid, now)
 
     def _run(self, args: list[str]) -> subprocess.CompletedProcess:
         """Run a docker command; raise SandboxError on any nonzero exit."""

@@ -206,6 +206,21 @@ class Engine:
         with self._lock:
             return chat_id in self._busy
 
+    def user_busy(self, user_id: int) -> bool:
+        """True while ANY chat of this user is mid-turn (gh #40 guard).
+
+        The reaper asks this before stopping a sandbox: a turn running
+        docker exec through the tools is activity no user touch covers.
+        """
+        with self._lock:
+            busy = set(self._busy)
+        if not busy:
+            return False
+        for chat in self.store.chats_list(user_id):
+            if chat["id"] in busy:
+                return True
+        return False
+
     # -- approval gate ---------------------------------------------------------------
 
     def gate(self, user_id: int, chat_id: int, tool: str, class_: str,
