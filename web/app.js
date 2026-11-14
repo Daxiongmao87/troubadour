@@ -613,10 +613,11 @@ function drawChat(root) {
     .then(([, q]) => {
       /* gh #24 reload parity: live engine queue paints the same rows. */
       if (state.chatId === qcid) state.queued = Array.isArray(q) ? q : [];
-      renderChat();
-      const sc = $('.content');
-      const saved = state.chatScroll[state.chatId];
-      sc.scrollTop = saved != null ? saved : sc.scrollHeight;
+      renderChat(() => {
+        const sc = $('.content');
+        const saved = state.chatScroll[state.chatId];
+        sc.scrollTop = saved != null ? saved : sc.scrollHeight;
+      });
     });
 }
 
@@ -653,18 +654,47 @@ function pinOrPill(sc, wasBottom) {
 /* gh #18: the scroller is .content, not .chat__scroll (which never
    overflows). Pin to bottom only when the user was already there;
    otherwise surface the new-messages pill. */
-function renderChat() {
+/* Boot-rendering a 1000+-event chat as one task blocked the main thread
+   for seconds (receipt 2026-11-14: 1.11 s sync trigger for 1200
+   chat-13-shaped rows). The fill is chunked across rAF tasks: append
+   rows up to RENDER_CHUNK_MS per frame, continue on the next frame.
+   fillGen cancels a stale fill when a newer render takes over;
+   appendEvent/streamAppend see `filling` and re-enter renderChat so a
+   live row can never splice into a half-filled list (the provisional
+   stream bubble is then rebuilt by the next delta - same loss contract
+   as a mid-turn reload, see streamAppend). renderQueued defers to fill
+   end; done (boot scroll restore) fires after the last row. */
+const RENDER_CHUNK_MS = 12;
+let fillGen = 0;
+let filling = false;
+function renderChat(done) {
   const inner = $('.chat__inner');
   if (!inner) return;
   const sc = $('.content');
   const wasBottom = atBottom(sc);
   streamClear();
   inner.textContent = '';
+  const gen = ++fillGen;
+  filling = true;
   const evs = state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
-  evs.forEach((ev) => inner.appendChild(renderEvent(ev)));
-  renderQueued();
-  pinOrPill(sc, wasBottom);
+  let i = 0;
+  const step = () => {
+    if (gen !== fillGen) return;
+    const t0 = performance.now();
+    while (i < evs.length) {
+      inner.appendChild(renderEvent(evs[i]));
+      i += 1;
+      if (performance.now() - t0 > RENDER_CHUNK_MS) break;
+    }
+    if (wasBottom) pinOrPill(sc, true);
+    if (i < evs.length) { requestAnimationFrame(step); return; }
+    filling = false;
+    renderQueued();
+    pinOrPill(sc, wasBottom);
+    if (done) done();
+  };
+  step();
 }
 /* gh #20: one appended node per live event; a full renderChat() on every
    WS event re-rendered every bubble (markdown included) per token. */
@@ -672,6 +702,7 @@ function appendEvent(ev) {
   const inner = $('.chat__inner');
   const sc = $('.content');
   if (!inner) return;
+  if (filling) { renderChat(); return; }
   const wasBottom = atBottom(sc);
   insertAboveQueued(inner, renderEvent(ev));
   pinOrPill(sc, wasBottom);
@@ -733,6 +764,7 @@ function queueDel(qid) {
 function renderQueued() {
   const inner = $('.chat__inner');
   if (!inner) return;
+  if (filling) return;   /* fill end paints the queued rows, in order */
   inner.querySelectorAll('.queued-row').forEach((n) => n.remove());
   const act = (path, method) => api(path, { method }).catch((e) => {
     if (!/not queued/.test(e.message)) toast(e.message, { error: true });
