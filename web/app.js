@@ -9,7 +9,8 @@ const state = {
   events: [], theme: localStorage.getItem('tb-theme') || 'light',
   paneOpen: localStorage.getItem('tb-pane') === '1',
   takeover: false, sandboxStatus: 'missing', memName: 'MEMORY', memBase: null,
-  chatScroll: {}, tabScroll: {}, streamNode: null, errors: [], llmSet: true,
+  chatScroll: {}, tabScroll: {}, streamNode: null, streamThink: null,
+  showReason: 'collapsed', errors: [], llmSet: true,
   queued: [],
   showSide: localStorage.getItem('tb-showside') === '1',
 };
@@ -440,6 +441,8 @@ async function renderShell() {
   try {
     const set = await api('/api/settings');
     state.llmSet = !!(set.base_url && set.model);
+    /* gh #38: thinking rows honor the server-side preference. */
+    state.showReason = set.show_reasoning || 'collapsed';
   } catch (e) { state.llmSet = false; }
   await loadChats();
   if (!state.chatId) {
@@ -708,7 +711,8 @@ function renderChat(done) {
     const t0 = performance.now();
     while (i < evs.length) {
       try {
-        inner.appendChild(renderEvent(evs[i]));
+        const node = renderEvent(evs[i]);
+        if (node) inner.appendChild(node);
       } catch (e) {
         /* One bad row must not wedge the chat: skip it visibly, keep
            filling, leave the console receipt (seq + error). */
@@ -717,7 +721,6 @@ function renderChat(done) {
           'This message could not be rendered.'));
       }
       i += 1;
-      if (performance.now() - t0 > RENDER_CHUNK_MS) break;
     }
     if (wasBottom) pinOrPill(sc, true);
     if (i < evs.length) { requestAnimationFrame(step); return; }
@@ -736,34 +739,48 @@ function appendEvent(ev) {
   if (!inner) return;
   if (filling) { renderChat(); return; }
   const wasBottom = atBottom(sc);
-  insertAboveQueued(inner, renderEvent(ev));
+  const node = renderEvent(ev);
+  if (node) insertAboveQueued(inner, node);
   pinOrPill(sc, wasBottom);
 }
 
 /* gh #23: live token paint. assistant_delta frames are transient (the
    engine publishes but never stores them); they accumulate in one
    provisional bubble that the first persisted event of the turn replaces.
-   Reload replays persisted rows only - live view and history match. */
+   Reload replays persisted rows only - live view and history match.
+   gh #38: channel:"reasoning" frames paint a separate dim bubble; the
+   stored thinking row replaces it exactly like content rows replace
+   theirs (one provisional bubble per channel, transient never stored). */
 function streamAppend(ev) {
   if (!state.chatId || ev.chat_id !== state.chatId || state.view !== 'chat')
     return;
+  if (state.showReason === 'off') return;
   const inner = $('.chat__inner');
   if (!inner) return;
   const sc = $('.content');
   const wasBottom = atBottom(sc);
-  if (!state.streamNode) {
-    state.streamNode = el('div', 'bubble bubble--agent bubble--stream');
-    state.streamNode.appendChild(el('div', 'b__body'));
-    insertAboveQueued(inner, state.streamNode);
+  const think = !!(ev.payload && ev.payload.channel === 'reasoning');
+  const key = think ? 'streamThink' : 'streamNode';
+  if (!state[key]) {
+    state[key] = el('div', thinkCls(think));
+    state[key].appendChild(el('div', 'b__body'));
+    if (think && state.streamNode) inner.insertBefore(state[key], state.streamNode);
+    else insertAboveQueued(inner, state[key]);
   }
-  state.streamNode.firstChild.textContent +=
-    (ev.payload && ev.payload.text) || '';
+  state[key].firstChild.textContent += (ev.payload && ev.payload.text) || '';
   pinOrPill(sc, wasBottom);
+}
+
+function thinkCls(think) {
+  return think ? 'bubble bubble--think bubble--stream'
+    : 'bubble bubble--agent bubble--stream';
 }
 
 function streamClear() {
   if (state.streamNode) state.streamNode.remove();
   state.streamNode = null;
+  if (state.streamThink) state.streamThink.remove();
+  state.streamThink = null;
 }
 
 /* gh #24: bubbles and the live stream insert above the pending rows,
@@ -857,6 +874,20 @@ function renderEvent(ev) {
         .toLocaleTimeString()));
     }
     return b;
+  }
+  if (t === 'thinking') {
+    /* gh #38: the model's thinking as a collapsed disclosure above
+       the reply (gh #31 details precedent). ms is the observed
+       reasoning window; a non-stream turn reports none, so the label
+       drops the duration there. show_reasoning picks the policy. */
+    if (state.showReason === 'off') return null;
+    const det = el('details', 'think');
+    const label = p.ms > 0
+      ? `Thought for ${Math.max(1, Math.round(p.ms / 1000))}s` : 'Thought';
+    det.appendChild(el('summary', null, `${label} · ${p.words || 0} words`));
+    det.appendChild(el('pre', 'think__body', p.text || ''));
+    if (state.showReason === 'expanded') det.open = true;
+    return det;
   }
   if (t === 'tool_call' || t === 'tool_result') {
     /* gh #31: never silently truncate — preview 600 chars, full text
@@ -1256,9 +1287,24 @@ async function drawSettings(root) {
   });
   f.appendChild(pol);
   g1.appendChild(f);
+  /* gh #38: where the model's thinking should show at all. */
+  const rf = el('div', 'field');
+  const rlab = el('label', null, 'Show reasoning');
+  rlab.htmlFor = 'set-reason';
+  rf.appendChild(rlab);
+  const rea = el('select');
+  rea.id = 'set-reason';
+  ['off', 'collapsed', 'expanded'].forEach((v) => {
+    const o = el('option', null, v); o.value = v;
+    if ((s.show_reasoning || 'collapsed') === v) o.selected = true;
+    rea.appendChild(o);
+  });
+  rf.appendChild(rea);
+  g1.appendChild(rf);
   const save = el('button', 'btn btn--primary btn--sm', 'Save');
   save.onclick = async () => {
-    const body = { base_url: url.value, model: model.value, policy: pol.value };
+    const body = { base_url: url.value, model: model.value,
+                   policy: pol.value, show_reasoning: rea.value };
     if (key.value) body.api_key = key.value;
     try {
       await api('/api/settings', { method: 'PUT', body });
