@@ -663,7 +663,9 @@ function pinOrPill(sc, wasBottom) {
    live row can never splice into a half-filled list (the provisional
    stream bubble is then rebuilt by the next delta - same loss contract
    as a mid-turn reload, see streamAppend). renderQueued defers to fill
-   end; done (boot scroll restore) fires after the last row. */
+   end; done (boot scroll restore) fires after the last row. A row whose
+   render throws becomes a visible placeholder - one bad event cannot
+   stop the fill or wedge the filling guard. */
 const RENDER_CHUNK_MS = 12;
 let fillGen = 0;
 let filling = false;
@@ -683,7 +685,15 @@ function renderChat(done) {
     if (gen !== fillGen) return;
     const t0 = performance.now();
     while (i < evs.length) {
-      inner.appendChild(renderEvent(evs[i]));
+      try {
+        inner.appendChild(renderEvent(evs[i]));
+      } catch (e) {
+        /* One bad row must not wedge the chat: skip it visibly, keep
+           filling, leave the console receipt (seq + error). */
+        console.error('renderEvent failed at seq', evs[i].seq, e);
+        inner.appendChild(el('div', 'bubble bubble--system',
+          'This message could not be rendered.'));
+      }
       i += 1;
       if (performance.now() - t0 > RENDER_CHUNK_MS) break;
     }
