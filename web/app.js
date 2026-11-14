@@ -11,6 +11,7 @@ const state = {
   takeover: false, sandboxStatus: 'missing', memName: 'MEMORY', memBase: null,
   chatScroll: {}, tabScroll: {}, streamNode: null, errors: [], llmSet: true,
   queued: [],
+  showSide: localStorage.getItem('tb-showside') === '1',
 };
 
 function el(tag, cls, text) {
@@ -293,7 +294,17 @@ async function renderShell() {
   setBtn.onclick = () => nav('settings');
   const outBtn = el('button', null, '⎋ Sign out');
   outBtn.onclick = async () => { await api('/api/logout', { method: 'POST' }); renderAuth(); };
-  foot.append(setBtn, outBtn);
+  const sideBtn = el('button', null,
+    '🤖 agent chats: ' + (state.showSide ? 'shown' : 'hidden'));
+  sideBtn.title = 'Show or hide chats created by subagents (gh #35)';
+  sideBtn.onclick = () => {
+    state.showSide = !state.showSide;
+    localStorage.setItem('tb-showside', state.showSide ? '1' : '0');
+    sideBtn.textContent = '🤖 agent chats: ' +
+      (state.showSide ? 'shown' : 'hidden');
+    loadChats();
+  };
+  foot.append(sideBtn, setBtn, outBtn);
   side.appendChild(foot);
   /* main */
   const main = el('main', 'main');
@@ -431,7 +442,10 @@ async function renderShell() {
     state.llmSet = !!(set.base_url && set.model);
   } catch (e) { state.llmSet = false; }
   await loadChats();
-  if (!state.chatId && state.chats.length) state.chatId = state.chats[0].id;
+  if (!state.chatId) {
+    const first = state.chats.find((c) => state.showSide || c.kind !== 'side');
+    if (first) state.chatId = first.id;
+  }
   connectWs();
   draw();
   refreshSandbox();
@@ -444,6 +458,10 @@ async function loadChats() {
   if (!list) return;
   list.textContent = '';
   state.chats.forEach((c) => {
+    /* gh #35: machine-created 'side' chats stay out of the thread list
+       unless the transparency toggle is on; chats_list still returns
+       every kind - the filter is a UI concern. */
+    if (c.kind === 'side' && !state.showSide) return;
     const row = el('div', 'thread' + (c.id === state.chatId ? ' is-active' : ''));
     /* gh #29: three sibling buttons, no nesting - Tab reaches open /
        rename / delete and each carries its own accessible name. */
@@ -460,7 +478,11 @@ async function loadChats() {
       memGuard(async () => {
         const id = c.id;
         state.chats = state.chats.filter((x) => x.id !== id);
-        if (state.chatId === id) state.chatId = state.chats[0] ? state.chats[0].id : null;
+        if (state.chatId === id) {
+          const nxt = state.chats.find(
+            (x) => state.showSide || x.kind !== 'side');
+          state.chatId = nxt ? nxt.id : null;
+        }
         loadChats(); draw();
         let undone = false;
         toast('Chat deleted', {
