@@ -57,17 +57,19 @@ function cleanUrl(url) {
   return url.replace(/[.,]+$/, '');
 }
 
-/* Leading-space count (a tab counts as one column); used for list nesting. */
+/* Leading-whitespace-column count (space or tab = one column), the same
+   run the renderMarkdown gate's `^\s*` matched before entering renderList.
+   Both sides must measure identically: the gate proves a marker sits at
+   the end of this run and renderList slices the line here, so any other
+   measure lands past the marker and the list branch never advances. */
 function indentOf(line) {
-  const i = line.indexOf('\t');
-  const lead = i === -1 ? line : line.slice(0, i);
-  return [...lead].filter((c) => c === ' ').length;
+  return /^\s*/.exec(line)[0].length;
 }
 
 /* Does `line`, once its first `indent` columns are removed, start a list item? */
 function isListItem(line, indent) {
   if (indentOf(line) < indent) return false;
-  return /^[-*]|\d+\./.test(line.slice(indent).trimStart());
+  return /^(?:[-*]|\d+\.)\s/.test(line.slice(indent));
 }
 
 function splitRow(line) {
