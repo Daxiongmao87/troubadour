@@ -95,6 +95,7 @@ class Store:
                 api_key TEXT NOT NULL DEFAULT '',
                 model TEXT NOT NULL DEFAULT '',
                 policy TEXT NOT NULL DEFAULT 'standard',
+                show_reasoning TEXT NOT NULL DEFAULT 'collapsed',
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
             CREATE TABLE IF NOT EXISTS chats (
@@ -186,6 +187,16 @@ class Store:
             );
             """
         )
+        # gh #38: first additive migration in this store (sqlite has
+        # no ADD COLUMN IF NOT EXISTS): the duplicate-column try/
+        # except guard is the convention future columns follow.
+        try:
+            self._conn.execute("ALTER TABLE settings ADD COLUMN "
+                               "show_reasoning TEXT NOT NULL "
+                               "DEFAULT 'collapsed'")
+            self._conn.commit()
+        except sqlite3.OperationalError:
+            pass  # fresh CREATE already added it
         self._conn.commit()
 
     @staticmethod
@@ -270,8 +281,8 @@ class Store:
 
     def settings_get(self, user_id):
         row = self._conn.execute(
-            "SELECT base_url, api_key, model, policy FROM settings "
-            "WHERE user_id = ?", (user_id,)).fetchone()
+            "SELECT base_url, api_key, model, policy, show_reasoning "
+            "FROM settings WHERE user_id = ?", (user_id,)).fetchone()
         if row is None:
             raise StoreError("user not found")
         return dict(row)
@@ -294,12 +305,15 @@ class Store:
                 vals[k] = str(v)
         if vals["policy"] not in ("standard", "cautious"):
             raise StoreError("policy must be standard or cautious")
+        if vals["show_reasoning"] not in ("off", "collapsed", "expanded"):
+            raise StoreError(
+                "show_reasoning must be off, collapsed or expanded")
         with self._lock:
             self._conn.execute(
                 "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
-                "policy = ? WHERE user_id = ?",
+                "policy = ?, show_reasoning = ? WHERE user_id = ?",
                 (vals["base_url"], vals["api_key"], vals["model"],
-                 vals["policy"], user_id))
+                 vals["policy"], vals["show_reasoning"], user_id))
             self._conn.commit()
 
     # -- chats + events ------------------------------------------------------------

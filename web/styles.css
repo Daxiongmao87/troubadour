@@ -1087,3 +1087,15 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   color: var(--muted); font-size: 12.5px; font-weight: 540;
   cursor: pointer; }
 .queued-row__btn:hover { color: var(--text); background: var(--surface-2); }
+
+/* gh #38: model thinking. The stored row is a collapsed disclosure
+   (gh #31 details precedent); the live bubble shares the muted tone
+   and keeps the caret animation from bubble--stream. */
+.think { margin: 4px 0; padding: 8px 12px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface);
+  color: var(--muted); font-size: 13.5px; }
+.think > summary { cursor: pointer; user-select: none; }
+.think__body { margin: 8px 0 0; white-space: pre-wrap;
+  word-wrap: break-word; font-family: inherit; }
+.bubble--think .b__body { color: var(--muted); font-size: 13.5px;
+  white-space: pre-wrap; }

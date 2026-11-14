@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from . import config
 from .auth import user_from_request
 from .deps import engine, manager, store
+from .db import StoreError
 
 router = APIRouter(prefix="/api")
 
@@ -77,9 +78,17 @@ def settings_get(request: Request):
 @router.put("/settings")
 def settings_put(body: dict, request: Request):
     user = user_from_request(request)
-    store.settings_put(user["id"], {k: body[k] for k in
-                       ("base_url", "api_key", "model", "policy")
-                       if k in body})
+    # An invalid enum (policy, show_reasoning) is a 400 with the
+    # store's message, not a 500: the save is user input, and the
+    # Settings UI shows the detail. gh #38 added show_reasoning to
+    # this validation path.
+    try:
+        store.settings_put(user["id"], {k: body[k] for k in
+                           ("base_url", "api_key", "model", "policy",
+                            "show_reasoning")
+                           if k in body})
+    except StoreError as exc:
+        return _err(400, str(exc))
     return {"ok": True}
 
 

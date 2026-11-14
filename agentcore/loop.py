@@ -99,25 +99,54 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if cfg.get("vision", True) else None
     takeover_notified = False
 
-    def on_delta(piece):
-        """Stream one content chunk; abort the call if Stop fired
-        (gh #23: pre-fix, stop was only checked between whole calls)."""
+
+    # gh #38: per-call reasoning accumulator. on_delta runs only
+    # inside client.chat(), so rebinding think at the top of each
+    # loop pass gives every LLM call its own thinking event.
+    def _new_think():
+        return {"text": "", "t0": None, "t1": None}
+    think = _new_think()
+    def on_delta(piece, channel="content"):
+        """Stream one chunk on its channel; abort the call if Stop
+        fired (gh #23: pre-fix, stop was only checked between whole
+        calls). gh #38: reasoning chunks carry channel="reasoning"
+        and never join the content bubble; content frames keep the
+        old payload (absent channel = content, back-compatible)."""
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
             raise _StopStream()
-        emit("assistant_delta", {"text": piece})
+        if channel == "reasoning":
+            think["text"] += piece
+            now = time.monotonic()
+            if think["t0"] is None:
+                think["t0"] = now
+            think["t1"] = now
+            emit("assistant_delta", {"text": piece,
+                                     "channel": "reasoning"})
+        else:
+            emit("assistant_delta", {"text": piece})
 
     while True:
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
             emit("assistant_message", {"text": "Stopped."})
             return
+        think = _new_think()
         try:
             resp = client.chat(cfg, messages, tools.TOOL_SCHEMAS,
                                on_delta=on_delta)
         except _StopStream:
             emit("assistant_message", {"text": "Stopped."})
             return
+        # gh #38: one thinking event per LLM call, above the reply it
+        # precedes. ms is the observed reasoning-delta window; a
+        # non-stream endpoint gives no timing, so ms is 0 there.
+        rtext = think["text"] or (resp.get("reasoning") or "")
+        if rtext:
+            ms = (int((think["t1"] - think["t0"]) * 1000)
+                  if think["t0"] is not None else 0)
+            emit("thinking", {"text": rtext, "ms": ms,
+                              "words": len(rtext.split())})
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
         if not calls:
