@@ -74,26 +74,49 @@ def main() -> None:
             "c => document.cookie = 'tb_session=' + c + '; path=/'", cookie)
         page.goto(BASE, wait_until="networkidle")
         page.wait_for_selector(".sidebar__new", timeout=5000)
+        boot_id = page.evaluate("state.chatId")
         page.click(".sidebar__new")
+        # The click handler awaits POST /api/chats and commits
+        # state.chatId only after that round trip (app.js:284-285).
+        # Reading chat_id before the commit races the draw: seeded
+        # events get the old id and every later renderChat filters
+        # them out (the control flaked n=1 in 2 of 4 runs; an earlier
+        # wait on handleEvent.pause passed vacuously - pause only
+        # flips when the POST lands). Wait for the commit, then for
+        # that chat's event fetch and fill to finish, then seed.
+        page.wait_for_function(
+            "(old) => state.chatId !== null && state.chatId !== old",
+            arg=boot_id, timeout=5000)
+        page.wait_for_function(
+            "() => handleEvent.pause === false && !filling", timeout=5000)
         page.wait_for_selector(".composer__hint", timeout=5000)
         chat_id = page.evaluate("state.chatId")
 
-        # Negative control: a small chat renders synchronously and stays
-        # responsive — if this fails, the harness (not the fix) is broken.
-        page.evaluate(
-            """(cid) => {
-              state.events = [];
-              for (let i = 1; i <= 5; i++) state.events.push({
-                chat_id: cid, seq: i, type: 'assistant_message',
-                payload: { text: 'small ' + i },
-                created_at: Date.now() / 1000 });
-              state.streamNode = null;
-            }""", chat_id)
+        # Negative control: a small chat fills to completion and the
+        # page stays responsive - if this fails, the harness (not the
+        # fix) is broken. renderChat is chunked (app.js:669,698): the
+        # calling task paints one budget-limited batch (diag: kids=1,
+        # filling=true, evsCur=5, cid==state.chatId) and rAF
+        # continuations paint the rest - so the count must wait for
+        # the fill's done callback (app.js:672), the contract the
+        # earlier "n=1" readings were caught violating mid-fill. The
+        # 3 s race only covers renderChat's no-.chat__inner early
+        # return: a broken harness then fails at 0 rows, never hangs.
         t0 = time.monotonic()
-        page.evaluate("renderChat()")
+        small = page.evaluate("""(cid) => {
+          state.events = [];
+          for (let i = 1; i <= 5; i++) state.events.push({
+            chat_id: cid, seq: i, type: 'assistant_message',
+            payload: { text: 'small ' + i },
+            created_at: Date.now() / 1000 });
+          state.streamNode = null;
+          return Promise.race([
+            new Promise((r) => renderChat(r)),
+            new Promise((r) => setTimeout(r, 3000)),
+          ]).then(() => document.querySelectorAll(
+            '.chat__inner > .bubble').length);
+        }""", chat_id)
         ctl = time.monotonic() - t0
-        small = page.evaluate(
-            "document.querySelectorAll('.chat__inner > .bubble').length")
         check("control small chat renders", small == 5 and ctl < 1.0,
               f"n={small} t={ctl:.2f}s")
 
@@ -142,6 +165,67 @@ def main() -> None:
               const l = kids[kids.length - 1]?.textContent || '';
               return f.includes('word') && l.includes('u1200'); }""")
         check("seq order preserved", bool(order))
+
+        # Poison row: a malformed event whose renderEvent throws must
+        # not wedge the chat. Pre-fix, the throw unwound step() with
+        # `filling` left true forever, so every later appendEvent
+        # re-entered renderChat, cleared inner, and died at the same
+        # row again - one bad row broke the chat permanently. The
+        # poison is a real code path, not an injected fault:
+        # approval_request with an empty payload hits
+        # JSON.stringify(undefined).slice() in renderApproval.
+        try:
+            page.evaluate("renderEvent({ type: 'approval_request',"
+                          " payload: {}, created_at: 1, chat_id: 1,"
+                          " seq: 1 })")
+            throws = False
+        except Exception:
+            throws = True
+        check("poison precondition: empty approval_request throws", throws)
+        page.evaluate("""(cid) => {
+          state.events = [];
+          let s = 0;
+          const push = (ev) => { s += 1; ev.chat_id = cid; ev.seq = s;
+            ev.created_at = Date.now() / 1000; state.events.push(ev); };
+          for (let i = 0; i < 20; i++)
+            push({ type: 'assistant_message',
+                   payload: { text: 'row ' + i } });
+          push({ type: 'approval_request', payload: {} });
+          for (let i = 0; i < 20; i++)
+            push({ type: 'assistant_message',
+                   payload: { text: 'tail ' + i } });
+          state.streamNode = null;
+        }""", chat_id)
+        try:
+            page.evaluate("renderChat()")   # red: the first batch unwinds
+        except Exception:
+            pass
+        try:
+            page.wait_for_function(
+                "document.querySelectorAll('.chat__inner > *').length >= 41",
+                timeout=5000)
+            filled = True
+        except Exception:
+            filled = False
+        n1 = page.evaluate(
+            "document.querySelectorAll('.chat__inner > *').length")
+        check("poison row: fill completes", filled, f"children={n1}/41")
+        ph = page.evaluate(
+            "() => [...document.querySelectorAll('.chat__inner > *')]"
+            ".some((n) => /could not be rendered/.test(n.textContent))")
+        check("poison row: visible placeholder", bool(ph))
+        try:
+            page.evaluate("""(cid) => {
+              handleEvent({ chat_id: cid, seq: 999,
+                type: 'assistant_message',
+                payload: { text: 'live after poison' } });
+            }""", chat_id)
+        except Exception:
+            pass
+        n2 = page.evaluate(
+            "document.querySelectorAll('.chat__inner > *').length")
+        check("poison row: live event appends once, no restart wedge",
+              n2 == n1 + 1, f"{n1}->{n2}")
 
         browser.close()
 
