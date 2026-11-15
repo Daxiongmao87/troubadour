@@ -249,7 +249,7 @@ def main():
         store.settings_put(uid, {"nightly_last": 0, "proactive": "all",
                                  "quiet_hours": {"on": False, "start": "01:00", "end": "05:00"}})
         # ensure paused false
-        store.settings_put(uid, {"paused": 0})
+        store.settings_put(uid, {"paused": False})
         main_chat = store.ensure_main_chat(uid)
         # count feed digest before
         def digest_count():
@@ -289,7 +289,7 @@ def main():
         uid2 = store.get_user_by_email(EMAIL2)["id"]
         store.settings_put(uid2, {"base_url": f"http://127.0.0.1:{FAKE_PORT}/v1",
                                   "api_key": "sk", "model": "fake",
-                                  "nightly_last": 0, "paused": 1,
+                                  "nightly_last": 0, "paused": True,
                                   "proactive": "all",
                                   "quiet_hours": {"on": False, "start": "01:00", "end": "05:00"}})
         main_chat2 = store.ensure_main_chat(uid2)

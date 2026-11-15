@@ -55,7 +55,11 @@ def boot_server(tmp):
                TROUBADOUR_DB_PATH=str(tmp / "d.db"),
                TROUBADOUR_SANDBOX_ROOT=str(tmp / "sand"),
                TROUBADOUR_CRON_ENABLED="false",
-               SANDBOX_STATUS_TTL_S="0")
+               SANDBOX_STATUS_TTL_S="0",
+               # gh #39 added an always-on warm-start that this suite's
+               # exit-0-empty stub cannot satisfy; lifecycle modes are
+               # covered by tests/test_lifecycle*.
+               TROUBADOUR_SANDBOX_MODE="elastic")
     srv = subprocess.Popen([sys.executable, "-m", "server.main"], env=env,
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
@@ -133,7 +137,7 @@ def run_ui(pg, s):
 
     # --- delete ------------------------------------------------------------
     open_settings(pg) if pg.locator(".vault-list").count() == 0 else None
-    pg.locator("button:has-text('Delete')").first.click()
+    pg.locator(".vault-list button:has-text('Delete')").first.click()
     time.sleep(0.5)
     check("delete empties the list",
           pg.locator(".vault-row__name").count() == 0)
