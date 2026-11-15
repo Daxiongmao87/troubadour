@@ -12,6 +12,13 @@ import time
 
 from . import desktop
 from . import skills as skills_mod
+try:
+    from server import config as _scfg
+    SUBAGENT_ENABLED = bool(getattr(_scfg, 'SUBAGENT_ENABLED', False))
+except Exception:
+    import os as _os
+    SUBAGENT_ENABLED = _os.environ.get(
+        'TROUBADOUR_SUBAGENT_ENABLED', 'false') == 'true'
 
 WS = "/home/guest/workspace"
 _READONLY_FIRST = {"ls", "cat", "grep", "head", "tail", "wc", "find",
@@ -90,6 +97,10 @@ TOOL_SCHEMAS = [
     _fn("subagent.spawn", "Run a subtask in a side chat (depth 1).",
         {"task": _P}, ["task"]),
 ]
+
+if not SUBAGENT_ENABLED:
+    TOOL_SCHEMAS = [s for s in TOOL_SCHEMAS
+                    if s["function"]["name"] != "subagent.spawn"]
 
 TOOL_CLASS = {
     "fs.list": "read", "fs.read": "read", "shell.readonly": "read",
@@ -183,7 +194,8 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
                              a.get("section", "goal"))
         return True, f"goal {gid} added"
     if name == "idea.add":
-        iid = store.idea_add(user_id, a["title"], a.get("body", ""))
+        iid = store.idea_add(user_id, a["title"], a.get("body", ""),
+                             source="agent")
         return True, f"idea {iid} added"
     if name == "cron.add":
         cid = store.cron_add(user_id, a["prompt"], a["cron"])
@@ -198,6 +210,8 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
                                       a["skill_id"])
         return (bool(body), body or "skill not found")
     if name == "subagent.spawn":
+        if not SUBAGENT_ENABLED:
+            return False, "subagents disabled"
         return _subagent(user_id, a["task"], store, sandbox, cfg)
     return False, f"unknown tool {name}"
 

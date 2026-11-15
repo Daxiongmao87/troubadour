@@ -10,6 +10,7 @@ import threading
 import time
 
 from . import config
+from .feed import feed_post
 
 log = logging.getLogger("troubadour.engine")
 
@@ -225,6 +226,11 @@ class Engine:
                 return True
         return False
 
+    def feed_post(self, user_id, kind, title, body, chat_id=None,
+                  important=False):
+        return feed_post(user_id, kind, title, body, chat_id=chat_id,
+                         important=important)
+
     # -- approval gate ---------------------------------------------------------------
 
     def gate(self, user_id: int, chat_id: int, tool: str, class_: str,
@@ -235,6 +241,9 @@ class Engine:
         ev = threading.Event()
         with self._lock:
             self._pending[approval_id] = {"event": ev, "decision": None}
+        feed_post(user_id, "needs_you",
+                  f"Approval needed: {tool}", purpose, chat_id=chat_id,
+                  important=True)
         self.emit(chat_id, "approval_request",
                   {"approval_id": approval_id, "tool": tool,
                    "class": class_, "args": args, "purpose": purpose})
@@ -267,9 +276,29 @@ class Engine:
                 continue
             try:
                 for cron in self.store.crons_due(time.time()):
-                    chat_id = self.store.ensure_main_chat(cron["user_id"])
+                    uid = cron["user_id"]
+                    chat_id = self.store.ensure_main_chat(uid)
                     self.store.cron_mark_run(cron["id"], cron["cron"])
-                    self.submit_user_message(cron["user_id"], chat_id,
-                                             cron["prompt"])
+                    self.submit_user_message(uid, chat_id, cron["prompt"])
+                    # post a digest feed row once the turn finishes
+                    def _wait_and_post(u=uid, c=chat_id):
+                        deadline = time.time() + 60
+                        while self.is_busy(c) and time.time() < deadline:
+                            time.sleep(0.2)
+                        # find last assistant message
+                        evs = self.store.events_after(c, 0)
+                        text = ""
+                        for ev in reversed(evs):
+                            if ev.get("type") == "assistant_message":
+                                text = (ev.get("payload") or {}).get(
+                                    "text", "") or ""
+                                break
+                        feed_post(u, "digest", "Cron summary", text or "",
+                                  chat_id=c, important=True)
+                    threading.Thread(target=_wait_and_post, daemon=True).start()
             except Exception:  # noqa: BLE001 - loop must not die
                 log.exception("cron pass failed")
+
+    def nightly_loop(self, stop: threading.Event) -> None:
+        from . import nightly as _nightly
+        _nightly.nightly_loop(stop)

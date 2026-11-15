@@ -71,6 +71,12 @@ LLM_TIMEOUT_S = int(_env("TROUBADOUR_LLM_TIMEOUT_S", "300"))
 #: Concurrent subagents allowed per turn.
 SUBAGENT_MAX = int(_env("TROUBADOUR_SUBAGENT_MAX", "4"))
 
+#: When true, the nightly pass thread starts with the app.
+NIGHTLY_ENABLED = _env("TROUBADOUR_NIGHTLY_ENABLED", "true") == "true"
+
+#: When true, the subagent.spawn tool is available.
+SUBAGENT_ENABLED = _env("TROUBADOUR_SUBAGENT_ENABLED", "false") == "true"
+
 
 def ensure_paths():
     """Create the data dir and sandbox root if they do not yet exist."""

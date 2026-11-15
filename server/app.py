@@ -25,6 +25,11 @@ async def lifespan(app: FastAPI):
     cron = threading.Thread(target=engine.cron_loop, args=(stop,),
                             name="tb-cron", daemon=True)
     cron.start()
+    if config.NIGHTLY_ENABLED:
+        from . import nightly as _nightly
+        nt = threading.Thread(target=_nightly.nightly_loop,
+                             args=(stop,), name="tb-nightly", daemon=True)
+        nt.start()
     yield
     stop.set()
 

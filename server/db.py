@@ -45,6 +45,11 @@ def _verify_password(password, stored):
         return False
 
 
+def _valid_hhmm(v):
+    import re as _re
+    return bool(_re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", v))
+
+
 class Store:
     """Owns all persistent state for the Troubadour server."""
 
@@ -96,6 +101,10 @@ class Store:
                 model TEXT NOT NULL DEFAULT '',
                 policy TEXT NOT NULL DEFAULT 'standard',
                 show_reasoning TEXT NOT NULL DEFAULT 'collapsed',
+                proactive TEXT NOT NULL DEFAULT 'only-important',
+                quiet_hours TEXT NOT NULL DEFAULT '{"on":false,"start":"01:00","end":"05:00"}',
+                nightly_last REAL NOT NULL DEFAULT 0,
+                paused INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
             CREATE TABLE IF NOT EXISTS chats (
@@ -153,6 +162,8 @@ class Store:
                 user_id INTEGER NOT NULL,
                 title TEXT NOT NULL,
                 body TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'user',
+                state TEXT NOT NULL DEFAULT 'open',
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
@@ -185,6 +196,18 @@ class Store:
                 PRIMARY KEY (user_id, skill_id),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+                        CREATE TABLE IF NOT EXISTS feed_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                chat_id INTEGER,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL CHECK (kind IN ('work_done','found','alert','digest','needs_you')),
+                important INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL,
+                seen_at REAL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
             """
         )
         # gh #38: first additive migration in this store (sqlite has
@@ -197,6 +220,19 @@ class Store:
             self._conn.commit()
         except sqlite3.OperationalError:
             pass  # fresh CREATE already added it
+        for stmt in (
+            "ALTER TABLE settings ADD COLUMN proactive TEXT NOT NULL DEFAULT 'only-important'",
+            "ALTER TABLE settings ADD COLUMN quiet_hours TEXT NOT NULL DEFAULT '{\"on\":false,\"start\":\"01:00\",\"end\":\"05:00\"}'",
+            "ALTER TABLE settings ADD COLUMN nightly_last REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE ideas ADD COLUMN source TEXT NOT NULL DEFAULT 'user'",
+            "ALTER TABLE ideas ADD COLUMN state TEXT NOT NULL DEFAULT 'open'",
+            "ALTER TABLE settings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0",
+        ):
+            try:
+                self._conn.execute(stmt)
+                self._conn.commit()
+            except sqlite3.OperationalError:
+                pass  # already present
         self._conn.commit()
 
     @staticmethod
@@ -281,7 +317,8 @@ class Store:
 
     def settings_get(self, user_id):
         row = self._conn.execute(
-            "SELECT base_url, api_key, model, policy, show_reasoning "
+            "SELECT base_url, api_key, model, policy, show_reasoning, "
+            "proactive, quiet_hours, nightly_last, paused "
             "FROM settings WHERE user_id = ?", (user_id,)).fetchone()
         if row is None:
             raise StoreError("user not found")
@@ -302,18 +339,57 @@ class Store:
         vals = dict(cur)
         for k, v in fields.items():
             if k in vals:
-                vals[k] = str(v)
+                vals[k] = v
         if vals["policy"] not in ("standard", "cautious"):
             raise StoreError("policy must be standard or cautious")
         if vals["show_reasoning"] not in ("off", "collapsed", "expanded"):
             raise StoreError(
                 "show_reasoning must be off, collapsed or expanded")
+        if "proactive" in vals and vals["proactive"] is not None:
+            if vals["proactive"] not in ("off", "only-important", "all"):
+                raise StoreError(
+                    "proactive must be off, only-important or all")
+        # quiet_hours shape validation
+        if "quiet_hours" in vals and vals["quiet_hours"] is not None:
+            qh = vals["quiet_hours"]
+            if isinstance(qh, str):
+                try:
+                    qh = json.loads(qh)
+                except Exception:
+                    raise StoreError("quiet_hours must be an object")
+            if not isinstance(qh, dict):
+                raise StoreError("quiet_hours must be an object")
+            if "on" not in qh or not isinstance(qh["on"], bool):
+                raise StoreError("quiet_hours.on must be bool")
+            for key in ("start", "end"):
+                v = qh.get(key)
+                if not isinstance(v, str) or not _valid_hhmm(v):
+                    raise StoreError(
+                        "quiet_hours.start/end must be HH:MM")
+            vals["quiet_hours"] = json.dumps(qh)
+        if "proactive" in vals and vals["proactive"] is not None:
+            vals["proactive"] = str(vals["proactive"])
+        vals.setdefault("proactive", "only-important")
+        if vals.get("quiet_hours") is None:
+            vals["quiet_hours"] = '{"on":false,"start":"01:00","end":"05:00"}'
         with self._lock:
             self._conn.execute(
                 "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
-                "policy = ?, show_reasoning = ? WHERE user_id = ?",
+                "policy = ?, show_reasoning = ?, proactive = ?, "
+                "quiet_hours = ?, nightly_last = ?, paused = ? "
+                "WHERE user_id = ?",
                 (vals["base_url"], vals["api_key"], vals["model"],
-                 vals["policy"], vals["show_reasoning"], user_id))
+                 vals["policy"], vals["show_reasoning"],
+                 vals["proactive"], vals["quiet_hours"],
+                 vals.get("nightly_last", 0),
+                 1 if vals.get("paused") else 0, user_id))
+            self._conn.commit()
+
+    def settings_set_nightly_last(self, user_id, value):
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET nightly_last = ? WHERE user_id = ?",
+                (float(value), user_id))
             self._conn.commit()
 
     # -- chats + events ------------------------------------------------------------
@@ -428,7 +504,8 @@ class Store:
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
-    def goal_update(self, user_id, goal_id, done=None, subtitle=None):
+    def goal_update(self, user_id, goal_id, done=None, subtitle=None,
+                    title=None):
         sets, vals = [], []
         if done is not None:
             sets.append("done = ?")
@@ -436,6 +513,9 @@ class Store:
         if subtitle is not None:
             sets.append("subtitle = ?")
             vals.append(subtitle)
+        if title is not None:
+            sets.append("title = ?")
+            vals.append(title)
         if not sets:
             return
         with self._lock:
@@ -455,20 +535,22 @@ class Store:
             if cur.rowcount == 0:
                 raise StoreError("goal not found")
 
-    def idea_add(self, user_id, title, body=""):
+    def idea_add(self, user_id, title, body="", source="user"):
         if not title:
             raise StoreError("idea title required")
+        if source not in ("user", "agent"):
+            source = "user"
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO ideas (user_id, title, body, created_at) "
-                "VALUES (?, ?, ?, ?)",
-                (user_id, title, body or "", self._now()))
+                "INSERT INTO ideas (user_id, title, body, source, state, "
+                "created_at) VALUES (?, ?, ?, ?, 'open', ?)",
+                (user_id, title, body or "", source, self._now()))
             self._conn.commit()
             return cur.lastrowid
 
     def idea_list(self, user_id):
         rows = self._conn.execute(
-            "SELECT id, title, body, created_at FROM ideas "
+            "SELECT id, title, body, source, state, created_at FROM ideas "
             "WHERE user_id = ? ORDER BY created_at DESC",
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
@@ -481,6 +563,79 @@ class Store:
             self._conn.commit()
             if cur.rowcount == 0:
                 raise StoreError("idea not found")
+
+    def idea_update(self, user_id, idea_id, title=None, body=None):
+        sets, vals = [], []
+        if title is not None:
+            sets.append("title = ?")
+            vals.append(title)
+        if body is not None:
+            sets.append("body = ?")
+            vals.append(body)
+        if not sets:
+            return
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE ideas SET {', '.join(sets)} "
+                "WHERE id = ? AND user_id = ?", (*vals, idea_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("idea not found")
+
+    def set_state(self, user_id, idea_id, state):
+        if state not in ("open", "accepted", "snoozed"):
+            raise StoreError("state must be open, accepted or snoozed")
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE ideas SET state = ? WHERE id = ? AND user_id = ?",
+                (state, idea_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("idea not found")
+
+    # alias expected by some callers
+    idea_set_state = set_state
+
+    # -- feed items -----------------------------------------------------------
+
+    def feed_add(self, user_id, kind, title, body, chat_id=None,
+                 important=False):
+        if kind not in ("work_done", "found", "alert", "digest",
+                        "needs_you"):
+            raise StoreError("invalid feed kind")
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO feed_items (user_id, chat_id, title, body, "
+                "kind, important, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user_id, chat_id, title, body or "", kind,
+                 1 if important else 0, time.time()))
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT id, user_id, chat_id, title, body, kind, "
+                "important, created_at, seen_at FROM feed_items WHERE id = ?",
+                (cur.lastrowid,)).fetchone()
+            return dict(row) if row else {"id": cur.lastrowid}
+
+    def feed_list(self, user_id, after_id=0):
+        rows = self._conn.execute(
+            "SELECT id, user_id, chat_id, title, body, kind, important, "
+            "created_at, seen_at FROM feed_items WHERE user_id = ? "
+            "AND id > ? ORDER BY id ASC",
+            (user_id, after_id)).fetchall()
+        return [dict(r) for r in rows]
+
+    def feed_mark_seen(self, user_id, item_id):
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE feed_items SET seen_at = ? WHERE id = ? "
+                "AND user_id = ? AND seen_at IS NULL",
+                (time.time(), item_id, user_id))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def users_list(self):
+        rows = self._conn.execute("SELECT id FROM users").fetchall()
+        return [r["id"] for r in rows]
 
     # -- crons ------------------------------------------------------------------------
 
