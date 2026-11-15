@@ -4,6 +4,7 @@ from sandboxctl.manager import SandboxManager
 
 from . import config
 from .db import Store
+from .vault import Vault
 
 config.ensure_paths()
 
@@ -20,4 +21,5 @@ manager = SandboxManager(
 from .bus import Hub          # noqa: E402  (after store/manager exist)
 from .engine import Engine    # noqa: E402
 hub = Hub()
-engine = Engine(store=store, manager=manager, hub=hub)
+vault = Vault(config.VAULT_PATH)
+engine = Engine(store=store, manager=manager, hub=hub, vault=vault)

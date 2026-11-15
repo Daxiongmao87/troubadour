@@ -1324,6 +1324,67 @@ async function drawSettings(root) {
   sw.append(cb, el('span', 'toggle'));
   g2.appendChild(sw);
   g2.appendChild(document.createTextNode(' Dark mode'));
+  /* gh #1: host-side secret vault. The API exposes names only, and
+     this UI follows: values are typed into password fields, sent once,
+     and never re-rendered. Rotate replaces the value; delete revokes. */
+  const gsec = el('div', 'settings-group');
+  gsec.appendChild(el('h3', null, 'Secrets'));
+  const vlist = el('div', 'vault-list');
+  const vdraw = async () => {
+    vlist.textContent = '';
+    const vs = (await api('/api/vault')).names;
+    if (!vs.length) {
+      vlist.appendChild(el('div', 'field__hint',
+        'no secrets yet — the agent uses them through secret.exec'));
+    }
+    vs.forEach((v) => {
+      const row = el('div', 'vault-row');
+      row.appendChild(el('span', 'vault-row__name', v.name));
+      const rot = el('input', 'vault-row__rot');
+      rot.type = 'password'; rot.autocomplete = 'new-password';
+      rot.placeholder = 'new value';
+      rot.setAttribute('aria-label', 'New value for ' + v.name);
+      const rb = el('button', 'btn btn--sm btn--ghost', 'Rotate');
+      rb.onclick = async () => {
+        if (!rot.value) { toast('new value required', { error: true }); return; }
+        try {
+          await api(`/api/vault/${v.name}`,
+                    { method: 'PUT', body: { value: rot.value } });
+          rot.value = '';
+          toast('rotated ' + v.name);
+        } catch (e) { toast(String(e.message || e), { error: true }); }
+      };
+      const del = el('button', 'btn btn--sm btn--ghost', 'Delete');
+      del.onclick = async () => {
+        try {
+          await api(`/api/vault/${v.name}`, { method: 'DELETE' });
+          toast('deleted ' + v.name);
+          vdraw();
+        } catch (e) { toast(String(e.message || e), { error: true }); }
+      };
+      row.append(rot, rb, del);
+      vlist.appendChild(row);
+    });
+  };
+  const addRow = el('div', 'vault-row');
+  const an = el('input'); an.placeholder = 'name'; an.autocomplete = 'off';
+  an.setAttribute('aria-label', 'Secret name');
+  const av = el('input'); av.type = 'password'; av.placeholder = 'value';
+  av.autocomplete = 'new-password';
+  av.setAttribute('aria-label', 'Secret value');
+  const add = el('button', 'btn btn--sm btn--primary', 'Add');
+  add.onclick = async () => {
+    try {
+      await api('/api/vault',
+        { method: 'POST', body: { name: an.value, value: av.value } });
+      toast('secret ' + an.value + ' added');
+      an.value = ''; av.value = '';
+      vdraw();
+    } catch (e) { toast(String(e.message || e), { error: true }); }
+  };
+  addRow.append(an, av, add);
+  gsec.append(vlist, addRow);
+  vdraw();
   const g3 = el('div', 'settings-group');
   g3.appendChild(el('h3', null, 'Memory files'));
   const tabs = el('div', 'memory-tabs');
@@ -1361,7 +1422,7 @@ async function drawSettings(root) {
     toast('memory saved');
   };
   g3.append(tabs, memField, saveMem);
-  root.append(g1, g2, g3);
+  root.append(g1, g2, gsec, g3);
   load('MEMORY');
 }
 

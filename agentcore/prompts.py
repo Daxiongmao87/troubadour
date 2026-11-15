@@ -26,6 +26,9 @@ def system(user_id, store):
         "Use goal.add/idea.add/cron.add to track user intent. Use "
         "memory.write to remember durable facts. Call read_skill when a "
         "cataloged skill matches the task.",
+        "To run a command that needs a stored credential, call "
+        "secret.exec with the secret's name; the value is fed to the "
+        "command's stdin and never appears in your context or output.",
     ]
     skills = store.skills_list(user_id)
     if skills:

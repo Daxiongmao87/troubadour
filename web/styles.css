@@ -1099,3 +1099,14 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   word-wrap: break-word; font-family: inherit; }
 .bubble--think .b__body { color: var(--muted); font-size: 13.5px;
   white-space: pre-wrap; }
+
+/* gh #1: the secret vault list in Settings. Names render as plain
+   chips; value fields are password inputs that start empty. */
+.vault-list { display: flex; flex-direction: column; gap: 6px;
+  margin-bottom: 12px; }
+.vault-row { display: flex; align-items: center; gap: 8px;
+  flex-wrap: wrap; }
+.vault-row__name { font-family: ui-monospace, monospace; font-size: 13px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 4px 10px; }
+.vault-row input { flex: 1; min-width: 140px; }

@@ -82,6 +82,11 @@ TOOL_SCHEMAS = [
         ["title", "kind", "content"]),
     _fn("read_skill", "Load a skill's body by id.", {"skill_id": _P},
         ["skill_id"]),
+    _fn("secret.exec", "Run a shell command in the sandbox with a "
+        "stored secret piped to its stdin: id is the secret's name "
+        "(never its value), cmd the command, e.g. cmd='gh auth login "
+        "--with-token'. The secret value is masked out of the output.",
+        {"id": _P, "cmd": _P}, ["id", "cmd"]),
     _fn("subagent.spawn", "Run a subtask in a side chat (depth 1).",
         {"task": _P}, ["task"]),
 ]
@@ -96,7 +101,7 @@ TOOL_CLASS = {
     "desktop.drag": "write", "desktop.focus": "write",
     "desktop.open": "write", "goal.add": "write", "idea.add": "write",
     "cron.add": "write", "memory.write": "write", "artifact.save": "write",
-    "subagent.spawn": "write",
+    "secret.exec": "write", "subagent.spawn": "write",
 }
 
 
@@ -145,6 +150,15 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         if first not in _READONLY_FIRST or re.search(r"[;|&`$(]", cmd):
             return False, f"not allowlisted: {first}"
         return _out(sandbox.run(user_id, cmd))
+    if name == "secret.exec":
+        vault = cfg.get("_vault")
+        if vault is None:
+            return False, "secret vault not configured"
+        value = vault.get_value(a["id"])
+        if value is None:
+            return False, f"unknown secret {a['id']!r}"
+        return _out(sandbox.run(user_id, a["cmd"], stdin=value,
+                                secrets={a["id"]: value}))
     if name == "fs.list":
         return _out(sandbox.run(user_id, f"ls -la {shlex.quote(_path(a.get('path')))}"))
     if name == "fs.read":

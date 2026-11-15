@@ -18,10 +18,11 @@ _TRANSIENT = {"assistant_delta", "queued", "unqueued"}
 
 
 class Engine:
-    def __init__(self, store, manager, hub):
+    def __init__(self, store, manager, hub, vault=None):
         self.store = store
         self.manager = manager
         self.hub = hub
+        self.vault = vault
         self._pending: dict[int, dict] = {}
         self._busy: set[int] = set()
         self._stops: dict[int, threading.Event] = {}
@@ -95,6 +96,9 @@ class Engine:
         cfg["timeout"] = config.LLM_TIMEOUT_S
         cfg["sandbox_root"] = config.SANDBOX_ROOT
         cfg["subagent_max"] = config.SUBAGENT_MAX
+        # gh #1: the host-side vault travels by reference, never by value;
+        # tools resolve a secret name to its value only at exec time.
+        cfg["_vault"] = self.vault
         return cfg
 
     def _run_turn(self, user_id: int, chat_id: int, text: str) -> None:
