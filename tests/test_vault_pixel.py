@@ -88,7 +88,7 @@ def run_ui(pg, s):
     # --- add ------------------------------------------------------------
     pg.locator("input[aria-label='Secret name']").fill("pixsecret")
     pg.locator("input[aria-label='Secret value']").fill(SECRET)
-    pg.locator("button:has-text('Add')").click()
+    pg.locator(".settings-secrets button:has-text('Add')").click()
     pg.wait_for_selector(".vault-row__name:has-text('pixsecret')",
                          timeout=10000)
     time.sleep(0.4)

@@ -241,26 +241,30 @@ def main():
             check("goals: created goal in DOM", pg.locator(".goal-row:has-text('goal one')").count() >= 1)
             goals_api = s.get(f"{BASE}/api/goals").json()
             check("goals: created goal in API", any(g.get("title") == "goal one" for g in goals_api))
-            # edit title
-            if pg.locator(".goal-row:has-text('goal one') button:has-text('Edit')").count():
-                pg.locator(".goal-row:has-text('goal one') button:has-text('Edit')").first.click()
-                pg.wait_for_selector(".modal__card", timeout=5000)
-                ei = pg.locator(".modal__card input[placeholder='Title']")
-                ei.fill("goal one edited")
-                pg.locator(".modal__card button:has-text('Save')").click()
-                time.sleep(0.8)
-                check("goals: edit persists DOM", pg.locator(".goal-row:has-text('goal one edited')").count() >= 1)
-                goals_api2 = s.get(f"{BASE}/api/goals").json()
-                check("goals: edit persists API", any(g.get("title") == "goal one edited" for g in goals_api2))
-            # delete
-            if pg.locator(".goal-row:has-text('goal one edited') button:has-text('Delete')").count():
-                pg.locator(".goal-row:has-text('goal one edited') button:has-text('Delete')").first.click()
-                pg.wait_for_selector(".modal__card", timeout=5000)
-                pg.locator(".modal__card button:has-text('Delete')").click()
-                time.sleep(0.8)
-                check("goals: delete removes DOM", pg.locator(".goal-row:has-text('goal one edited')").count() == 0)
-                goals_api3 = s.get(f"{BASE}/api/goals").json()
-                check("goals: delete removes API", all(g.get("title") != "goal one edited" for g in goals_api3))
+            # edit title — via the row ⋯ menu Rename… (#34 affordance)
+            row1 = pg.locator(".goal-row:has-text('goal one')")
+            row1.locator(".goal__del").click()
+            pg.locator(".menu button:has-text('Rename…')").click()
+            pg.wait_for_selector(".modal__card", timeout=5000)
+            ei = pg.locator(".modal__card input")
+            ei.fill("goal one edited")
+            pg.locator(".modal__card button:has-text('Save')").click()
+            time.sleep(0.8)
+            check("goals: edit persists DOM", pg.locator(".goal-row:has-text('goal one edited')").count() >= 1)
+            goals_api2 = s.get(f"{BASE}/api/goals").json()
+            check("goals: edit persists API", any(g.get("title") == "goal one edited" for g in goals_api2))
+            # delete — inline two-step confirm inside the menu (gh #25)
+            row2 = pg.locator(".goal-row:has-text('goal one edited')")
+            row2.locator(".goal__del").click()
+            pg.locator(".menu .danger").click()
+            check("goals: first delete click confirms, not deletes",
+                  pg.locator(".goal-row:has-text('goal one edited')").count() == 1
+                  and "Confirm" in pg.locator(".menu .danger").inner_text())
+            pg.locator(".menu .danger").click()
+            time.sleep(0.8)
+            check("goals: delete removes DOM", pg.locator(".goal-row:has-text('goal one edited')").count() == 0)
+            goals_api3 = s.get(f"{BASE}/api/goals").json()
+            check("goals: delete removes API", all(g.get("title") != "goal one edited" for g in goals_api3))
 
             # --- Settings proactive + crons ---
             pg.locator(".tab[data-tab='settings']").click() if False else None

@@ -1287,6 +1287,24 @@ function goalMenu(anchor, x) {
     await api(`/api/goals/${x.id}`, { body: { section: x.section === 'goal' ? 'tracking' : 'goal' } });
     m.remove(); draw();
   };
+  const rename = el('button', null, 'Rename…');
+  rename.onclick = () => {
+    m.remove();
+    promptModal('Rename goal', x.title, async (t) => {
+      if (t && t.trim()) {
+        await api(`/api/goals/${x.id}`, { body: { title: t.trim() } });
+        draw();
+      }
+    });
+  };
+  const detail = el('button', null, 'Add detail…');
+  detail.onclick = () => {
+    m.remove();
+    promptModal('Add detail', x.subtitle || '', async (s) => {
+      await api(`/api/goals/${x.id}`, { body: { subtitle: s || '' } });
+      draw();
+    });
+  };
   const del = el('button', 'danger', 'Delete');
   del.onclick = async () => {
     if (del.dataset.c) {
@@ -1296,7 +1314,7 @@ function goalMenu(anchor, x) {
       del.dataset.c = '1'; del.textContent = 'Confirm delete?';
     }
   };
-  m.append(done, mv, del);
+  m.append(done, rename, detail, mv, del);
   anchor.parentElement.appendChild(m);
   /* gh #25: the old { once: true } listener fired on the bubbled first
      Delete click and destroyed the menu before the inline confirm could
@@ -1363,34 +1381,10 @@ async function drawGoals(root) {
         mainEl.append(el('div', 'g__title', x.title),
           el('div', 'g__sub', x.subtitle || new Date(x.created_at * 1000)
             .toLocaleDateString()));
-        const edit = el('button', 'btn btn--sm btn--ghost', 'Edit');
-        edit.dataset.action = 'edit';
-        edit.onclick = () => {
-          modalForm('Edit goal', [
-            { key: 'title', label: 'Title', value: x.title },
-            { key: 'subtitle', label: 'Subtitle', value: x.subtitle || '' },
-            { key: 'section', label: 'Section', type: 'select', value: x.section,
-              options: [{label:'Goals', value:'goal'}, {label:'Tracking', value:'tracking'}] },
-            { key: 'done', label: 'Done', type: 'checkbox', value: !!x.done },
-          ], async (vals) => {
-            const body = {};
-            if (vals.title && vals.title.trim()) body.title = vals.title.trim();
-            body.subtitle = vals.subtitle || '';
-            body.section = vals.section || x.section;
-            body.done = !!vals.done;
-            await api(`/api/goals/${x.id}`, { method: 'POST', body });
-            draw();
-          });
-        };
-        const del = el('button', 'btn btn--sm btn--danger-ghost', 'Delete');
-        del.dataset.action = 'delete';
-        del.onclick = () => {
-          confirmModal('Delete this goal?', 'Delete', async () => {
-            await api(`/api/goals/${x.id}`, { method: 'DELETE' });
-            draw();
-          }, 'Cancel');
-        };
-        r.append(lab, mainEl, edit, del);
+        const dots = el('button', 'goal__del', '⋯');
+        dots.title = dots.ariaLabel = 'Goal actions';
+        dots.onclick = (e) => { e.stopPropagation(); goalMenu(dots, x); };
+        r.append(lab, mainEl, dots);
         g.appendChild(r);
       });
       if (!rows.length) {
@@ -1568,7 +1562,7 @@ async function drawSettings(root) {
   /* gh #1: host-side secret vault. The API exposes names only, and
      this UI follows: values are typed into password fields, sent once,
      and never re-rendered. Rotate replaces the value; delete revokes. */
-  const gsec = el('div', 'settings-group');
+  const gsec = el('div', 'settings-group settings-secrets');
   gsec.appendChild(el('h3', null, 'Secrets'));
   const vlist = el('div', 'vault-list');
   const vdraw = async () => {
