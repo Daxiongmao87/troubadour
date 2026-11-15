@@ -227,6 +227,7 @@ class Store:
             "ALTER TABLE ideas ADD COLUMN source TEXT NOT NULL DEFAULT 'user'",
             "ALTER TABLE ideas ADD COLUMN state TEXT NOT NULL DEFAULT 'open'",
             "ALTER TABLE settings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE crons ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
         ):
             try:
                 self._conn.execute(stmt)
@@ -652,6 +653,27 @@ class Store:
             self._conn.commit()
             return cur.rowcount > 0
 
+    def cron_update(self, user_id, cron_id, prompt=None, cron=None,
+                    active=None):
+        sets, vals = [], []
+        if prompt is not None:
+            sets.append("prompt = ?"); vals.append(prompt)
+        if cron is not None:
+            new_next = self._next_run(cron)
+            sets.append("cron = ?"); vals.append(str(cron))
+            sets.append("next_run = ?"); vals.append(new_next)
+        if active is not None:
+            sets.append("active = ?"); vals.append(1 if active else 0)
+        if not sets:
+            return
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE crons SET {', '.join(sets)} "
+                "WHERE id = ? AND user_id = ?", (*vals, cron_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("cron not found")
+
     def users_list(self):
         rows = self._conn.execute("SELECT id FROM users").fetchall()
         return [r["id"] for r in rows]
@@ -690,8 +712,8 @@ class Store:
 
     def cron_list(self, user_id):
         rows = self._conn.execute(
-            "SELECT id, prompt, cron, next_run, expires, created_at "
-            "FROM crons WHERE user_id = ? ORDER BY next_run",
+            "SELECT id, prompt, cron, next_run, expires, created_at, "
+            "active FROM crons WHERE user_id = ? ORDER BY next_run",
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 

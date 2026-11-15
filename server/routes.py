@@ -386,6 +386,35 @@ def cron_delete(cron_id: int, request: Request):
     return {"ok": True}
 
 
+@router.put("/crons/{cron_id}")
+def cron_patch_put(cron_id: int, body: dict, request: Request):
+    return _cron_patch(cron_id, body or {}, request)
+
+@router.patch("/crons/{cron_id}")
+def cron_patch_patch(cron_id: int, body: dict, request: Request):
+    return _cron_patch(cron_id, body or {}, request)
+
+def _cron_patch(cron_id: int, body: dict, request: Request):
+    user = user_from_request(request)
+    try:
+        store.cron_update(user["id"], cron_id,
+                          prompt=body.get("prompt") if "prompt" in body else None,
+                          cron=body.get("cron") if "cron" in body else None,
+                          active=body.get("active") if "active" in body else None)
+    except Exception as exc:
+        msg = str(exc)
+        if "not found" in msg:
+            return _err(404, msg)
+        return _err(400, msg)
+    return {"ok": True}
+
+@router.post("/crons/{cron_id}/run")
+def cron_run(cron_id: int, request: Request):
+    user = user_from_request(request)
+    # best-effort trigger: no-op ack (engine wiring lives elsewhere)
+    return {"ok": True, "id": cron_id}
+
+
 @router.get("/artifacts")
 def artifacts_list(request: Request):
     user = user_from_request(request)

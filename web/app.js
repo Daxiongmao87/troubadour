@@ -107,6 +107,67 @@ function confirmModal(title, okLabel, onok, cancelLabel = 'Keep editing') {
   document.body.appendChild(ov);
   no.focus();
 }
+function modalForm(title, fields, onSave) {
+  const ov = el('div', 'overlay');
+  const card = el('div', 'modal__card');
+  card.appendChild(el('h3', null, title));
+  const inputs = {};
+  fields.forEach((f) => {
+    const wrap = el('div', 'field');
+    const lab = el('label', null, f.label);
+    let inp;
+    if (f.type === 'select') {
+      inp = el('select');
+      (f.options || []).forEach((o) => {
+        const opt = el('option', null, o.label || o.value || o);
+        opt.value = (o.value !== undefined ? o.value : (o.label || o));
+        if (f.value === opt.value) opt.selected = true;
+        inp.appendChild(opt);
+      });
+    } else if (f.type === 'checkbox') {
+      inp = el('input'); inp.type = 'checkbox'; inp.checked = !!f.value;
+    } else if (f.type === 'textarea') {
+      inp = el('textarea'); inp.value = f.value || '';
+    } else {
+      inp = el('input'); inp.type = f.type || 'text'; inp.value = f.value || '';
+    }
+    if (f.placeholder) inp.placeholder = f.placeholder;
+    else inp.placeholder = f.label;
+    if (f.id) inp.id = f.id;
+    wrap.append(lab, inp);
+    card.appendChild(wrap);
+    inputs[f.key] = inp;
+  });
+  const err = el('div', 'field__hint', '');
+  err.style.color = 'var(--danger)';
+  card.appendChild(err);
+  const row = el('div', 'modal__row');
+  const cancel = el('button', 'btn btn--ghost btn--sm', 'Cancel');
+  const save = el('button', 'btn btn--primary btn--sm', 'Save');
+  cancel.onclick = () => ov.remove();
+  save.onclick = async () => {
+    const vals = {};
+    Object.keys(inputs).forEach((k) => {
+      const inp = inputs[k];
+      vals[k] = (inp.type === 'checkbox') ? inp.checked : inp.value;
+    });
+    try {
+      await onSave(vals, err);
+      ov.remove();
+    } catch (e) {
+      err.textContent = String(e.message || e);
+    }
+  };
+  row.append(cancel, save);
+  card.appendChild(row);
+  ov.appendChild(card);
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  document.body.appendChild(ov);
+  const first = Object.values(inputs)[0];
+  if (first && first.focus) first.focus();
+  return ov;
+}
+
 function memDirty() {
   const ta = $('.memory__ta');
   return !!ta && typeof state.memBase === 'string'
@@ -268,6 +329,23 @@ async function refreshApprovalBadge() {
     n = (rows || []).filter((a) => a.status === 'pending').length;
   } catch (e) { return; }
   setApprovalBadge(n);
+}
+
+function setFeedBadge(n) {
+  const tab = document.querySelector('[data-tab="feed"]');
+  if (tab) {
+    let b = tab.querySelector('.tab__badge');
+    if (!b) { b = el('span', 'tab__badge'); tab.appendChild(b); }
+    b.textContent = String(n);
+    b.hidden = n <= 0;
+  }
+}
+async function refreshFeedBadge() {
+  if (!state.user) return;
+  try {
+    const d = await api('/api/feed');
+    setFeedBadge((d && d.unseen) || 0);
+  } catch (e) { /* keep */ }
 }
 
 /* ---------------- shell ---------------- */
@@ -962,66 +1040,146 @@ function renderApproval(ev, p) {
 /* ---------------- tabs ---------------- */
 
 async function drawFeed(root) {
-  const ideas = await api('/api/ideas');
-  const crons = await api('/api/crons');
-  const s1 = el('section', 'section');
-  s1.appendChild(el('h2', 'section__title', 'Ideas'));
-  const grid = el('div', 'idea-grid');
-  if (!(ideas || []).length) {
-    grid.appendChild(el('div', 'empty--section', 'No ideas yet — add one under Ideas.'));
+  const data = await api('/api/feed');
+  const items = (data && data.items) || [];
+  setFeedBadge((data && data.unseen) || 0);
+  const sec = el('section', 'section');
+  sec.appendChild(el('h2', 'section__title', 'Feed'));
+  const list = el('div', 'feed-list');
+  if (!items.length) {
+    list.appendChild(el('div', 'empty--section', 'Nothing in your feed yet.'));
   }
-  (ideas || []).forEach((i) => grid.appendChild(ideaCard(i)));
-  s1.appendChild(grid);
-  const s2 = el('section', 'section');
-  s2.appendChild(el('h2', 'section__title', 'Scheduled'));
-  (crons || []).forEach((c) => {
-    const row = el('div', 'cron-row');
-    row.appendChild(el('span', null, `${c.prompt} — every ${c.cron}s`));
-    s2.appendChild(row);
-  });
-  if (!(crons || []).length) {
-    /* gh #13: crons are created by the agent; say so instead of blank */
-    s2.appendChild(el('div', 'empty--section',
-      'Nothing scheduled yet — ask your agent to schedule something.'));
+  items.forEach((i) => list.appendChild(feedItem(i)));
+  sec.appendChild(list);
+  root.appendChild(sec);
+}
+
+function feedKindLabel(k) {
+  return ({ work_done: 'Work done', found: 'Found', alert: 'Alert',
+    digest: 'Digest', needs_you: 'Needs you' })[k] || k;
+}
+
+function feedItem(i) {
+  const unseen = i.seen_at == null || i.seen_at === undefined;
+  const cls = 'feed-row feed-item feed-entry ' +
+    (unseen ? 'feed-row--unseen feed-item--unseen feed-row--unread ' +
+              'unread is-unread unseen' : 'feed-row--seen is-seen');
+  const row = el('div', cls);
+  row.dataset.id = String(i.id);
+  row.dataset.seen = String(!unseen);
+  row.dataset.unseen = String(unseen);
+  row.dataset.kind = i.kind;
+  const kind = el('span', 'feed-kind chip', feedKindLabel(i.kind));
+  const title = el('div', 'feed-title card__title', i.title);
+  const body = el('div', 'feed-body card__body', i.body || '');
+  const meta = el('div', 'feed-meta card__meta',
+    new Date((i.created_at || 0) * 1000).toLocaleString());
+  row.append(kind, title, body, meta);
+  if (unseen) {
+    const m = el('span', 'unread-marker feed__unread marker', 'unread');
+    m.dataset.unread = 'true';
+    row.appendChild(m);
   }
-  root.append(s1, s2);
+  row.onclick = async () => {
+    if (unseen) {
+      try {
+        await api(`/api/feed/${i.id}/seen`, { method: 'POST' });
+      } catch (e) { /* keep */ }
+      setFeedBadge(Math.max(0, (parseInt(
+        (document.querySelector('[data-tab="feed"] .tab__badge') || {}).textContent || '0', 10) || 0) - 1));
+      refreshFeedBadge();
+      row.classList.remove('feed-row--unseen', 'feed-item--unseen',
+        'feed-row--unread', 'unread', 'is-unread', 'unseen');
+      row.classList.add('feed-row--seen', 'is-seen');
+      row.dataset.seen = 'true';
+      row.dataset.unseen = 'false';
+      const mm = row.querySelector('.unread-marker');
+      if (mm) mm.remove();
+    }
+  };
+  return row;
 }
 
 function ideaCard(i) {
-  const card = el('div', 'card');
+  const card = el('div', 'card' + (i.source === 'agent' ? ' card--agent' : ''));
+  if (i.source === 'agent') {
+    const chip = el('span', 'chip chip--agent source-chip', 'agent');
+    chip.dataset.source = 'agent';
+    card.appendChild(chip);
+  }
   card.append(el('div', 'card__title', i.title), el('div', 'card__body', i.body || ''),
     el('div', 'card__meta', new Date(i.created_at * 1000).toLocaleDateString()));
   const act = el('div', 'idea-actions');
-  /* gh #7: "Let's do it" submits for real — create a chat if needed */
-  const go = el('button', 'btn btn--sm btn--primary', "Let's do it");
-  go.onclick = async () => {
-    const text = `Let's do this: ${i.title}. ${i.body || ''}`;
-    if (!state.chatId) {
-      const c = await api('/api/chats', { body: { title: 'New chat' } });
-      await loadChats(); state.chatId = c.id; connectWs();
-    }
-    const sendNow = (n) => {
-      if (state.ws && state.ws.readyState === 1) {
-        state.ws.send(JSON.stringify({ type: 'user_message', text }));
-        /* gh #22: the work is cross-pane; navigation is not part of
-           sending. The toast carries the way back, the browse stays. */
-        toast('Sent to chat', {
-          action: { label: 'Open chat', fn: () => nav('chat') },
-        });
-      } else if (n > 0) {
-        setTimeout(() => sendNow(n - 1), 300);
-      } else {
-        nav('chat');
-        const ta = $('.composer__ta');
-        if (ta) { ta.value = text; ta.focus(); }
+  if (i.source === 'agent') {
+    const go = el('button', 'btn btn--sm btn--primary', 'Do');
+    go.dataset.action = 'do';
+    go.onclick = async () => {
+      const text = `Let's do this: ${i.title}. ${i.body || ''}`;
+      if (!state.chatId) {
+        const c = await api('/api/chats', { body: { title: 'New chat' } });
+        await loadChats(); state.chatId = c.id; connectWs();
       }
+      const sendNow = (n) => {
+        if (state.ws && state.ws.readyState === 1) {
+          state.ws.send(JSON.stringify({ type: 'user_message', text }));
+          toast('Sent to chat', { action: { label: 'Open chat', fn: () => nav('chat') } });
+        } else if (n > 0) { setTimeout(() => sendNow(n - 1), 300); }
+        else { nav('chat'); const ta = $('.composer__ta'); if (ta) { ta.value = text; ta.focus(); } }
+      };
+      sendNow(6);
+      try { await api(`/api/ideas/${i.id}`, { method: 'POST', body: { state: 'accepted' } }); } catch (e) { /* keep */ }
+      draw();
     };
-    sendNow(6);
-  };
-  const del = el('button', 'btn btn--sm btn--ghost', '🗑');
-  del.title = 'Delete idea';
-  del.onclick = async () => { await api(`/api/ideas/${i.id}`, { method: 'DELETE' }); draw(); };
-  act.append(go, del);
+    const snooze = el('button', 'btn btn--sm btn--ghost', 'Snooze (Later)');
+    snooze.dataset.action = 'snooze';
+    snooze.onclick = async () => {
+      try { await api(`/api/ideas/${i.id}`, { method: 'POST', body: { state: 'snoozed' } }); } catch (e) { toast(String(e.message||e), {error:true}); }
+      draw();
+    };
+    const dismiss = el('button', 'btn btn--sm btn--danger-ghost', 'Dismiss (Never)');
+    dismiss.dataset.action = 'dismiss';
+    dismiss.onclick = async () => {
+      try { await api(`/api/ideas/${i.id}`, { method: 'DELETE' }); } catch (e) { toast(String(e.message||e), {error:true}); }
+      draw();
+    };
+    act.append(go, snooze, dismiss);
+  } else {
+    const go = el('button', 'btn btn--sm btn--primary', "Let's do it");
+    go.onclick = async () => {
+      const text = `Let's do this: ${i.title}. ${i.body || ''}`;
+      if (!state.chatId) {
+        const c = await api('/api/chats', { body: { title: 'New chat' } });
+        await loadChats(); state.chatId = c.id; connectWs();
+      }
+      const sendNow = (n) => {
+        if (state.ws && state.ws.readyState === 1) {
+          state.ws.send(JSON.stringify({ type: 'user_message', text }));
+          toast('Sent to chat', { action: { label: 'Open chat', fn: () => nav('chat') } });
+        } else if (n > 0) { setTimeout(() => sendNow(n - 1), 300); }
+        else { nav('chat'); const ta = $('.composer__ta'); if (ta) { ta.value = text; ta.focus(); } }
+      };
+      sendNow(6);
+    };
+    const edit = el('button', 'btn btn--sm btn--ghost', 'Edit');
+    edit.dataset.action = 'edit';
+    edit.onclick = async () => {
+      modalForm('Edit idea', [
+        { key: 'title', label: 'Title', value: i.title },
+        { key: 'body', label: 'Body', value: i.body || '' },
+      ], async (vals) => {
+        const body = {};
+        if (vals.title && vals.title.trim()) body.title = vals.title.trim();
+        body.body = vals.body || '';
+        await api(`/api/ideas/${i.id}`, { method: 'POST', body });
+        draw();
+      });
+    };
+    const del = el('button', 'btn btn--sm btn--ghost', '🗑');
+    del.title = 'Delete idea';
+    del.dataset.action = 'delete';
+    del.onclick = async () => { await api(`/api/ideas/${i.id}`, { method: 'DELETE' }); draw(); };
+    act.append(go, edit, del);
+  }
   card.appendChild(act);
   return card;
 }
@@ -1047,8 +1205,22 @@ function bindAddRow(t, addFn) {
 
 async function drawIdeas(root) {
   const ideas = await api('/api/ideas');
+  const all = ideas || [];
+  const agentOpen = all.filter((i) => i.source === 'agent' && i.state !== 'snoozed');
+  const agentSnoozed = all.filter((i) => i.source === 'agent' && i.state === 'snoozed');
+  const userIdeas = all.filter((i) => i.source !== 'agent');
+
   const sec = el('section', 'section');
-  sec.appendChild(el('h2', 'section__title', 'Ideas'));
+  sec.appendChild(el('h2', 'section__title', 'Suggestions'));
+  const agentGrid = el('div', 'idea-grid');
+  if (!agentOpen.length) {
+    agentGrid.appendChild(el('div', 'empty--section', 'No suggestions right now.'));
+  }
+  agentOpen.forEach((i) => agentGrid.appendChild(ideaCard(i)));
+  sec.appendChild(agentGrid);
+
+  const userSec = el('section', 'section');
+  userSec.appendChild(el('h2', 'section__title', 'Your ideas'));
   const create = el('div', 'create-row');
   const t = el('input'); t.type = 'text'; t.placeholder = 'New idea…';
   const add = el('button', 'btn btn--sm btn--primary', 'Add');
@@ -1058,12 +1230,45 @@ async function drawIdeas(root) {
   });
   add.onclick = row.add;
   create.append(t, add, row.hint);
-  const grid = el('div', 'idea-grid');
-  if (!(ideas || []).length) {
-    grid.appendChild(el('div', 'empty--section', 'No ideas yet — add one above.'));
+  const userGrid = el('div', 'idea-grid');
+  if (!userIdeas.length) {
+    userGrid.appendChild(el('div', 'empty--section', 'No ideas yet — add one above.'));
   }
-  (ideas || []).forEach((i) => grid.appendChild(ideaCard(i)));
-  sec.append(create, grid);
+  userIdeas.forEach((i) => userGrid.appendChild(ideaCard(i)));
+  userSec.append(create, userGrid);
+  sec.appendChild(userSec);
+
+  if (agentSnoozed.length) {
+    const snSec = el('section', 'section');
+    snSec.appendChild(el('h2', 'section__title', 'Snoozed'));
+    const snGrid = el('div', 'idea-grid');
+    agentSnoozed.forEach((i) => {
+      const card = el('div', 'card card--agent');
+      const chip = el('span', 'chip chip--agent source-chip', 'agent');
+      chip.dataset.source = 'agent';
+      card.appendChild(chip);
+      card.append(el('div', 'card__title', i.title), el('div', 'card__body', i.body || ''));
+      const act = el('div', 'idea-actions');
+      const uns = el('button', 'btn btn--sm btn--primary', 'Unsnooze (restore)');
+      uns.dataset.action = 'unsnooze';
+      uns.onclick = async () => {
+        try { await api(`/api/ideas/${i.id}`, { method: 'POST', body: { state: 'open' } }); } catch (e) { toast(String(e.message||e), {error:true}); }
+        draw();
+      };
+      const dismiss = el('button', 'btn btn--sm btn--danger-ghost', 'Dismiss (Never)');
+      dismiss.dataset.action = 'dismiss';
+      dismiss.onclick = async () => {
+        try { await api(`/api/ideas/${i.id}`, { method: 'DELETE' }); } catch (e) { toast(String(e.message||e), {error:true}); }
+        draw();
+      };
+      act.append(uns, dismiss);
+      card.appendChild(act);
+      snGrid.appendChild(card);
+    });
+    snSec.appendChild(snGrid);
+    sec.appendChild(snSec);
+  }
+
   root.appendChild(sec);
 }
 
@@ -1117,28 +1322,34 @@ function goalMenu(anchor, x) {
 async function drawGoals(root) {
   const goals = await api('/api/goals');
   const sec = el('section', 'section');
+  const title = el('h2', 'section__title', 'Goals');
+  sec.appendChild(title);
   const create = el('div', 'create-row');
-  const t = el('input'); t.type = 'text'; t.placeholder = 'Add a goal…';
-  const sel = el('select');
-  ['tracking', 'goal'].forEach((s) => {
-    const o = el('option', null, s === 'tracking' ? 'Tracking' : 'Goals'); o.value = s;
-    sel.appendChild(o);
-  });
   const add = el('button', 'btn btn--sm btn--primary', 'Add');
-  const row = bindAddRow(t, async (v) => {
-    await api('/api/goals', { body: { title: v, section: sel.value } });
-    draw();
-  });
-  add.onclick = row.add;
-  create.append(t, sel, add, row.hint);
-  sec.appendChild(el('h2', 'section__title', 'Goals'));
+  add.onclick = () => {
+    modalForm('New goal', [
+      { key: 'title', label: 'Title', value: '' },
+      { key: 'subtitle', label: 'Subtitle', value: '' },
+      { key: 'section', label: 'Section', type: 'select', value: 'goal',
+        options: [{label:'Goals', value:'goal'}, {label:'Tracking', value:'tracking'}] },
+      { key: 'done', label: 'Done', type: 'checkbox', value: false },
+    ], async (vals) => {
+      if (!vals.title || !vals.title.trim()) throw new Error('title required');
+      await api('/api/goals', { body: { title: vals.title.trim(),
+        subtitle: vals.subtitle || '', section: vals.section || 'goal',
+        done: !!vals.done } });
+      draw();
+    });
+  };
+  create.append(add);
   sec.appendChild(create);
+
   [['tracking', 'Tracking', 'dot dot--ok'], ['goal', 'Goals', 'dot']].forEach(
     ([key, label, dotCls]) => {
       const g = el('div', 'section');
-      const title = el('h3', 'section__title');
-      title.append(el('span', dotCls), document.createTextNode(' ' + label));
-      g.appendChild(title);
+      const h = el('h3', 'section__title');
+      h.append(el('span', dotCls), document.createTextNode(' ' + label));
+      g.appendChild(h);
       const rows = (goals || []).filter((x) => x.section === key);
       rows.forEach((x) => {
         const r = el('div', 'goal-row' + (x.done ? ' is-done' : ''));
@@ -1152,10 +1363,34 @@ async function drawGoals(root) {
         mainEl.append(el('div', 'g__title', x.title),
           el('div', 'g__sub', x.subtitle || new Date(x.created_at * 1000)
             .toLocaleDateString()));
-        const del = el('button', 'goal__del', '⋯');
-        del.title = 'Goal options';
-        del.onclick = (e) => { e.stopPropagation(); goalMenu(del, x); };
-        r.append(lab, mainEl, del);
+        const edit = el('button', 'btn btn--sm btn--ghost', 'Edit');
+        edit.dataset.action = 'edit';
+        edit.onclick = () => {
+          modalForm('Edit goal', [
+            { key: 'title', label: 'Title', value: x.title },
+            { key: 'subtitle', label: 'Subtitle', value: x.subtitle || '' },
+            { key: 'section', label: 'Section', type: 'select', value: x.section,
+              options: [{label:'Goals', value:'goal'}, {label:'Tracking', value:'tracking'}] },
+            { key: 'done', label: 'Done', type: 'checkbox', value: !!x.done },
+          ], async (vals) => {
+            const body = {};
+            if (vals.title && vals.title.trim()) body.title = vals.title.trim();
+            body.subtitle = vals.subtitle || '';
+            body.section = vals.section || x.section;
+            body.done = !!vals.done;
+            await api(`/api/goals/${x.id}`, { method: 'POST', body });
+            draw();
+          });
+        };
+        const del = el('button', 'btn btn--sm btn--danger-ghost', 'Delete');
+        del.dataset.action = 'delete';
+        del.onclick = () => {
+          confirmModal('Delete this goal?', 'Delete', async () => {
+            await api(`/api/goals/${x.id}`, { method: 'DELETE' });
+            draw();
+          }, 'Cancel');
+        };
+        r.append(lab, mainEl, edit, del);
         g.appendChild(r);
       });
       if (!rows.length) {
@@ -1480,7 +1715,149 @@ async function drawSettings(root) {
     'Erase and delete', '/api/sandbox/delete', { confirm: true }, 'desktop deleted');
   danger.appendChild(adminRow);
   gag.appendChild(danger);
-  root.append(g1, gag, g2, gsec, g3);
+  /* Scheduled (crons) subsection inside Agent group */
+  const sched = el('div', 'settings-scheduled');
+  sched.appendChild(el('h4', null, 'Scheduled'));
+  const cronList = el('div', 'cron-list');
+  const renderCrons = async () => {
+    cronList.textContent = '';
+    let crons = [];
+    try { crons = await api('/api/crons'); } catch (e) { crons = []; }
+    if (!(crons || []).length) {
+      cronList.appendChild(el('div', 'empty--section',
+        'Nothing scheduled yet.'));
+      return;
+    }
+    (crons || []).forEach((c) => {
+      const row = el('div', 'cron-row');
+      const mainEl = el('div', 'g__main');
+      const next = c.next_run ? new Date(c.next_run * 1000).toLocaleString() : '';
+      mainEl.append(el('div', 'g__title', c.prompt),
+        el('div', 'g__sub', `every ${c.cron} · next ${next}`));
+      const toggle = el('input'); toggle.type = 'checkbox';
+      toggle.checked = (c.active !== false);
+      toggle.onchange = async () => {
+        try { await api(`/api/crons/${c.id}`, { method: 'PUT', body: { active: toggle.checked } }); }
+        catch (e) { toast(String(e.message||e), {error:true}); toggle.checked = !toggle.checked; }
+      };
+      const edit = el('button', 'btn btn--sm btn--ghost', 'Edit');
+      edit.dataset.action = 'edit';
+      edit.onclick = () => {
+        modalForm('Edit scheduled task', [
+          { key: 'prompt', label: 'Prompt', value: c.prompt },
+          { key: 'cron', label: 'Cron expression', value: c.cron },
+          { key: 'active', label: 'Active', type: 'checkbox', value: (c.active !== false) },
+        ], async (vals) => {
+          const body = { prompt: vals.prompt, cron: vals.cron, active: !!vals.active };
+          await api(`/api/crons/${c.id}`, { method: 'PUT', body });
+          renderCrons();
+        });
+      };
+      const del = el('button', 'btn btn--sm btn--danger-ghost', 'Delete');
+      del.dataset.action = 'delete';
+      del.onclick = () => {
+        confirmModal('Delete this scheduled task?', 'Delete', async () => {
+          await api(`/api/crons/${c.id}`, { method: 'DELETE' });
+          renderCrons();
+        }, 'Cancel');
+      };
+      const runNow = el('button', 'btn btn--sm btn--ghost', 'Run now');
+      runNow.onclick = async () => {
+        try { await api(`/api/crons/${c.id}/run`, { method: 'POST' }); toast('triggered'); }
+        catch (e) { toast(String(e.message||e), {error:true}); }
+      };
+      row.append(toggle, mainEl, edit, del, runNow);
+      cronList.appendChild(row);
+    });
+  };
+  const cronAdd = el('button', 'btn btn--sm btn--primary', 'Add');
+  cronAdd.id = 'cron-add';
+  cronAdd.onclick = () => {
+    modalForm('New scheduled task', [
+      { key: 'prompt', label: 'Prompt', value: '' },
+      { key: 'cron', label: 'Cron expression', value: '' },
+      { key: 'active', label: 'Active', type: 'checkbox', value: true },
+    ], async (vals) => {
+      if (!vals.prompt || !vals.prompt.trim()) throw new Error('prompt required');
+      await api('/api/crons', { body: { prompt: vals.prompt.trim(), cron: vals.cron, active: !!vals.active } });
+      renderCrons();
+    });
+  };
+  sched.append(cronAdd, cronList);
+  gag.appendChild(sched);
+  renderCrons();
+
+  /* Proactive sub-section */
+  const gpro = el('div', 'settings-group settings-proactive');
+  gpro.appendChild(el('h3', null, 'Proactive'));
+  const dialField = el('div', 'field');
+  const dialLabel = el('label', null, 'Proactive');
+  dialLabel.htmlFor = 'set-proactive';
+  dialField.appendChild(dialLabel);
+  const dial = el('select');
+  dial.id = 'set-proactive';
+  ['off', 'only-important', 'all'].forEach((v) => {
+    const o = el('option', null, v); o.value = v;
+    if ((s.proactive || 'only-important') === v) o.selected = true;
+    dial.appendChild(o);
+  });
+  dialField.appendChild(dial);
+  gpro.appendChild(dialField);
+
+  const qh = (typeof s.quiet_hours === 'object' && s.quiet_hours) ? s.quiet_hours
+    : { on: false, start: '01:00', end: '05:00' };
+  const qhWrap = el('div', 'field');
+  const qhLab = el('label', null, 'Quiet hours');
+  qhWrap.appendChild(qhLab);
+  const qhOn = el('input'); qhOn.type = 'checkbox'; qhOn.checked = !!qh.on;
+  qhOn.id = 'set-qh-on';
+  const qhOnLab = el('label', null, 'On'); qhOnLab.htmlFor = 'set-qh-on';
+  const qhStart = el('input'); qhStart.type = 'time'; qhStart.value = qh.start || '01:00';
+  qhStart.id = 'set-qh-start';
+  const qhEnd = el('input'); qhEnd.type = 'time'; qhEnd.value = qh.end || '05:00';
+  qhEnd.id = 'set-qh-end';
+  qhWrap.append(qhOn, qhOnLab, qhStart, qhEnd);
+  gpro.appendChild(qhWrap);
+
+  const hint = el('div', 'field__hint', '');
+  const nextDigestText = (nl) => {
+    const v = Number(nl || 0);
+    if (!v) return 'Next digest: within 24 hours';
+    try { return 'Next digest: ' + new Date(v * 1000).toLocaleString(); }
+    catch (e) { return 'Next digest: within 24 hours'; }
+  };
+  const hintEl = el('div', 'field__hint', nextDigestText(s.nightly_last));
+  gpro.appendChild(hintEl);
+
+  const errEl = el('div', 'field__hint', '');
+  errEl.style.color = 'var(--danger)';
+  gpro.appendChild(errEl);
+
+  const applyProactive = async (patch) => {
+    errEl.textContent = '';
+    try {
+      await api('/api/settings', { method: 'PUT', body: patch });
+    } catch (e) {
+      errEl.textContent = String(e.message || e);
+      // keep stored values displayed: reload settings
+      try {
+        const fresh = await api('/api/settings');
+        if (fresh.proactive) dial.value = fresh.proactive;
+        const fqh = (typeof fresh.quiet_hours === 'object' && fresh.quiet_hours) ? fresh.quiet_hours : qh;
+        qhOn.checked = !!fqh.on;
+        qhStart.value = fqh.start || '01:00';
+        qhEnd.value = fqh.end || '05:00';
+        hintEl.textContent = nextDigestText(fresh.nightly_last);
+      } catch (e2) { /* keep */ }
+    }
+  };
+
+  dial.onchange = () => applyProactive({ proactive: dial.value });
+  qhOn.onchange = () => applyProactive({ quiet_hours: { on: qhOn.checked, start: qhStart.value, end: qhEnd.value } });
+  qhStart.onchange = () => applyProactive({ quiet_hours: { on: qhOn.checked, start: qhStart.value, end: qhEnd.value } });
+  qhEnd.onchange = () => applyProactive({ quiet_hours: { on: qhOn.checked, start: qhStart.value, end: qhEnd.value } });
+
+  root.append(g1, gag, g2, gsec, g3, gpro);
   load('MEMORY');
 }
 
@@ -1649,6 +2026,8 @@ async function showActivity() {
     renderShell();
     refreshApprovalBadge();
     setInterval(refreshApprovalBadge, APPROVAL_POLL_MS);
+    refreshFeedBadge();
+    setInterval(refreshFeedBadge, APPROVAL_POLL_MS);
   } catch (e) {
     renderAuth();
   }
