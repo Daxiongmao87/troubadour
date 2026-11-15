@@ -299,9 +299,7 @@ def feed_list_route(request: Request, after: int = 0):
     # unseen count across all items
     all_items = store.feed_list(user["id"], after_id=0)
     unseen = sum(1 for r in all_items if r.get("seen_at") is None)
-    return {"items": rows_desc, "feed": rows_desc, "rows": rows_desc,
-            "results": rows_desc, "data": rows_desc, "unseen": unseen,
-            "unseen_count": unseen, "count": len(rows_desc)}
+    return {"items": rows_desc, "unseen": unseen}
 
 
 @router.post("/feed/{item_id}/seen")
