@@ -26,6 +26,7 @@ the server can inject values and tests can pass their own.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import secrets
@@ -33,6 +34,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -151,6 +153,7 @@ class SandboxManager:
         cwd: Optional[str] = None,
         timeout: int = 120,
         stdin: Optional[str] = None,
+        secrets: Optional[dict] = None,
     ) -> dict:
         """Run cmd inside the container as root; return {rc,out,err}.
 
@@ -161,6 +164,11 @@ class SandboxManager:
         is the contract's ``exec`` (``exec`` is a reserved word and cannot be
         a method name). A nonzero command exit is reported as ``rc``, not
         raised; only docker-invocation failures raise SandboxError.
+
+        ``secrets`` maps secret-name -> plaintext value; every occurrence
+        of a value in stdout/stderr (raw, base64, urlsafe, URL-encoded)
+        is replaced by ``[redacted:<name>]`` before returning (gh #1).
+        This is the masking boundary for every tool path.
         """
         name = self._container(user_id)
         self._touch(user_id)  # agent tool work resets the idle clock (#40)
@@ -178,14 +186,45 @@ class SandboxManager:
         except subprocess.TimeoutExpired as exc:
             return {
                 "rc": 124,
-                "out": exc.stdout or "",
-                "err": exc.stderr or "timeout",
+                "out": self._mask(exc.stdout or "", secrets),
+                "err": self._mask(exc.stderr or "timeout", secrets),
             }
         return {
             "rc": proc.returncode,
-            "out": proc.stdout or "",
-            "err": proc.stderr or "",
+            "out": self._mask(proc.stdout or "", secrets),
+            "err": self._mask(proc.stderr or "", secrets),
         }
+
+    @staticmethod
+    def _mask(text: str, secrets: Optional[dict]) -> str:
+        """Replace every occurrence of a secret value in ``text``.
+
+        Forms masked: the plaintext, standard base64 (padded and bare),
+        URL-safe base64, and percent-encoded. Each becomes
+        ``[redacted:<name>]``. Longer forms are replaced first so a
+        masked plaintext cannot break a base64 form of the same value.
+        """
+        if not secrets or not text:
+            return text
+        forms = []
+        for name, value in secrets.items():
+            if not value:
+                continue
+            raw = value.encode()
+            forms += [
+                (value, f"[redacted:{name}]"),
+                (base64.b64encode(raw).decode(), f"[redacted:{name}]"),
+                (base64.b64encode(raw).decode().rstrip("="),
+                 f"[redacted:{name}]"),
+                (base64.urlsafe_b64encode(raw).decode().rstrip("="),
+                 f"[redacted:{name}]"),
+                (urllib.parse.quote(value, safe=""), f"[redacted:{name}]"),
+            ]
+        forms.sort(key=lambda pair: -len(pair[0]))
+        for form, marker in forms:
+            if form:
+                text = text.replace(form, marker)
+        return text
 
     def exec_detached(self, user_id: int, cmd: str) -> None:
         """Run cmd inside the container detached (``docker exec -d``).

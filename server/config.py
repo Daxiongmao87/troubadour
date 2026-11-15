@@ -25,6 +25,12 @@ PORT = int(_env("TROUBADOUR_PORT", "8123"))
 #: SQLite database file.
 DB_PATH = _env("TROUBADOUR_DB_PATH", "./data/troubadour.db")
 
+#: Host-side secret vault file (gh #1). One 0600 JSON file holding the
+#: named secrets the ``secret.exec`` tool pipes to command stdin. Defaults
+#: next to the database: a test-private DB dir gets a test-private vault.
+VAULT_PATH = _env("TROUBADOUR_VAULT_PATH",
+                  str(Path(DB_PATH).with_name("vault.json")))
+
 #: Root of per-account sandbox state (persistent Linux-desktop sandboxes).
 SANDBOX_ROOT = _env("TROUBADOUR_SANDBOX_ROOT", "/srv/troubadour/sandboxes")
 

@@ -1,4 +1,6 @@
 """REST API per contract. Auth = cookie session; 401 otherwise."""
+import re
+import time
 from pathlib import Path
 import threading
 
@@ -8,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import config
 from .auth import user_from_request
-from .deps import engine, manager, store
+from .deps import engine, manager, store, vault
 from .db import StoreError
 
 router = APIRouter(prefix="/api")
@@ -89,6 +91,63 @@ def settings_put(body: dict, request: Request):
                            if k in body})
     except StoreError as exc:
         return _err(400, str(exc))
+    return {"ok": True}
+
+
+# --- Secret vault (gh #1) ----------------------------------------------------
+# Names and metadata only: no response here ever carries a secret value.
+
+
+_VAULT_NAME = re.compile(r"^[a-z0-9_-]{1,40}$")
+
+
+def _vault_body(body):
+    """Validate a vault write body; return (name, value) or an error."""
+    name = body.get("name")
+    value = body.get("value")
+    if not isinstance(name, str) or not _VAULT_NAME.match(name):
+        return None, _err(400, "name must match [a-z0-9_-]{1,40}")
+    if not isinstance(value, str) or value == "":
+        return None, _err(400, "value must be a non-empty string")
+    return (name, value), None
+
+
+@router.get("/vault")
+def vault_list(request: Request):
+    user_from_request(request)
+    return {"names": vault.list_meta()}
+
+
+@router.post("/vault", status_code=201)
+def vault_add(body: dict, request: Request):
+    user_from_request(request)
+    pair, err = _vault_body(body)
+    if err:
+        return err
+    name, value = pair
+    if vault.has(name):
+        return _err(409, "secret exists; rotate it instead")
+    vault.add(name, value)
+    return {"name": name, "created_at": int(time.time())}
+
+
+@router.put("/vault/{name}")
+def vault_rotate(name: str, body: dict, request: Request):
+    user_from_request(request)
+    value = body.get("value")
+    if not isinstance(value, str) or value == "":
+        return _err(400, "value must be a non-empty string")
+    if not vault.has(name):
+        return _err(404, "unknown secret")
+    vault.add(name, value)
+    return {"ok": True}
+
+
+@router.delete("/vault/{name}")
+def vault_delete(name: str, request: Request):
+    user_from_request(request)
+    if not vault.delete(name):
+        return _err(404, "unknown secret")
     return {"ok": True}
 
 
