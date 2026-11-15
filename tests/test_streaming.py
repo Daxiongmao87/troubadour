@@ -31,7 +31,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = int(os.environ.get("TB_PORT", "8126"))
 FAKE_PORT = int(os.environ.get("TB_FAKE_PORT", "8101"))
 BASE = f"http://127.0.0.1:{PORT}"
-DB = "/tmp/tb_stream_test.db"
 
 A_TEXT = ("alpha bravo charlie delta echo foxtrot golf hotel india "
           "juliet kilo lima ")                      # 60 chars -> 20 chunks
@@ -74,7 +73,18 @@ def main():
         [sys.executable, "-m", "uvicorn", "scripts.fake_llm:app",
          "--port", str(FAKE_PORT), "--log-level", "warning"],
         cwd=ROOT, env=env)
-    srv_env = dict(env, TB_DB_PATH=DB, TROUBADOUR_SANDBOX_ROOT="/tmp/tb_stream_sb")
+    # TROUBADOUR_DB_PATH is the name server/config.py:26 reads; the
+    # old TB_DB_PATH was silently ignored and these boots ran on the
+    # shared ./data/troubadour.db, so gh #39's boot warm-start walked
+    # live users through docker from inside this suite. Per-run paths
+    # and elastic per the vault_pixel precedent (lifecycle modes are
+    # covered by tests/test_lifecycle*).
+    run_db = f"/tmp/tb_stream_{os.getpid()}.db"
+    srv_env = dict(env, TROUBADOUR_DB_PATH=run_db,
+                   TROUBADOUR_SANDBOX_ROOT=f"/tmp/tb_stream_sb_{os.getpid()}",
+                   TROUBADOUR_SANDBOX_MODE="elastic",
+                   TROUBADOUR_CRON_ENABLED="false",
+                   TROUBADOUR_NIGHTLY_ENABLED="false")
     srv = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "server.app:app",
          "--port", str(PORT), "--log-level", "warning"],

@@ -27,7 +27,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = int(os.environ.get("TB_PORT", "8130"))
 FAKE_PORT = int(os.environ.get("TB_FAKE_PORT", "8106"))
 BASE = f"http://127.0.0.1:{PORT}"
-DB = "/tmp/tb-a11y.db"
 
 LONG = ("alpha bravo charlie delta echo foxtrot golf hotel india "
         "juliet kilo lima mike november ")
@@ -56,7 +55,8 @@ def _free(port):
 def main():
     _free(PORT)
     _free(FAKE_PORT)
-    os.makedirs("/tmp/tb_a11y_sb", exist_ok=True)
+    run_root = f"/tmp/tb_a11y_sb_{os.getpid()}"
+    os.makedirs(run_root, exist_ok=True)
     steps = [{"role": "assistant", "content": LONG}]
     env = dict(os.environ, FAKE_STEPS=json.dumps(steps),
                FAKE_STREAM_CHUNK="3", FAKE_STREAM_DELAY_S="0.1")
@@ -67,8 +67,16 @@ def main():
     srv = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "server.app:app",
          "--port", str(PORT), "--log-level", "warning"],
-        cwd=ROOT, env=dict(env, TB_DB_PATH=DB,
-                           TROUBADOUR_SANDBOX_ROOT="/tmp/tb_a11y_sb"))
+        cwd=ROOT, env=dict(env,
+                           TROUBADOUR_DB_PATH=f"/tmp/tb_a11y_{os.getpid()}.db",
+                           TROUBADOUR_SANDBOX_ROOT=run_root,
+                           # TB_DB_PATH was read by nothing; these boots
+                           # ran on the shared ./data/troubadour.db and
+                           # gh #39's warm-start touched live users.
+                           # Elastic per the vault_pixel precedent.
+                           TROUBADOUR_SANDBOX_MODE="elastic",
+                           TROUBADOUR_CRON_ENABLED="false",
+                           TROUBADOUR_NIGHTLY_ENABLED="false"))
     pr = None
     try:
         time.sleep(2.5)

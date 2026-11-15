@@ -8,13 +8,18 @@ Mechanism pinned:
      against a client cache that can be stale -> silent no-op).
   2. The toast reflects the POST response (the server echoes the
      resulting takeover flag), not the pre-click cache.
-  3. `stopped`/`missing` -> Take control disabled with a
-     "start the sandbox first" title; running -> enabled.
+  3. `stopped`/`missing` -> Take control disabled with the
+     "not live yet" title (gh #39 wording names the automatic
+     start); running -> enabled.
 
 Runs against the live dev service on TB_BASE (default 8123) with a
-throwaway account. Checks 1-2 stub the sandbox endpoints with
-Playwright routes so the client cache provably disagrees with the
-stubbed truth (negative control asserts the disagreement).
+throwaway account. The stopped phase is held by PAUSE: under #39's
+always-on default the app auto-starts an unpaused desktop the moment
+it polls status (app.js:1901), so Pause is the supported way to keep
+a stopped sandbox observable. The derivation checks stub the sandbox
+endpoints with Playwright routes so the client cache provably
+disagrees with the stubbed truth (negative control asserts the
+disagreement).
 """
 import os
 import time
@@ -41,6 +46,11 @@ def main():
     # encoded a stale long-running process, not HEAD.
     assert r.status_code == 201, r.text
     cookie = s.cookies.get("tb_session")
+
+    # gh #39: hold the stopped state via Pause (paused chip suppresses
+    # the auto-ensure, warm_start skips paused accounts).
+    pr = s.put(f"{BASE}/api/settings", json={"paused": True}, timeout=10)
+    assert pr.status_code == 200, pr.text
 
     # precondition: this fresh account's sandbox is not running
     st = s.get(f"{BASE}/api/sandbox", timeout=10).json()
