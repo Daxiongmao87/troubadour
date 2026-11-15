@@ -325,6 +325,19 @@ def main():
                         check("cron: active toggle persists",
                               bool(row[0].get("active")) != before,
                               str(row[0].get("active")))
+                # regression #34: paused state must survive reload — SQLite
+                # ints arrive as 0/1; `x !== false` is always true in JS, so
+                # an inactive cron used to render checked on every reload.
+                crons_api3 = s.get(f"{BASE}/api/crons").json()
+                row3 = [c for c in crons_api3 if c.get("prompt") == "cron prompt one"]
+                if row3 and row3[0].get("active") == 0:
+                    pg.reload(wait_until="networkidle")
+                    pg.locator("button:has-text('⚙ Settings')").first.click()
+                    pg.wait_for_selector("#set-proactive", timeout=8000)
+                    cb2 = pg.locator(
+                        ".cron-row:has-text('cron prompt one') input[type='checkbox']").first
+                    check("cron: paused renders unchecked after reload",
+                          not cb2.is_checked(), f"checked={cb2.is_checked()}")
 
             pg.screenshot(path="/tmp/tb34_settings_proactive_1280.png")
             pg.set_viewport_size({"width": 375, "height": 800})
@@ -336,6 +349,51 @@ def main():
             time.sleep(0.3)
 
             browser.close()
+        # --- regression pins for #34 server semantics (red before fix) ---
+        r_act = s.post(f"{BASE}/api/crons",
+                       json={"prompt": "born paused", "cron": "999999",
+                             "active": False})
+        pid = r_act.json().get("id")
+        rows_b = s.get(f"{BASE}/api/crons").json()
+        born = [c for c in rows_b if c.get("id") == pid]
+        check("cron: create with active=false persists",
+              bool(born) and born[0].get("active") == 0, str(born)[:80])
+        cid_due = store.cron_add(uid, "due-check", "1")
+        store.cron_update(uid, cid_due, active=False)
+        time.sleep(1.3)
+        due_ids = [c["id"] for c in store.crons_due()]
+        check("crons_due skips paused cron", cid_due not in due_ids,
+              str(due_ids))
+        store.cron_update(uid, cid_due, active=True)
+        due_ids2 = [c["id"] for c in store.crons_due()]
+        check("cron: re-enable does not fire missed backlog",
+              cid_due not in due_ids2, str(due_ids2))
+        cid_run = store.cron_add(uid, "run-now marker", "999999")
+        rr = s.post(f"{BASE}/api/crons/{cid_run}/run", timeout=10)
+        chat_id = store.ensure_main_chat(uid)
+        seen_prompt = False
+        evs, q_rows = [], []
+        # #24 contract: submit runs now or queues. The queued frame is
+        # transient (engine emit: WS-only, never stored), so acceptance
+        # evidence is a stored user_message event OR a queue row — a
+        # no-op ack produces neither.
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            evs = s.get(f"{BASE}/api/chats/{chat_id}/events", timeout=5).json()
+            q_rows = s.get(f"{BASE}/api/chats/{chat_id}/queued", timeout=5).json()
+            hit = lambda rows: any("run-now marker" in json.dumps(x)  # noqa: E731
+                                   for x in rows)
+            if hit(evs) or hit(q_rows):
+                seen_prompt = True
+                break
+            time.sleep(0.5)
+        if not seen_prompt:
+            Path("/tmp/rn_evidence.json").write_text(json.dumps({
+                "post_status": rr.status_code, "post_body": rr.text[:200],
+                "paused": store.paused(uid), "chat_id": chat_id,
+                "events": evs, "queue": q_rows}))
+        check("cron: run-now reaches main chat", seen_prompt,
+              f"post={rr.status_code}")
 
         # sibling suites not run here
     finally:

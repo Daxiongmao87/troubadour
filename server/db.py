@@ -656,14 +656,25 @@ class Store:
     def cron_update(self, user_id, cron_id, prompt=None, cron=None,
                     active=None):
         sets, vals = [], []
+        new_next = None
         if prompt is not None:
             sets.append("prompt = ?"); vals.append(prompt)
         if cron is not None:
-            new_next = self._next_run(cron)
             sets.append("cron = ?"); vals.append(str(cron))
-            sets.append("next_run = ?"); vals.append(new_next)
+            new_next = self._next_run(cron)
         if active is not None:
             sets.append("active = ?"); vals.append(1 if active else 0)
+            if active and new_next is None:
+                # re-enable must not replay the missed backlog: an inactive
+                # cron's next_run was never advanced (#39 skip-advance rule)
+                row = self._conn.execute(
+                    "SELECT cron FROM crons WHERE id = ? AND user_id = ?",
+                    (cron_id, user_id)).fetchone()
+                if row is None:
+                    raise StoreError("cron not found")
+                new_next = self._next_run(row["cron"])
+        if new_next is not None:
+            sets.append("next_run = ?"); vals.append(new_next)
         if not sets:
             return
         with self._lock:
@@ -680,16 +691,16 @@ class Store:
 
     # -- crons ------------------------------------------------------------------------
 
-    def cron_add(self, user_id, prompt, cron, expires=None):
+    def cron_add(self, user_id, prompt, cron, expires=None, active=True):
         if not prompt:
             raise StoreError("cron prompt required")
         cron = str(cron)
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO crons (user_id, prompt, cron, next_run, "
-                "expires, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                "expires, created_at, active) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (user_id, prompt, cron, self._next_run(cron), expires,
-                 self._now()))
+                 self._now(), 1 if active else 0))
             self._conn.commit()
             return cur.lastrowid
 
@@ -730,7 +741,7 @@ class Store:
         now = now or time.time()
         rows = self._conn.execute(
             "SELECT id, user_id, prompt, cron, next_run, expires "
-            "FROM crons WHERE next_run <= ? AND "
+            "FROM crons WHERE next_run <= ? AND active = 1 AND "
             "(expires IS NULL OR expires > ?)",
             (now, now)).fetchall()
         return [dict(r) for r in rows]

@@ -1735,7 +1735,7 @@ async function drawSettings(root) {
       mainEl.append(el('div', 'g__title', c.prompt),
         el('div', 'g__sub', `every ${c.cron} · next ${next}`));
       const toggle = el('input'); toggle.type = 'checkbox';
-      toggle.checked = (c.active !== false);
+      toggle.checked = (c.active !== 0);
       toggle.onchange = async () => {
         try { await api(`/api/crons/${c.id}`, { method: 'PUT', body: { active: toggle.checked } }); }
         catch (e) { toast(String(e.message||e), {error:true}); toggle.checked = !toggle.checked; }
@@ -1746,7 +1746,7 @@ async function drawSettings(root) {
         modalForm('Edit scheduled task', [
           { key: 'prompt', label: 'Prompt', value: c.prompt },
           { key: 'cron', label: 'Cron expression', value: c.cron },
-          { key: 'active', label: 'Active', type: 'checkbox', value: (c.active !== false) },
+          { key: 'active', label: 'Active', type: 'checkbox', value: (c.active !== 0) },
         ], async (vals) => {
           const body = { prompt: vals.prompt, cron: vals.cron, active: !!vals.active };
           await api(`/api/crons/${c.id}`, { method: 'PUT', body });

@@ -371,7 +371,8 @@ def cron_add(body: dict, request: Request):
     user = user_from_request(request)
     try:
         return {"id": store.cron_add(user["id"], body.get("prompt", ""),
-                                     body.get("cron", ""))}
+                                     body.get("cron", ""),
+                                     active=body.get("active", True))}
     except Exception as exc:
         return _err(400, str(exc))
 
@@ -411,8 +412,13 @@ def _cron_patch(cron_id: int, body: dict, request: Request):
 @router.post("/crons/{cron_id}/run")
 def cron_run(cron_id: int, request: Request):
     user = user_from_request(request)
-    # best-effort trigger: no-op ack (engine wiring lives elsewhere)
-    return {"ok": True, "id": cron_id}
+    row = next((c for c in store.cron_list(user["id"])
+                if c["id"] == cron_id), None)
+    if row is None:
+        return _err(404, "cron not found")
+    chat_id = store.ensure_main_chat(user["id"])
+    engine.submit_user_message(user["id"], chat_id, row["prompt"])
+    return {"ok": True, "chat_id": chat_id}
 
 
 @router.get("/artifacts")
