@@ -60,6 +60,11 @@ class Engine:
         chat = self.store.chat_get(user_id, chat_id)
         if not text or chat is None:
             return
+        if self.store.paused(user_id):
+            # gh #39: a paused agent refuses outright - stored error,
+            # not queued, no sandbox ensure, no LLM call.
+            self.emit(chat_id, "error", {"text": "agent paused"})
+            return
         item = None
         with self._lock:
             if chat_id in self._busy:
@@ -147,6 +152,12 @@ class Engine:
             return
         chat = self.store.chat_get(nxt["user_id"], chat_id)
         if chat is None:
+            self._release(chat_id)
+            return
+        if self.store.paused(nxt["user_id"]):
+            # gh #39: paused mid-turn - queued messages do not run.
+            self.emit(chat_id, "unqueued", {"qid": nxt["qid"]})
+            self.emit(chat_id, "error", {"text": "agent paused"})
             self._release(chat_id)
             return
         self._start_turn(nxt["user_id"], chat_id, nxt["text"], chat,
@@ -267,9 +278,31 @@ class Engine:
                 continue
             try:
                 for cron in self.store.crons_due(time.time()):
-                    chat_id = self.store.ensure_main_chat(cron["user_id"])
+                    # gh #39: a paused user's due occurrence is skipped
+                    # (next_run still advances, so unpausing does not
+                    # replay a backlog of missed runs at once).
                     self.store.cron_mark_run(cron["id"], cron["cron"])
+                    if self.store.paused(cron["user_id"]):
+                        continue
+                    chat_id = self.store.ensure_main_chat(cron["user_id"])
                     self.submit_user_message(cron["user_id"], chat_id,
                                              cron["prompt"])
             except Exception:  # noqa: BLE001 - loop must not die
                 log.exception("cron pass failed")
+
+    # -- sandbox lifecycle (gh #39) -----------------------------------------------------
+
+    def warm_start(self) -> None:
+        """Always-on startup pass: ensure() every account's sandbox.
+
+        Sequential, one account at a time. A failure is logged and
+        skipped so one broken account cannot stop the pass; paused
+        users are left stopped.
+        """
+        for uid in self.store.user_ids():
+            if self.store.paused(uid):
+                continue
+            try:
+                self.manager.ensure(uid)
+            except Exception:  # noqa: BLE001 - per-account isolation
+                log.exception("warm start failed for user %s", uid)

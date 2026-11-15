@@ -8,7 +8,8 @@ const state = {
   user: null, chats: [], chatId: null, ws: null, view: 'chat', busy: {},
   events: [], theme: localStorage.getItem('tb-theme') || 'light',
   paneOpen: localStorage.getItem('tb-pane') === '1',
-  takeover: false, sandboxStatus: 'missing', memName: 'MEMORY', memBase: null,
+  takeover: false, sandboxStatus: '', memName: 'MEMORY', memBase: null,
+  sbPaused: false, sbFailed: null, sbEnsuring: false,
   chatScroll: {}, tabScroll: {}, streamNode: null, streamThink: null,
   showReason: 'collapsed', errors: [], llmSet: true,
   queued: [],
@@ -90,12 +91,12 @@ function promptModal(title, value, onok) {
    toggle all rebuild the textarea. memGuard gates every such redraw
    behind a confirm; beforeunload covers closing the tab. The modal
    mirrors promptModal (gh #10 replaced native dialogs). */
-function confirmModal(title, okLabel, onok) {
+function confirmModal(title, okLabel, onok, cancelLabel = 'Keep editing') {
   const ov = el('div', 'overlay');
   const card = el('div', 'modal__card');
   card.appendChild(el('h3', null, title));
   const row = el('div', 'modal__row');
-  const no = el('button', 'btn btn--ghost btn--sm', 'Keep editing');
+  const no = el('button', 'btn btn--ghost btn--sm', cancelLabel);
   const ok = el('button', 'btn btn--danger-ghost btn--sm', okLabel);
   no.onclick = () => ov.remove();
   ok.onclick = () => { ov.remove(); onok(); };
@@ -377,24 +378,20 @@ async function renderShell() {
   frame.style.display = 'none';
   /* gh #14: clipboard-read only after an explicit user grant below */
   frame.allow = 'clipboard-write';
-  const hint = el('div', 'pane__hint', 'Sandbox stopped — press Start to launch the desktop.');
+  /* gh #39: the desktop is always on — no Start/Stop here. Pause
+     and the VM-admin actions live in Settings › Agent. */
+  const hint = el('div', 'pane__hint', 'The desktop appears here once it is live.');
   const pStatus = el('div', 'pane__status');
   const dot = el('span', 'dot dot--off');
-  pStatus.append(dot, el('span', null, 'checking…'));
+  pStatus.append(dot, el('span', 'pane__chip', 'connecting'));
   const pCtl = el('div', 'pane__controls');
-  const start = el('button', 'btn btn--sm btn--primary', 'Start');
-  start.onclick = async () => {
-    toast('starting sandbox…');
-    try { await api('/api/sandbox/start', { body: {} }); } catch (e) { toast(String(e.message || e), { error: true }); }
-    refreshSandbox();
-  };
   /* gh #27: never toggle against the client cache — derive the
      desired state from a fresh GET at click time, toast from the
      POST response, and disable the button while the desktop is
-     not running (tooltip tells the user to start it first). */
+     not live. */
   const tk = el('button', 'btn btn--sm btn--ghost pane__takeover', 'Take control');
   tk.disabled = true;
-  tk.title = 'start the sandbox first';
+  tk.title = TK_NOT_LIVE;
   tk.onclick = async () => {
     let s;
     try {
@@ -407,8 +404,8 @@ async function renderShell() {
     state.takeover = !!s.takeover;
     if (s.status !== 'running') {
       tk.disabled = true;
-      tk.title = 'start the sandbox first';
-      toast('sandbox is not running', { error: true });
+      tk.title = TK_NOT_LIVE;
+      toast(TK_NOT_LIVE, { error: true });
       return;
     }
     const on = !s.takeover;
@@ -417,8 +414,17 @@ async function renderShell() {
     toast(state.takeover ? 'takeover on — agent paused' : 'hand back sent');
     refreshSandbox();
   };
-  const stop = el('button', 'btn btn--sm btn--danger-ghost', 'Stop');
-  stop.onclick = async () => { await api('/api/sandbox/stop', { body: {} }); refreshSandbox(); };
+  /* gh #39: pane Stop is the composer's stop-task action (halts the
+     running turn), never a sandbox stop. */
+  const stop = el('button', 'btn btn--sm btn--danger-ghost pane__stoptask', 'Stop task');
+  stop.title = 'Stop the running turn';
+  stop.onclick = async () => {
+    if (!state.chatId) { toast('no task is running'); return; }
+    try {
+      const r = await api('/api/chats/' + state.chatId + '/stop', { method: 'POST' });
+      toast(r && r.stopped ? 'stopping the task' : 'no task is running');
+    } catch (e) { toast(String(e.message || e), { error: true }); }
+  };
   const clip = el('button', 'btn btn--sm btn--ghost',
     `Paste access: ${state.clipRead ? 'on' : 'off'}`);
   clip.onclick = () => {
@@ -431,7 +437,7 @@ async function renderShell() {
       ? 'sandbox can read the clipboard until you toggle this off'
       : 'clipboard read off');
   };
-  pCtl.append(start, tk, stop, clip);
+  pCtl.append(tk, stop, clip);
   pBody.append(frame, hint, pStatus, pCtl);
   pane.append(pHead, pBody);
   shell.append(pane);
@@ -1422,7 +1428,59 @@ async function drawSettings(root) {
     toast('memory saved');
   };
   g3.append(tabs, memField, saveMem);
-  root.append(g1, g2, gsec, g3);
+  /* gh #39: Agent group — Pause, plus the VM-admin actions as a
+     destructive subsection, each behind the confirm modal. */
+  const gag = el('div', 'settings-group settings-agent');
+  gag.appendChild(el('h3', null, 'Agent'));
+  const psw = el('label', 'switch');
+  const pcb = el('input'); pcb.type = 'checkbox'; pcb.id = 'set-paused';
+  pcb.checked = !!s.paused;
+  pcb.onchange = async () => {
+    const want = pcb.checked;
+    try {
+      await api('/api/settings', { method: 'PUT', body: { paused: want } });
+      state.sbPaused = want;
+      toast(want ? 'agent paused — its desktop is stopping'
+        : 'agent resumed — the desktop starts on its next action');
+      refreshSandbox();
+    } catch (e) {
+      pcb.checked = !want;
+      toast(String(e.message || e), { error: true });
+    }
+  };
+  psw.append(pcb, el('span', 'toggle'), document.createTextNode(' Paused'));
+  gag.appendChild(psw);
+  gag.appendChild(el('div', 'field__hint',
+    'While paused the agent refuses new messages, scheduled tasks are skipped and its desktop is stopped.'));
+  const danger = el('div', 'settings-danger');
+  danger.appendChild(el('h4', null, 'Sandbox desktop'));
+  const adminRow = el('div', 'settings-danger__row');
+  const admin = (label, cls, title, ok, path, body, done) => {
+    const b = el('button', `btn btn--sm ${cls}`, label);
+    b.onclick = () => confirmModal(title, ok, async () => {
+      b.disabled = true;
+      toast(label.toLowerCase() + '…');
+      try {
+        await api(path, { body });
+        toast(done);
+      } catch (e) { toast(String(e.message || e), { error: true }); }
+      b.disabled = false;
+      refreshSandbox();
+    }, 'Cancel');
+    adminRow.appendChild(b);
+  };
+  admin('Restart desktop', 'btn--ghost',
+    'Restart the sandbox desktop? Open windows and running programs in it close; files are kept.',
+    'Restart', '/api/sandbox/restart', {}, 'desktop restarted');
+  admin('Reset desktop', 'btn--danger-ghost',
+    'Reset the sandbox desktop? This permanently erases every file in it — workspace, memory files and skills — and starts a fresh one.',
+    'Erase and reset', '/api/sandbox/reset', { confirm: true }, 'desktop reset');
+  admin('Delete desktop', 'btn--danger-ghost',
+    'Delete the sandbox desktop? This stops it and permanently erases every file in it — workspace, memory files and skills.',
+    'Erase and delete', '/api/sandbox/delete', { confirm: true }, 'desktop deleted');
+  danger.appendChild(adminRow);
+  gag.appendChild(danger);
+  root.append(g1, gag, g2, gsec, g3);
   load('MEMORY');
 }
 
@@ -1432,20 +1490,49 @@ async function refreshSandbox() {
   try {
     const s = await api('/api/sandbox');
     state.sandboxStatus = s.status; state.takeover = !!s.takeover;
+    state.sbPaused = !!s.paused;
+    if (s.status === 'running') state.sbFailed = null;
+    const chip = sandboxChip(s);
     const tkEl = $('.pane__takeover');
     if (tkEl) {
-      const live = s.status === 'running';
+      const live = chip === 'live';
       tkEl.disabled = !live;
-      tkEl.title = live ? '' : 'start the sandbox first';
+      tkEl.title = live ? '' : TK_NOT_LIVE;
     }
     const statusEl = $('.pane__status');
     if (statusEl) {
-      statusEl.querySelector('.dot').className =
-        `dot ${s.status === 'running' ? 'dot--ok' : 'dot--off'}`;
+      /* gh #39 chip vocabulary: connecting | live | paused by you |
+         failed (+Retry). Raw docker states never render here. */
       statusEl.textContent = '';
-      const act = s.last_active ? ' · last activity ' + ago(s.last_active) : '';
-      statusEl.append(dot(state), document.createTextNode(
-        `${state.sandboxStatus}${state.takeover ? ' · you have control' : ''}${act}`));
+      const label = chip === 'paused-by-you' ? 'paused by you' : chip;
+      const c = el('span', 'pane__chip', label);
+      c.dataset.state = chip;
+      const extra = chip === 'live'
+        ? `${state.takeover ? ' · you have control' : ''}${s.last_active ? ' · last activity ' + ago(s.last_active) : ''}`
+        : '';
+      statusEl.append(dot(state), c);
+      if (extra) statusEl.append(document.createTextNode(extra));
+      if (chip === 'failed') {
+        const retry = el('button', 'btn btn--sm btn--ghost pane__retry', 'Retry');
+        retry.title = state.sbFailed || 'retry';
+        retry.onclick = async () => {
+          state.sbFailed = null;
+          retry.disabled = true;
+          try { await api('/api/sandbox/restart', { body: {} }); }
+          catch (e) { state.sbFailed = String(e.message || e); }
+          refreshSandbox();
+        };
+        statusEl.append(retry);
+      }
+    }
+    /* Connecting: ask the server to ensure the desktop (always-on, or
+       the user opened the pane in elastic mode). One request at a time. */
+    if (chip === 'connecting' && !state.sbEnsuring
+        && (s.mode === 'always-on' || state.paneOpen)) {
+      state.sbEnsuring = true;
+      api('/api/sandbox/start', { body: {} })
+        .catch((e) => { state.sbFailed = String(e.message || e); })
+        .finally(() => { state.sbEnsuring = false; refreshSandbox(); });
     }
     const frame = $('.pane__frame'), hint = $('.pane__hint');
     if (frame) {
@@ -1475,8 +1562,25 @@ async function refreshSandbox() {
           .catch(() => setTimeout(refreshSandbox, 5000));
       }
     }
-    if (hint) hint.style.display = s.status === 'running' ? 'none' : '';
+    if (hint) {
+      hint.style.display = s.status === 'running' ? 'none' : '';
+      hint.textContent = state.sbPaused
+        ? 'Agent paused — turn Paused off in Settings › Agent to resume.'
+        : 'The desktop appears here once it is live.';
+    }
   } catch (e) { /* auth races */ }
+}
+
+/* gh #39: Take control is disabled until the desktop is live
+   (gh #27 pins the word "start" in this tooltip). */
+const TK_NOT_LIVE = 'the desktop is not live yet — it starts automatically';
+
+/* gh #39: map server state to the chip vocabulary. */
+function sandboxChip(s) {
+  if (s.paused) return 'paused-by-you';
+  if (s.status === 'running') return 'live';
+  if (state.sbFailed) return 'failed';
+  return 'connecting';
 }
 
 function dot(ok) {

@@ -37,8 +37,19 @@ SANDBOX_ROOT = _env("TROUBADOUR_SANDBOX_ROOT", "/srv/troubadour/sandboxes")
 # --- Sandbox image / lifecycle ----------------------------------------------
 #: Container image name for the virtualized Linux desktop.
 SANDBOX_IMAGE = _env("TROUBADOUR_SANDBOX_IMAGE", "troubadour-sandbox:latest")
-#: Seconds of inactivity before an idle container is stopped.
+#: Seconds of inactivity before an idle container is stopped. Only used
+#: in ``elastic`` mode; ``always-on`` turns the idle reaper off.
 SANDBOX_IDLE_S = int(_env("TROUBADOUR_SANDBOX_IDLE_S", "1800"))
+#: Sandbox lifecycle mode (gh #39): ``always-on`` (default) keeps every
+#: account's desktop running - no idle reaper, a warm-start pass at app
+#: startup - and only the user's Paused setting stops it. ``elastic`` is
+#: the pre-#39 behavior: lazy start, idle stop after SANDBOX_IDLE_S.
+SANDBOX_MODE = _env("TROUBADOUR_SANDBOX_MODE", "always-on").strip().lower()
+if SANDBOX_MODE not in ("always-on", "elastic"):
+    raise ValueError("TROUBADOUR_SANDBOX_MODE must be always-on or elastic,"
+                     f" got {SANDBOX_MODE!r}")
+#: idle_s handed to SandboxManager: 0 (reaper off) in always-on mode.
+SANDBOX_MANAGER_IDLE_S = 0 if SANDBOX_MODE == "always-on" else SANDBOX_IDLE_S
 #: Minimum free disk (GB) the sandbox volume must retain.
 DISK_FLOOR_GB = int(_env("TROUBADOUR_DISK_FLOOR_GB", "30"))
 

@@ -12,7 +12,8 @@ store = Store(config.DB_PATH)
 manager = SandboxManager(
     image=config.SANDBOX_IMAGE,
     root=config.SANDBOX_ROOT,
-    idle_s=config.SANDBOX_IDLE_S,
+    # gh #39: always-on -> 0 (reaper off); elastic -> SANDBOX_IDLE_S.
+    idle_s=config.SANDBOX_MANAGER_IDLE_S,
     disk_floor_gb=config.DISK_FLOOR_GB,
     # gh #40: the reaper asks whether this user's agent is mid-turn.
     # The lambda resolves at call time; engine is constructed below.

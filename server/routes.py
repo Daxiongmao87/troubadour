@@ -1,4 +1,5 @@
 """REST API per contract. Auth = cookie session; 401 otherwise."""
+import logging
 import re
 import time
 from pathlib import Path
@@ -14,6 +15,7 @@ from .deps import engine, manager, store, vault
 from .db import StoreError
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger("troubadour.routes")
 
 KIND_TYPES = {"md": "text/markdown", "txt": "text/plain",
               "html": "text/html", "json": "application/json",
@@ -87,10 +89,16 @@ def settings_put(body: dict, request: Request):
     try:
         store.settings_put(user["id"], {k: body[k] for k in
                            ("base_url", "api_key", "model", "policy",
-                            "show_reasoning")
+                            "show_reasoning", "paused")
                            if k in body})
     except StoreError as exc:
         return _err(400, str(exc))
+    if body.get("paused") is True:
+        # gh #39: pausing stops the sandbox in both modes. Unpausing
+        # does NOT start it; the next action re-ensures. docker stop
+        # takes seconds, so it stays off the request path (gh #20).
+        threading.Thread(target=manager.stop, args=(user["id"],),
+                         daemon=True).start()
     return {"ok": True}
 
 
@@ -419,14 +427,87 @@ def sandbox_status(request: Request):
     user = user_from_request(request)
     return {"status": manager.status(user["id"]),
             "takeover": manager.get_takeover(user["id"]),
-            "last_active": manager.last_active(user["id"])}
+            "last_active": manager.last_active(user["id"]),
+            "paused": store.paused(user["id"]),
+            "mode": config.SANDBOX_MODE}
 
 
 @router.post("/sandbox/start")
 async def sandbox_start(request: Request):
     user = user_from_request(request)
+    if store.paused(user["id"]):
+        return _err(409, "agent paused")
     info = await run_in_threadpool(manager.ensure, user["id"])
     return {"status": info.status, "vnc_url": info.vnc_url}
+
+
+# --- VM admin (gh #39) --------------------------------------------------------
+# Responses carry status words only - never host paths or docker output.
+
+
+def _confirmed(body: dict) -> bool:
+    """Destructive routes need the literal JSON ``{"confirm": true}``."""
+    return isinstance(body, dict) and body.get("confirm") is True
+
+
+def _admin_fail(exc: Exception):
+    log.warning("sandbox admin action failed: %r", exc)
+    return _err(500, "sandbox action failed")
+
+
+@router.post("/sandbox/restart")
+async def sandbox_restart(request: Request):
+    """Stop then ensure the user's sandbox (refused while paused)."""
+    user = user_from_request(request)
+    uid = user["id"]
+    if store.paused(uid):
+        return _err(409, "agent paused")
+    try:
+        await run_in_threadpool(manager.stop, uid)
+        info = await run_in_threadpool(manager.ensure, uid)
+    except Exception as exc:  # noqa: BLE001 - status only, no paths
+        return _admin_fail(exc)
+    return {"ok": True, "status": info.status}
+
+
+@router.post("/sandbox/reset")
+async def sandbox_reset(request: Request):
+    """DESTROY the sandbox volume, then rebuild it fresh (unless paused)."""
+    user = user_from_request(request)
+    uid = user["id"]
+    body = await _json_body(request)
+    if not _confirmed(body):
+        return _err(400, 'reset erases the sandbox; send {"confirm": true}')
+    try:
+        await run_in_threadpool(manager.destroy, uid, False)
+        if store.paused(uid):
+            return {"ok": True, "status": "stopped"}
+        info = await run_in_threadpool(manager.ensure, uid)
+    except Exception as exc:  # noqa: BLE001 - status only, no paths
+        return _admin_fail(exc)
+    return {"ok": True, "status": info.status}
+
+
+@router.post("/sandbox/delete")
+async def sandbox_delete(request: Request):
+    """Stop, remove the container and DESTROY all sandbox files."""
+    user = user_from_request(request)
+    body = await _json_body(request)
+    if not _confirmed(body):
+        return _err(400, 'delete erases the sandbox; send {"confirm": true}')
+    try:
+        await run_in_threadpool(manager.destroy, user["id"], True)
+    except Exception as exc:  # noqa: BLE001 - status only, no paths
+        return _admin_fail(exc)
+    return {"ok": True, "status": "deleted"}
+
+
+async def _json_body(request: Request):
+    """Parse a JSON body leniently: absent/invalid -> {} (then 400)."""
+    try:
+        return await request.json()
+    except Exception:  # noqa: BLE001 - malformed body is just unconfirmed
+        return {}
 
 
 @router.post("/sandbox/stop")

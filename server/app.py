@@ -25,6 +25,10 @@ async def lifespan(app: FastAPI):
     cron = threading.Thread(target=engine.cron_loop, args=(stop,),
                             name="tb-cron", daemon=True)
     cron.start()
+    if config.SANDBOX_MODE == "always-on":
+        # gh #39: one daemon thread, sequential ensure() over accounts.
+        threading.Thread(target=engine.warm_start, name="tb-warm",
+                         daemon=True).start()
     yield
     stop.set()
 

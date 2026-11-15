@@ -96,6 +96,7 @@ class Store:
                 model TEXT NOT NULL DEFAULT '',
                 policy TEXT NOT NULL DEFAULT 'standard',
                 show_reasoning TEXT NOT NULL DEFAULT 'collapsed',
+                paused INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
             CREATE TABLE IF NOT EXISTS chats (
@@ -197,6 +198,14 @@ class Store:
             self._conn.commit()
         except sqlite3.OperationalError:
             pass  # fresh CREATE already added it
+        # gh #39: per-user Pause (the agent refuses turns, crons skip,
+        # the sandbox is stopped). Same additive-migration convention.
+        try:
+            self._conn.execute("ALTER TABLE settings ADD COLUMN "
+                               "paused INTEGER NOT NULL DEFAULT 0")
+            self._conn.commit()
+        except sqlite3.OperationalError:
+            pass  # fresh CREATE already added it
         self._conn.commit()
 
     @staticmethod
@@ -281,11 +290,26 @@ class Store:
 
     def settings_get(self, user_id):
         row = self._conn.execute(
-            "SELECT base_url, api_key, model, policy, show_reasoning "
-            "FROM settings WHERE user_id = ?", (user_id,)).fetchone()
+            "SELECT base_url, api_key, model, policy, show_reasoning, "
+            "paused FROM settings WHERE user_id = ?", (user_id,)).fetchone()
         if row is None:
             raise StoreError("user not found")
-        return dict(row)
+        out = dict(row)
+        out["paused"] = bool(out["paused"])
+        return out
+
+    def paused(self, user_id):
+        """True when the user has paused their agent (gh #39)."""
+        row = self._conn.execute(
+            "SELECT paused FROM settings WHERE user_id = ?",
+            (user_id,)).fetchone()
+        return bool(row and row["paused"])
+
+    def user_ids(self):
+        """Every account id, ascending (gh #39 warm-start pass)."""
+        rows = self._conn.execute(
+            "SELECT id FROM users ORDER BY id").fetchall()
+        return [r["id"] for r in rows]
 
     def settings_put(self, user_id, fields):
         """Update only keys present in ``fields``; "" clears a value.
@@ -300,8 +324,12 @@ class Store:
         if str(fields.get("api_key", "")).startswith("****"):
             fields.pop("api_key")
         vals = dict(cur)
+        if "paused" in fields and not isinstance(fields["paused"], bool):
+            raise StoreError("paused must be true or false")
         for k, v in fields.items():
-            if k in vals:
+            if k == "paused":
+                vals[k] = bool(v)
+            elif k in vals:
                 vals[k] = str(v)
         if vals["policy"] not in ("standard", "cautious"):
             raise StoreError("policy must be standard or cautious")
@@ -311,9 +339,11 @@ class Store:
         with self._lock:
             self._conn.execute(
                 "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
-                "policy = ?, show_reasoning = ? WHERE user_id = ?",
+                "policy = ?, show_reasoning = ?, paused = ? "
+                "WHERE user_id = ?",
                 (vals["base_url"], vals["api_key"], vals["model"],
-                 vals["policy"], vals["show_reasoning"], user_id))
+                 vals["policy"], vals["show_reasoning"],
+                 1 if vals["paused"] else 0, user_id))
             self._conn.commit()
 
     # -- chats + events ------------------------------------------------------------

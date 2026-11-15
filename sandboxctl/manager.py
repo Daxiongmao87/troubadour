@@ -76,10 +76,12 @@ class SandboxInfo:
 class SandboxManager:
     """Owns one persistent Linux-desktop container per account.
 
-    Lifecycle is lazy: :meth:`ensure` creates and starts the container on
-    first need and refuses when the host volume root is below the disk
-    floor. Idle containers are stopped by a background reaper thread once
-    they have been untouched for :attr:`idle_s` seconds.
+    :meth:`ensure` creates and starts the container on first need and
+    refuses when the host volume root is below the disk floor. With
+    ``idle_s > 0`` idle containers are stopped by a background reaper
+    thread once untouched for :attr:`idle_s` seconds; ``idle_s <= 0``
+    (gh #39 always-on) turns the reaper off - the server warm-starts
+    every sandbox instead and stops one only on the user's Pause.
     """
 
     def __init__(
@@ -100,7 +102,10 @@ class SandboxManager:
         """
         self.image = image or os.getenv("SANDBOX_IMAGE", _DEFAULT_IMAGE)
         self.root = Path(root or os.getenv("SANDBOX_ROOT", _DEFAULT_ROOT))
-        self.idle_s = int(idle_s or os.getenv("SANDBOX_IDLE_S", _DEFAULT_IDLE_S))
+        # gh #39: idle_s <= 0 means the reaper is OFF. An explicit 0 must
+        # not fall through to the env/default (``0 or env`` would).
+        self.idle_s = int(idle_s if idle_s is not None
+                          else os.getenv("SANDBOX_IDLE_S", _DEFAULT_IDLE_S))
         self.disk_floor_gb = int(
             disk_floor_gb or os.getenv("DISK_FLOOR_GB", _DEFAULT_DISK_FLOOR_GB)
         )
@@ -244,6 +249,28 @@ class SandboxManager:
             self._run(["docker", "stop", self._container(user_id)])
         self._forget_idle(user_id)
         self._status_cache.pop(user_id, None)
+
+    def destroy(self, user_id: int, whole: bool = False) -> None:
+        """Stop and remove the container, then DELETE its volume files.
+
+        gh #39 VM-admin: ``whole=False`` (reset) removes the ``/config``
+        volume so the next ensure() builds a fresh sandbox; ``whole=True``
+        (delete) removes the account's entire sandbox dir. Irreversible:
+        callers must have the user's explicit confirmation.
+        """
+        self.stop(user_id)
+        try:
+            self._run(["docker", "rm", "-f", self._container(user_id)])
+        except SandboxError as exc:
+            if "no such container" not in str(exc).lower():
+                raise
+        self._status_cache.pop(user_id, None)
+        target = self.root / str(int(user_id))
+        if not whole:
+            target = target / "config"
+        shutil.rmtree(target, ignore_errors=True)
+        if target.exists():
+            raise SandboxError("could not remove sandbox files")
 
     def start(self, user_id: int) -> None:
         """Start a stopped container and reset its idle timer."""
@@ -482,7 +509,11 @@ class SandboxManager:
 
         Takeover is the manager's own flag; agent activity arrives as
         an injected callable so sandboxctl never imports the server.
+        ``idle_s <= 0`` (gh #39 always-on) disables sweeping entirely;
+        the loop still runs so the activity clock keeps flushing.
         """
+        if self.idle_s <= 0:
+            return
         now = time.time()
         with self._lock:
             idle = {uid: now - last for uid, last in self._last_active.items()}
