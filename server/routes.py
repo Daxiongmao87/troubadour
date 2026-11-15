@@ -76,6 +76,15 @@ def settings_get(request: Request):
     key = s.pop("api_key", "")
     s["api_key"] = "****" + key[-4:] if key else ""
     s["api_key_set"] = bool(key)
+    # parse quiet_hours JSON string into object
+    qh = s.get("quiet_hours")
+    if isinstance(qh, str):
+        try:
+            import json as _j
+            s["quiet_hours"] = _j.loads(qh)
+        except Exception:
+            s["quiet_hours"] = {"on": False, "start": "01:00",
+                                "end": "05:00"}
     return s
 
 
@@ -89,7 +98,8 @@ def settings_put(body: dict, request: Request):
     try:
         store.settings_put(user["id"], {k: body[k] for k in
                            ("base_url", "api_key", "model", "policy",
-                            "show_reasoning", "paused")
+                            "show_reasoning", "paused", "proactive",
+                            "quiet_hours")
                            if k in body})
     except StoreError as exc:
         return _err(400, str(exc))
@@ -266,7 +276,9 @@ def goal_patch(goal_id: int, body: dict, request: Request):
     user = user_from_request(request)
     try:
         store.goal_update(user["id"], goal_id, done=body.get("done"),
-                          subtitle=body.get("subtitle"))
+                          subtitle=body.get("subtitle"),
+                          title=body.get("title") if "title" in body
+                          else None)
     except Exception as exc:
         return _err(404, str(exc))
     return {"ok": True}
@@ -288,6 +300,24 @@ def ideas_list(request: Request):
     return store.idea_list(user["id"])
 
 
+@router.get("/feed")
+def feed_list_route(request: Request, after: int = 0):
+    user = user_from_request(request)
+    rows = store.feed_list(user["id"], after_id=after)
+    rows_desc = list(reversed(rows))
+    # unseen count across all items
+    all_items = store.feed_list(user["id"], after_id=0)
+    unseen = sum(1 for r in all_items if r.get("seen_at") is None)
+    return {"items": rows_desc, "unseen": unseen}
+
+
+@router.post("/feed/{item_id}/seen")
+def feed_seen(item_id: int, request: Request):
+    user = user_from_request(request)
+    ok = store.feed_mark_seen(user["id"], item_id)
+    return {"ok": bool(ok)}
+
+
 @router.post("/ideas")
 def idea_add(body: dict, request: Request):
     user = user_from_request(request)
@@ -302,6 +332,31 @@ def idea_delete(idea_id: int, request: Request):
         store.idea_delete(user["id"], idea_id)
     except Exception as exc:
         return _err(404, str(exc))
+    return {"ok": True}
+
+
+@router.post("/ideas/{idea_id}")
+def idea_patch(idea_id: int, body: dict, request: Request):
+    user = user_from_request(request)
+    body = body or {}
+    try:
+        if "title" in body or "body" in body:
+            store.idea_update(
+                user["id"], idea_id,
+                title=body.get("title") if "title" in body else None,
+                body=body.get("body") if "body" in body else None)
+        if "state" in body:
+            store.set_state(user["id"], idea_id, body.get("state"))
+    except StoreError as exc:
+        msg = str(exc)
+        if "not found" in msg:
+            return _err(404, msg)
+        return _err(400, msg)
+    except Exception as exc:
+        msg = str(exc)
+        if "not found" in msg:
+            return _err(404, msg)
+        return _err(400, msg)
     return {"ok": True}
 
 

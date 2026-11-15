@@ -29,6 +29,11 @@ async def lifespan(app: FastAPI):
         # gh #39: one daemon thread, sequential ensure() over accounts.
         threading.Thread(target=engine.warm_start, name="tb-warm",
                          daemon=True).start()
+    if config.NIGHTLY_ENABLED:
+        from . import nightly as _nightly
+        nt = threading.Thread(target=_nightly.nightly_loop,
+                             args=(stop,), name="tb-nightly", daemon=True)
+        nt.start()
     yield
     stop.set()
 
