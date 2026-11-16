@@ -166,7 +166,7 @@ def main():
         s.put(f"{BASE}/api/settings", json={
             "base_url": f"http://127.0.0.1:{FAKE_PORT}/v1",
             "api_key": "sk-na", "model": "fake", "policy": "standard",
-            "vision": False}, timeout=10)
+            "vision": "off"}, timeout=10)
         chat = s.post(f"{BASE}/api/chats", json={}, timeout=10).json()
         chat_id = chat["id"]
 
