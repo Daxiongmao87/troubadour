@@ -10,7 +10,7 @@ import re
 import shlex
 import time
 
-from . import client, prompts, tools
+from . import client, prompts, tools, vision
 
 _SHOT = re.compile(r"(/home/guest/workspace/screenshots/\S+\.png)")
 
@@ -21,14 +21,21 @@ class _StopStream(Exception):
 
 
 def _replay(store, chat_id):
-    """Stored events -> chat.completions messages."""
+    """Stored events -> chat.completions messages.
+
+    Also returns the index and attachment rows of the LAST human
+    user turn so run_turn can attach its images (gh #45 Phase 3).
+    """
     messages = []
     pending_calls = None
+    last_idx, last_atts = None, []
     for ev in store.events_after(chat_id, 0):
         t, p = ev["type"], ev["payload"]
         if t == "user_message":
             if p.get("source") == "engine":
                 continue  # gh #42: machine turns are not human context
+            last_idx = len(messages)
+            last_atts = p.get("attachments") or []
             messages.append({"role": "user", "content": p.get("text", "")})
             pending_calls = None
         elif t == "assistant_message":
@@ -50,7 +57,7 @@ def _replay(store, chat_id):
                              "tool_call_id": p.get("call_id", ""),
                              "content": f"ok={p.get('ok')} {out}"[:6000]})
             pending_calls = None
-    return messages
+    return messages, last_idx, last_atts
 
 
 def _attach_shot(messages, sandbox, user_id, path, label, idx=None):
@@ -89,17 +96,88 @@ def _attach_latest_shot(messages, sandbox, user_id):
     return None
 
 
+def _vision_mode(cfg) -> str:
+    """gh #45: the tri-state vision gate. Maps the legacy boolean
+    (True -> auto, False -> off) so cfg dicts written before the
+    setting keep behaving; unknown values degrade to auto."""
+    v = cfg.get("vision", "auto")
+    if v is True:
+        return "auto"
+    if v is False:
+        return "off"
+    return v if v in ("off", "auto", "on") else "auto"
+
+
+def _attach_turn_images(messages, idx, rows, store, emit) -> None:
+    """gh #45: the CURRENT turn's image attachments ride the request
+    as OpenAI content parts (issue #45 Phase 3). Only the newest
+    turn: image tokens are paid per call, so earlier turns replay as
+    text. Each row refetches its disk path from the store (the event
+    row is a projection, not a path) and is downscaled once by
+    agentcore.vision. An undecodable row degrades loudly: a status
+    event names it and the turn proceeds without that image."""
+    if idx is None or not rows:
+        return
+    urls = []
+    for r in rows:
+        mime = r.get("mime") or ""
+        if not mime.startswith("image/") or mime == "image/svg+xml":
+            continue
+        try:
+            dbrow = store.attachment_get(r.get("id"))
+            if dbrow is None:
+                continue
+            urls.append(vision.data_url(store.attachment_abs_path(dbrow)))
+        except Exception:
+            emit("status", {"text": f"attachment {r.get('name')} "
+                                    "could not be encoded for vision "
+                                    "— sent without it"})
+    if not urls:
+        return
+    orig = messages[idx].get("content")
+    parts = [{"type": "text", "text": orig if isinstance(orig, str)
+              else ""}]
+    parts += [{"type": "image_url", "image_url": {"url": u}}
+              for u in urls]
+    messages[idx] = {"role": "user", "content": parts}
+
+
+def _has_img_parts(messages) -> bool:
+    return any(isinstance(m.get("content"), list)
+               and any(isinstance(p, dict)
+                       and p.get("type") == "image_url"
+                       for p in m["content"])
+               for m in messages)
+
+
+def _strip_img_parts(messages) -> None:
+    """Fallback path: collapse every parts message back to its text,
+    so the retry is what a non-vision endpoint can answer."""
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            txt = "\n".join(p.get("text", "") for p in c
+                            if isinstance(p, dict)
+                            and p.get("type") == "text").strip()
+            m["content"] = txt or "(image attachment)"
+
+
 def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
              gate, depth=0):
     cfg = dict(cfg)
     cfg["_gate"] = gate
     cfg["_depth"] = depth
     policy = cfg.get("policy", "standard")
+    replayed, t_idx, t_rows = _replay(store, chat_id)
     messages = [{"role": "system", "content": prompts.system(user_id,
-                  store)}] + _replay(store, chat_id)
+                  store)}] + replayed
+    if _vision_mode(cfg) != "off":
+        _attach_turn_images(messages, (t_idx + 1) if t_idx is not None
+                            else None, t_rows, store, emit)
     shot_idx = _attach_latest_shot(messages, sandbox, user_id) \
-        if cfg.get("vision", True) else None
+        if _vision_mode(cfg) != "off" else None
     takeover_notified = False
+    img_stripped = False
     # gh #45: rows attached during tool rounds ride the final emit.
     turn_atts: list = []
 
@@ -139,6 +217,18 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         try:
             resp = client.chat(cfg, messages, tools.TOOL_SCHEMAS,
                                on_delta=on_delta)
+        except client.LLMError as exc:
+            if (_vision_mode(cfg) == "auto" and not img_stripped
+                    and _has_img_parts(messages)
+                    and "LLM HTTP 4" in str(exc)
+                    and re.search(r"image|modality|vision|multimodal",
+                                  str(exc).lower())):
+                _strip_img_parts(messages)
+                img_stripped = True
+                emit("status", {"text": "model rejected images — "
+                                        "sent text only"})
+                continue
+            raise
         except _StopStream:
             emit("assistant_message", {"text": "Stopped."})
             return
@@ -202,6 +292,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 except ValueError:
                     pass
             m = _SHOT.search(str(out)) if ok else None
-            if m and cfg.get("vision", True):
+            if m and _vision_mode(cfg) != "off":
                 shot_idx = _attach_shot(messages, sandbox, user_id,
                                         m.group(1), name, shot_idx)

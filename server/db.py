@@ -101,6 +101,7 @@ class Store:
                 model TEXT NOT NULL DEFAULT '',
                 policy TEXT NOT NULL DEFAULT 'standard',
                 show_reasoning TEXT NOT NULL DEFAULT 'collapsed',
+                vision TEXT NOT NULL DEFAULT 'auto',
                 proactive TEXT NOT NULL DEFAULT 'only-important',
                 quiet_hours TEXT NOT NULL DEFAULT '{"on":false,"start":"01:00","end":"05:00"}',
                 nightly_last REAL NOT NULL DEFAULT 0,
@@ -239,6 +240,7 @@ class Store:
             "ALTER TABLE ideas ADD COLUMN source TEXT NOT NULL DEFAULT 'user'",
             "ALTER TABLE ideas ADD COLUMN state TEXT NOT NULL DEFAULT 'open'",
             "ALTER TABLE settings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE settings ADD COLUMN vision TEXT NOT NULL DEFAULT 'auto'",
             "ALTER TABLE crons ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE feed_items ADD COLUMN ref_id INTEGER",
         ):
@@ -332,6 +334,7 @@ class Store:
     def settings_get(self, user_id):
         row = self._conn.execute(
             "SELECT base_url, api_key, model, policy, show_reasoning, "
+            "vision, "
             "proactive, quiet_hours, nightly_last, paused "
             "FROM settings WHERE user_id = ?", (user_id,)).fetchone()
         if row is None:
@@ -378,6 +381,8 @@ class Store:
         if vals["show_reasoning"] not in ("off", "collapsed", "expanded"):
             raise StoreError(
                 "show_reasoning must be off, collapsed or expanded")
+        if vals["vision"] not in ("off", "auto", "on"):
+            raise StoreError("vision must be off, auto or on")
         if "proactive" in vals and vals["proactive"] is not None:
             if vals["proactive"] not in ("off", "only-important", "all"):
                 raise StoreError(
@@ -408,11 +413,11 @@ class Store:
         with self._lock:
             self._conn.execute(
                 "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
-                "policy = ?, show_reasoning = ?, proactive = ?, "
+                "policy = ?, show_reasoning = ?, vision = ?, proactive = ?, "
                 "quiet_hours = ?, nightly_last = ?, paused = ? "
                 "WHERE user_id = ?",
                 (vals["base_url"], vals["api_key"], vals["model"],
-                 vals["policy"], vals["show_reasoning"],
+                 vals["policy"], vals["show_reasoning"], vals["vision"],
                  vals["proactive"], vals["quiet_hours"],
                  vals.get("nightly_last", 0),
                  1 if vals.get("paused") else 0, user_id))

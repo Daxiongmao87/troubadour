@@ -1815,10 +1815,25 @@ async function drawSettings(root) {
   });
   rf.appendChild(rea);
   g1.appendChild(rf);
+  /* gh #45: whether image attachments ride the model call. */
+  const vf = el('div', 'field');
+  const vlab = el('label', null, 'Vision (image attachments)');
+  vlab.htmlFor = 'set-vision';
+  vf.appendChild(vlab);
+  const vis = el('select');
+  vis.id = 'set-vision';
+  ['off', 'auto', 'on'].forEach((v) => {
+    const o = el('option', null, v); o.value = v;
+    if ((s.vision || 'auto') === v) o.selected = true;
+    vis.appendChild(o);
+  });
+  vf.appendChild(vis);
+  g1.appendChild(vf);
   const save = el('button', 'btn btn--primary btn--sm', 'Save');
   save.onclick = async () => {
     const body = { base_url: url.value, model: model.value,
-                   policy: pol.value, show_reasoning: rea.value };
+                   policy: pol.value, show_reasoning: rea.value,
+                   vision: vis.value };
     if (key.value) body.api_key = key.value;
     try {
       await api('/api/settings', { method: 'PUT', body });
