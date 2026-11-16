@@ -95,7 +95,8 @@ def _fire(user_id):
         return
     chat_id = store.ensure_main_chat(user_id)
     prompt = _build_prompt(store, user_id)
-    engine.submit_user_message(user_id, chat_id, prompt)
+    engine.submit_user_message(user_id, chat_id, prompt, source="engine",
+                               label="Nightly review")
     # wait for completion
     deadline = time.time() + 120
     while engine.is_busy(chat_id) and time.time() < deadline:

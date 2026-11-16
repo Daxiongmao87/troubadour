@@ -27,6 +27,8 @@ def _replay(store, chat_id):
     for ev in store.events_after(chat_id, 0):
         t, p = ev["type"], ev["payload"]
         if t == "user_message":
+            if p.get("source") == "engine":
+                continue  # gh #42: machine turns are not human context
             messages.append({"role": "user", "content": p.get("text", "")})
             pending_calls = None
         elif t == "assistant_message":

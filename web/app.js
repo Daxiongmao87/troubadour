@@ -938,6 +938,13 @@ function renderEvent(ev) {
   const t = ev.type;
   if (t === 'user_message' || t === 'assistant_message' || t === 'system'
       || t === 'error' || t === 'status' || t === 'summary') {
+    if (t === 'user_message' && p.source === 'engine') {
+      /* gh #42: an engine-authored instruction (nightly/cron) renders
+         as a slim muted row - the human never wrote it, so never a
+         user bubble; the digest itself arrives through the Feed. */
+      return el('div', 'bubble bubble--system',
+        `${p.label || 'Background task'} ran`);
+    }
     const cls = t === 'user_message' ? 'bubble bubble--user'
       : t === 'assistant_message' ? 'bubble bubble--agent'
         : t === 'error' ? 'bubble bubble--error'

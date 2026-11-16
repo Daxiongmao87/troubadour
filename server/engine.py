@@ -54,9 +54,15 @@ class Engine:
 
     # -- turns --------------------------------------------------------------------
 
-    def submit_user_message(self, user_id: int, chat_id: int,
-                            text: str) -> None:
-        """Run now, or queue the message if a turn is running (#24)."""
+    def submit_user_message(self, user_id: int, chat_id: int, text: str,
+                            source: str = "user",
+                            label: str | None = None) -> None:
+        """Run now, or queue the message if a turn is running (#24).
+
+        source="engine" (gh #42) marks machine-authored instructions:
+        they run the same turn machinery but are never attributed to,
+        or replayed as, human turns. label is the UI-safe short name.
+        """
         text = (text or "").strip()
         chat = self.store.chat_get(user_id, chat_id)
         if not text or chat is None:
@@ -71,7 +77,7 @@ class Engine:
             if chat_id in self._busy:
                 self._qid += 1
                 item = {"qid": self._qid, "user_id": user_id,
-                        "text": text}
+                        "text": text, "source": source, "label": label}
                 self._queue.setdefault(chat_id, []).append(item)
             else:
                 self._busy.add(chat_id)
@@ -80,16 +86,27 @@ class Engine:
             self.emit(chat_id, "queued", {"qid": item["qid"],
                                           "text": item["text"]})
             return
-        self._start_turn(user_id, chat_id, text, chat)
+        self._start_turn(user_id, chat_id, text, chat, source=source,
+                         label=label)
 
     def _start_turn(self, user_id: int, chat_id: int, text: str,
-                    chat: dict, qid: int | None = None) -> None:
-        """Caller claimed busy: echo, auto-title, run in a thread."""
+                    chat: dict, qid: int | None = None,
+                    source: str = "user", label: str | None = None) -> None:
+        """Caller claimed busy: echo, auto-title, run in a thread.
+
+        gh #42: source="engine" turns carry their origin in the stored
+        payload (so no surface renders them as human turns) and never
+        claim the chat's auto-title.
+        """
         payload: dict = {"text": text}
+        if source != "user":
+            payload["source"] = source
+        if label:
+            payload["label"] = label
         if qid is not None:
             payload["qid"] = qid
         self.emit(chat_id, "user_message", payload)
-        if chat["title"] == "New chat":
+        if source == "user" and chat["title"] == "New chat":
             first = " ".join(text.splitlines()[0].split())[:48].strip()
             if first:
                 self.store.chat_set_title_if_default(user_id, chat_id,
@@ -162,7 +179,8 @@ class Engine:
             self._release(chat_id)
             return
         self._start_turn(nxt["user_id"], chat_id, nxt["text"], chat,
-                         qid=nxt["qid"])
+                         qid=nxt["qid"], source=nxt.get("source", "user"),
+                         label=nxt.get("label"))
 
     def stop(self, user_id: int, chat_id: int) -> bool:
         """Signal the running turn to halt; True if one was running.
@@ -295,7 +313,9 @@ class Engine:
                         continue
                     uid = cron["user_id"]
                     chat_id = self.store.ensure_main_chat(uid)
-                    self.submit_user_message(uid, chat_id, cron["prompt"])
+                    self.submit_user_message(uid, chat_id, cron["prompt"],
+                                             source="engine",
+                                             label="Scheduled task")
                     # post a digest feed row once the turn finishes
                     def _wait_and_post(u=uid, c=chat_id):
                         deadline = time.time() + 60
