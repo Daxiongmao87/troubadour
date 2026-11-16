@@ -703,6 +703,52 @@ function drawChat(root) {
   ta.placeholder = 'Message your agent…';
   ta.rows = 1;
   const send = el('button', 'composer__send', '➤');
+  /* gh #45: paperclip picks files; each one uploads immediately to
+     POST /api/uploads (extension allow-list + size cap are server-side)
+     and waits as a removable chip until the send carries its id. */
+  const clip = el('button', 'composer__clip', '📎');
+  clip.title = 'Attach files';
+  clip.setAttribute('aria-label', 'Attach files');
+  const fileIn = el('input', 'composer__file');
+  fileIn.type = 'file';
+  fileIn.multiple = true;
+  fileIn.hidden = true;
+  fileIn.accept = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg',
+                   '.pdf', '.txt', '.md', '.csv', '.json', '.zip'].join(',');
+  const tray = el('div', 'attach-tray');
+  tray.hidden = true;
+  const pending = [];
+  const renderTray = () => {
+    tray.textContent = '';
+    pending.forEach((a, i) => {
+      const chip = el('span', 'attach-chip');
+      chip.appendChild(el('span', 'attach-chip__name', a.name));
+      const x = el('button', 'attach-chip__x', '✕');
+      x.title = `Remove ${a.name}`;
+      x.onclick = () => { pending.splice(i, 1); renderTray(); };
+      chip.appendChild(x);
+      tray.appendChild(chip);
+    });
+    tray.hidden = pending.length === 0;
+    refreshSend();
+  };
+  clip.onclick = () => fileIn.click();
+  fileIn.onchange = async () => {
+    for (const f of Array.from(fileIn.files)) {
+      const fd = new FormData();
+      fd.append('file', f);
+      if (state.chatId) fd.append('chat_id', String(state.chatId));
+      const r = await fetch('/api/uploads', { method: 'POST', body: fd });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        toast(j.detail || 'upload failed', { error: true });
+        continue;
+      }
+      pending.push(await r.json());
+    }
+    fileIn.value = '';
+    renderTray();
+  };
   /* gh #17: auto-grow with the text, cap 160px then scroll internally */
   const grow = () => {
     ta.style.height = 'auto';
@@ -710,7 +756,8 @@ function drawChat(root) {
   };
   const refreshSend = () => {
     /* gh #29: icon-only primary control - the name flips with the icon */
-    const stopMode = !!state.busy[state.chatId] && !ta.value.trim();
+    const stopMode = !!state.busy[state.chatId] && !ta.value.trim()
+      && !pending.length;
     send.textContent = stopMode ? '■' : '➤';
     send.classList.toggle('composer__stop', stopMode);
     const lbl = stopMode ? 'Stop the running turn' : 'Send message';
@@ -720,9 +767,14 @@ function drawChat(root) {
   state.refreshSend = refreshSend;
   const submit = () => {
     const text = ta.value.trim();
-    if (!text || !state.ws || state.ws.readyState !== 1) return;
-    state.ws.send(JSON.stringify({ type: 'user_message', text }));
+    if ((!text && !pending.length)
+        || !state.ws || state.ws.readyState !== 1) return;
+    const frame = { type: 'user_message', text };
+    if (pending.length) frame.attachments = pending.map((a) => a.id);
+    state.ws.send(JSON.stringify(frame));
     ta.value = '';
+    pending.length = 0;
+    renderTray();
     grow();
   };
   ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } };
@@ -731,10 +783,10 @@ function drawChat(root) {
       api('/api/chats/' + state.chatId + '/stop', { method: 'POST' });
     } else submit();
   };
-  box.append(ta, send);
+  box.append(clip, ta, send, fileIn);
   ta.oninput = () => { grow(); refreshSend(); };
   refreshSend();
-  cInner.append(box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'));
+  cInner.append(tray, box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'));
   comp.appendChild(cInner);
   chat.append(scroll, pill, comp);
   root.textContent = '';
@@ -927,7 +979,8 @@ function queueSet(ev) {
   if (!state.chatId || ev.chat_id !== state.chatId) return;
   const p = ev.payload || {};
   state.queued = state.queued.filter((i) => i.qid !== p.qid);
-  state.queued.push({ qid: p.qid, text: p.text });
+  state.queued.push({ qid: p.qid, text: p.text,
+                      attachments: p.attachments || [] });
   renderQueued();
 }
 
@@ -948,6 +1001,12 @@ function renderQueued() {
   for (const item of state.queued) {
     const row = el('div', 'queued-row');
     row.append(el('div', 'queued-row__text', item.text));
+    /* gh #45: the queued frame carries attachment rows; the pending
+       row names them so a mid-turn send shows what rides with it. */
+    if (item.attachments && item.attachments.length) {
+      row.append(el('div', 'queued-row__atts',
+        item.attachments.map((a) => a.name).join(', ')));
+    }
     const acts = el('div', 'queued-row__acts');
     const send = el('button', 'queued-row__btn', 'Send now');
     send.title = 'Stop this turn and send it next';
@@ -996,6 +1055,23 @@ function renderEvent(ev) {
     const body = el('div', 'b__body');
     body.appendChild(renderMarkdown(p.text || ''));
     b.appendChild(body);
+    /* gh #45: attachment rows ride the user_message payload; images
+       render inline off the raw route, documents as name chips. */
+    if (t === 'user_message' && Array.isArray(p.attachments)
+        && p.attachments.length) {
+      const strip = el('div', 'b__attach');
+      for (const a of p.attachments) {
+        if ((a.mime || '').startsWith('image/')) {
+          const img = document.createElement('img');
+          img.src = `/api/attachments/${a.id}/raw?inline=1`;
+          img.alt = a.name;
+          strip.appendChild(img);
+        } else {
+          strip.appendChild(el('span', 'b__attach__file', a.name));
+        }
+      }
+      b.appendChild(strip);
+    }
     if (t === 'error' && /Settings/i.test(p.text || '')) {
       /* gh #4: the LLM-not-configured error carries its fix */
       const go = el('button', 'btn btn--sm btn--ghost bubble__fix',

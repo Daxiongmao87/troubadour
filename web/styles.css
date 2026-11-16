@@ -586,6 +586,64 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
 .composer__send.composer__stop { background: var(--danger); }
 .composer__hint { font-size: 12px; color: var(--muted-2); margin-top: 7px; text-align: center; }
 
+/* gh #45: composer paperclip, pending chips, bubble attachment strip */
+.composer__clip {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  padding: 6px 4px;
+  cursor: pointer;
+  color: var(--muted);
+  border-radius: var(--radius-sm);
+}
+.composer__clip:hover { color: var(--text); }
+.attach-tray { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 7px; }
+.attach-tray[hidden] { display: none; }
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--pill);
+  padding: 3px 6px 3px 12px;
+  font-size: 13px;
+}
+.attach-chip__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-chip__x {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 6px;
+}
+.b__attach { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; max-width: 100%; }
+.b__attach img {
+  max-width: min(180px, 100%);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  display: block;
+}
+.b__attach__file {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--pill);
+  padding: 3px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.queued-row__atts {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
 /* ---------------- Sandbox pane ---------------- */
 
 .pane {

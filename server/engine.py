@@ -128,8 +128,13 @@ class Engine:
         if attachments:
             payload["attachments"] = attachments
         self.emit(chat_id, "user_message", payload)
-        if source == "user" and text and chat["title"] == "New chat":
-            first = " ".join(text.splitlines()[0].split())[:48].strip()
+        if source == "user" and chat["title"] == "New chat":
+            # gh #45: an attachment-only turn has no first line to name
+            # it; the stored file name is the honest title instead.
+            first = (" ".join(text.splitlines()[0].split())[:48].strip()
+                     if text else "")
+            if not first and attachments:
+                first = str(attachments[0]["name"])[:48].strip()
             if first:
                 self.store.chat_set_title_if_default(user_id, chat_id,
                                                      first)
@@ -230,7 +235,10 @@ class Engine:
     def queued(self, user_id: int, chat_id: int) -> list[dict]:
         """Pending messages for this chat (gh #24), oldest first."""
         with self._lock:
-            return [{"qid": i["qid"], "text": i["text"]}
+            # gh #45: pending rows mirror the live queued event, which
+            # carries the attachment rows - reload must show the same.
+            return [{"qid": i["qid"], "text": i["text"],
+                     "attachments": i.get("attachments") or []}
                     for i in self._queue.get(chat_id, [])
                     if i["user_id"] == user_id]
 
