@@ -186,28 +186,39 @@ def upload(s: requests.Session, name: str, blob: bytes,
                   files={"file": (name, blob, mime)}, timeout=30)
 
 
-def turn(s: requests.Session, chat_id: int, text: str,
-         attachments=None, drain: float = 5.0) -> None:
-    """One user turn over WS; waits only for the socket to carry it."""
+def turn(dbs, s: requests.Session, chat_id: int, text: str,
+         attachments=None, timeout: float = 12.0) -> None:
+    """One user turn over WS, waited on the STORE, not the socket.
+
+    /ws/chat replays stored events on connect (server/ws.py: "replay
+    then live events"), so a drain that breaks on the first
+    assistant_message seen breaks on the *previous* turn's replay in
+    every turn after the first -- assertions would run before their
+    own turn executed. engine.emit stores before publishing, so the
+    socket only needs to deliver the frame: watermark the stored seq,
+    send, then poll the store past the watermark for this turn's
+    terminal event.
+    """
     import websockets.sync.client as wsc
-    url = f"ws://127.0.0.1:{PORT}/ws/chat/{chat_id}"
+    seq0 = 0
+    evs = dbs.events_after(chat_id, 0)
+    if evs:
+        seq0 = evs[-1]["seq"]
     frame = {"type": "user_message", "text": text}
     if attachments:
         frame["attachments"] = attachments
     cookie = s.cookies.get("tb_session")
-    with wsc.connect(url, additional_headers=[
-            ("Cookie", f"tb_session={cookie}")]) as ws:
+    with wsc.connect(f"ws://127.0.0.1:{PORT}/ws/chat/{chat_id}",
+                     additional_headers=[
+                         ("Cookie", f"tb_session={cookie}")]) as ws:
         ws.send(json.dumps(frame))
-        end = time.time() + drain
-        while time.time() < end:
-            try:
-                msg = json.loads(ws.recv(timeout=0.5))
-                if msg.get("type") in ("assistant_message", "error"):
-                    break
-            except TimeoutError:
-                continue
-            except Exception:
-                break
+    end = time.time() + timeout
+    while time.time() < end:
+        tail = dbs.events_after(chat_id, seq0)
+        if any(e["type"] in ("assistant_message", "error")
+               for e in tail):
+            return
+        time.sleep(0.1)
 
 
 def events_of(dbs, chat_id: int, etype: str) -> list[dict]:
@@ -242,7 +253,7 @@ def main() -> int:
             # S1: agent attaches a sandbox file; row + bytes + event.
             SCRIPT[:] = [tool_call("workspace/report.md"),
                          {"content": "here it is"}]
-            turn(s1, chat, "publish the report")
+            turn(dbs, s1, chat, "publish the report")
             tr = last_payload(dbs, chat, "tool_result")
             check("message.attach tool_result ok", tr.get("ok") is True,
                   f"tr={tr}")
@@ -279,7 +290,7 @@ def main() -> int:
             n0 = upl_files(tmp)
             SCRIPT[:] = [tool_call("workspace/ghost.png"),
                          {"content": "missing"}]
-            turn(s1, chat, "attach the ghost")
+            turn(dbs, s1, chat, "attach the ghost")
             tr = last_payload(dbs, chat, "tool_result")
             check("missing file -> tool error naming the file",
                   tr.get("ok") is False
@@ -290,7 +301,7 @@ def main() -> int:
             # S3: over the shared MAX_UPLOAD_MB cap -> error, no bytes.
             SCRIPT[:] = [tool_call("workspace/big.png"),
                          {"content": "too big"}]
-            turn(s1, chat, "attach the big one")
+            turn(dbs, s1, chat, "attach the big one")
             tr = last_payload(dbs, chat, "tool_result")
             check("over-cap attach rejected naming the cap",
                   tr.get("ok") is False
@@ -303,7 +314,7 @@ def main() -> int:
             (tmp / "down").write_text("1")
             SCRIPT[:] = [tool_call("workspace/report.md"),
                          {"content": "sandbox down"}]
-            turn(s1, chat, "attach while down")
+            turn(dbs, s1, chat, "attach while down")
             tr = last_payload(dbs, chat, "tool_result")
             check("dead sandbox attach errors with container message",
                   tr.get("ok") is False
@@ -318,7 +329,7 @@ def main() -> int:
                   f"{r.status_code} {r.text[:60]}")
             aid = r.json().get("id")
             SCRIPT[:] = [{"content": "looking"}]
-            turn(s1, chat, "look at this photo", attachments=[aid])
+            turn(dbs, s1, chat, "look at this photo", attachments=[aid])
             log_txt = ""
             if (tmp / "docker.log").exists():
                 log_txt = (tmp / "docker.log").read_text()

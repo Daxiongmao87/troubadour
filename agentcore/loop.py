@@ -100,6 +100,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     shot_idx = _attach_latest_shot(messages, sandbox, user_id) \
         if cfg.get("vision", True) else None
     takeover_notified = False
+    # gh #45: rows attached during tool rounds ride the final emit.
+    turn_atts: list = []
 
 
     # gh #38: per-call reasoning accumulator. on_delta runs only
@@ -152,7 +154,10 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
         if not calls:
-            emit("assistant_message", {"text": content or ""})
+            payload = {"text": content or ""}
+            if turn_atts:
+                payload["attachments"] = turn_atts
+            emit("assistant_message", payload)
             return
         messages.append({"role": "assistant", "content": content,
                          "tool_calls": [
@@ -191,6 +196,11 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                  "output": str(out)[:4000]})
             messages.append({"role": "tool", "tool_call_id": c["id"],
                              "content": f"ok={ok} {out}"[:6000]})
+            if ok and name == "message.attach":
+                try:
+                    turn_atts.append(json.loads(str(out)))
+                except ValueError:
+                    pass
             m = _SHOT.search(str(out)) if ok else None
             if m and cfg.get("vision", True):
                 shot_idx = _attach_shot(messages, sandbox, user_id,

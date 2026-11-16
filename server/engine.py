@@ -5,11 +5,14 @@ queue (gh #24) and runs when the running turn releases. Turns run in
 threads because the agent loop is blocking (requests + docker). Events
 append to the Store and fan out through the hub.
 """
+import base64
 import logging
+import shlex
 import threading
 import time
 
 from . import config
+from . import uploads
 from .feed import feed_post
 
 log = logging.getLogger("troubadour.engine")
@@ -139,7 +142,8 @@ class Engine:
                 self.store.chat_set_title_if_default(user_id, chat_id,
                                                      first)
         threading.Thread(target=self._run_turn, daemon=True,
-                         args=(user_id, chat_id, text, source)).start()
+                         args=(user_id, chat_id, text, source,
+                               attachments)).start()
 
     def _cfg(self, user_id: int) -> dict:
         cfg = dict(self.store.settings_get(user_id))
@@ -152,10 +156,12 @@ class Engine:
         # gh #43: the feed writer travels by reference like the vault;
         # the gate inside it stays the single owner of the dial.
         cfg["_feed_post"] = feed_post
+        cfg["_uploads"] = uploads  # gh #45: attach stores through it
         return cfg
 
     def _run_turn(self, user_id: int, chat_id: int, text: str,
-                  source: str = "user") -> None:
+                  source: str = "user",
+                  attachments: list | None = None) -> None:
         from agentcore.loop import run_turn
         cfg = self._cfg(user_id)
         cfg["_stop"] = self._stops.get(chat_id)
@@ -171,6 +177,8 @@ class Engine:
                       {"text": f"sandbox failed: {exc!r}"[:300]})
             self._release(chat_id)
             return
+        if attachments:
+            self._copy_to_sandbox(user_id, chat_id, attachments)
         evs0 = self.store.events_after(chat_id, 0)
         seq0 = evs0[-1]["seq"] if evs0 else 0
         try:
@@ -185,6 +193,38 @@ class Engine:
             self.emit(chat_id, "error", {"text": repr(exc)[:400]})
         finally:
             self._release(chat_id)
+
+    def _copy_to_sandbox(self, user_id: int, chat_id: int,
+                         attachments: list) -> None:
+        """gh #45: user uploads land in workspace/uploads/ inside the
+        sandbox so shell/fs tools can read them on non-vision models
+        (escape hatch). Names are row-id-prefixed: deterministic,
+        collision-free, traceable to the attachment row. A failed copy
+        is a loud error event; the turn itself proceeds.
+        """
+        from agentcore.tools import WS
+        for att in attachments:
+            try:
+                # The turn carries the client projection {id,name,mime,
+                # size}; the storage fields come from the store itself.
+                row = self.store.attachment_get(att["id"])
+                if row is None:
+                    raise KeyError(f"attachment {att['id']} gone")
+                data = self.store.attachment_abs_path(row).read_bytes()
+                q = shlex.quote(f"{WS}/uploads/{row['id']}-{row['name']}")
+                res = self.manager.run(
+                    user_id,
+                    f"mkdir -p $(dirname {q}) && base64 -d > {q}",
+                    stdin=base64.b64encode(data).decode())
+                if res.get("rc") != 0:
+                    raise RuntimeError((res.get("err") or "copy failed")
+                                       [:120])
+            except Exception as exc:  # noqa: BLE001 - degrade loudly
+                log.exception("attachment copy failed")
+                self.emit(chat_id, "error",
+                          {"text": "attachment copy to sandbox failed: "
+                                   f"{exc!r}"[:200]})
+
 
     def _release(self, chat_id: int) -> None:
         nxt = None

@@ -5,6 +5,8 @@ backed, host-visible). fs/shell run via sandbox.run(); desktop.* tools
 drive the sandbox X display through :mod:`agentcore.desktop`.
 """
 import base64
+import io
+import json
 import re
 import shlex
 import threading
@@ -94,6 +96,10 @@ TOOL_SCHEMAS = [
     _fn("artifact.save", "Save a kept artifact file.",
         {"title": _P, "kind": _P, "content": _P},
         ["title", "kind", "content"]),
+    _fn("message.attach", "Attach a file from the sandbox workspace "
+        "to your reply; the user sees it as an attachment. Same file "
+        "types and size cap as user uploads.",
+        {"path": _P, "title": _P}, ["path"]),
     _fn("read_skill", "Load a skill's body by id.", {"skill_id": _P},
         ["skill_id"]),
     _fn("secret.exec", "Run a shell command in the sandbox with a "
@@ -119,7 +125,7 @@ TOOL_CLASS = {
     "desktop.drag": "write", "desktop.focus": "write",
     "desktop.open": "write", "goal.add": "write", "idea.add": "write",
     "cron.add": "write", "memory.write": "write", "artifact.save": "write",
-    "feed.post": "write",
+    "feed.post": "write", "message.attach": "write",
     "secret.exec": "write", "subagent.spawn": "write",
 }
 
@@ -229,6 +235,24 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         if not SUBAGENT_ENABLED:
             return False, "subagents disabled"
         return _subagent(user_id, a["task"], store, sandbox, cfg)
+    if name == "message.attach":
+        up = cfg.get("_uploads")
+        if up is None:
+            return False, "uploads not configured"
+        res = sandbox.run(
+            user_id, f"base64 -w0 {shlex.quote(_path(a['path']))}")
+        if res.get("rc") != 0:
+            return _out(res)
+        data = base64.b64decode((res.get("out") or "").strip())
+        title = a.get("title") or a["path"].rstrip("/").rsplit("/", 1)[-1]
+        try:
+            fields = up.save_upload(user_id, title, io.BytesIO(data))
+        except up.UploadError as exc:
+            return False, str(exc)
+        row = store.attachment_add(user_id, chat_id, fields["name"],
+                                   fields["mime"], fields["size"],
+                                   fields["path"], direction="assistant")
+        return True, json.dumps(row)
     return False, f"unknown tool {name}"
 
 
