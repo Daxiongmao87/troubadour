@@ -161,6 +161,28 @@ def main():
                       timeout=10)
         check("good quiet_hours 200", goodq.status_code == 200, goodq.text[:80])
 
+        # _quiet_ok BEHAVIOR (nightly gate itself, not the setting API):
+        # inside the window blocks, cur >= end allows (nightly.py:30-38).
+        from server.nightly import _quiet_ok
+        lm = lambda hm: time.mktime(time.strptime("2026-01-01 " + hm,
+                                                  "%Y-%m-%d %H:%M"))
+        on = {"quiet_hours": {"on": True, "start": "01:00", "end": "05:00"}}
+        check("quiet off allows at 02:30",
+              _quiet_ok({"quiet_hours": {"on": False}}, lm("02:30")))
+        check("quiet window blocks at 02:30",
+              not _quiet_ok(on, lm("02:30")))
+        check("quiet end boundary allows",
+              _quiet_ok(on, lm("05:00")))
+        check("quiet after window allows",
+              _quiet_ok(on, lm("23:30")))
+        check("quiet unparsable end falls open",
+              _quiet_ok({"quiet_hours": {"on": True, "end": "xx"}},
+                        lm("02:30")))
+        check("quiet stored JSON string decodes",
+              not _quiet_ok({"quiet_hours": json.dumps(
+                  {"on": True, "start": "01:00", "end": "05:00"})},
+                  lm("02:30")))
+
         # --- feed list after-id paging ---
         store.settings_put(uid, {"proactive": "all"})
         a = store.feed_add(uid, "found", "a", "ba")
