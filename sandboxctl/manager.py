@@ -91,6 +91,7 @@ class SandboxManager:
         idle_s: Optional[int] = None,
         disk_floor_gb: Optional[int] = None,
         is_agent_active: Optional[Callable[[int], bool]] = None,
+        cron_due_within: Optional[Callable[[int, float], bool]] = None,
     ) -> None:
         """Configure the manager.
 
@@ -99,6 +100,9 @@ class SandboxManager:
         coerced to int so callers may pass strings. ``is_agent_active``
         (gh #40) answers "is this user's agent driving right now" for the
         reaper guard; the takeover flag stays the manager's own state.
+        ``cron_due_within`` (gh #40) answers "does this user have a cron
+        due within the given horizon seconds"; True keeps the container
+        up so the next fire does not pay a stop/start cycle.
         """
         self.image = image or os.getenv("SANDBOX_IMAGE", _DEFAULT_IMAGE)
         self.root = Path(root or os.getenv("SANDBOX_ROOT", _DEFAULT_ROOT))
@@ -116,6 +120,8 @@ class SandboxManager:
         self._status_ttl = float(os.getenv("SANDBOX_STATUS_TTL_S", "1.5"))
         self._network_ensured = False
         self._is_agent_active = is_agent_active or (lambda uid: False)
+        self._cron_due_within = cron_due_within or (
+            lambda uid, horizon: False)
         self._activity_path = self.root / _ACTIVITY_FILE
         self._persist_at = 0.0
         self._clock_dirty = False
@@ -509,6 +515,8 @@ class SandboxManager:
 
         Takeover is the manager's own flag; agent activity arrives as
         an injected callable so sandboxctl never imports the server.
+        A cron due inside the idle window also skips: stopping now only
+        means the next fire pays the start cycle (churn guard).
         ``idle_s <= 0`` (gh #39 always-on) disables sweeping entirely;
         the loop still runs so the activity clock keeps flushing.
         """
@@ -521,6 +529,8 @@ class SandboxManager:
             if age < self.idle_s:
                 continue
             if self.get_takeover(uid) or self._is_agent_active(uid):
+                continue
+            if self._cron_due_within(uid, self.idle_s):
                 continue
             if self.status(uid) == "running":
                 self.stop(uid)
