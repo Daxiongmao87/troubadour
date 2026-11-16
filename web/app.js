@@ -1093,13 +1093,14 @@ async function drawFeed(root) {
   const data = await api('/api/feed');
   const items = (data && data.items) || [];
   setFeedBadge((data && data.unseen) || 0);
+  const pendingIds = await pendingApprovalIds();
   const sec = el('section', 'section');
   sec.appendChild(el('h2', 'section__title', 'Feed'));
   const list = el('div', 'feed-list');
   if (!items.length) {
     list.appendChild(el('div', 'empty--section', 'Nothing in your feed yet.'));
   }
-  items.forEach((i) => list.appendChild(feedItem(i)));
+  items.forEach((i) => list.appendChild(feedItem(i, pendingIds)));
   sec.appendChild(list);
   root.appendChild(sec);
 }
@@ -1108,8 +1109,42 @@ function feedKindLabel(k) {
   return ({ work_done: 'Work done', found: 'Found', alert: 'Alert',
     digest: 'Digest', needs_you: 'Needs you' })[k] || k;
 }
+/* gh #43: the approvals still pending, derived from the approvals list
+   the app already polls for the badge. A needs_you feed row is actionable
+   inline only while its ref_id names one of these. */
+async function pendingApprovalIds() {
+  try {
+    const rows = await api('/api/approvals');
+    return new Set((rows || []).filter((a) => a.status === 'pending')
+      .map((a) => a.id));
+  } catch (e) { return new Set(); }
+}
 
-function feedItem(i) {
+/* gh #43: inline Allow/Deny for a needs_you feed row. Uses the same
+   endpoint and payload shape as the chat/approvals decision handlers.
+   On resolve the buttons are swapped for the resolved decision chip,
+   the approvals badge is refreshed, and propagation is stopped so the
+   inline action does not also fire the row's mark-seen / deep-link. */
+function feedApprovalActions(refId) {
+  const actions = el('div', 'feed-row__actions');
+  const resolve = async (decision) => {
+    try {
+      await api(`/api/approvals/${refId}`, { body: { decision } });
+      actions.textContent = '';
+      actions.appendChild(el('span', `chip chip--${decision === 'deny'
+        ? 'deny' : decision === 'always' ? 'always' : 'allow'}`, decision));
+      refreshApprovalBadge();
+    } catch (e) { toast(String(e.message || e), { error: true }); }
+  };
+  const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
+  deny.addEventListener('click', (ev) => { ev.stopPropagation(); resolve('deny'); });
+  const allow = el('button', 'btn btn--sm btn--primary', 'Allow');
+  allow.addEventListener('click', (ev) => { ev.stopPropagation(); resolve('allow_once'); });
+  actions.append(deny, allow);
+  return actions;
+}
+
+function feedItem(i, pendingIds) {
   const unseen = i.seen_at == null || i.seen_at === undefined;
   const cls = 'feed-row feed-item feed-entry ' +
     (unseen ? 'feed-row--unseen feed-item--unseen feed-row--unread ' +
@@ -1158,6 +1193,14 @@ function feedItem(i) {
       draw();
     }
   };
+  /* gh #43: a needs_you row whose ref_id names a pending approval is
+     actionable inline — render inline Allow/Deny. stopPropagation on the
+     buttons keeps a decision from also firing the row's mark-seen /
+     deep-link; the row click itself is untouched. */
+  if (i.kind === 'needs_you' && i.ref_id != null && pendingIds
+      && pendingIds.has(i.ref_id)) {
+    row.appendChild(feedApprovalActions(i.ref_id));
+  }
   return row;
 }
 
