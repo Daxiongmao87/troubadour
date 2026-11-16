@@ -1288,6 +1288,19 @@ function ideaCard(i) {
   return card;
 }
 
+/* gh #34: human relative time until a future epoch (cron "next").
+   Boundaries fixed by tests/test_manage_wiring_pixel.py CRON_EXPECTED:
+   minutes under an hour, hours under two days, days beyond. */
+function relFuture(ts) {
+  const s = ts - Math.floor(Date.now() / 1000);
+  if (s <= 0) return 'now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `in ${m} min`;
+  const h = Math.round(s / 3600);
+  if (h < 48) return `in ${h} h`;
+  return `in ${Math.round(s / 86400)} d`;
+}
+
 /* gh #8: add rows submit on Enter and say why an empty submit did
    nothing, instead of silence. */
 function bindAddRow(t, addFn) {
@@ -1327,13 +1340,18 @@ async function drawIdeas(root) {
   userSec.appendChild(el('h2', 'section__title', 'Your ideas'));
   const create = el('div', 'create-row');
   const t = el('input'); t.type = 'text'; t.placeholder = 'New idea…';
+  const details = el('input'); details.type = 'text';
+  details.placeholder = 'details (optional)';
   const add = el('button', 'btn btn--sm btn--primary', 'Add');
   const row = bindAddRow(t, async (v) => {
-    await api('/api/ideas', { body: { title: v, body: '' } });
+    try {
+      await api('/api/ideas', { body: { title: v, body: details.value.trim() } });
+      details.value = '';
+    } catch (e) { toast(String(e.message || e), { error: true }); }
     draw();
   });
   add.onclick = row.add;
-  create.append(t, add, row.hint);
+  create.append(t, details, add, row.hint);
   const userGrid = el('div', 'idea-grid');
   if (!userIdeas.length) {
     userGrid.appendChild(el('div', 'empty--section', 'No ideas yet — add one above.'));
@@ -1499,6 +1517,23 @@ async function drawGoals(root) {
   root.appendChild(sec);
 }
 
+/* gh #34: in-app preview for text artifacts. The card keeps its raw
+   href (middle-click/download); left-click fetches and shows the text
+   in a dialog. role=dialog + .lib-preview are the suite's selectors. */
+function libPreview(title, text) {
+  const ov = el('div', 'overlay');
+  const card = el('div', 'modal__card lib-preview');
+  card.setAttribute('role', 'dialog');
+  card.appendChild(el('h3', null, title));
+  card.appendChild(el('pre', 'lib-preview__body', text));
+  const close = el('button', 'btn btn--ghost btn--sm', 'Close');
+  ov.appendChild(card);
+  close.onclick = () => ov.remove();
+  card.appendChild(close);
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  document.body.appendChild(ov);
+}
+
 async function drawLibrary(root) {
   const arts = await api('/api/artifacts');
   const sec = el('section', 'section');
@@ -1516,6 +1551,16 @@ async function drawLibrary(root) {
       el('div', 'lib-card__label', `Artifact • ${new Date(a.created_at * 1000)
         .toLocaleDateString()}`),
       el('div', 'lib-card__name', a.title));
+    if (/\.(md|markdown|txt|text|csv|json|log)$/i.test(a.title || '')) {
+      card.onclick = async (e) => {
+        e.preventDefault();
+        try {
+          const res = await fetch(card.href, { credentials: 'same-origin' });
+          if (!res.ok) throw new Error(res.statusText || String(res.status));
+          libPreview(a.title, (await res.text()).slice(0, 200000));
+        } catch (err) { toast(String(err.message || err), { error: true }); }
+      };
+    }
     grid.appendChild(card);
   });
   sec.appendChild(grid);
@@ -1829,9 +1874,11 @@ async function drawSettings(root) {
     (crons || []).forEach((c) => {
       const row = el('div', 'cron-row');
       const mainEl = el('div', 'g__main');
-      const next = c.next_run ? new Date(c.next_run * 1000).toLocaleString() : '';
-      mainEl.append(el('div', 'g__title', c.prompt),
-        el('div', 'g__sub', `every ${c.cron} · next ${next}`));
+      const abs = c.next_run ? new Date(c.next_run * 1000).toLocaleString() : '';
+      const next = c.next_run ? relFuture(c.next_run) : '';
+      const sub = el('div', 'g__sub', `every ${c.cron} · next ${next}`);
+      if (c.next_run) sub.title = abs;
+      mainEl.append(el('div', 'g__title', c.prompt), sub);
       const toggle = el('input'); toggle.type = 'checkbox';
       toggle.checked = (c.active !== 0);
       toggle.onchange = async () => {

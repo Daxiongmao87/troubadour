@@ -1138,3 +1138,12 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--radius-sm); padding: 4px 10px; }
 .vault-row input { flex: 1; min-width: 140px; }
+
+/* gh #34: Library text preview. Wider than the shared 380px prompt
+   card, with the body scrolling inside the viewport. */
+.lib-preview { width: min(720px, calc(100vw - 32px)); }
+.lib-preview__body { margin: 0; max-height: 60vh; overflow: auto;
+  padding: 12px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface);
+  font-family: ui-monospace, monospace; font-size: 13px;
+  white-space: pre-wrap; word-break: break-word; }
