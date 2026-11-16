@@ -43,6 +43,8 @@ html.dark {
 html, body {
   margin: 0;
   height: 100%;
+  /* gh #44 backstop: an escaping token must pan nothing. */
+  overflow-x: clip;
 }
 
 body {
@@ -418,7 +420,6 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   border-radius: 16px 16px 4px 16px;
   padding: 10px 14px;
   white-space: pre-wrap;
-  word-wrap: break-word;
 }
 
 /* markdown bubble content */
@@ -435,7 +436,6 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   border-radius: 14px;
   padding: 12px 15px;
   white-space: pre-wrap;
-  word-wrap: break-word;
 }
 .b__meta { font-size: 11px; color: var(--muted-2); padding: 0 6px; }
 .bubble--system {
@@ -455,6 +455,18 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   border: 1px solid rgba(220, 38, 38, 0.35);
   color: var(--danger);
 }
+
+/* gh #44: unbreakable tokens (autolinked URLs) must not lock the bubble
+   chain open. overflow-wrap:anywhere — unlike the legacy break-word —
+   participates in min-content sizing, and min-width:0 clears the flex
+   item's auto minimum; together they collapse the 555px-URL overflow at
+   mobile widths (owner-measured 583>390 at 390px Chromium). This one rule
+   owns the wrap policy for chat/feed/card/tool bodies. */
+.bubble, .b__body, .md__p, .feed-body, .card__body, .tool__body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bubble a { word-break: break-all; }
 
 .tool {
   margin: 4px 0 2px;
