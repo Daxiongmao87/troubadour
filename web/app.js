@@ -1146,6 +1146,17 @@ function feedItem(i) {
       const mm = row.querySelector('.unread-marker');
       if (mm) mm.remove();
     }
+    /* gh #36: a feed row authored from a chat deep-links to it - the
+       Feed is the durable record of the proactive stream, and the
+       conversation it came from is the context. A chat_id that no
+       longer resolves (deleted thread) must not dead-end the click:
+       the row still marked seen above, so stay put. */
+    if (i.chat_id && state.chats.some((c) => c.id === i.chat_id)) {
+      state.chatId = i.chat_id;
+      state.view = 'chat';
+      connectWs();
+      draw();
+    }
   };
   return row;
 }
