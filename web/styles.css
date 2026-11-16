@@ -622,7 +622,8 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   font-size: 12px;
   padding: 2px 6px;
 }
-.b__attach { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; max-width: 100%; }
+.b__attach { display: flex; flex-wrap: wrap; align-items: flex-start;
+  gap: 6px; margin-top: 6px; max-width: 100%; }
 .b__attach img {
   max-width: min(180px, 100%);
   border-radius: var(--radius-sm);
@@ -636,6 +637,40 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   padding: 3px 12px;
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+/* gh #45: preview-matrix rows: download anchors, lazy-expand text
+   previews, native media, and the image lightbox overlay. */
+a.b__attach__file {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: inherit; text-decoration: none;
+}
+.b__attach__size { color: var(--muted); font-size: 12px; }
+details.b__attach__text {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 3px 12px;
+  font-size: 13px;
+  max-width: 100%;
+}
+details.b__attach__text summary { cursor: pointer; }
+details.b__attach__text pre {
+  max-height: 340px;
+  overflow: auto;
+  margin: 6px 0 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.b__attach audio, .b__attach video { max-width: min(320px, 100%); }
+.lightbox {
+  position: fixed; inset: 0; z-index: 90;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex; align-items: center; justify-content: center;
+  cursor: zoom-out;
+}
+.lightbox img {
+  max-width: 92vw; max-height: 92vh;
+  border-radius: var(--radius-sm);
 }
 .queued-row__atts {
   font-size: 12px;

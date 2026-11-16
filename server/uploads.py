@@ -37,6 +37,11 @@ UPLOAD_KINDS = {
     ".csv": "text/csv",
     ".json": "application/json",
     ".zip": "application/zip",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
 }
 
 

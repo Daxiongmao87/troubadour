@@ -1035,6 +1035,68 @@ function fmtSize(n) {
   return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
 }
 
+/* gh #45: one row of the attachment preview matrix (issue #45).
+   Non-svg images inline lazily and open a lightbox; audio/video get
+   native controls; text-ish rows <= 64 KiB expand to a fetch-once
+   preview; everything else - svg included (XSS) - is an icon + name
+   + size + download anchor. Rows ride user_message and
+   assistant_message alike. */
+function attachRow(strip, a) {
+  const mime = a.mime || '';
+  const raw = `/api/attachments/${a.id}/raw`;
+  if (mime.startsWith('image/') && mime !== 'image/svg+xml') {
+    const img = document.createElement('img');
+    img.src = `${raw}?inline=1`;
+    img.alt = a.name;
+    img.loading = 'lazy';
+    img.onclick = () => openLightbox(`${raw}?inline=1`, a.name);
+    strip.appendChild(img);
+  } else if (mime.startsWith('audio/')) {
+    const au = document.createElement('audio');
+    au.controls = true;
+    au.src = `${raw}?inline=1`;
+    strip.appendChild(au);
+  } else if (mime.startsWith('video/')) {
+    const vi = document.createElement('video');
+    vi.controls = true;
+    vi.preload = 'metadata';
+    vi.src = `${raw}?inline=1`;
+    strip.appendChild(vi);
+  } else if ((mime.startsWith('text/') || mime === 'application/json')
+             && (a.size | 0) <= 65536) {
+    const det = el('details', 'b__attach__text');
+    det.appendChild(el('summary', null, a.name));
+    det.ontoggle = () => {
+      if (!det.open || det.querySelector('pre')) return;
+      fetch(raw).then((r) => r.ok ? r.text() : '')
+        .then((txt) => det.appendChild(
+          el('pre', null, txt.slice(0, 65536))));
+    };
+    strip.appendChild(det);
+  } else {
+    const row = el('a', 'b__attach__file');
+    row.href = raw;
+    row.setAttribute('download', a.name);
+    row.appendChild(el('span', 'b__attach__icon',
+      mime.startsWith('image/') ? '🖼' : '📄'));
+    row.appendChild(document.createTextNode(a.name));
+    row.appendChild(el('span', 'b__attach__size', fmtSize(a.size | 0)));
+    row.appendChild(el('span', 'b__attach__dl', '⬇'));
+    strip.appendChild(row);
+  }
+}
+
+/* gh #45: full-size image overlay; any click dismisses it. */
+function openLightbox(src, name) {
+  const box = el('div', 'lightbox');
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = name;
+  box.appendChild(img);
+  box.onclick = () => box.remove();
+  document.body.appendChild(box);
+}
+
 function renderEvent(ev) {
   const p = ev.payload || {};
   const t = ev.type;
@@ -1055,21 +1117,13 @@ function renderEvent(ev) {
     const body = el('div', 'b__body');
     body.appendChild(renderMarkdown(p.text || ''));
     b.appendChild(body);
-    /* gh #45: attachment rows ride the user_message payload; images
-       render inline off the raw route, documents as name chips. */
-    if (t === 'user_message' && Array.isArray(p.attachments)
-        && p.attachments.length) {
+    /* gh #45: attachment rows ride both user_message and
+       assistant_message; attachRow applies the preview matrix per
+       row (issue #45). */
+    if ((t === 'user_message' || t === 'assistant_message')
+        && Array.isArray(p.attachments) && p.attachments.length) {
       const strip = el('div', 'b__attach');
-      for (const a of p.attachments) {
-        if ((a.mime || '').startsWith('image/')) {
-          const img = document.createElement('img');
-          img.src = `/api/attachments/${a.id}/raw?inline=1`;
-          img.alt = a.name;
-          strip.appendChild(img);
-        } else {
-          strip.appendChild(el('span', 'b__attach__file', a.name));
-        }
-      }
+      for (const a of p.attachments) attachRow(strip, a);
       b.appendChild(strip);
     }
     if (t === 'error' && /Settings/i.test(p.text || '')) {
