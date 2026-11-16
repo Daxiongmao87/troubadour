@@ -76,6 +76,17 @@ def _build_prompt(store, user_id):
     return "\n".join(lines)
 
 
+def _digest_text(evs):
+    """Last assistant message text, stripped (gh #43). Blank means the
+    turn surfaced nothing a feed row should repeat."""
+    text = ""
+    for ev in reversed(evs):
+        if ev.get("type") == "assistant_message":
+            text = (ev.get("payload") or {}).get("text", "") or ""
+            break
+    return text.strip()
+
+
 def _fire(user_id):
     store = deps.store
     engine = deps.engine
@@ -101,13 +112,12 @@ def _fire(user_id):
     deadline = time.time() + 120
     while engine.is_busy(chat_id) and time.time() < deadline:
         time.sleep(0.5)
-    # digest from last assistant message
-    evs = store.events_after(chat_id, 0)
-    text = ""
-    for ev in reversed(evs):
-        if ev.get("type") == "assistant_message":
-            text = (ev.get("payload") or {}).get("text", "") or ""
-            break
+    # gh #43: blank assistant text posts nothing - an empty digest is
+    # noise; cadence still advances so the loop does not retry all day.
+    text = _digest_text(store.events_after(chat_id, 0))
+    if not text:
+        store.settings_set_nightly_last(user_id, time.time())
+        return
     from .feed import feed_post
     feed_post(user_id, "digest", "Nightly digest", text, chat_id=chat_id,
               important=True)

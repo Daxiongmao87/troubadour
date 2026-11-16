@@ -29,6 +29,9 @@ def system(user_id, store):
         "To run a command that needs a stored credential, call "
         "secret.exec with the secret's name; the value is fed to the "
         "command's stdin and never appears in your context or output.",
+        "You may surface a Feed item with feed.post when the result is "
+        "genuinely helpful and worth the interruption - at most one per "
+        "night; the user's proactive dial decides whether it arrives.",
     ]
     skills = store.skills_list(user_id)
     if skills:

@@ -228,6 +228,7 @@ class Store:
             "ALTER TABLE ideas ADD COLUMN state TEXT NOT NULL DEFAULT 'open'",
             "ALTER TABLE settings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE crons ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE feed_items ADD COLUMN ref_id INTEGER",
         ):
             try:
                 self._conn.execute(stmt)
@@ -619,28 +620,30 @@ class Store:
     # -- feed items -----------------------------------------------------------
 
     def feed_add(self, user_id, kind, title, body, chat_id=None,
-                 important=False):
+                 important=False, ref_id=None):
         if kind not in ("work_done", "found", "alert", "digest",
                         "needs_you"):
             raise StoreError("invalid feed kind")
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO feed_items (user_id, chat_id, title, body, "
-                "kind, important, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "kind, important, created_at, ref_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, chat_id, title, body or "", kind,
-                 1 if important else 0, time.time()))
+                 1 if important else 0, time.time(), ref_id))
             self._conn.commit()
             row = self._conn.execute(
                 "SELECT id, user_id, chat_id, title, body, kind, "
-                "important, created_at, seen_at FROM feed_items WHERE id = ?",
+                "important, created_at, seen_at, ref_id "
+                "FROM feed_items WHERE id = ?",
                 (cur.lastrowid,)).fetchone()
             return dict(row) if row else {"id": cur.lastrowid}
 
     def feed_list(self, user_id, after_id=0):
         rows = self._conn.execute(
             "SELECT id, user_id, chat_id, title, body, kind, important, "
-            "created_at, seen_at FROM feed_items WHERE user_id = ? "
-            "AND id > ? ORDER BY id ASC",
+            "created_at, seen_at, ref_id FROM feed_items "
+            "WHERE user_id = ? AND id > ? ORDER BY id ASC",
             (user_id, after_id)).fetchall()
         return [dict(r) for r in rows]
 

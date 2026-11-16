@@ -80,6 +80,13 @@ TOOL_SCHEMAS = [
         ["title"]),
     _fn("idea.add", "Save an idea.", {"title": _P, "body": _P},
         ["title"]),
+    _fn("feed.post", "Surface a Feed item to the user ONLY when "
+        "genuinely helpful and worth the interruption; at most one per "
+        "night.", {"title": _P, "body": _P,
+                   "kind": {"type": "string",
+                            "enum": ["work_done", "found", "alert"]},
+                   "important": {"type": "boolean"}},
+        ["title", "kind"]),
     _fn("cron.add", "Schedule a recurring prompt: seconds or HH:MM.",
         {"prompt": _P, "cron": _P}, ["prompt", "cron"]),
     _fn("memory.write", "Append a durable note to MEMORY.md.",
@@ -112,6 +119,7 @@ TOOL_CLASS = {
     "desktop.drag": "write", "desktop.focus": "write",
     "desktop.open": "write", "goal.add": "write", "idea.add": "write",
     "cron.add": "write", "memory.write": "write", "artifact.save": "write",
+    "feed.post": "write",
     "secret.exec": "write", "subagent.spawn": "write",
 }
 
@@ -153,6 +161,14 @@ def execute(user_id, name, args, store, sandbox, cfg, chat_id):
 
 def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
     a = args or {}
+    if name == "feed.post":
+        post = cfg.get("_feed_post")
+        if post is None:
+            return False, "feed unavailable"
+        row = post(user_id, a["kind"], a["title"], a.get("body", ""),
+                   chat_id=chat_id, important=bool(a.get("important")))
+        return True, ("feed item stored" if row
+                      else "suppressed by the proactive dial")
     if name == "shell":
         return _out(sandbox.run(user_id, a["cmd"]))
     if name == "shell.readonly":

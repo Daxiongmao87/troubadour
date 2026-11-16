@@ -20,6 +20,11 @@ class Hub:
     def unsubscribe(self, chat_id: int, q: asyncio.Queue) -> None:
         self._subs.get(chat_id, set()).discard(q)
 
+    def count(self, chat_id: int) -> int:
+        """Live subscriber count for a chat (gh #43 absence signal: a
+        turn finishing with zero subscribers finished unseen)."""
+        return len(self._subs.get(chat_id, ()))
+
     def publish(self, chat_id: int, row: dict) -> None:
         """Thread-safe: agent worker threads call this via the engine."""
         for q in list(self._subs.get(chat_id, ())):

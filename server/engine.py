@@ -112,7 +112,7 @@ class Engine:
                 self.store.chat_set_title_if_default(user_id, chat_id,
                                                      first)
         threading.Thread(target=self._run_turn, daemon=True,
-                         args=(user_id, chat_id, text)).start()
+                         args=(user_id, chat_id, text, source)).start()
 
     def _cfg(self, user_id: int) -> dict:
         cfg = dict(self.store.settings_get(user_id))
@@ -122,9 +122,13 @@ class Engine:
         # gh #1: the host-side vault travels by reference, never by value;
         # tools resolve a secret name to its value only at exec time.
         cfg["_vault"] = self.vault
+        # gh #43: the feed writer travels by reference like the vault;
+        # the gate inside it stays the single owner of the dial.
+        cfg["_feed_post"] = feed_post
         return cfg
 
-    def _run_turn(self, user_id: int, chat_id: int, text: str) -> None:
+    def _run_turn(self, user_id: int, chat_id: int, text: str,
+                  source: str = "user") -> None:
         from agentcore.loop import run_turn
         cfg = self._cfg(user_id)
         cfg["_stop"] = self._stops.get(chat_id)
@@ -140,12 +144,15 @@ class Engine:
                       {"text": f"sandbox failed: {exc!r}"[:300]})
             self._release(chat_id)
             return
+        evs0 = self.store.events_after(chat_id, 0)
+        seq0 = evs0[-1]["seq"] if evs0 else 0
         try:
             run_turn(user_id, chat_id, text, store=self.store,
                      sandbox=self.manager, cfg=cfg,
                      emit=lambda t, p: self.emit(chat_id, t, p),
                      gate=lambda tool, cls, args, purpose: self.gate(
                          user_id, chat_id, tool, cls, args, purpose))
+            self._surface_done(user_id, chat_id, source, seq0)
         except Exception as exc:  # noqa: BLE001 - report every failure
             log.exception("turn failed")
             self.emit(chat_id, "error", {"text": repr(exc)[:400]})
@@ -256,9 +263,37 @@ class Engine:
         return False
 
     def feed_post(self, user_id, kind, title, body, chat_id=None,
-                  important=False):
+                  important=False, ref_id=None):
         return feed_post(user_id, kind, title, body, chat_id=chat_id,
-                         important=important)
+                         important=important, ref_id=ref_id)
+
+    def _surface_done(self, user_id: int, chat_id: int, source: str,
+                      seq0: int = 0) -> None:
+        """gh #43: a user turn that did work while nobody watched earns
+        one Feed row. Worth-surfacing = a stored tool_call or error in
+        this turn's tail with zero live viewers; whether the row then
+        arrives is owned by the proactive dial inside feed_post, never
+        re-implemented here.
+        """
+        if source != "user":
+            return
+        if self.hub.count(chat_id) > 0:
+            return
+        tail = self.store.events_after(chat_id, seq0)
+        has_tool = any(ev.get("type") == "tool_call" for ev in tail)
+        err = next((ev for ev in reversed(tail)
+                    if ev.get("type") == "error"), None)
+        if not has_tool and err is None:
+            return
+        from .nightly import _digest_text
+        body = _digest_text(tail)
+        important = False
+        if err is not None:
+            important = True
+            if not body:
+                body = ((err.get("payload") or {}).get("text") or "")
+        feed_post(user_id, "work_done", "Work done", body[:200],
+                  chat_id=chat_id, important=important)
 
     # -- approval gate ---------------------------------------------------------------
 
@@ -272,7 +307,7 @@ class Engine:
             self._pending[approval_id] = {"event": ev, "decision": None}
         feed_post(user_id, "needs_you",
                   f"Approval needed: {tool}", purpose, chat_id=chat_id,
-                  important=True)
+                  important=True, ref_id=approval_id)
         self.emit(chat_id, "approval_request",
                   {"approval_id": approval_id, "tool": tool,
                    "class": class_, "args": args, "purpose": purpose})
@@ -321,16 +356,16 @@ class Engine:
                         deadline = time.time() + 60
                         while self.is_busy(c) and time.time() < deadline:
                             time.sleep(0.2)
-                        # find last assistant message
-                        evs = self.store.events_after(c, 0)
-                        text = ""
-                        for ev in reversed(evs):
-                            if ev.get("type") == "assistant_message":
-                                text = (ev.get("payload") or {}).get(
-                                    "text", "") or ""
-                                break
-                        feed_post(u, "digest", "Cron summary", text or "",
-                                  chat_id=c, important=True)
+                        # gh #43: a cron digest is background
+                        # reporting, not an interruption - it obeys the
+                        # only-important dial; and a turn that said
+                        # nothing surfaces nothing.
+                        from .nightly import _digest_text
+                        text = _digest_text(self.store.events_after(c, 0))
+                        if not text:
+                            return
+                        feed_post(u, "digest", "Cron summary", text,
+                                  chat_id=c, important=False)
                     threading.Thread(target=_wait_and_post, daemon=True).start()
             except Exception:  # noqa: BLE001 - loop must not die
                 log.exception("cron pass failed")
