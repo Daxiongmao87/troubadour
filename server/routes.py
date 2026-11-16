@@ -5,11 +5,11 @@ import time
 from pathlib import Path
 import threading
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import config
+from . import config, uploads
 from .auth import user_from_request
 from .deps import engine, manager, store, vault
 from .db import StoreError
@@ -440,6 +440,44 @@ def artifact_raw(artifact_id: int, request: Request):
     return FileResponse(path, media_type=KIND_TYPES.get(
         kind, "application/octet-stream"), filename=row["title"])
 
+
+
+@router.post("/uploads")
+def uploads_create(request: Request, file: UploadFile = File(...),
+                   chat_id: int = Form(0)):
+    """Stream one composer upload to disk and store its row (#45).
+
+    The extension allow-list and the streaming size cap live in
+    server.uploads; rejections return 400 with a message safe to toast.
+    """
+    user = user_from_request(request)
+    try:
+        meta = uploads.save_upload(user["id"], file.filename, file.file)
+    except uploads.UploadError as exc:
+        return _err(400, str(exc))
+    cid = chat_id if store.chat_get(user["id"], chat_id) else None
+    return store.attachment_add(user["id"], cid, meta["name"],
+                                meta["mime"], meta["size"], meta["path"])
+
+
+@router.get("/attachments/{attachment_id}/raw")
+def attachment_raw(attachment_id: int, request: Request, inline: int = 0):
+    """Serve a stored upload (#45): owner-only, pinned mime, nosniff.
+
+    Default disposition downloads with the original filename; inline=1
+    lets a chat bubble or tab render the bytes directly.
+    """
+    user = user_from_request(request)
+    row = store.attachment_get(attachment_id)
+    if row is None or row["user_id"] != user["id"]:
+        return _err(404, "attachment not found")
+    path = store.attachment_abs_path(row)
+    if not Path(str(path)).is_file():
+        return _err(404, "file missing")
+    return FileResponse(
+        str(path), media_type=row["mime"], filename=row["name"],
+        content_disposition_type="inline" if inline else "attachment",
+        headers={"X-Content-Type-Options": "nosniff"})
 
 @router.get("/memory/{name}")
 def memory_get(name: str, request: Request):

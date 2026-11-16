@@ -208,6 +208,18 @@ class Store:
                 seen_at REAL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS attachments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                chat_id INTEGER,
+                direction TEXT NOT NULL DEFAULT 'user',
+                name TEXT NOT NULL,
+                mime TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                path TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
             """
         )
         # gh #38: first additive migration in this store (sqlite has
@@ -786,6 +798,36 @@ class Store:
     def artifact_abs_path(self, row):
         return Path(config.SANDBOX_ROOT) / str(row["user_id"]) / "config" \
             / row["path"]
+
+    def attachment_add(self, user_id, chat_id, name, mime, size, path,
+                       direction="user"):
+        """Insert one attachment row and return it as a dict.
+
+        ``path`` is stored relative to UPLOAD_ROOT; ``direction`` records
+        whether the attachment was uploaded ('user', the only value today)
+        or served back into a turn later.
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO attachments "
+                "(user_id, chat_id, direction, name, mime, size, path, "
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (user_id, chat_id, direction, name, mime, size, path,
+                 self._now()))
+            self._conn.commit()
+            return self.attachment_get(cur.lastrowid)
+
+    def attachment_get(self, attachment_id):
+        """Return the attachment row dict for ``attachment_id``, or None."""
+        row = self._conn.execute(
+            "SELECT id, user_id, chat_id, direction, name, mime, size, "
+            "path, created_at FROM attachments WHERE id = ?",
+            (attachment_id,)).fetchone()
+        return dict(row) if row else None
+
+    def attachment_abs_path(self, row):
+        """Absolute path of an attachment's stored bytes: UPLOAD_ROOT / path."""
+        return Path(config.UPLOAD_ROOT) / row["path"]
 
     # -- skills ---------------------------------------------------------------------------
 

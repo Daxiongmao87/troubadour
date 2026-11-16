@@ -56,17 +56,33 @@ class Engine:
 
     def submit_user_message(self, user_id: int, chat_id: int, text: str,
                             source: str = "user",
-                            label: str | None = None) -> None:
+                            label: str | None = None,
+                            attachments: list | None = None) -> None:
         """Run now, or queue the message if a turn is running (#24).
 
         source="engine" (gh #42) marks machine-authored instructions:
         they run the same turn machinery but are never attributed to,
         or replayed as, human turns. label is the UI-safe short name.
+        attachments (gh #45) is a list of uploaded-attachment ids; every
+        id must belong to this user, or the whole message is refused
+        with a stored error and the turn never starts.
         """
         text = (text or "").strip()
         chat = self.store.chat_get(user_id, chat_id)
-        if not text or chat is None:
+        if (not text and not (attachments or [])) or chat is None:
             return
+        atts: list[dict] = []
+        for a in (attachments or []):
+            try:
+                row = self.store.attachment_get(int(a))
+            except (TypeError, ValueError):
+                row = None
+            if row is None or row["user_id"] != user_id:
+                self.emit(chat_id, "error",
+                          {"text": "attachment not found"})
+                return
+            atts.append({"id": row["id"], "name": row["name"],
+                         "mime": row["mime"], "size": row["size"]})
         if self.store.paused(user_id):
             # gh #39: a paused agent refuses outright - stored error,
             # not queued, no sandbox ensure, no LLM call.
@@ -77,21 +93,25 @@ class Engine:
             if chat_id in self._busy:
                 self._qid += 1
                 item = {"qid": self._qid, "user_id": user_id,
-                        "text": text, "source": source, "label": label}
+                        "text": text, "source": source, "label": label,
+                        "attachments": atts}
                 self._queue.setdefault(chat_id, []).append(item)
             else:
                 self._busy.add(chat_id)
                 self._stops[chat_id] = threading.Event()
         if item is not None:
-            self.emit(chat_id, "queued", {"qid": item["qid"],
-                                          "text": item["text"]})
+            payload = {"qid": item["qid"], "text": item["text"]}
+            if atts:
+                payload["attachments"] = atts
+            self.emit(chat_id, "queued", payload)
             return
         self._start_turn(user_id, chat_id, text, chat, source=source,
-                         label=label)
+                         label=label, attachments=atts)
 
     def _start_turn(self, user_id: int, chat_id: int, text: str,
                     chat: dict, qid: int | None = None,
-                    source: str = "user", label: str | None = None) -> None:
+                    source: str = "user", label: str | None = None,
+                    attachments: list | None = None) -> None:
         """Caller claimed busy: echo, auto-title, run in a thread.
 
         gh #42: source="engine" turns carry their origin in the stored
@@ -105,8 +125,10 @@ class Engine:
             payload["label"] = label
         if qid is not None:
             payload["qid"] = qid
+        if attachments:
+            payload["attachments"] = attachments
         self.emit(chat_id, "user_message", payload)
-        if source == "user" and chat["title"] == "New chat":
+        if source == "user" and text and chat["title"] == "New chat":
             first = " ".join(text.splitlines()[0].split())[:48].strip()
             if first:
                 self.store.chat_set_title_if_default(user_id, chat_id,
@@ -187,7 +209,8 @@ class Engine:
             return
         self._start_turn(nxt["user_id"], chat_id, nxt["text"], chat,
                          qid=nxt["qid"], source=nxt.get("source", "user"),
-                         label=nxt.get("label"))
+                         label=nxt.get("label"),
+                         attachments=nxt.get("attachments"))
 
     def stop(self, user_id: int, chat_id: int) -> bool:
         """Signal the running turn to halt; True if one was running.

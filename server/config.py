@@ -33,6 +33,16 @@ VAULT_PATH = _env("TROUBADOUR_VAULT_PATH",
 
 #: Root of per-account sandbox state (persistent Linux-desktop sandboxes).
 SANDBOX_ROOT = _env("TROUBADOUR_SANDBOX_ROOT", "/srv/troubadour/sandboxes")
+# --- Uploads ----------------------------------------------------------------
+#: Where uploaded message attachments are written: a per-user directory
+#: beneath UPLOAD_ROOT. The default sits under the sandbox parent so the
+#: sandbox's own state root stays clean; the test suite overrides it to a
+#: private temp dir.
+UPLOAD_ROOT = _env("TROUBADOUR_UPLOAD_ROOT",
+                   str(Path(SANDBOX_ROOT).parent / "uploads"))
+#: Per-file upload cap in MB. Enforced while streaming: the instant a body
+#: crosses this it is discarded, so a runaway file never fills the disk.
+MAX_UPLOAD_MB = int(_env("TROUBADOUR_MAX_UPLOAD_MB", "25"))
 
 # --- Sandbox image / lifecycle ----------------------------------------------
 #: Container image name for the virtualized Linux desktop.
@@ -90,6 +100,7 @@ SUBAGENT_ENABLED = _env("TROUBADOUR_SUBAGENT_ENABLED", "false") == "true"
 
 
 def ensure_paths():
-    """Create the data dir and sandbox root if they do not yet exist."""
+    """Create the data, sandbox, and uploads dirs if they do not yet exist."""
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     Path(SANDBOX_ROOT).mkdir(parents=True, exist_ok=True)
+    Path(UPLOAD_ROOT).mkdir(parents=True, exist_ok=True)
