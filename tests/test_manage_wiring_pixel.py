@@ -213,6 +213,14 @@ def feat_library(pg, s, shots):
     # feature wants an in-app preview modal. Intercept the raw request so
     # the click cannot derailing-navigate, then look for the modal the
     # app is supposed to open.
+    # NOTE (verified this run-set): this guardrail never fires. In
+    # Playwright globs a single '*' does not cross '/'; **/api/artifacts/*
+    # matches /api/artifacts/1 but NOT /api/artifacts/1/raw (control:
+    # **/api/feed intercepts). And route.url does not exist on Route
+    # (hasattr False; route.request.url is the attribute) — a fired
+    # handler would raise. The card click has therefore always run
+    # unimpeded; the green modal-content check proves the /raw fetch
+    # succeeds, so no /raw-abort concern applies to this suite.
     def abort_raw(route):
         if re.search(r"/api/artifacts/\d+/raw", route.url):
             route.abort()
