@@ -438,7 +438,9 @@ class Hub:
     def publish(self, *a): pass
 eng = Engine(store=store, manager=None, hub=Hub())
 fired = []
-eng.submit_user_message = lambda uid, cid, text: fired.append([uid, text])
+def _fake_submit(uid, cid, text, **kw):
+    fired.append([uid, text, kw])
+eng.submit_user_message = _fake_submit
 config.CRON_TICK_S = 0.2
 config.CRON_ENABLED = True
 stop = threading.Event()
@@ -459,9 +461,14 @@ def part_d(tmp: Path, stub: Path) -> None:
         out = json.loads(proc.stdout.strip().splitlines()[-1])
     except (IndexError, ValueError):
         out = {"fired": [], "error": (proc.stderr or proc.stdout)[-300:]}
-    texts = [t for _, t in out.get("fired", [])]
+    texts = [t for _, t, _ in out.get("fired", [])]
+    kws = [kw for _, _, kw in out.get("fired", [])]
     check("D cron: unpaused user's due cron fires",
           texts.count("prompt-unpaused") == 1, str(out)[:240])
+    check("D cron: gh #42 engine-source and label",
+          all(k.get("source") == "engine"
+              and k.get("label") == "Scheduled task" for k in kws)
+          and bool(kws), str(out)[:240])
     check("D cron: paused user's due cron is skipped",
           "prompt-paused" not in texts, str(out)[:240])
 
