@@ -27,3 +27,4 @@ tmp/
 # ephemeral verification evidence
 shots/
 *.png.tmp
+logs/
