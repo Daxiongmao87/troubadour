@@ -431,14 +431,25 @@ async function renderShell() {
   const content = el('div', 'content');
   const inner = el('div', 'content__inner');
   content.appendChild(inner);
-  /* gh #18: .content is the real scroller; remember per-chat position */
+  /* gh #18: .content is the real scroller; remember per-chat position.
+     gh #41: a torn-down scroller reports scrollTop 0 with no overflow -
+     that frame must not persist 0 over the real position; saves also
+     mirror to sessionStorage so a full reload restores, and every real
+     scroll re-evaluates the jump-to-latest pill. */
   content.addEventListener('scroll', () => {
+    if (content.scrollTop === 0
+        && content.scrollHeight <= content.clientHeight) return;
     if (state.view === 'chat' && state.chatId) {
       state.chatScroll[state.chatId] = content.scrollTop;
+      try {
+        sessionStorage.setItem('tb-cs-' + state.chatId,
+                               String(content.scrollTop));
+      } catch (e) { /* storage full/private: in-memory copy stands */ }
     } else if (state.view !== 'chat') {
       /* gh #22: tabs are companion context — remember where you were. */
       state.tabScroll[state.view] = content.scrollTop;
     }
+    pillSync();
   });
   main.appendChild(content);
   shell.append(side, main);
@@ -620,6 +631,17 @@ function draw() {
      shrink-to-zero scroll this clear causes fires the listener under
      the NEW view, which would clobber the saved value. */
   const keepScroll = state.view !== 'chat' ? state.tabScroll[state.view] : null;
+  /* gh #41: same BEFORE-teardown capture for the chat view - the
+     shrink-to-zero scroll of the clear fires the listener under the
+     NEW view; only capture while the scroller actually scrolls so an
+     already-collapsed frame can never write 0 over the truth. */
+  if (cont && state.view === 'chat' && state.chatId
+      && cont.scrollHeight > cont.clientHeight) {
+    state.chatScroll[state.chatId] = cont.scrollTop;
+    try {
+      sessionStorage.setItem('tb-cs-' + state.chatId, String(cont.scrollTop));
+    } catch (e) { /* storage full/private: in-memory copy stands */ }
+  }
   inner.textContent = '';
   const sk = drawSkeleton();
   inner.appendChild(sk);
@@ -663,12 +685,15 @@ function drawChat(root) {
   const scroll = el('div', 'chat__scroll');
   const inner = el('div', 'chat__inner');
   scroll.appendChild(inner);
-  /* gh #18: pill when new replies arrive off-screen */
-  const pill = el('button', 'newmsg', '↓ new messages');
+  /* gh #18: off-screen replies surface the pill. gh #41: the pill is
+     the general jump-to-latest control - position-driven, not event-
+     only (see pillSync); clicking pins and hides. */
+  const pill = el('button', 'newmsg', '↓ Jump to latest');
   pill.hidden = true;
   pill.onclick = () => {
     const sc = $('.content');
     sc.scrollTop = sc.scrollHeight;
+    pillNew = false;
     pill.hidden = true;
   };
   const comp = el('div', 'composer');
@@ -724,7 +749,9 @@ function drawChat(root) {
       if (state.chatId === qcid) state.queued = Array.isArray(q) ? q : [];
       renderChat(() => {
         const sc = $('.content');
-        const saved = state.chatScroll[state.chatId];
+        let saved = state.chatScroll[state.chatId];
+        const mem = sessionStorage.getItem('tb-cs-' + state.chatId);
+        if (saved == null && mem != null) saved = Number(mem);
         sc.scrollTop = saved != null ? saved : sc.scrollHeight;
       });
     });
@@ -752,12 +779,28 @@ function atBottom(sc) {
   return !sc || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
 }
 
-function pinOrPill(sc, wasBottom) {
+let pillNew = false;
+/* gh #41: one owner for pill visibility - visible while more than one
+   viewport from the bottom (activity-independent jump-to-latest) or
+   while events piled up off-screen (the #18 reactive case); a scroll
+   back to the bottom clears both claims. */
+function pillSync() {
   const pill = $('.newmsg');
+  const sc = $('.content');
+  if (!pill || !sc) return;
+  const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+  if (dist < 60) pillNew = false;
+  pill.hidden = !(dist > sc.clientHeight || pillNew);
+}
+
+function pinOrPill(sc, wasBottom) {
   if (wasBottom) {
     if (sc) sc.scrollTop = sc.scrollHeight;
-    if (pill) pill.hidden = true;
-  } else if (pill) pill.hidden = false;
+    pillNew = false;
+  } else {
+    pillNew = true;
+  }
+  pillSync();
 }
 
 /* gh #18: the scroller is .content, not .chat__scroll (which never
