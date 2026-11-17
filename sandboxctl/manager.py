@@ -117,6 +117,8 @@ class SandboxManager:
         self._takeovers: dict[int, bool] = {}
         self._last_active: dict[int, float] = {}
         self._status_cache: dict[int, tuple[float, str]] = {}
+        # gh #51: per-user locks serializing ensure()'s check->act.
+        self._ensure_locks: dict[int, threading.Lock] = {}
         self._status_ttl = float(os.getenv("SANDBOX_STATUS_TTL_S", "1.5"))
         self._network_ensured = False
         self._is_agent_active = is_agent_active or (lambda uid: False)
@@ -144,18 +146,59 @@ class SandboxManager:
         Refuses to create when SANDBOX_ROOT is below the disk floor. If the
         container is missing it is created; if present but stopped it is
         started; if already running its idle timer is reset.
+
+        gh #51: ensure() runs concurrently from the request threadpool,
+        agent turn threads, and the warm-start pass, so the
+        status-check -> create/start decision is serialized per user. A
+        create that loses the container-name race to a creator outside
+        this process is adopted, not surfaced as an error.
         """
         self._check_disk()
-        if self.status(user_id) == "missing":
-            self._create(user_id)
-            ports = self._wait_ports(user_id)
-        elif self.status(user_id) == "stopped":
-            self.start(user_id)
-            ports = self._wait_ports(user_id)
-        else:
-            self._touch(user_id)
-            ports = self.port_map(user_id)
-        return self._info(user_id, ports)
+        with self._user_lock(user_id):
+            state = self.status(user_id)
+            if state == "missing":
+                try:
+                    self._create(user_id)
+                except SandboxError as exc:
+                    if not self._race_lost(user_id, exc):
+                        raise
+                ports = self._wait_ports(user_id)
+            elif state == "stopped":
+                self.start(user_id)
+                ports = self._wait_ports(user_id)
+            else:
+                self._touch(user_id)
+                ports = self.port_map(user_id)
+            return self._info(user_id, ports)
+
+    def _user_lock(self, user_id: int) -> threading.Lock:
+        """Per-user lock guarding lifecycle transitions (gh #51).
+
+        Lock objects are created lazily; ``self._lock`` is held only to
+        fetch one, never while a per-user lock is acquired, so the
+        ordering per-user-lock -> ``self._lock`` (taken inside
+        ``_touch``) can never invert.
+        """
+        with self._lock:
+            lock = self._ensure_locks.get(user_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._ensure_locks[user_id] = lock
+            return lock
+
+    def _race_lost(self, user_id: int, exc: SandboxError) -> bool:
+        """True when a create failed only because the name is live now.
+
+        docker's conflict means another creator won *at create time*;
+        if the container now answers as present, this request's goal is
+        met and losing the race is irrelevant. The status cache is
+        popped first: this call's own pre-create check cached ``missing``
+        moments ago and must not veto the adopt (gh #51).
+        """
+        if "already in use" not in str(exc):
+            return False
+        self._status_cache.pop(user_id, None)
+        return self.status(user_id) != "missing"
 
     def run(
         self,
