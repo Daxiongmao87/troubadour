@@ -8,6 +8,12 @@ ones do not; audio rows get native controls; message.attach rows
 render inside the AGENT bubble; and an over-cap pick surfaces the
 friendly error toast with no chip left behind.
 
+#52 on top: every row exposes BOTH affordances - image, audio and
+small-text rows carry a download anchor (also inside the image
+lightbox and the text summary, where the click must not close or
+toggle anything), pdf and over-cap text gain a browser-tab Preview
+anchor, svg stays download-only on the XSS decision.
+
 Run: python3 tests/test_matrix_ui.py  (ports 8954-8956)
 """
 import json
@@ -303,6 +309,136 @@ def run_matrix(pg) -> None:
           pg.locator(".attach-chip:has-text('huge.png')").count() == 0)
 
 
+def run_dlpreview(pg) -> None:
+    """gh #52: download + preview anchors on every safe row.
+
+    Rides the bubbles run_matrix already produced - rows persist, so
+    the checks target their owners directly. Behavioral guards: the
+    lightbox download click must not dismiss the overlay, the summary
+    download click must not toggle the disclosure, and svg must not
+    gain a preview anchor (same-origin XSS refusal, issue #45).
+    """
+    # D1: image row carries a download anchor beside the img.
+    try:
+        dl = pg.locator(
+            ".bubble--user:has(img) .b__attach a.b__attach__dlbtn").first
+        dl.wait_for(state="attached", timeout=6000)
+        href = dl.get_attribute("href") or ""
+        check("gh #52 image row has download anchor on raw route",
+              href.endswith("/raw")
+              and dl.get_attribute("download") == "photo.png",
+              f"href={href[:70]}")
+    except Exception as exc:
+        check("gh #52 image row has download anchor on raw route",
+              False, repr(exc)[:120])
+
+    # D2: lightbox carries its own download anchor; clicking it
+    # downloads without dismissing; the background still dismisses.
+    try:
+        img = pg.locator(".bubble--user .b__attach img").first
+        img.click()
+        lb = pg.locator(".lightbox")
+        lb_dl = lb.locator("a.b__attach__dlbtn[download]")
+        lb_dl.first.wait_for(state="attached", timeout=6000)
+        with pg.expect_download(timeout=8000):
+            lb_dl.first.click()
+        still = pg.locator(".lightbox").count()
+        check("gh #52 lightbox download click keeps lightbox open",
+              still == 1, f"n={still}")
+        lb.first.click(position={"x": 8, "y": 8})
+        check("gh #52 lightbox background click still closes",
+              pg.locator(".lightbox").count() == 0)
+    except Exception as exc:
+        check("gh #52 lightbox download click keeps lightbox open",
+              False, repr(exc)[:120])
+        check("gh #52 lightbox background click still closes",
+              False, "exception above")
+
+    # D3: audio row gains the sibling download anchor.
+    try:
+        n = pg.locator(".b__attach:has(audio) a.b__attach__dlbtn").count()
+        check("gh #52 audio row has a download anchor", n == 1, f"n={n}")
+    except Exception as exc:
+        check("gh #52 audio row has a download anchor", False,
+              repr(exc)[:120])
+
+    # D4: the text summary carries the anchor; clicking it downloads
+    # and leaves the disclosure state exactly as it was (M3 left the
+    # row OPEN, so a toggling click would flip it closed).
+    try:
+        sm_dl = pg.locator(
+            "details.b__attach__text summary a.b__attach__dlbtn").first
+        sm_dl.wait_for(state="attached", timeout=6000)
+        det = pg.locator("details.b__attach__text").first
+        before = det.get_attribute("open")
+        with pg.expect_download(timeout=8000):
+            sm_dl.click()
+        after = (pg.locator("details.b__attach__text").first
+                 .get_attribute("open"))
+        check("gh #52 summary download keeps the disclosure state",
+              before == after, f"before={before} after={after}")
+    except Exception as exc:
+        check("gh #52 summary download keeps the disclosure state",
+              False, repr(exc)[:120])
+
+    # D5: text above the preview cap gains a browser-tab Preview
+    # anchor on the inline route.
+    try:
+        bub = pg.locator(
+            ".bubble--user:has(a.b__attach__file:has-text('big.txt'))")
+        op = bub.locator("a.b__attach__open")
+        href = (op.first.get_attribute("href") or "") if op.count() else ""
+        check("gh #52 big text gains a preview anchor",
+              op.count() == 1 and "inline=1" in href
+              and op.first.get_attribute("target") == "_blank",
+              f"n={op.count()} href={href[:70]}")
+    except Exception as exc:
+        check("gh #52 big text gains a preview anchor", False,
+              repr(exc)[:120])
+
+    # D6: pdf keeps its download row intact AND gains the Preview
+    # anchor (noopener, inline route).
+    try:
+        bub2 = pg.locator(
+            ".bubble--user:has(a.b__attach__file:has-text('doc.pdf'))")
+        op2 = bub2.locator("a.b__attach__open[href*='inline=1']")
+        rel = (op2.first.get_attribute("rel") or "") if op2.count() else ""
+        check("gh #52 pdf row: download intact plus preview anchor",
+              bub2.locator("a.b__attach__file[download]").count() == 1
+              and op2.count() == 1 and "noopener" in rel,
+              f"dl={bub2.locator('a.b__attach__file[download]').count()}"
+              f" open={op2.count()} rel={rel}")
+    except Exception as exc:
+        check("gh #52 pdf row: download intact plus preview anchor",
+              False, repr(exc)[:120])
+
+    # D7: svg stays download-only - the XSS refusal must not be
+    # widened by the new preview affordance.
+    try:
+        svgb = pg.locator(
+            ".bubble--user:has(a.b__attach__file:has-text('pic.svg'))")
+        check("gh #52 svg stays download-only (no preview anchor)",
+              svgb.locator("a.b__attach__open").count() == 0
+              and svgb.locator("a.b__attach__file[download]").count() == 1,
+              f"open={svgb.locator('a.b__attach__open').count()}")
+    except Exception as exc:
+        check("gh #52 svg stays download-only (no preview anchor)",
+              False, repr(exc)[:120])
+
+    # D8: the agent's own message.attach row is downloadable - the
+    # owner's ask names AI-attached files specifically.
+    try:
+        ad = pg.locator(
+            ".bubble--agent .b__attach a.b__attach__dlbtn").first
+        ad.wait_for(state="attached", timeout=6000)
+        check("gh #52 agent-attached file carries a download anchor",
+              ad.get_attribute("download") == "shot.png",
+              f"download={ad.get_attribute('download')}")
+    except Exception as exc:
+        check("gh #52 agent-attached file carries a download anchor",
+              False, repr(exc)[:120])
+
+
 def main() -> int:
     EVID.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="tb-mtx-"))
@@ -325,6 +461,7 @@ def main() -> int:
             try:
                 login(page, s)
                 run_matrix(page)
+                run_dlpreview(page)
             finally:
                 browser.close()
     except Exception as exc:  # noqa: BLE001 - suite reports, never hides

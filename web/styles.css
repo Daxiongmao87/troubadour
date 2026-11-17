@@ -654,6 +654,29 @@ a.b__attach__file {
   color: inherit; text-decoration: none;
 }
 .b__attach__size { color: var(--muted); font-size: 12px; }
+/* gh #52: row affordance anchors. The lightbox download button is
+   absolutely placed at the top-right so the overlay's centre — the
+   dismiss hit area the #45 suite pins — stays image/background. */
+a.b__attach__dlbtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; flex: none;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--pill); color: var(--muted);
+  text-decoration: none; font-size: 13px;
+}
+a.b__attach__dlbtn:hover { color: var(--primary); border-color: var(--primary); }
+a.b__attach__open {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--pill); color: var(--muted);
+  padding: 2px 8px; font-size: 12px; text-decoration: none;
+}
+a.b__attach__open:hover { color: var(--primary); border-color: var(--primary); }
+.lightbox a.b__attach__dlbtn {
+  position: absolute; top: 12px; right: 16px; width: 34px; height: 34px;
+  background: var(--card); color: var(--text);
+}
+details.b__attach__text summary a.b__attach__dlbtn { margin-left: 8px; }
 details.b__attach__text {
   background: var(--surface-2);
   border: 1px solid var(--border);

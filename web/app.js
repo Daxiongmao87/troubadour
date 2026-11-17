@@ -1083,12 +1083,39 @@ function fmtSize(n) {
   return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
 }
 
-/* gh #45: one row of the attachment preview matrix (issue #45).
-   Non-svg images inline lazily and open a lightbox; audio/video get
-   native controls; text-ish rows <= 64 KiB expand to a fetch-once
-   preview; everything else - svg included (XSS) - is an icon + name
-   + size + download anchor. Rows ride user_message and
-   assistant_message alike. */
+/* gh #52: the two row affordances. Download always (raw route, the
+   server sets attachment disposition with the original filename);
+   Preview only for inline-safe unpreviewable kinds, opened in a
+   browser tab so no attached content ever runs in this origin's
+   chrome. */
+function dlBtn(name, raw) {
+  const a = el('a', 'b__attach__dlbtn', '⬇');
+  a.href = raw;
+  a.setAttribute('download', name);
+  a.title = `Download ${name}`;
+  return a;
+}
+
+function openBtn(name, raw) {
+  const a = el('a', 'b__attach__open', 'Preview ↗');
+  a.href = `${raw}?inline=1`;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.title = `Preview ${name}`;
+  return a;
+}
+
+/* gh #45 + #52: one row of the attachment preview matrix.
+   Non-svg images inline lazily, open a lightbox, and carry a
+   download anchor (the lightbox too); audio/video get native
+   controls plus download; text-ish rows <= 64 KiB expand to a
+   fetch-once preview whose summary also carries download; larger
+   text, json and pdf keep the icon + name + size + download anchor
+   and gain a Preview anchor (browser-tab viewer, inline route);
+   svg and other binaries stay download-only - svg preview stays
+   refused, same-origin inline svg scripts are XSS against the
+   session cookie. Rows ride user_message and assistant_message
+   alike. */
 function attachRow(strip, a) {
   const mime = a.mime || '';
   const raw = `/api/attachments/${a.id}/raw`;
@@ -1097,23 +1124,33 @@ function attachRow(strip, a) {
     img.src = `${raw}?inline=1`;
     img.alt = a.name;
     img.loading = 'lazy';
-    img.onclick = () => openLightbox(`${raw}?inline=1`, a.name);
+    img.onclick = () => openLightbox(`${raw}?inline=1`, a.name, raw);
     strip.appendChild(img);
+    strip.appendChild(dlBtn(a.name, raw));
   } else if (mime.startsWith('audio/')) {
     const au = document.createElement('audio');
     au.controls = true;
     au.src = `${raw}?inline=1`;
     strip.appendChild(au);
+    strip.appendChild(dlBtn(a.name, raw));
   } else if (mime.startsWith('video/')) {
     const vi = document.createElement('video');
     vi.controls = true;
     vi.preload = 'metadata';
     vi.src = `${raw}?inline=1`;
     strip.appendChild(vi);
+    strip.appendChild(dlBtn(a.name, raw));
   } else if ((mime.startsWith('text/') || mime === 'application/json')
              && (a.size | 0) <= 65536) {
     const det = el('details', 'b__attach__text');
-    det.appendChild(el('summary', null, a.name));
+    const sum = el('summary');
+    sum.appendChild(document.createTextNode(a.name));
+    const b = dlBtn(a.name, raw);
+    // The summary's native activation toggles the disclosure; a
+    // download click must never be one (issue #52 pin).
+    b.onclick = (e) => e.stopPropagation();
+    sum.appendChild(b);
+    det.appendChild(sum);
     det.ontoggle = () => {
       if (!det.open || det.querySelector('pre')) return;
       fetch(raw).then((r) => r.ok ? r.text() : '')
@@ -1122,6 +1159,10 @@ function attachRow(strip, a) {
     };
     strip.appendChild(det);
   } else {
+    if (mime.startsWith('text/') || mime === 'application/json'
+        || mime === 'application/pdf') {
+      strip.appendChild(openBtn(a.name, raw));
+    }
     const row = el('a', 'b__attach__file');
     row.href = raw;
     row.setAttribute('download', a.name);
@@ -1134,13 +1175,18 @@ function attachRow(strip, a) {
   }
 }
 
-/* gh #45: full-size image overlay; any click dismisses it. */
-function openLightbox(src, name) {
+/* gh #45: full-size image overlay; background click dismisses.
+   gh #52: the overlay carries its own download anchor whose click
+   must not dismiss the lightbox (stopPropagation). */
+function openLightbox(src, name, raw) {
   const box = el('div', 'lightbox');
   const img = document.createElement('img');
   img.src = src;
   img.alt = name;
   box.appendChild(img);
+  const b = dlBtn(name, raw);
+  b.onclick = (e) => e.stopPropagation();
+  box.appendChild(b);
   box.onclick = () => box.remove();
   document.body.appendChild(box);
 }
