@@ -178,6 +178,12 @@ class SandboxManager:
         fetch one, never while a per-user lock is acquired, so the
         ordering per-user-lock -> ``self._lock`` (taken inside
         ``_touch``) can never invert.
+
+        It is a plain (non-reentrant) ``Lock``: nothing running while
+        it is held may re-enter ``ensure()`` for the same uid.  Every
+        call site (turn path, routes, warm pass) enters once; an inner
+        re-entry would self-deadlock, a strictly worse failure than
+        the transient conflict this serialization removes.
         """
         with self._lock:
             lock = self._ensure_locks.get(user_id)

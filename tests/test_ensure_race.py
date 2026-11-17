@@ -23,6 +23,9 @@ Pinned contract:
   container still absent must still raise.
 - gh #20 no-regression: an already-running sandbox is touched, never
   re-created.
+- gh #51 adopt port: an adopted sandbox reports the ACTUAL published
+  port (read back from docker, never computed), so the client is
+  never handed a URL the server cannot reach.
 """
 from __future__ import annotations
 
@@ -168,6 +171,9 @@ def main() -> None:
     check("s2 gh#51: conflict with live container is adopted",
           info is not None and getattr(info, "status", "") == "running",
           repr(out2.get("exc", "")))
+    check("s2 gh#51: adopted info carries the real published port",
+          info is not None and "41000" in (getattr(info, "vnc_url", "") or ""),
+          repr(out2.get("info", "")))
 
     # ---- Scenario 3 (guard): tolerance must not go blind.
     fake3 = FakeDocker()
