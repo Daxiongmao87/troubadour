@@ -2000,6 +2000,78 @@ async function drawSettings(root) {
   gag.appendChild(psw);
   gag.appendChild(el('div', 'field__hint',
     'While paused the agent refuses new messages, scheduled tasks are skipped and its desktop is stopped.'));
+  /* gh #46: Skills — the desktop directory is the source of truth
+     (GET syncs the DB view first), so a SKILL.md the agent authored
+     with fs.write appears here and in its prompt unprompted. The
+     checkbox PUTs `enabled`; disabled skills leave the catalog. */
+  const sks = el('div', 'settings-skills');
+  sks.appendChild(el('h4', null, 'Skills'));
+  const skList = el('div', 'skill-list');
+  sks.appendChild(skList);
+  sks.appendChild(el('div', 'field__hint',
+    'The agent can author a skill by writing '
+    + '.troubadour/skills/<id>/SKILL.md on its desktop; it appears '
+    + 'here and in the agent catalog automatically.'));
+  const renderSkills = async () => {
+    skList.textContent = '';
+    let rows = [];
+    try { rows = await api('/api/skills'); } catch (e) { rows = []; }
+    if (!(rows || []).length) {
+      skList.appendChild(el('div', 'empty--section',
+        'No skills yet.'));
+      return;
+    }
+    (rows || []).forEach((r) => {
+      const row = el('div', 'skill-row');
+      const cb = el('input');
+      cb.type = 'checkbox'; cb.checked = !!r.enabled;
+      cb.setAttribute('aria-label',
+        'Enable skill ' + r.skill_id);
+      cb.onchange = async () => {
+        try {
+          await api('/api/skills/' + encodeURIComponent(r.skill_id),
+            { method: 'PUT', body: { enabled: cb.checked } });
+          toast(cb.checked ? 'skill enabled' : 'skill disabled');
+        } catch (e) {
+          cb.checked = !cb.checked;
+          toast(String(e.message || e), { error: true });
+        }
+      };
+      const main = el('div', 'g__main');
+      main.appendChild(el('div', null, r.skill_id));
+      if (r.description) {
+        main.appendChild(el('div', 'field__hint', r.description));
+      }
+      const view = el('button', 'btn btn--sm btn--ghost', 'View');
+      view.onclick = async () => {
+        try {
+          const one = await api('/api/skills/'
+            + encodeURIComponent(r.skill_id));
+          libPreview(r.skill_id, one.body || '(empty)');
+        } catch (e) {
+          toast(String(e.message || e), { error: true });
+        }
+      };
+      const del = el('button', 'btn btn--sm btn--danger-ghost',
+        'Delete');
+      let armed = false;
+      del.onclick = async () => {
+        if (!armed) { armed = true; del.textContent = 'Sure?'; return; }
+        try {
+          await api('/api/skills/' + encodeURIComponent(r.skill_id),
+            { method: 'DELETE' });
+          toast('skill deleted');
+          renderSkills();
+        } catch (e) {
+          toast(String(e.message || e), { error: true });
+        }
+      };
+      row.append(cb, main, view, del);
+      skList.appendChild(row);
+    });
+  };
+  gag.appendChild(sks);
+  renderSkills();
   const danger = el('div', 'settings-danger');
   danger.appendChild(el('h4', null, 'Sandbox desktop'));
   const adminRow = el('div', 'settings-danger__row');

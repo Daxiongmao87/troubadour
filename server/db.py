@@ -880,14 +880,55 @@ class Store:
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
-    def skills_upsert(self, user_id, skill_id, description, path):
+    def skills_all(self, user_id):
+        """gh #46: every skill incl. disabled ones (the UI list); the
+        prompt catalog keeps skills_list (enabled only)."""
+        rows = self._conn.execute(
+            "SELECT skill_id, description, path, enabled FROM skills "
+            "WHERE user_id = ? ORDER BY skill_id", (user_id,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["enabled"] = bool(d["enabled"])
+            out.append(d)
+        return out
+
+    def skills_set_enabled(self, user_id, skill_id, enabled):
+        if not isinstance(enabled, bool):
+            raise StoreError("enabled must be true or false")
         with self._lock:
-            self._conn.execute(
-                "INSERT INTO skills (user_id, skill_id, description, path) "
-                "VALUES (?, ?, ?, ?) ON CONFLICT(user_id, skill_id) DO "
-                "UPDATE SET description = excluded.description, "
-                "path = excluded.path",
-                (user_id, skill_id, description or "", path or ""))
+            cur = self._conn.execute(
+                "UPDATE skills SET enabled = ? WHERE user_id = ? "
+                "AND skill_id = ?", (1 if enabled else 0, user_id,
+                                     skill_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("skill not found")
+
+    def skills_sync(self, user_id, rows):
+        """gh #46: the skills table as a view over the skills
+        directory. `enabled` is the only state the DB owns: upsert
+        preserves it, vanished directories drop their rows."""
+        ids = [r["skill_id"] for r in rows]
+        with self._lock:
+            for r in rows:
+                self._conn.execute(
+                    "INSERT INTO skills (user_id, skill_id, "
+                    "description, path) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(user_id, skill_id) DO UPDATE SET "
+                    "description = excluded.description, "
+                    "path = excluded.path",
+                    (user_id, r["skill_id"], r["description"],
+                     r["path"]))
+            if ids:
+                self._conn.execute(
+                    "DELETE FROM skills WHERE user_id = ? "
+                    "AND skill_id NOT IN ("
+                    + ",".join("?" * len(ids)) + ")",
+                    (user_id, *ids))
+            else:
+                self._conn.execute(
+                    "DELETE FROM skills WHERE user_id = ?", (user_id,))
             self._conn.commit()
 
     def skills_delete(self, user_id, skill_id):

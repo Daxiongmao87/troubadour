@@ -24,7 +24,10 @@ def _skills_dir(sandbox_root, user_id):
 
 
 def scan(sandbox_root, user_id):
-    """Return [{skill_id, description, path}] from SKILL.md front matter."""
+    """Return [{skill_id, description, path}] for every SKILL.md on
+    disk. gh #46: the DIRECTORY name is the skill's identity -- the
+    path is the source of truth -- and the path is config-relative
+    like the POST route's convention."""
     out = []
     root = _skills_dir(sandbox_root, user_id)
     if not root.is_dir():
@@ -34,9 +37,9 @@ def scan(sandbox_root, user_id):
         if not md.is_file():
             continue
         meta, _ = _front_matter(md.read_text(errors="replace"))
-        out.append({"skill_id": meta.get("name") or d.name,
+        out.append({"skill_id": d.name,
                     "description": meta.get("description", ""),
-                    "path": str(md)})
+                    "path": f".troubadour/skills/{d.name}/SKILL.md"})
     return out
 
 
@@ -48,3 +51,17 @@ def load_skill(sandbox_root, user_id, skill_id):
         return ""
     _, body = _front_matter(md.read_text(errors="replace"))
     return body
+
+
+def sync(store, sandbox_root, user_id):
+    """gh #46: refresh the DB view from the filesystem: identity and
+    description come from disk, the DB keeps only ``enabled``, and
+    vanished directories drop their rows. A missing skills root means
+    the sandbox is not provisioned -- not evidence of deletion -- so
+    nothing is dropped."""
+    root = _skills_dir(sandbox_root, user_id)
+    if not root.is_dir():
+        return []
+    found = scan(sandbox_root, user_id)
+    store.skills_sync(user_id, found)
+    return found

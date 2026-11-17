@@ -10,7 +10,7 @@ import re
 import shlex
 import time
 
-from . import client, prompts, tools, vision
+from . import client, prompts, skills as skills_mod, tools, vision
 
 _SHOT = re.compile(r"(/home/guest/workspace/screenshots/\S+\.png)")
 
@@ -344,6 +344,15 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     cfg = dict(cfg)
     cfg["_gate"] = gate
     cfg["_depth"] = depth
+    # gh #46: refresh the skills view before the prompt is built, so
+    # a SKILL.md the agent wrote last turn -- by fs.write, shell, any
+    # tool -- is in this turn's catalog. Sync failure is visible, not
+    # fatal: a status event says so and the turn proceeds.
+    if cfg.get("sandbox_root"):
+        try:
+            skills_mod.sync(store, cfg["sandbox_root"], user_id)
+        except OSError as exc:
+            emit("status", {"text": f"skill sync failed: {exc}"})
     policy = cfg.get("policy", "standard")
     system = {"role": "system",
               "content": prompts.system(user_id, store)}

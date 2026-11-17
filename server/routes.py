@@ -1,6 +1,7 @@
 """REST API per contract. Auth = cookie session; 401 otherwise."""
 import logging
 import re
+import shutil
 import time
 from pathlib import Path
 import threading
@@ -9,6 +10,7 @@ from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from agentcore import skills as skills_mod
 from . import config, uploads
 from .auth import user_from_request
 from .deps import engine, manager, store, vault
@@ -502,7 +504,23 @@ def memory_put(name: str, body: dict, request: Request):
 @router.get("/skills")
 def skills_list(request: Request):
     user = user_from_request(request)
-    return store.skills_list(user["id"])
+    # gh #46: the filesystem is the truth; every read refreshes the
+    # DB view so agent-authored SKILL.md files appear unprompted.
+    skills_mod.sync(store, config.SANDBOX_ROOT, user["id"])
+    return store.skills_all(user["id"])
+
+
+@router.get("/skills/{skill_id}")
+def skill_get(skill_id: str, request: Request):
+    user = user_from_request(request)
+    skills_mod.sync(store, config.SANDBOX_ROOT, user["id"])
+    row = next((r for r in store.skills_all(user["id"])
+                if r["skill_id"] == skill_id), None)
+    if row is None:
+        return _err(404, "skill not found")
+    row["body"] = skills_mod.load_skill(config.SANDBOX_ROOT, user["id"],
+                                        skill_id)
+    return row
 
 
 @router.post("/skills")
@@ -511,14 +529,29 @@ def skill_add(body: dict, request: Request):
     sid = (body.get("skill_id") or "").strip()
     if not sid or any(c in sid for c in "/\\.") or ".." in sid:
         return _err(400, "invalid skill_id")
+    # gh #46: the description is interpolated into front matter; a
+    # newline would smuggle extra keys -- flatten it to one line.
+    desc = ((body.get("description") or "")
+            .replace("\r", " ").replace("\n", " "))
     skills_dir = Path(config.SANDBOX_ROOT) / str(user["id"]) / "config" \
         / ".troubadour" / "skills" / sid
     skills_dir.mkdir(parents=True, exist_ok=True)
     (skills_dir / "SKILL.md").write_text(
-        f"---\nname: {sid}\ndescription: {body.get('description', '')}\n"
+        f"---\nname: {sid}\ndescription: {desc}\n"
         f"---\n{body.get('body', '')}\n")
-    store.skills_upsert(user["id"], sid, body.get("description", ""),
-                        f".troubadour/skills/{sid}/SKILL.md")
+    skills_mod.sync(store, config.SANDBOX_ROOT, user["id"])
+    return {"ok": True}
+
+
+@router.put("/skills/{skill_id}")
+def skill_set(skill_id: str, body: dict, request: Request):
+    user = user_from_request(request)
+    try:
+        store.skills_set_enabled(user["id"], skill_id,
+                                 body.get("enabled"))
+    except StoreError as exc:
+        msg = str(exc)
+        return _err(400 if "true or false" in msg else 404, msg)
     return {"ok": True}
 
 
@@ -529,6 +562,13 @@ def skill_delete(skill_id: str, request: Request):
         store.skills_delete(user["id"], skill_id)
     except Exception as exc:
         return _err(404, str(exc))
+    # gh #46: the filesystem is the truth -- without the unlink the
+    # very next sync resurrects the deleted skill.
+    safe = re.sub(r"[^A-Za-z0-9._-]", "", skill_id or "")
+    if safe and set(safe) != {"."}:
+        shutil.rmtree(Path(config.SANDBOX_ROOT) / str(user["id"])
+                      / "config" / ".troubadour" / "skills" / safe,
+                      ignore_errors=True)
     return {"ok": True}
 
 

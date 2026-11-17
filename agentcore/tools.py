@@ -131,6 +131,9 @@ _CHAT_TOOLS = {s["function"]["name"] for s in _CHAT_SCHEMAS}
 # gh #47: per-call render caps for chat.read's tool surface.
 _CHAT_LIMIT = 200
 _CHAT_CAP = 12000
+# gh #46: read_skill body cap in characters; truncation is announced
+# to the model rather than silently dropped.
+_SKILL_CAP = 32768
 
 
 def schemas_for(cfg):
@@ -320,7 +323,12 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
     if name == "read_skill":
         body = skills_mod.load_skill(cfg["sandbox_root"], user_id,
                                       a["skill_id"])
-        return (bool(body), body or "skill not found")
+        if not body:
+            return False, "skill not found"
+        if len(body) > _SKILL_CAP:
+            return True, (body[:_SKILL_CAP]
+                          + "\n[skill body truncated]")
+        return True, body
     if name == "subagent.spawn":
         if not SUBAGENT_ENABLED:
             return False, "subagents disabled"
