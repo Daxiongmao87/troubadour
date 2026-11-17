@@ -1,9 +1,10 @@
 """Regression: gh #35 - subagent 'side' chats must not crowd the sidebar.
 
 A machine-created chat (POST /api/chats kind='side') is transcript
-transparency, not a user conversation: by default the sidebar shows only
-'kind':'main' chats. One transparency toggle in the sidebar foot reveals
-them; the choice persists per browser via localStorage.
+transparency, not a user conversation: by default the sidebar shows the
+assistant anchor and 'kind':'main' chats, never side ones. One
+transparency toggle in the sidebar foot reveals them; the choice
+persists per browser via localStorage.
 
 Pins the contract at the layer where the defect lived (client-side list
 rendering). Negative controls are load-bearing: the API MUST still return
@@ -88,7 +89,8 @@ def main() -> int:
 
         page.click(".sidebar__foot >> text=agent chats")
         page.wait_for_function(
-            "() => document.querySelectorAll('.thread__title').length === 2")
+            "() => [...document.querySelectorAll('.thread__title')]"
+            ".some(n => n.textContent === 'Side one')")
         ts = titles(page)
         check("toggle reveals the side chat",
               "Side one" in ts and "Main one" in ts, str(ts))
@@ -112,9 +114,11 @@ def main() -> int:
               str(ts))
         check("no page errors", not errors, "; ".join(errors))
 
-        # A fresh session for the auto-open guard: an account whose only
-        # chat is hidden must boot with nothing selected, not with the
-        # invisible chat open behind an empty sidebar.
+        # A fresh session for the auto-open guard, repinned under the
+        # gh #48 anchor contract: every account carries a visible
+        # anchor, so "#35 boot with nothing selected" is unreachable —
+        # what MUST still hold is that boot lands on the anchor, never
+        # on the hidden side chat behind an anchor-only sidebar.
         s2 = requests.Session()
         cookie2, why2 = login(s2, f"sideonly{TS}", "pw-side-2")
         check("register side-only user", bool(cookie2), why2)
@@ -122,6 +126,10 @@ def main() -> int:
                     json={"title": "Only side", "kind": "side"})
         check("API creates the only-chat as side",
               r.json().get("kind") == "side", str(r.json())[:120])
+        listed2 = s2.get(f"{BASE}/api/chats").json()
+        anchor_id = next(c["id"] for c in listed2
+                         if c.get("kind") == "assistant")
+        side_id = r.json().get("id")
         page2 = ctx.new_page()
         page2.goto(BASE, wait_until="domcontentloaded")
         page2.evaluate(
@@ -133,9 +141,11 @@ def main() -> int:
         hidden_open = page2.evaluate("state.chatId")
         n_rows = page2.eval_on_selector_all(
             ".thread__title", "ns => ns.length")
-        check("hidden side chat is not auto-opened",
-              hidden_open is None and n_rows == 0,
-              f"chatId={hidden_open} rows={n_rows}")
+        check("boot opens the anchor, never the hidden side chat",
+              hidden_open == anchor_id and hidden_open != side_id
+              and n_rows == 1,
+              f"chatId={hidden_open} anchor={anchor_id} "
+              f"side={side_id} rows={n_rows}")
         browser.close()
 
     bad = [n for n, ok in RESULTS if not ok]

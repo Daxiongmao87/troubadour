@@ -6,6 +6,7 @@ approvals, grants, and the MEMORY/SOUL/IDENTITY memory files. Timestamps
 are epoch ints. Password hashing: hashlib.scrypt, stored as
 "scrypt$<salt-hex>$<dk-hex>".
 """
+import functools
 import hashlib
 import hmac
 import json
@@ -50,6 +51,34 @@ def _valid_hhmm(v):
     return bool(_re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", v))
 
 
+def _rolls_back(fn):
+    """gh #50: one owner for write-transaction hygiene (Store._conn).
+
+    A raise between a write method's first INSERT and its commit left
+    that thread's connection holding the WAL write transaction open
+    forever; every other connection's writes then died 'database is
+    locked' until the process restarted (2026-11-16 incident). Roll
+    THIS thread's transaction back on any raise, then re-raise: the
+    caller still sees the original error, and rollback on a clean
+    connection is a no-op. Apply to every method that writes.
+    """
+
+    @functools.wraps(fn)
+    def inner(self, *a, **k):
+        try:
+            return fn(self, *a, **k)
+        except BaseException:
+            conn = getattr(self._local, "conn", None)
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except sqlite3.Error:
+                    pass  # never mask the original failure
+            raise
+
+    return inner
+
+
 class Store:
     """Owns all persistent state for the Troubadour server."""
 
@@ -79,6 +108,7 @@ class Store:
             self._local.conn = conn
         return conn
 
+    @_rolls_back
     def _create_schema(self):
         self._conn.executescript(
             """
@@ -286,6 +316,7 @@ class Store:
 
     # -- users / sessions / settings ---------------------------------------------
 
+    @_rolls_back
     def create_user(self, email, password):
         email = (email or "").strip().lower()
         if not _EMAIL_RE.match(email):
@@ -324,6 +355,7 @@ class Store:
             (user_id,)).fetchone()
         return dict(row) if row else None
 
+    @_rolls_back
     def new_session(self, user_id):
         token = secrets.token_urlsafe(32)
         with self._lock:
@@ -350,6 +382,7 @@ class Store:
                 return None
         return dict(row)
 
+    @_rolls_back
     def drop_session(self, token):
         with self._lock:
             self._conn.execute(
@@ -390,6 +423,7 @@ class Store:
             "SELECT id FROM users ORDER BY id").fetchall()
         return [r["id"] for r in rows]
 
+    @_rolls_back
     def settings_put(self, user_id, fields):
         """Update only keys present in ``fields``; "" clears a value.
 
@@ -472,6 +506,7 @@ class Store:
                  user_id))
             self._conn.commit()
 
+    @_rolls_back
     def settings_set_nightly_last(self, user_id, value):
         with self._lock:
             self._conn.execute(
@@ -489,6 +524,7 @@ class Store:
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
+    @_rolls_back
     def chat_create(self, user_id, title, kind="main"):
         now = self._now()
         with self._lock:
@@ -506,6 +542,7 @@ class Store:
             (chat_id, user_id)).fetchone()
         return dict(row) if row else None
 
+    @_rolls_back
     def chat_touch(self, user_id, chat_id):
         """gh #47: a scoped chat.read counts as activity on the chat
         it reads: bump updated_at so recency-ordered lists reflect
@@ -526,6 +563,7 @@ class Store:
         if row and row["kind"] == "assistant":
             raise StoreError(f"the assistant chat cannot be {verb}")
 
+    @_rolls_back
     def chat_delete(self, user_id, chat_id):
         self._guard_assistant(user_id, chat_id, "deleted")
         with self._lock:
@@ -536,6 +574,7 @@ class Store:
             if cur.rowcount == 0:
                 raise StoreError("chat not found")
 
+    @_rolls_back
     def chat_rename(self, user_id, chat_id, title):
         self._guard_assistant(user_id, chat_id, "renamed")
         with self._lock:
@@ -547,6 +586,7 @@ class Store:
                 raise StoreError("chat not found")
         return self.chat_get(user_id, chat_id)
 
+    @_rolls_back
     def chat_set_title_if_default(self, user_id, chat_id, title):
         with self._lock:
             self._conn.execute(
@@ -582,6 +622,7 @@ class Store:
             return False
         return self.memory_read(user_id, "SOUL").strip() == "# SOUL"
 
+    @_rolls_back
     def claim_greeting(self, user_id):
         """Atomically take the one-shot greeting claim (gh #48)."""
         with self._lock:
@@ -591,6 +632,7 @@ class Store:
             self._conn.commit()
             return cur.rowcount == 1
 
+    @_rolls_back
     def set_agent_name(self, user_id, name):
         with self._lock:
             cur = self._conn.execute(
@@ -600,6 +642,7 @@ class Store:
             if cur.rowcount == 0:
                 raise StoreError("user not found")
 
+    @_rolls_back
     def events_append(self, chat_id, type, payload):
         with self._lock:
             seq = self._conn.execute(
@@ -635,6 +678,7 @@ class Store:
 
     # -- goals / ideas ---------------------------------------------------------------
 
+    @_rolls_back
     def goal_add(self, user_id, title, subtitle="", section="goal"):
         if not title:
             raise StoreError("goal title required")
@@ -655,6 +699,7 @@ class Store:
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
+    @_rolls_back
     def goal_update(self, user_id, goal_id, done=None, subtitle=None,
                     title=None):
         sets, vals = [], []
@@ -677,6 +722,7 @@ class Store:
             if cur.rowcount == 0:
                 raise StoreError("goal not found")
 
+    @_rolls_back
     def goal_delete(self, user_id, goal_id):
         with self._lock:
             cur = self._conn.execute(
@@ -686,6 +732,7 @@ class Store:
             if cur.rowcount == 0:
                 raise StoreError("goal not found")
 
+    @_rolls_back
     def idea_add(self, user_id, title, body="", source="user"):
         if not title:
             raise StoreError("idea title required")
@@ -706,6 +753,7 @@ class Store:
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
+    @_rolls_back
     def idea_delete(self, user_id, idea_id):
         with self._lock:
             cur = self._conn.execute(
@@ -715,6 +763,7 @@ class Store:
             if cur.rowcount == 0:
                 raise StoreError("idea not found")
 
+    @_rolls_back
     def idea_update(self, user_id, idea_id, title=None, body=None):
         sets, vals = [], []
         if title is not None:
@@ -733,6 +782,7 @@ class Store:
             if cur.rowcount == 0:
                 raise StoreError("idea not found")
 
+    @_rolls_back
     def set_state(self, user_id, idea_id, state):
         if state not in ("open", "accepted", "snoozed"):
             raise StoreError("state must be open, accepted or snoozed")
@@ -749,6 +799,7 @@ class Store:
 
     # -- feed items -----------------------------------------------------------
 
+    @_rolls_back
     def feed_add(self, user_id, kind, title, body, chat_id=None,
                  important=False, ref_id=None):
         if kind not in ("work_done", "found", "alert", "digest",
@@ -777,6 +828,7 @@ class Store:
             (user_id, after_id)).fetchall()
         return [dict(r) for r in rows]
 
+    @_rolls_back
     def feed_mark_seen(self, user_id, item_id):
         with self._lock:
             cur = self._conn.execute(
@@ -786,6 +838,7 @@ class Store:
             self._conn.commit()
             return cur.rowcount > 0
 
+    @_rolls_back
     def cron_update(self, user_id, cron_id, prompt=None, cron=None,
                     active=None):
         sets, vals = [], []
@@ -824,6 +877,7 @@ class Store:
 
     # -- crons ------------------------------------------------------------------------
 
+    @_rolls_back
     def cron_add(self, user_id, prompt, cron, expires=None, active=True):
         if not prompt:
             raise StoreError("cron prompt required")
@@ -861,6 +915,7 @@ class Store:
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
+    @_rolls_back
     def cron_delete(self, user_id, cron_id):
         with self._lock:
             cur = self._conn.execute(
@@ -879,6 +934,7 @@ class Store:
             (now, now)).fetchall()
         return [dict(r) for r in rows]
 
+    @_rolls_back
     def cron_mark_run(self, cron_id, cron_spec=None):
         spec = cron_spec or self._conn.execute(
             "SELECT cron FROM crons WHERE id = ?",
@@ -891,6 +947,7 @@ class Store:
 
     # -- artifacts ----------------------------------------------------------------------
 
+    @_rolls_back
     def artifacts_add(self, user_id, chat_id, title, kind, path):
         with self._lock:
             cur = self._conn.execute(
@@ -917,6 +974,7 @@ class Store:
         return Path(config.SANDBOX_ROOT) / str(row["user_id"]) / "config" \
             / row["path"]
 
+    @_rolls_back
     def attachment_add(self, user_id, chat_id, name, mime, size, path,
                        direction="user"):
         """Insert one attachment row and return it as a dict.
@@ -969,6 +1027,7 @@ class Store:
             out.append(d)
         return out
 
+    @_rolls_back
     def skills_set_enabled(self, user_id, skill_id, enabled):
         if not isinstance(enabled, bool):
             raise StoreError("enabled must be true or false")
@@ -981,6 +1040,7 @@ class Store:
             if cur.rowcount == 0:
                 raise StoreError("skill not found")
 
+    @_rolls_back
     def skills_sync(self, user_id, rows):
         """gh #46: the skills table as a view over the skills
         directory. `enabled` is the only state the DB owns: upsert
@@ -1007,6 +1067,7 @@ class Store:
                     "DELETE FROM skills WHERE user_id = ?", (user_id,))
             self._conn.commit()
 
+    @_rolls_back
     def skills_delete(self, user_id, skill_id):
         with self._lock:
             cur = self._conn.execute(
@@ -1038,6 +1099,7 @@ class Store:
 
     # -- approvals + grants -------------------------------------------------------------------
 
+    @_rolls_back
     def approvals_create(self, user_id, chat_id, tool, class_, args,
                          purpose):
         with self._lock:
@@ -1073,6 +1135,7 @@ class Store:
             out.append(d)
         return out
 
+    @_rolls_back
     def approvals_set(self, approval_id, decision):
         if decision not in ("allow_once", "always", "deny"):
             raise StoreError("invalid decision")
@@ -1100,6 +1163,7 @@ class Store:
             (user_id, tool)).fetchone()
         return row is not None
 
+    @_rolls_back
     def grant_add(self, user_id, tool):
         with self._lock:
             self._conn.execute(
