@@ -466,7 +466,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             decision = "allow"
             if cls != "read" and not store.grant_check(user_id, name):
                 if cls == "sensitive-write" or policy == "cautious":
-                    purpose = f"{name} " + json.dumps(args)[:140]
+                    purpose = tools.approval_purpose(user_id, name,
+                                                     args, store)
                     decision = gate(name, cls, args, purpose)
                     if decision == "always":
                         store.grant_add(user_id, name)

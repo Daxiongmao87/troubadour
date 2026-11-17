@@ -272,7 +272,7 @@ def main():
                                  "quiet_hours": {"on": False, "start": "01:00", "end": "05:00"}})
         # ensure paused false
         store.settings_put(uid, {"paused": False})
-        main_chat = store.ensure_main_chat(uid)
+        main_chat = store.assistant_chat(uid)
         # count feed digest before
         def digest_count():
             return len([x for x in store.feed_list(uid, after_id=0)
@@ -314,7 +314,7 @@ def main():
                                   "nightly_last": 0, "paused": True,
                                   "proactive": "all",
                                   "quiet_hours": {"on": False, "start": "01:00", "end": "05:00"}})
-        main_chat2 = store.ensure_main_chat(uid2)
+        main_chat2 = store.assistant_chat(uid2)
         before2 = len([x for x in store.feed_list(uid2, after_id=0) if x["kind"] == "digest"])
         # wait a few ticks
         time.sleep(6.0)

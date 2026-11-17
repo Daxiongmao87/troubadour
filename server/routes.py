@@ -10,7 +10,7 @@ from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from agentcore import skills as skills_mod
+from agentcore import prompts, skills as skills_mod
 from . import config, uploads
 from .auth import user_from_request
 from .deps import engine, manager, store, vault
@@ -68,8 +68,41 @@ def logout(request: Request):
 @router.get("/me")
 def me(request: Request):
     user = user_from_request(request)
-    return {"email": user["email"]}
+    s = store.settings_get(user["id"])
+    return {"email": user["email"],
+            "agent_name": s["agent_name"],
+            "fresh": store.is_fresh(user["id"])}
 
+
+@router.post("/greeting")
+def greeting(request: Request):
+    """First-login greeting (gh #48), claimed exactly once. An
+    unconfigured LLM refuses WITHOUT burning the claim, so the offer
+    survives the user finishing their Settings setup."""
+    user = user_from_request(request)
+    s = store.settings_get(user["id"])
+    if not (s["base_url"] and s["model"]):
+        return {"started": False, "reason": "not configured"}
+    if not store.claim_greeting(user["id"]):
+        return {"started": False, "reason": "already greeted"}
+    engine.submit_user_message(user["id"],
+                               store.assistant_chat(user["id"]),
+                               prompts.GREETING, source="engine",
+                               label="First meeting")
+    return {"started": True}
+
+
+@router.post("/persona/interview")
+def persona_interview(request: Request):
+    """Settings re-entry into the persona interview (gh #48). The
+    turn only asks questions; every write stays behind the gated
+    persona.write tool."""
+    user = user_from_request(request)
+    engine.submit_user_message(user["id"],
+                               store.assistant_chat(user["id"]),
+                               prompts.REINTERVIEW, source="engine",
+                               label="Persona update")
+    return {"ok": True}
 
 @router.get("/settings")
 def settings_get(request: Request):
@@ -419,8 +452,9 @@ def cron_run(cron_id: int, request: Request):
                 if c["id"] == cron_id), None)
     if row is None:
         return _err(404, "cron not found")
-    chat_id = store.ensure_main_chat(user["id"])
-    engine.submit_user_message(user["id"], chat_id, row["prompt"])
+    chat_id = store.assistant_chat(user["id"])
+    engine.submit_user_message(user["id"], chat_id, row["prompt"],
+                               source="engine", label="Scheduled task")
     return {"ok": True, "chat_id": chat_id}
 
 

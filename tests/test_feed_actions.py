@@ -130,7 +130,7 @@ def seed(store, uid):
     ref_id. This is exactly the state the UI keys on (a pending approval id
     carried by a needs_you row).
     """
-    chat = store.ensure_main_chat(uid)
+    chat = store.assistant_chat(uid)
     aid_pending = store.approvals_create(
         uid, chat, "shell", "write", {"cmd": "echo hi"}, "run shell")
     aid_resolved = store.approvals_create(

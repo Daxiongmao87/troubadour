@@ -169,16 +169,24 @@ def main():
             "vision": "off"}, timeout=10)
         chat = s.post(f"{BASE}/api/chats", json={}, timeout=10).json()
         chat_id = chat["id"]
+        anchor_id = next(c["id"] for c in s.get(f"{BASE}/api/chats",
+                                                timeout=10).json()
+                         if c.get("kind") == "assistant")
 
+        # gh #48: nightly runs on the anchored assistant chat, never on
+        # "whichever chat was touched last" (the separate chat above is
+        # the drift target this pins as inert).
         ok = wait_for(lambda: any(
             e["type"] == "user_message" and "Nightly review" in
-            (e["payload"] or {}).get("text", "") for e in events(s, chat_id)))
+            (e["payload"] or {}).get("text", "")
+            for e in events(s, anchor_id)))
         check("nightly prompt turn ran", ok)
         ok = wait_for(lambda: any(
-            e["type"] == "assistant_message" for e in events(s, chat_id)))
+            e["type"] == "assistant_message"
+            for e in events(s, anchor_id)))
         check("nightly turn completed", ok)
 
-        evs = events(s, chat_id)
+        evs = events(s, anchor_id)
         um = [e for e in evs if e["type"] == "user_message"]
         pl = (um[0]["payload"] if um else {}) or {}
         check("payload carries source=engine",
@@ -186,12 +194,13 @@ def main():
 
         title = next((c["title"] for c in s.get(f"{BASE}/api/chats",
                                                 timeout=10).json()
-                      if c["id"] == chat_id), None)
-        check("auto-title not hijacked", title == "New chat", str(title))
+                      if c["id"] == anchor_id), None)
+        check("anchor not renamed by the nightly turn",
+              title == "Assistant", str(title))
 
         # real user turn -> replay pin
         cookie = s.cookies.get("tb_session")
-        asyncio.run(send_ws(chat_id, cookie, "hi-there-42"))
+        asyncio.run(send_ws(anchor_id, cookie, "hi-there-42"))
         ok = wait_for(lambda: (lambda b: "hi-there-42" in json.dumps(b))(
             requests.get(f"http://127.0.0.1:{FAKE_PORT}/__last",
                          timeout=5).json()))

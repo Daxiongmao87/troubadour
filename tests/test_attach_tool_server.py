@@ -247,7 +247,7 @@ def main() -> int:
                 "base_url": f"http://127.0.0.1:{FAKE_PORT}/v1",
                 "api_key": "sk-q", "model": "fake", "policy": "standard"},
                 timeout=10)
-            chat = dbs.ensure_main_chat(dbs.get_user_by_email(
+            chat = dbs.assistant_chat(dbs.get_user_by_email(
                 "att-a@x.io")["id"])
 
             # S1: agent attaches a sandbox file; row + bytes + event.

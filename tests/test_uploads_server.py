@@ -204,7 +204,7 @@ def main() -> int:
                            if p.is_file()]) == 1,
                   f"{r.status_code} {r.text[:80]}")
 
-            chat = dbs.ensure_main_chat(dbs.get_user_by_email(
+            chat = dbs.assistant_chat(dbs.get_user_by_email(
                 "upl-a@x.io")["id"])
             g = s1.get(f"{BASE}/api/attachments/{aid}/raw", timeout=10)
             cd = g.headers.get("content-disposition", "")

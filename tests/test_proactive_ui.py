@@ -87,6 +87,11 @@ def main():
         con = sqlite3.connect(str(db_path))
         uid = con.execute("SELECT id FROM users WHERE email=?", (EMAIL,)).fetchone()[0]
         con.close()
+        # gh #48: boot now greets fresh accounts; this suite's scripted
+        # FakeLLM has ONE step and its scenario is a returning user -
+        # claim the greeting through the product's one-shot so the
+        # greeting turn neither hangs nor consumes that step.
+        store.claim_greeting(uid)
         for kind in ["work_done", "found", "alert", "digest", "needs_you"]:
             store.feed_add(uid, kind, f"Feed {kind}", f"body {kind}", important=True)
         store.idea_add(uid, "agent idea one", "agent body one", source="agent")
@@ -161,20 +166,31 @@ def main():
             agent_card = pg.locator(".card--agent").first
             # find its title to verify accepted later
             title_txt = agent_card.locator(".card__title").inner_text()
+            ws_state = pg.evaluate("() => state.ws ? state.ws.readyState : -1")
             agent_card.locator("button:has-text('Do')").first.click()
-            time.sleep(1.5)
-            # chat received message
-            chats = s.get(f"{BASE}/api/chats").json()
-            cid = chats[0]["id"] if isinstance(chats, list) else chats.get("id")
-            # find chat with events containing idea text
+            deadline = time.time() + 8
             delivered = False
-            for c in (chats if isinstance(chats, list) else [chats]):
-                evs = s.get(f"{BASE}/api/chats/{c['id']}/events").json()
-                rows_ev = evs if isinstance(evs, list) else evs.get("events", [])
-                if any("agent idea" in str(e.get("payload", {}).get("text", "")) for e in rows_ev):
+            seen = []
+            chats = []
+            while time.time() < deadline:
+                time.sleep(0.5)
+                chats = s.get(f"{BASE}/api/chats").json()
+                seen = []
+                hit = False
+                for c in (chats if isinstance(chats, list) else [chats]):
+                    evs = s.get(f"{BASE}/api/chats/{c['id']}/events").json()
+                    rows_ev = evs if isinstance(evs, list) else \
+                        evs.get("events", [])
+                    texts = [str((e.get("payload") or {}).get("text", ""))[:40]
+                             for e in rows_ev]
+                    seen.append(f"chat{c['id']}({c.get('kind')}):{texts}")
+                    if any("agent idea" in t for t in texts):
+                        hit = True
+                if hit:
                     delivered = True
                     break
-            check("ideas: Do sends text to chat", delivered)
+            check("ideas: Do sends text to chat", delivered,
+                  f"ws={ws_state} " + " | ".join(seen))
             # state accepted via API
             ideas_now = s.get(f"{BASE}/api/ideas").json()
             acc = [i for i in ideas_now if i["title"] == title_txt and i.get("state") == "accepted"]
@@ -390,7 +406,7 @@ def main():
               cid_due not in due_ids2, str(due_ids2))
         cid_run = store.cron_add(uid, "run-now marker", "999999")
         rr = s.post(f"{BASE}/api/crons/{cid_run}/run", timeout=10)
-        chat_id = store.ensure_main_chat(uid)
+        chat_id = store.assistant_chat(uid)
         seen_prompt = False
         evs, q_rows = [], []
         # #24 contract: submit runs now or queues. The queued frame is

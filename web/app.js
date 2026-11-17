@@ -11,7 +11,7 @@ const state = {
   takeover: false, sandboxStatus: '', memName: 'MEMORY', memBase: null,
   sbPaused: false, sbFailed: null, sbEnsuring: false,
   chatScroll: {}, tabScroll: {}, streamNode: null, streamThink: null,
-  showReason: 'collapsed', errors: [], llmSet: true,
+  showReason: 'collapsed', errors: [], llmSet: true, sideOpen: false,
   queued: [],
   showSide: localStorage.getItem('tb-showside') === '1',
 };
@@ -362,7 +362,11 @@ async function renderShell() {
   sHead.appendChild(el('span', 'wordmark', 'T'));
   const newBtn = el('button', 'sidebar__new', '＋ New chat');
   newBtn.onclick = () => memGuard(async () => {
-    const c = await api('/api/chats', { body: { title: 'New chat' } });
+    /* gh #48: New chat is a side chat; open the section so the new
+       thread is visible where it was created. */
+    const c = await api('/api/chats',
+      { body: { title: 'New chat', kind: 'side' } });
+    state.sideOpen = true;
     await loadChats(); state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
   });
   sHead.appendChild(newBtn);
@@ -410,12 +414,17 @@ async function renderShell() {
     tabs.appendChild(b);
   });
   const av = el('button', 'avatar');
-  const circle = el('span', 'avatar__circle', (state.user?.email || '?')[0].toUpperCase());
+  /* gh #48: the header slot is the agent's, not the user's (the reference app's
+     under-avatar identity); tapping it opens the agent's day. */
+  const who = state.user?.agent_name || 'Assistant';
+  const circle = el('span', 'avatar__circle', who[0].toUpperCase());
+  const nm = el('span', 'avatar__name', who);
   const st = el('span', 'avatar__status', 'ready');
   st.title = 'ready';
   st.setAttribute('aria-label', 'ready');
   st.setAttribute('aria-live', 'polite');
-  av.append(circle, st);
+  av.append(circle, nm, st);
+  av.title = `${who} — today`;
   av.onclick = showActivity;
   const paneBtn = el('button', 'header__toggle', '🖥 Sandbox');
   paneBtn.setAttribute('aria-pressed', String(!!state.paneOpen));
@@ -544,9 +553,75 @@ async function renderShell() {
     const first = state.chats.find((c) => state.showSide || c.kind !== 'side');
     if (first) state.chatId = first.id;
   }
+  maybeGreet(); /* gh #48: chatId exists only from here */
   connectWs();
   draw();
   refreshSandbox();
+}
+
+function threadRow(c, anchored) {
+  const row = el('div', 'thread' + (c.id === state.chatId ? ' is-active' : ''));
+  /* gh #29: sibling buttons, no nesting - Tab reaches open / rename /
+     delete and each carries its own accessible name. */
+  const title = el('button', 'thread__title',
+    anchored ? (state.user?.agent_name || 'Assistant') : (c.title || 'Chat'));
+  title.title = 'Open chat';
+  title.onclick = () => memGuard(() => {
+    state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
+  });
+  row.appendChild(title);
+  if (anchored) return row; /* gh #48: the anchor is fixed */
+  /* gh #9: chat delete is reversible — 5 s undo toast, DELETE after */
+  const del = el('button', 'thread__del', '🗑');
+  del.title = del.ariaLabel = 'Delete chat';
+  del.onclick = () => {
+    memGuard(async () => {
+      const id = c.id;
+      state.chats = state.chats.filter((x) => x.id !== id);
+      if (state.chatId === id) {
+        const nxt = state.chats.find(
+          (x) => state.showSide || state.sideOpen || x.kind !== 'side');
+        state.chatId = nxt ? nxt.id : null;
+      }
+      loadChats(); draw();
+      let undone = false;
+      toast('Chat deleted', {
+        ms: 5200,
+        action: { label: 'Undo', fn: () => { undone = true; loadChats(); } },
+      });
+      setTimeout(async () => {
+        if (undone) return;
+        await api(`/api/chats/${id}`, { method: 'DELETE' });
+        if (state.chatId === id) { state.chatId = null; connectWs(); }
+        loadChats();
+      }, 5000);
+    });
+  };
+  const ren = el('button', 'thread__del', '✎');
+  ren.title = ren.ariaLabel = 'Rename chat';
+  ren.onclick = () => {
+    promptModal('Chat title', c.title || 'Chat', async (t) => {
+      if (t && t.trim()) {
+        await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { title: t.trim() } });
+        await loadChats();
+      }
+    });
+  };
+  row.append(ren, del);
+  return row;
+}
+
+/* gh #48 first-login greeting: once per session, only while /api/me
+   says fresh and the open chat is the anchor. The server owns the
+   one-shot claim; a refusal here costs nothing. */
+let greetTried = false;
+async function maybeGreet() {
+  if (greetTried || !state.user?.fresh) return;
+  const a = state.chats.find((c) => c.kind === 'assistant');
+  if (!a || a.id !== state.chatId || state.view !== 'chat') return;
+  greetTried = true;
+  try { await api('/api/greeting', { body: {} }); }
+  catch (e) { greetTried = false; }
 }
 
 async function loadChats() {
@@ -555,59 +630,26 @@ async function loadChats() {
   const list = draw._list;
   if (!list) return;
   list.textContent = '';
-  state.chats.forEach((c) => {
-    /* gh #35: machine-created 'side' chats stay out of the thread list
-       unless the transparency toggle is on; chats_list still returns
-       every kind - the filter is a UI concern. */
-    if (c.kind === 'side' && !state.showSide) return;
-    const row = el('div', 'thread' + (c.id === state.chatId ? ' is-active' : ''));
-    /* gh #29: three sibling buttons, no nesting - Tab reaches open /
-       rename / delete and each carries its own accessible name. */
-    const title = el('button', 'thread__title', c.title || 'Chat');
-    title.title = 'Open chat';
-    title.onclick = () => memGuard(() => {
-      state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
-    });
-    row.appendChild(title);
-    /* gh #9: chat delete is reversible — 5 s undo toast, DELETE after */
-    const del = el('button', 'thread__del', '🗑');
-    del.title = del.ariaLabel = 'Delete chat';
-    del.onclick = () => {
-      memGuard(async () => {
-        const id = c.id;
-        state.chats = state.chats.filter((x) => x.id !== id);
-        if (state.chatId === id) {
-          const nxt = state.chats.find(
-            (x) => state.showSide || x.kind !== 'side');
-          state.chatId = nxt ? nxt.id : null;
-        }
-        loadChats(); draw();
-        let undone = false;
-        toast('Chat deleted', {
-          ms: 5200,
-          action: { label: 'Undo', fn: () => { undone = true; loadChats(); } },
-        });
-        setTimeout(async () => {
-          if (undone) return;
-          await api(`/api/chats/${id}`, { method: 'DELETE' });
-          if (state.chatId === id) { state.chatId = null; connectWs(); }
-          loadChats();
-        }, 5000);
-      });
-    };
-    const ren = el('button', 'thread__del', '✎');
-    ren.title = ren.ariaLabel = 'Rename chat';
-    ren.onclick = () => {
-      promptModal('Chat title', c.title || 'Chat', async (t) => {
-        if (t && t.trim()) {
-          await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { title: t.trim() } });
-          await loadChats();
-        }
-      });
-    };
-    row.append(ren, del);
-    list.appendChild(row);
-  });
+  /* gh #48: Assistant (anchor, fixed) / Chats / Side chats sections.
+     gh #35's transparency toggle starts the side section open. */
+  const groups = [['assistant', null], ['main', 'Chats'],
+    ['side', 'Side chats']];
+  for (const [kind, label] of groups) {
+    const rows = state.chats.filter((c) => (c.kind || 'main') === kind);
+    if (!rows.length) continue;
+    if (kind === 'side') {
+      const open = state.sideOpen || state.showSide;
+      const head = el('button', 'thread-group' + (open ? ' is-open' : ''));
+      head.textContent = `${label} (${rows.length})`;
+      head.title = 'Show or hide side chats';
+      head.onclick = () => { state.sideOpen = !state.sideOpen; loadChats(); };
+      list.appendChild(head);
+      if (!open) continue;
+    } else if (label) {
+      list.appendChild(el('div', 'thread-group is-static', label));
+    }
+    rows.forEach((c) => list.appendChild(threadRow(c, kind === 'assistant')));
+  }
 }
 
 function draw() {
@@ -1975,7 +2017,13 @@ async function drawSettings(root) {
     state.memBase = ta.value;
     toast('memory saved');
   };
-  g3.append(tabs, memField, saveMem);
+  const redoBtn = el('button', 'btn btn--sm', 'Regenerate persona…');
+  redoBtn.title = 'Re-run the persona interview in your Assistant chat';
+  redoBtn.onclick = () => memGuard(async () => {
+    await api('/api/persona/interview', { body: {} });
+    toast('Persona interview restarted in your Assistant chat');
+  });
+  g3.append(tabs, memField, saveMem, redoBtn);
   /* gh #39: Agent group — Pause, plus the VM-admin actions as a
      destructive subsection, each behind the confirm modal. */
   const gag = el('div', 'settings-group settings-agent');
@@ -2362,7 +2410,8 @@ async function showActivity() {
   const overlay = el('div', 'overlay');
   const panel = el('div', 'panel');
   const head = el('div', 'panel__head');
-  head.appendChild(el('h3', null, 'Today'));
+  const who = state.user?.agent_name || 'Assistant';
+  head.appendChild(el('h3', null, `${who} — today`));
   const close = el('button', 'pane__close', '✕');
   close.title = close.ariaLabel = 'Close activity panel';
   close.onclick = () => overlay.remove();
@@ -2402,6 +2451,30 @@ async function showActivity() {
       body.appendChild(e);
     });
   }
+  /* gh #48: the panel doubles as the agent's profile - what the user
+     already said yes to (the reference app's approved-permissions list). */
+  try {
+    const apps = await api('/api/approvals');
+    const okBy = {};
+    (Array.isArray(apps) ? apps : []).forEach((a) => {
+      if (a.status === 'resolved'
+          && (a.decision === 'allow_once' || a.decision === 'always')) {
+        okBy[a.tool] = (okBy[a.tool] || 0) + 1;
+      }
+    });
+    body.appendChild(el('div', 'panel__group-title',
+      'Approved permissions'));
+    const names = Object.keys(okBy).sort();
+    if (!names.length) {
+      body.appendChild(el('div', 'panel__event panel__muted',
+        'nothing approved yet'));
+    }
+    names.forEach((t) => {
+      const e = el('div', 'panel__event');
+      e.append(el('span', 'panel__text', `✓ ${t} (×${okBy[t]})`));
+      body.appendChild(e);
+    });
+  } catch (e) { /* approvals unreadable: the day log above stands */ }
 }
 
 /* ---------------- boot ---------------- */

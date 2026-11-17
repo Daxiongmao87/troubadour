@@ -245,7 +245,7 @@ def run_suite(dbs) -> None:
                   json={"vision": vision}, timeout=10)
         assert r.status_code == 200, f"{email} vision set: {r.text[:120]}"
         uid = dbs.get_user_by_email(email)["id"]
-        return s, dbs.ensure_main_chat(uid)
+        return s, dbs.assistant_chat(uid)
 
     # V6: the settings API accepts the tri-state and rejects junk.
     s = register("v6@x.io")

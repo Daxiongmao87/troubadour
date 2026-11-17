@@ -140,7 +140,6 @@ def main():
             "base_url": f"http://127.0.0.1:{FAKE_PORT}/v1",
             "api_key": "sk-sl", "model": "fake", "policy": "standard",
             "vision": "off"}, timeout=10)
-        chat_id = s.post(f"{BASE}/api/chats", json={}, timeout=10).json()["id"]
 
         sys.path.insert(0, str(ROOT))
         os.environ.update({k: env[k] for k in env
@@ -148,6 +147,13 @@ def main():
         os.environ["TROUBADOUR_DB_PATH"] = str(db_path)
         from server import db as dbmod
         store = dbmod.Store(str(db_path))
+        # gh #48: boot lands on the anchored assistant chat now, so the
+        # backlog under test belongs there; the one-shot greeting is
+        # claimed (returning-user scenario) so it neither adds rows to
+        # the measured chat nor consumes the scripted FakeLLM step.
+        uid = store.get_user_by_email(EMAIL)["id"]
+        store.claim_greeting(uid)
+        chat_id = store.assistant_chat(uid)
         for i in range(60):
             store.events_append(chat_id, "user_message",
                                 {"text": f"backlog line {i} " + "x" * 40})

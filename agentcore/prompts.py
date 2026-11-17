@@ -2,13 +2,36 @@
 import datetime
 
 
+GREETING = (
+    "First meeting: this user has not talked to you yet and you have "
+    "no persona. Greet them warmly in two or three sentences and "
+    "offer the persona interview - their pick of your name, your "
+    "tone, and what you should always and never do; three quick "
+    "questions, one at a time. When they lock it in, call "
+    "persona.write with the agreed name, soul text, and optional "
+    "identity. If they say maybe later, do not push: call idea.add "
+    "once (title 'Set up my persona', one-line body) and continue "
+    "normally.")
+
+REINTERVIEW = (
+    "The user asked to redo their persona. Show them the current "
+    "SOUL text first, then re-run the persona interview from the "
+    "top: name, tone, boundaries - one question at a time. When "
+    "they lock it in, call persona.write with the agreed values.")
+
+
 def system(user_id, store):
     """Build the system prompt (contract: fixed first line)."""
     soul = store.memory_read(user_id, "SOUL")
     identity = store.memory_read(user_id, "IDENTITY")
     memory = store.memory_read(user_id, "MEMORY")
+    name = (store.settings_get(user_id).get("agent_name") or "").strip()
     lines = [
         "Your purpose is to make your user's life better.",
+    ]
+    if name:
+        lines.append(f"Your name is {name}.")
+    lines += [
         "",
         f"Today is {datetime.date.today().isoformat()}.",
         "You have a personal Linux desktop (1600x900) with files at "
@@ -25,7 +48,8 @@ def system(user_id, store):
         "Use fs.write + artifact.save to persist files the user keeps. "
         "Use goal.add/idea.add/cron.add to track user intent. Use "
         "memory.write to remember durable facts. Call read_skill when a "
-        "cataloged skill matches the task.",
+        "cataloged skill matches the task. Use persona.write only to "
+        "save a persona the user has agreed to, part by part.",
         "To run a command that needs a stored credential, call "
         "secret.exec with the secret's name; the value is fed to the "
         "command's stdin and never appears in your context or output.",

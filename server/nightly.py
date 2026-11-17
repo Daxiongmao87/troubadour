@@ -106,7 +106,7 @@ def _fire(user_id):
         return
     if engine.user_busy(user_id):
         return
-    chat_id = store.ensure_main_chat(user_id)
+    chat_id = store.assistant_chat(user_id)
     prompt = _build_prompt(store, user_id)
     engine.submit_user_message(user_id, chat_id, prompt, source="engine",
                                label="Nightly review")

@@ -106,6 +106,8 @@ class Store:
                 quiet_hours TEXT NOT NULL DEFAULT '{"on":false,"start":"01:00","end":"05:00"}',
                 nightly_last REAL NOT NULL DEFAULT 0,
                 paused INTEGER NOT NULL DEFAULT 0,
+                agent_name TEXT NOT NULL DEFAULT '',
+                greeted_at INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
             CREATE TABLE IF NOT EXISTS chats (
@@ -246,12 +248,36 @@ class Store:
             "ALTER TABLE settings ADD COLUMN compact_chars INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE settings ADD COLUMN cross_chat_reads "
             "INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE settings ADD COLUMN agent_name TEXT NOT NULL"
+            " DEFAULT ''",
+            "ALTER TABLE settings ADD COLUMN greeted_at INTEGER NOT "
+            "NULL DEFAULT 0",
         ):
             try:
                 self._conn.execute(stmt)
                 self._conn.commit()
             except sqlite3.OperationalError:
                 pass  # already present
+        self._conn.commit()
+        # gh #48: the anchored assistant chat. Pre-upgrade users keep
+        # their most recently active chat as the anchor (that is what)
+        # cron and nightly already treated as main); chat-less users
+        # get a fresh one. Idempotent: both statements skip users who
+        # already have an anchor.
+        now = self._now()
+        self._conn.execute(
+            "UPDATE chats SET kind = 'assistant' WHERE id IN ("
+            "SELECT id FROM (SELECT id, ROW_NUMBER() OVER ("
+            "PARTITION BY user_id ORDER BY updated_at DESC, id DESC) rn"
+            " FROM chats WHERE user_id NOT IN ("
+            "SELECT user_id FROM chats WHERE kind = 'assistant'))"
+            " WHERE rn = 1)")
+        self._conn.execute(
+            "INSERT INTO chats (user_id, title, kind, created_at, "
+            "updated_at) SELECT u.id, 'Assistant', 'assistant', ?, ? "
+            "FROM users u WHERE u.id NOT IN ("
+            "SELECT user_id FROM chats WHERE kind = 'assistant')",
+            (now, now))
         self._conn.commit()
 
     @staticmethod
@@ -278,6 +304,7 @@ class Store:
             self._conn.execute(
                 "INSERT INTO settings (user_id) VALUES (?)", (user_id,))
             self._conn.commit()
+        self.chat_create(user_id, "Assistant", kind="assistant")
         return user_id
 
     def get_user_by_email(self, email):
@@ -339,7 +366,8 @@ class Store:
             "SELECT base_url, api_key, model, policy, show_reasoning, "
             "vision, "
             "proactive, quiet_hours, nightly_last, paused, "
-            "compact_chars, cross_chat_reads FROM settings "
+            "compact_chars, cross_chat_reads, agent_name, greeted_at "
+            "FROM settings "
             "WHERE user_id = ?",
             (user_id,)).fetchone()
         if row is None:
@@ -456,7 +484,8 @@ class Store:
     def chats_list(self, user_id):
         rows = self._conn.execute(
             "SELECT id, title, kind, updated_at FROM chats "
-            "WHERE user_id = ? ORDER BY updated_at DESC",
+            "WHERE user_id = ? ORDER BY CASE WHEN kind = 'assistant' "
+            "THEN 0 ELSE 1 END, updated_at DESC",
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
@@ -489,7 +518,16 @@ class Store:
                 (self._now(), chat_id, user_id))
             self._conn.commit()
 
+    def _guard_assistant(self, user_id, chat_id, verb):
+        """The anchor is fixed (gh #48): rename and delete refuse it."""
+        row = self._conn.execute(
+            "SELECT kind FROM chats WHERE id = ? AND user_id = ?",
+            (chat_id, user_id)).fetchone()
+        if row and row["kind"] == "assistant":
+            raise StoreError(f"the assistant chat cannot be {verb}")
+
     def chat_delete(self, user_id, chat_id):
+        self._guard_assistant(user_id, chat_id, "deleted")
         with self._lock:
             cur = self._conn.execute(
                 "DELETE FROM chats WHERE id = ? AND user_id = ?",
@@ -499,6 +537,7 @@ class Store:
                 raise StoreError("chat not found")
 
     def chat_rename(self, user_id, chat_id, title):
+        self._guard_assistant(user_id, chat_id, "renamed")
         with self._lock:
             cur = self._conn.execute(
                 "UPDATE chats SET title = ?, updated_at = ? WHERE id = ? "
@@ -516,13 +555,50 @@ class Store:
                 (title, self._now(), chat_id, user_id))
             self._conn.commit()
 
-    def ensure_main_chat(self, user_id):
+    def assistant_chat(self, user_id):
+        """The anchored main chat (gh #48). One per user; created on
+        demand so a read between migration steps never fails."""
         row = self._conn.execute(
-            "SELECT id FROM chats WHERE user_id = ? ORDER BY updated_at "
-            "DESC LIMIT 1", (user_id,)).fetchone()
+            "SELECT id FROM chats WHERE user_id = ? AND kind = "
+            "'assistant' ORDER BY id LIMIT 1", (user_id,)).fetchone()
         if row:
             return row["id"]
-        return self.chat_create(user_id, "Assistant")["id"]
+        return self.chat_create(user_id, "Assistant",
+                                kind="assistant")["id"]
+
+    def is_fresh(self, user_id):
+        """First-login state (gh #48): no HUMAN turn anywhere and an
+        empty SOUL. Engine-source turns are not human context (gh
+        #42), so a cron or greeting that ran before the user's first
+        visit does not consume freshness.
+
+        SOUL is empty when it still holds only the seed template."""
+        row = self._conn.execute(
+            "SELECT 1 FROM events e JOIN chats c ON e.chat_id = c.id"
+            " WHERE c.user_id = ? AND e.type = 'user_message'"
+            " AND COALESCE(json_extract(e.payload, '$.source'), 'user')"
+            " != 'engine' LIMIT 1", (user_id,)).fetchone()
+        if row:
+            return False
+        return self.memory_read(user_id, "SOUL").strip() == "# SOUL"
+
+    def claim_greeting(self, user_id):
+        """Atomically take the one-shot greeting claim (gh #48)."""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE settings SET greeted_at = ? WHERE user_id = ?"
+                " AND greeted_at = 0", (self._now(), user_id))
+            self._conn.commit()
+            return cur.rowcount == 1
+
+    def set_agent_name(self, user_id, name):
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE settings SET agent_name = ? WHERE user_id = ?",
+                (name, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("user not found")
 
     def events_append(self, chat_id, type, payload):
         with self._lock:

@@ -1,11 +1,17 @@
-"""E2E drive: fake-LLM scenarios against the running Troubadour server.
+"""E2E drive: fake-LLM scenarios against a Troubadour server.
 
-Run with the server up on $TB_BASE (default http://127.0.0.1:8090). Spawns
-scripts/fake_llm.py on :8099 with a scripted tool sequence (shell echo,
-goal.add, final). Scenario 1: policy=standard -> tools run, results land.
-Scenario 2: policy=cautious -> every write must raise approval_request,
-resolved over REST, then complete. Prints PASS/FAIL per check; exit non-zero
-on any FAIL.
+By default this spawns its OWN server on :8961 (private DB and sandbox
+root, cron/nightly/subagent off, docker PATH stub whose ``exec`` runs
+the payload locally) plus scripts/fake_llm.py on :8099 with a scripted
+tool sequence (shell echo, goal.add, final). The hermetic default is
+load-bearing, not convenience: the fake keeps ONE module-global step
+counter, so driving it against a shared unit lets any other account's
+turn shift the scripted steps out from under scenario 2 (observed
+15/15 then 13/15 on one build). $TB_BASE is the explicit override for
+a chosen server. Scenario 1: policy=standard -> tools run, results
+land. Scenario 2: policy=cautious -> every write must raise
+approval_request, resolved over REST, then complete. Prints PASS/FAIL
+per check; exit non-zero on any FAIL.
 """
 
 from __future__ import annotations
@@ -13,15 +19,18 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 import requests
 import websockets
 
-BASE = os.environ.get("TB_BASE", "http://127.0.0.1:8123")
+_TB = os.environ.get("TB_BASE")
+BASE = _TB or "http://127.0.0.1:8961"
 EMAIL = f"e2e{int(time.time())}@x.io"
 PASSWORD = "e2e-pass-123"
 API_KEY = "sk-e2e-secret-9999"
@@ -108,6 +117,50 @@ def drive_message(s: requests.Session, chat_id: int, text: str,
     return events
 
 
+def start_server() -> tuple[subprocess.Popen, str]:
+    """Private server on $BASE with a docker stub. Manager exec
+    contract: ``docker exec -i --user root <c> bash -lc <cmd>``
+    (sandboxctl/manager.py); the stub runs <cmd> locally, and a
+    nonzero exit is reported as rc, never raised."""
+    tmp = tempfile.mkdtemp(prefix="tb-e2e-")
+    bindir = os.path.join(tmp, "bin")
+    os.makedirs(bindir)
+    stub = os.path.join(bindir, "docker")
+    with open(stub, "w") as fh:
+        fh.write('#!/usr/bin/env bash\n'
+                 'case "$1" in\n'
+                 '  inspect) echo running ;;\n'
+                 '  port) echo "6080/tcp -> 127.0.0.1:8967" ;;\n'
+                 '  exec)\n'
+                 '    last=""\n'
+                 '    for a in "$@"; do last="$a"; done\n'
+                 '    bash -lc "$last" ;;\n'
+                 'esac\nexit 0\n')
+    os.chmod(stub, 0o755)
+    env = dict(os.environ,
+               PATH=f"{bindir}:{os.environ['PATH']}",
+               TROUBADOUR_PORT="8961",
+               TROUBADOUR_DB_PATH=os.path.join(tmp, "e2e.db"),
+               TROUBADOUR_SANDBOX_ROOT=os.path.join(tmp, "sandboxes"),
+               TROUBADOUR_CRON_ENABLED="false",
+               TROUBADOUR_NIGHTLY_ENABLED="false",
+               TROUBADOUR_SUBAGENT_ENABLED="false")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    proc = subprocess.Popen([sys.executable, "-m", "server.main"],
+                            env=env, cwd=root,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    for _ in range(80):
+        time.sleep(0.25)
+        try:
+            if requests.get(f"{BASE}/", timeout=1).status_code == 200:
+                return proc, tmp
+        except requests.RequestException:
+            pass
+    proc.terminate()
+    raise RuntimeError("hermetic server did not boot")
+
+
 def main() -> int:
     env = dict(os.environ, FAKE_STEPS=json.dumps(FAKE_STEPS))
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -116,10 +169,21 @@ def main() -> int:
          "--port", str(FAKE_PORT), "--log-level", "warning"],
         env=env, cwd=root)
     time.sleep(1.5)
+    srv = tmp = None
+    if not _TB:
+        srv, tmp = start_server()
     try:
         run_drive()
     finally:
         proc.terminate()
+        if srv is not None:
+            srv.terminate()
+            try:
+                srv.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                srv.kill()
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
     bad = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} passed")
     return 1 if bad else 0

@@ -104,6 +104,12 @@ TOOL_SCHEMAS = [
         {"prompt": _P, "cron": _P}, ["prompt", "cron"]),
     _fn("memory.write", "Append a durable note to MEMORY.md.",
         {"text": _P}, ["text"]),
+    _fn("persona.write", "Write the persona the user approved with "
+        "you: your name and your SOUL.md (replaces it), plus an "
+        "optional line appended to IDENTITY.md. Call it only after "
+        "the user has agreed to every part.",
+        {"name": _P, "soul": _P, "identity": _P},
+        ["name", "soul"]),
     _fn("artifact.save", "Save a kept artifact file.",
         {"title": _P, "kind": _P, "content": _P},
         ["title", "kind", "content"]),
@@ -218,9 +224,25 @@ TOOL_CLASS = {
     "desktop.drag": "write", "desktop.focus": "write",
     "desktop.open": "write", "goal.add": "write", "idea.add": "write",
     "cron.add": "write", "memory.write": "write", "artifact.save": "write",
+    "persona.write": "sensitive-write",
     "feed.post": "write", "message.attach": "write",
     "secret.exec": "write", "subagent.spawn": "write",
 }
+
+
+def approval_purpose(user_id, name, args, store):
+    """One owner for the gate card's purpose line (gh #48).
+
+    persona.write replaces a file the user also edits in Settings, so
+    its card shows the before/after of SOUL.md; every other tool keeps
+    the original name + JSON form verbatim."""
+    if name == "persona.write":
+        soul = str(args.get("soul") or "")
+        old = store.memory_read(user_id, "SOUL")
+        return (f"persona.write: name {args.get('name')!r}; replaces "
+                f"SOUL.md ({len(old)} -> {len(soul)} chars). "
+                f"Now: {old[:60]!r} -> then: {soul[:120]!r}")
+    return f"{name} " + json.dumps(args)[:140]
 
 
 def _path(p):
@@ -315,6 +337,22 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
     if name == "cron.add":
         cid = store.cron_add(user_id, a["prompt"], a["cron"])
         return True, f"cron {cid} added"
+    if name == "persona.write":
+        pname = str(a.get("name") or "").strip()
+        soul = str(a.get("soul") or "")
+        if not pname or len(pname) > 40:
+            return False, "name must be 1..40 characters"
+        if not soul.strip():
+            return False, "soul text is required"
+        store.set_agent_name(user_id, pname)
+        store.memory_write(user_id, "SOUL", soul)
+        ident = str(a.get("identity") or "").strip()
+        if ident:
+            cur = store.memory_read(user_id, "IDENTITY")
+            store.memory_write(user_id, "IDENTITY",
+                               cur.rstrip() + "\n\n" + ident)
+        return True, (f"persona set: name {pname!r}; SOUL.md "
+                      f"{len(soul)} chars")
     if name == "memory.write":
         cur = store.memory_read(user_id, "MEMORY")
         store.memory_write(user_id, "MEMORY",

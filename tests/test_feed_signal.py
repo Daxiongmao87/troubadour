@@ -198,7 +198,7 @@ def main() -> int:
         check("feed.post class write",
               toolsmod.TOOL_CLASS.get("feed.post") == "write",
               str(toolsmod.TOOL_CLASS.get("feed.post")))
-        chat = store.ensure_main_chat(uid)
+        chat = store.assistant_chat(uid)
         cfg_fp = {"_vault": None, "_feed_post": feedmod.feed_post}
         ok, out = toolsmod.execute(uid, "feed.post",
                                    {"title": "found it", "body": "b",
@@ -339,7 +339,7 @@ def main() -> int:
             for c_row in store.cron_list(uid):
                 store.cron_delete(uid, c_row["id"])
             check("5b: crons cleared", not store.cron_list(uid))
-            c_main = store.ensure_main_chat(uid)
+            c_main = store.assistant_chat(uid)
 
             def quiesced(c, limit=20.0):
                 last, stable, t0 = -1, 0, time.time()

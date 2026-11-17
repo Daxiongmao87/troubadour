@@ -270,6 +270,15 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* gh #48: the header slot names the agent, not the user. */
+.avatar__name {
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .header__toggle {
   border: 1px solid var(--border);
@@ -968,6 +977,24 @@ details.b__attach__text pre {
   border-radius: 9px;
 }
 .panel__event:hover { background: var(--surface); }
+.panel__muted { color: var(--muted-2); font-style: italic; }
+/* gh #48: sidebar section labels (Chats / Side chats collapse). */
+.thread-group {
+  display: block;
+  width: 100%;
+  border: none;
+  background: none;
+  padding: 10px 10px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-align: left;
+  cursor: pointer;
+}
+.thread-group.is-static { cursor: default; }
+.thread-group:hover:not(.is-static) { color: var(--muted); }
 .panel__time { font-size: 11px; color: var(--muted-2); white-space: nowrap; min-width: 46px; }
 .panel__text { font-size: 13px; }
 .panel__text code { color: var(--primary); }

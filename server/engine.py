@@ -423,7 +423,7 @@ class Engine:
                     if self.store.paused(cron["user_id"]):
                         continue
                     uid = cron["user_id"]
-                    chat_id = self.store.ensure_main_chat(uid)
+                    chat_id = self.store.assistant_chat(uid)
                     self.submit_user_message(uid, chat_id, cron["prompt"],
                                              source="engine",
                                              label="Scheduled task")
