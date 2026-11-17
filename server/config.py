@@ -89,6 +89,12 @@ CRON_ENABLED = _env("TROUBADOUR_CRON_ENABLED", "true") == "true"
 CRON_TICK_S = int(_env("TROUBADOUR_CRON_TICK_S", "30"))
 #: Per-LLM-call timeout in seconds.
 LLM_TIMEOUT_S = int(_env("TROUBADOUR_LLM_TIMEOUT_S", "300"))
+#: Character budget per model request that triggers history
+#: compaction (gh #49): run_turn folds everything older than the
+#: last two user turns into a persisted summary event before the
+#: call. 0 disables compaction; a per-user settings value overrides
+#: this host default.
+COMPACT_CHARS = int(_env("TROUBADOUR_COMPACT_CHARS", "0"))
 #: Concurrent subagents allowed per turn.
 SUBAGENT_MAX = int(_env("TROUBADOUR_SUBAGENT_MAX", "4"))
 

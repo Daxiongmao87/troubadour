@@ -147,6 +147,11 @@ class Engine:
 
     def _cfg(self, user_id: int) -> dict:
         cfg = dict(self.store.settings_get(user_id))
+        # gh #49: the per-user budget wins; 0 falls through to the
+        # host default so the operator can set a fleet-wide window
+        # without touching every account.
+        cfg["compact_chars"] = (int(cfg.get("compact_chars") or 0)
+                                or config.COMPACT_CHARS)
         cfg["timeout"] = config.LLM_TIMEOUT_S
         cfg["sandbox_root"] = config.SANDBOX_ROOT
         cfg["subagent_max"] = config.SUBAGENT_MAX

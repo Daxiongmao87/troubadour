@@ -99,7 +99,7 @@ def settings_put(body: dict, request: Request):
         store.settings_put(user["id"], {k: body[k] for k in
                            ("base_url", "api_key", "model", "policy",
                             "show_reasoning", "vision", "paused",
-                            "proactive", "quiet_hours")
+                            "proactive", "quiet_hours", "compact_chars")
                            if k in body})
     except StoreError as exc:
         return _err(400, str(exc))

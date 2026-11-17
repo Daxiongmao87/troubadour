@@ -86,7 +86,11 @@ def _collect_stream(resp, on_delta):
     tool_calls = [calls[k] for k in sorted(calls)]
     return {"content": content or None,
             "reasoning": reason or None,
-            "tool_calls": tool_calls}
+            "tool_calls": tool_calls,
+            # the SSE collector does not parse usage frames; the plain
+            # path carries it (gh #49 compaction status) and the
+            # stream path says so instead of lying with {}.
+            "usage": None}
 
 
 def chat(cfg, messages, tools=None, on_delta=None):
@@ -121,4 +125,8 @@ def chat(cfg, messages, tools=None, on_delta=None):
                       "arguments": fn.get("arguments", "")})
     return {"content": msg.get("content"),
             "reasoning": msg.get("reasoning_content"),
-            "tool_calls": calls}
+            "tool_calls": calls,
+            # gh #49: prompt_tokens from the endpoint is the real
+            # window size; the compaction status reports it when the
+            # server sends usage (OpenAI-compatible servers may not).
+            "usage": body.get("usage") or {}}

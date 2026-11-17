@@ -243,6 +243,7 @@ class Store:
             "ALTER TABLE settings ADD COLUMN vision TEXT NOT NULL DEFAULT 'auto'",
             "ALTER TABLE crons ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE feed_items ADD COLUMN ref_id INTEGER",
+            "ALTER TABLE settings ADD COLUMN compact_chars INTEGER NOT NULL DEFAULT 0",
         ):
             try:
                 self._conn.execute(stmt)
@@ -335,8 +336,9 @@ class Store:
         row = self._conn.execute(
             "SELECT base_url, api_key, model, policy, show_reasoning, "
             "vision, "
-            "proactive, quiet_hours, nightly_last, paused "
-            "FROM settings WHERE user_id = ?", (user_id,)).fetchone()
+            "proactive, quiet_hours, nightly_last, paused, "
+            "compact_chars FROM settings WHERE user_id = ?",
+            (user_id,)).fetchone()
         if row is None:
             raise StoreError("user not found")
         out = dict(row)
@@ -410,17 +412,26 @@ class Store:
         vals.setdefault("proactive", "only-important")
         if vals.get("quiet_hours") is None:
             vals["quiet_hours"] = '{"on":false,"start":"01:00","end":"05:00"}'
+        if "compact_chars" in vals:
+            cc = vals["compact_chars"]
+            # gh #49: 0 means "no local budget" (host default or off);
+            # anything else is a positive char count, never a bool.
+            if isinstance(cc, bool) or not isinstance(cc, int) or cc < 0:
+                raise StoreError("compact_chars must be an "
+                                 "integer >= 0")
+        vals.setdefault("compact_chars", 0)
         with self._lock:
             self._conn.execute(
                 "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
                 "policy = ?, show_reasoning = ?, vision = ?, proactive = ?, "
-                "quiet_hours = ?, nightly_last = ?, paused = ? "
-                "WHERE user_id = ?",
+                "quiet_hours = ?, nightly_last = ?, paused = ?, "
+                "compact_chars = ? WHERE user_id = ?",
                 (vals["base_url"], vals["api_key"], vals["model"],
                  vals["policy"], vals["show_reasoning"], vals["vision"],
                  vals["proactive"], vals["quiet_hours"],
                  vals.get("nightly_last", 0),
-                 1 if vals.get("paused") else 0, user_id))
+                 1 if vals.get("paused") else 0,
+                 int(vals["compact_chars"]), user_id))
             self._conn.commit()
 
     def settings_set_nightly_last(self, user_id, value):
