@@ -401,7 +401,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             return
         think = _new_think()
         try:
-            resp = client.chat(cfg, messages, tools.TOOL_SCHEMAS,
+            resp = client.chat(cfg, messages, tools.schemas_for(cfg),
                                on_delta=on_delta)
         except client.LLMError as exc:
             if (_vision_mode(cfg) == "auto" and not img_stripped
@@ -481,6 +481,14 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 ok, out = False, f"no result: {exc!r}"
             emit("tool_result", {"call_id": c["id"], "ok": bool(ok),
                                  "output": str(out)[:4000]})
+            if ok and name in ("chat.list", "chat.read"):
+                # gh #47: chat reads are read-class (gate-free), so
+                # this status event is the user's ONLY view of them.
+                emit("status", {"text":
+                    f"agent read chat {args.get('chat_id')} for "
+                    f"context" if name == "chat.read"
+                    else "agent looked through your chat list for "
+                         "context"})
             messages.append({"role": "tool", "tool_call_id": c["id"],
                              "content": f"ok={ok} {out}"[:6000]})
             if ok and name == "message.attach":

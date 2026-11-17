@@ -39,6 +39,17 @@ def _fn(name, desc, props=None, required=None):
 _P = {"type": "string"}
 _I = {"type": "integer"}
 _XY = {"x": _I, "y": _I}
+_CHAT_SCHEMAS = [
+    _fn("chat.list", "List your own chats: id, title, kind, "
+        "updated. Side chats are hidden unless show_side.",
+        {"show_side": {"type": "boolean"}}),
+    _fn("chat.read", "Read one of your own chats, compacted to "
+        "text: user/assistant/system lines, tool rows as "
+        "name+status only. Paginate with after=<next_after>. "
+        "Read-only; another user's chat does not exist here.",
+        {"chat_id": _P, "after": _I, "limit": _I}, ["chat_id"]),
+]
+
 TOOL_SCHEMAS = [
     _fn("fs.list", "List files at path (default workspace root).",
         {"path": _P}),
@@ -115,8 +126,87 @@ if not SUBAGENT_ENABLED:
     TOOL_SCHEMAS = [s for s in TOOL_SCHEMAS
                     if s["function"]["name"] != "subagent.spawn"]
 
+TOOL_SCHEMAS = TOOL_SCHEMAS + _CHAT_SCHEMAS
+_CHAT_TOOLS = {s["function"]["name"] for s in _CHAT_SCHEMAS}
+# gh #47: per-call render caps for chat.read's tool surface.
+_CHAT_LIMIT = 200
+_CHAT_CAP = 12000
+
+
+def schemas_for(cfg):
+    """gh #47: the per-turn tool surface. cross_chat_reads off
+    REBUILDS the list without the chat.* tools -- acceptance:
+    "tool schemas rebuilt, not just refused" -- so the model never
+    sees a tool it cannot call. Default on; the Settings toggle
+    writes the same column."""
+    if cfg.get("cross_chat_reads", 1):
+        return TOOL_SCHEMAS
+    return [s for s in TOOL_SCHEMAS
+            if s["function"]["name"] not in _CHAT_TOOLS]
+
+
+def _chat_list(store, user_id, a):
+    rows = store.chats_list(user_id)
+    if not a.get("show_side"):
+        rows = [r for r in rows if r.get("kind") != "side"]
+    lines = [f"id={r['id']} title={r['title']!r} "
+             f"kind={r['kind']} updated={r['updated_at']}"
+             for r in rows]
+    return True, f"{len(rows)} chats\n" + "\n".join(lines)
+
+
+def _chat_read(store, user_id, a):
+    try:
+        target = int(str(a["chat_id"]).strip())
+    except (KeyError, ValueError):
+        return False, "chat not found"
+    if store.chat_get(user_id, target) is None:
+        # The same-user boundary IS the query predicate: a foreign
+        # id and a missing id return the identical string, so the
+        # tool cannot be probed for other users' chat existence.
+        return False, "chat not found"
+    after = int(a.get("after") or 0)
+    limit = min(max(int(a.get("limit") or _CHAT_LIMIT), 1),
+                _CHAT_LIMIT)
+    rows = store.events_after(target, after, limit=limit + 1)
+    more = len(rows) > limit
+    rows = rows[:limit]
+    store.chat_touch(user_id, target)
+    names: dict = {}
+    lines: list = []
+    total = 0
+    capped = False
+    for r in rows:
+        t, p = r["type"], r.get("payload") or {}
+        if t == "user_message":
+            line = f"user: {(p.get('text') or '')[:280]}"
+        elif t == "assistant_message":
+            line = f"assistant: {(p.get('text') or '')[:280]}"
+        elif t == "system":
+            line = f"system: {(p.get('text') or '')[:280]}"
+        elif t == "tool_call":
+            names[p.get("call_id")] = p.get("name") or "?"
+            continue  # the row shows as name+status at its result
+        elif t == "tool_result":
+            nm = names.get(p.get("call_id"), "?")
+            line = f"tool {nm} -> " \
+                   f"{'ok' if p.get('ok') else 'fail'}"
+        else:
+            continue  # deltas, thinking, status, summary, errors
+        if total + len(line) > _CHAT_CAP:
+            capped = True
+            break
+        lines.append(line)
+        total += len(line) + 1
+    nxt = rows[len(lines) - 1]["seq"] if capped else (
+        rows[-1]["seq"] if rows else after)
+    tail = f"next_after={nxt} more={'true' if (more or capped) else 'false'}"
+    head = f"chat {target}: {len(lines)} events after seq {after}"
+    return True, head + "\n" + "\n".join(lines) + "\n" + tail
+
 TOOL_CLASS = {
     "fs.list": "read", "fs.read": "read", "shell.readonly": "read",
+    "chat.list": "read", "chat.read": "read",
     "desktop.screenshot": "read", "desktop.cursor": "read",
     "desktop.windows": "read", "desktop.zoom": "read", "read_skill": "read",
     "shell": "write", "fs.write": "write", "desktop.click": "write",
@@ -253,6 +343,12 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
                                    fields["mime"], fields["size"],
                                    fields["path"], direction="assistant")
         return True, json.dumps(row)
+    if name in _CHAT_TOOLS:
+        if not cfg.get("cross_chat_reads", 1):
+            return False, "chat reads are off (Settings -> Agent)"
+        if name == "chat.list":
+            return _chat_list(store, user_id, a)
+        return _chat_read(store, user_id, a)
     return False, f"unknown tool {name}"
 
 

@@ -244,6 +244,8 @@ class Store:
             "ALTER TABLE crons ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE feed_items ADD COLUMN ref_id INTEGER",
             "ALTER TABLE settings ADD COLUMN compact_chars INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE settings ADD COLUMN cross_chat_reads "
+            "INTEGER NOT NULL DEFAULT 1",
         ):
             try:
                 self._conn.execute(stmt)
@@ -337,12 +339,14 @@ class Store:
             "SELECT base_url, api_key, model, policy, show_reasoning, "
             "vision, "
             "proactive, quiet_hours, nightly_last, paused, "
-            "compact_chars FROM settings WHERE user_id = ?",
+            "compact_chars, cross_chat_reads FROM settings "
+            "WHERE user_id = ?",
             (user_id,)).fetchone()
         if row is None:
             raise StoreError("user not found")
         out = dict(row)
         out["paused"] = bool(out["paused"])
+        out["cross_chat_reads"] = bool(out["cross_chat_reads"])
         return out
 
     def paused(self, user_id):
@@ -373,8 +377,11 @@ class Store:
         vals = dict(cur)
         if "paused" in fields and not isinstance(fields["paused"], bool):
             raise StoreError("paused must be true or false")
+        if ("cross_chat_reads" in fields
+                and not isinstance(fields["cross_chat_reads"], bool)):
+            raise StoreError("cross_chat_reads must be true or false")
         for k, v in fields.items():
-            if k == "paused":
+            if k in ("paused", "cross_chat_reads"):
                 vals[k] = bool(v)
             elif k in vals:
                 vals[k] = v
@@ -425,13 +432,16 @@ class Store:
                 "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
                 "policy = ?, show_reasoning = ?, vision = ?, proactive = ?, "
                 "quiet_hours = ?, nightly_last = ?, paused = ?, "
-                "compact_chars = ? WHERE user_id = ?",
+                "compact_chars = ?, cross_chat_reads = ? "
+                "WHERE user_id = ?",
                 (vals["base_url"], vals["api_key"], vals["model"],
                  vals["policy"], vals["show_reasoning"], vals["vision"],
                  vals["proactive"], vals["quiet_hours"],
                  vals.get("nightly_last", 0),
                  1 if vals.get("paused") else 0,
-                 int(vals["compact_chars"]), user_id))
+                 int(vals["compact_chars"]),
+                 1 if vals.get("cross_chat_reads") else 0,
+                 user_id))
             self._conn.commit()
 
     def settings_set_nightly_last(self, user_id, value):
@@ -466,6 +476,18 @@ class Store:
             "FROM chats WHERE id = ? AND user_id = ?",
             (chat_id, user_id)).fetchone()
         return dict(row) if row else None
+
+    def chat_touch(self, user_id, chat_id):
+        """gh #47: a scoped chat.read counts as activity on the chat
+        it reads: bump updated_at so recency-ordered lists reflect
+        it. Carries the same-user predicate (WHERE user_id): a
+        foreign id updates nothing."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE chats SET updated_at = ? "
+                "WHERE id = ? AND user_id = ?",
+                (self._now(), chat_id, user_id))
+            self._conn.commit()
 
     def chat_delete(self, user_id, chat_id):
         with self._lock:
@@ -519,11 +541,15 @@ class Store:
         return {"id": cur.lastrowid, "chat_id": chat_id, "seq": seq,
                 "type": type, "payload": payload, "created_at": now}
 
-    def events_after(self, chat_id, after_seq=0):
-        rows = self._conn.execute(
-            "SELECT id, chat_id, seq, type, payload, created_at FROM "
-            "events WHERE chat_id = ? AND seq > ? ORDER BY seq ASC",
-            (chat_id, after_seq)).fetchall()
+    def events_after(self, chat_id, after_seq=0, limit=None):
+        sql = ("SELECT id, chat_id, seq, type, payload, created_at "
+               "FROM events WHERE chat_id = ? AND seq > ? "
+               "ORDER BY seq ASC")
+        args = [chat_id, after_seq]
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(int(limit))
+        rows = self._conn.execute(sql, args).fetchall()
         out = []
         for r in rows:
             d = dict(r)

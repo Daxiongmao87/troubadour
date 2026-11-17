@@ -274,6 +274,22 @@ def main():
             pg.wait_for_selector("#set-proactive", timeout=8000)
             time.sleep(0.5)
 
+            # gh #47 regression: a second draw dispatched while the
+            # first /api/settings fetch is in flight must not append
+            # beside it. Two nav() calls in ONE evaluate: JS cannot
+            # resolve a fetch inside a synchronous task, so both
+            # draws are in flight before either append -- without
+            # draw()'s generation guard every settings id mounts
+            # twice (caught by the #47 UI gate at 375px).
+            pg.evaluate("() => { nav('settings'); nav('settings'); }")
+            pg.wait_for_selector("#set-proactive", timeout=8000)
+            time.sleep(0.5)
+            n_pro = pg.locator("#set-proactive").count()
+            n_cch = pg.locator("#set-crosschat").count()
+            check("settings: double nav mounts each field once",
+                  n_pro == 1 and n_cch == 1,
+                  f"proactive={n_pro} crosschat={n_cch}")
+
             # proactive dial -> off persists
             pg.select_option("#set-proactive", "off")
             time.sleep(0.8)

@@ -68,6 +68,8 @@ def _build_prompt(store, user_id):
                          f"[{g.get('subtitle','')}]")
     else:
         lines.append("(none)")
+    lines.append("For what led here, call chat.read on this chat "
+                 "instead of guessing at the history.")
     lines.append(
         "Write a short digest of what's worth doing next, and use "
         "idea.add to save 0-3 genuinely useful new ideas (source is "

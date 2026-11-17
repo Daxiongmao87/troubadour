@@ -642,6 +642,12 @@ function draw() {
       sessionStorage.setItem('tb-cs-' + state.chatId, String(cont.scrollTop));
     } catch (e) { /* storage full/private: in-memory copy stands */ }
   }
+  /* gh #47: render generation. Every async view fetches before it
+     appends; if a newer draw() starts while an older view's fetch is
+     in flight, the older call must NOT append beside the new one --
+     double-append mounts every id in the view twice. Async views
+     check draw.gen after their first await. */
+  draw.gen = (draw.gen || 0) + 1;
   inner.textContent = '';
   const sk = drawSkeleton();
   inner.appendChild(sk);
@@ -1746,7 +1752,9 @@ async function drawApprovals(root) {
 }
 
 async function drawSettings(root) {
+  const gen = draw.gen;
   const s = await api('/api/settings');
+  if (gen !== draw.gen) return;  // gh #47: newer draw owns the surface
   const g1 = el('div', 'settings-group');
   g1.appendChild(el('h3', null, 'LLM endpoint'));
   /* gh #11: labels bound by for/id; key masked with show/hide;
@@ -1829,11 +1837,28 @@ async function drawSettings(root) {
   });
   vf.appendChild(vis);
   g1.appendChild(vf);
+  /* gh #47: the cross-chat read tools (chat.list/chat.read). Off
+     removes them from the model's tool list entirely. */
+  const cf = el('div', 'field');
+  const clab = el('label', null, 'Cross-chat reads');
+  clab.htmlFor = 'set-crosschat';
+  cf.appendChild(clab);
+  const cch = el('select');
+  cch.id = 'set-crosschat';
+  ['on', 'off'].forEach((v) => {
+    const o = el('option', null, v); o.value = v;
+    if ((s.cross_chat_reads === false ? 'off' : 'on') === v)
+      o.selected = true;
+    cch.appendChild(o);
+  });
+  cf.appendChild(cch);
+  g1.appendChild(cf);
   const save = el('button', 'btn btn--primary btn--sm', 'Save');
   save.onclick = async () => {
     const body = { base_url: url.value, model: model.value,
                    policy: pol.value, show_reasoning: rea.value,
-                   vision: vis.value };
+                   vision: vis.value,
+                   cross_chat_reads: cch.value === 'on' };
     if (key.value) body.api_key = key.value;
     try {
       await api('/api/settings', { method: 'PUT', body });
