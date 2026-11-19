@@ -58,6 +58,16 @@ def main() -> None:
                        return Math.round(innerHeight - r.bottom); }""")
         check("composer_bottom_in_empty_chat", abs(gap) <= 4, f"gap={gap}")
         # Seed 80 events client-side (same path a live WS flood takes).
+        # The new-chat click's draw() runs renderChat: textContent wipe,
+        # then a time-sliced fill (step() yields every ~16 ms). Injecting
+        # into that window loses the events to the fill's wipe - the race
+        # that crashed 1/4 runs ISOLATED on a quiet machine (loop probe
+        # 2026-11-19, /tmp/render_loop_*.log, 4 identical signatures at
+        # line 69). Deterministic: renderChat sets filling=true at the
+        # wipe and releases it only when the slice drains, so
+        # filling===false means the fill is over, no wipe can land.
+        page.wait_for_function("() => state.chatId && filling === false",
+                               timeout=15000)
         page.evaluate(
             """(cid) => {
               for (let i = 1; i <= 80; i++) {
