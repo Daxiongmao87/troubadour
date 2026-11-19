@@ -741,6 +741,11 @@ function drawChat(root) {
   pill.onclick = () => {
     const sc = $('.content');
     sc.scrollTop = sc.scrollHeight;
+    /* gh #54: a stray wide element pans .chat__scroll sideways and
+       nothing else ever brings it back — jump-to-latest owes the
+       horizontal reset too. The chat-switch restore path needs no
+       twin: drawChat rebuilds .chat__scroll, so it is born at 0. */
+    scroll.scrollLeft = 0;
     pillNew = false;
     pill.hidden = true;
   };

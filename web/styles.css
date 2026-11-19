@@ -481,6 +481,12 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   overflow-wrap: anywhere;
 }
 .bubble a { word-break: break-all; }
+/* gh #54: min-width:0 clears the flex item's floor, but pre.codeblock
+   is white-space:pre and cannot wrap - the item grew to max-content and
+   blew past the bubble (live pan=583 at 420px, 503 at 900px, scroller
+   396/979). The ceiling completes the clamp: the body stops at the
+   bubble and the pre's own overflow-x:auto finally scrolls internally. */
+.bubble > .b__body { max-width: 100%; }
 
 .tool {
   margin: 4px 0 2px;
