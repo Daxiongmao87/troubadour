@@ -184,8 +184,7 @@ class Engine:
             return
         if attachments:
             self._copy_to_sandbox(user_id, chat_id, attachments)
-        evs0 = self.store.events_after(chat_id, 0)
-        seq0 = evs0[-1]["seq"] if evs0 else 0
+        seq0 = self.store.events_last_seq(chat_id)
         try:
             run_turn(user_id, chat_id, text, store=self.store,
                      sandbox=self.manager, cfg=cfg,
@@ -424,23 +423,31 @@ class Engine:
                         continue
                     uid = cron["user_id"]
                     chat_id = self.store.assistant_chat(uid)
+                    # gh #53: the digest may only carry what this cron
+                    # turn stores - capture the tip before submitting.
+                    seq0 = self.store.events_last_seq(chat_id)
                     self.submit_user_message(uid, chat_id, cron["prompt"],
                                              source="engine",
                                              label="Scheduled task")
                     # post a digest feed row once the turn finishes
-                    def _wait_and_post(u=uid, c=chat_id):
-                        deadline = time.time() + 60
+                    def _wait_and_post(u=uid, c=chat_id, s0=seq0):
+                        deadline = time.time() + config.CRON_WAIT_S
                         while self.is_busy(c) and time.time() < deadline:
                             time.sleep(0.2)
+                        # gh #53: a turn still running at the deadline
+                        # earns no digest row - harvesting now would
+                        # post an older turn's text as this one's.
+                        if self.is_busy(c):
+                            return
                         # gh #43: a cron digest is background
                         # reporting, not an interruption - it obeys the
                         # only-important dial; and a turn that said
                         # nothing surfaces nothing.
                         from .nightly import _digest_text
-                        text = _digest_text(self.store.events_after(c, 0))
+                        text = _digest_text(self.store.events_after(c, s0))
                         if not text:
                             return
-                        feed_post(u, "digest", "Cron summary", text,
+                        feed_post(u, "digest", "Cron summary", text[:200],
                                   chat_id=c, important=False)
                     threading.Thread(target=_wait_and_post, daemon=True).start()
             except Exception:  # noqa: BLE001 - loop must not die

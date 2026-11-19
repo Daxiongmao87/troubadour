@@ -108,21 +108,32 @@ def _fire(user_id):
         return
     chat_id = store.assistant_chat(user_id)
     prompt = _build_prompt(store, user_id)
+    # gh #53: everything stored before this tip belongs to previous
+    # turns or compaction windows - the digest may carry only what
+    # this turn stores after it.
+    seq0 = store.events_last_seq(chat_id)
     engine.submit_user_message(user_id, chat_id, prompt, source="engine",
                                label="Nightly review")
     # wait for completion
-    deadline = time.time() + 120
+    deadline = time.time() + config.NIGHTLY_WAIT_S
     while engine.is_busy(chat_id) and time.time() < deadline:
         time.sleep(0.5)
+    # gh #53: a turn still running at the deadline earns no digest row
+    # - harvesting now would post some older turn's text as this
+    # turn's summary. Cadence still advances so the loop does not
+    # retry all day.
+    if engine.is_busy(chat_id):
+        store.settings_set_nightly_last(user_id, time.time())
+        return
     # gh #43: blank assistant text posts nothing - an empty digest is
     # noise; cadence still advances so the loop does not retry all day.
-    text = _digest_text(store.events_after(chat_id, 0))
+    text = _digest_text(store.events_after(chat_id, seq0))
     if not text:
         store.settings_set_nightly_last(user_id, time.time())
         return
     from .feed import feed_post
-    feed_post(user_id, "digest", "Nightly digest", text, chat_id=chat_id,
-              important=True)
+    feed_post(user_id, "digest", "Nightly digest", text[:200],
+              chat_id=chat_id, important=True)
     store.settings_set_nightly_last(user_id, time.time())
 
 

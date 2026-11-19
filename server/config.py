@@ -100,6 +100,13 @@ SUBAGENT_MAX = int(_env("TROUBADOUR_SUBAGENT_MAX", "4"))
 
 #: When true, the nightly pass thread starts with the app.
 NIGHTLY_ENABLED = _env("TROUBADOUR_NIGHTLY_ENABLED", "true") == "true"
+#: Seconds the nightly digest waits for its own turn to finish before
+#: harvesting it (gh #53). A turn still running at the deadline posts
+#: no digest row at all; cadence advances regardless.
+NIGHTLY_WAIT_S = int(_env("TROUBADOUR_NIGHTLY_WAIT_S", "120"))
+#: Seconds a cron digest waits for its own turn before harvesting
+#: (gh #53); same no-post-while-busy rule.
+CRON_WAIT_S = int(_env("TROUBADOUR_CRON_WAIT_S", "60"))
 
 #: When true, the subagent.spawn tool is available.
 SUBAGENT_ENABLED = _env("TROUBADOUR_SUBAGENT_ENABLED", "false") == "true"

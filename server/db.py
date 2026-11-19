@@ -660,6 +660,15 @@ class Store:
         return {"id": cur.lastrowid, "chat_id": chat_id, "seq": seq,
                 "type": type, "payload": payload, "created_at": now}
 
+    def events_last_seq(self, chat_id):
+        """Highest stored seq in this chat (0 when empty). Taken before
+        a turn is submitted, it is the tip that scopes digest harvests
+        to the events the turn itself stores (gh #53)."""
+        row = self._conn.execute(
+            "SELECT MAX(seq) FROM events WHERE chat_id = ?",
+            (chat_id,)).fetchone()
+        return int(row[0] or 0)
+
     def events_after(self, chat_id, after_seq=0, limit=None):
         sql = ("SELECT id, chat_id, seq, type, payload, created_at "
                "FROM events WHERE chat_id = ? AND seq > ? "
