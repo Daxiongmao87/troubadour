@@ -338,6 +338,10 @@ def _maybe_compact(store, chat_id, cfg, emit, system):
         emit("status", {"text": "compaction failed unexpectedly; "
                                 "context sent unshrunk"})
 
+# gh #55: a model that mis-serialises tool calls emits them on the
+# text channel (live chat 405 seq 646); that text is not an answer.
+_PSEUDO_TC = re.compile(r"<tool_call|<function=|<parameter=")
+
 
 def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
              gate, depth=0):
@@ -373,6 +377,10 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if _vision_mode(cfg) != "off" else None
     takeover_notified = False
     img_stripped = False
+    # gh #55: a contentless completion retries exactly once; the
+    # second blank ends the turn with a named error, never a third
+    # upstream call.
+    blank_retried = False
     # gh #45: rows attached during tool rounds ride the final emit.
     turn_atts: list = []
 
@@ -439,7 +447,27 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
         if not calls:
-            payload = {"text": content or ""}
+            text = (content or "").strip()
+            if text and _PSEUDO_TC.search(text):
+                # gh #55: a tool call rendered as plain text is not
+                # an answer - name it, run nothing, end the turn.
+                emit("status", {"text": "model emitted a tool call "
+                                        "as plain text - not run"})
+                return
+            if not text:
+                # gh #55: a blank completion does not end the turn
+                # with an empty bubble; retry once on an unchanged
+                # message list, then fail loudly with the cause.
+                if not blank_retried:
+                    blank_retried = True
+                    continue
+                fr = resp.get("finish_reason")
+                emit("error", {"text": "model returned no content "
+                                       "after retry"
+                               + (f" (finish_reason={fr})"
+                                  if fr else "")})
+                return
+            payload = {"text": content}
             if turn_atts:
                 payload["attachments"] = turn_atts
             emit("assistant_message", payload)

@@ -39,6 +39,8 @@ def _collect_stream(resp, on_delta):
     content = ""
     reason = ""
     calls = {}
+    usage = None
+    finish = None
     # chunk_size=1: the default 512 makes urllib3's read(512) block for
     # 512 bytes on the unknown-length body, and SSE frames are far
     # smaller than 512 B — the default silently delivers the whole
@@ -55,42 +57,59 @@ def _collect_stream(resp, on_delta):
         if data == "[DONE]":
             break
         try:
-            delta = json.loads(data)["choices"][0].get("delta", {})
-        except (KeyError, IndexError, json.JSONDecodeError):
+            chunk = json.loads(data)
+        except json.JSONDecodeError:
             continue
-        rtext = delta.get("reasoning_content") or delta.get("reasoning")
-        # gh #38: deltas arrive on two channels. Reasoning (llama.cpp/
-        # vLLM/Ollama reasoning_content, OpenRouter-style reasoning)
-        # accumulates separately and reaches the caller tagged; the
-        # back-compatible payload rule (absent channel = content) is
-        # applied by the caller when it publishes frames.
-        if rtext:
-            reason += rtext
-            if on_delta:
-                on_delta(rtext, "reasoning")
-        piece = delta.get("content")
-        if piece:
-            content += piece
-            if on_delta:
-                on_delta(piece, "content")
-        for tc in delta.get("tool_calls") or []:
-            slot = calls.setdefault(tc.get("index", 0),
-                                    {"id": "", "name": "", "arguments": ""})
-            if tc.get("id"):
-                slot["id"] = tc["id"]
-            fn = tc.get("function") or {}
-            if fn.get("name"):
-                slot["name"] = fn["name"]
-            if fn.get("arguments"):
-                slot["arguments"] += fn["arguments"]
+        # gh #55 fix 2: usage frames carry no choices; harvest them
+        # before the delta parse bails on the missing choice.
+        usage = chunk.get("usage") or usage
+        choice = (chunk.get("choices") or [{}])[0]
+        if choice.get("finish_reason"):
+            # gh #55 fix 2: finish_reason rides the final chunk of a
+            # stream; without it a blank completion's cause (length,
+            # content_filter, router hiccup) is undiagnosable.
+            finish = choice["finish_reason"]
+        if choice.get("delta"):
+            # gh #55: finish/usage frames reach here with an empty
+            # choice; parsing a {} delta used to NameError on rtext.
+            # gh #38: deltas arrive on two channels. Reasoning
+            # (llama.cpp/vLLM/Ollama reasoning_content,
+            # OpenRouter-style reasoning) accumulates separately and
+            # reaches the caller tagged; the back-compatible payload
+            # rule (absent channel = content) is applied by the
+            # caller when it publishes frames.
+            delta = choice["delta"]
+            rtext = (delta.get("reasoning_content")
+                     or delta.get("reasoning"))
+            if rtext:
+                reason += rtext
+                if on_delta:
+                    on_delta(rtext, "reasoning")
+            piece = delta.get("content")
+            if piece:
+                content += piece
+                if on_delta:
+                    on_delta(piece, "content")
+            for tc in delta.get("tool_calls") or []:
+                slot = calls.setdefault(
+                    tc.get("index", 0),
+                    {"id": "", "name": "", "arguments": ""})
+                if tc.get("id"):
+                    slot["id"] = tc["id"]
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    slot["name"] = fn["name"]
+                if fn.get("arguments"):
+                    slot["arguments"] += fn["arguments"]
     tool_calls = [calls[k] for k in sorted(calls)]
     return {"content": content or None,
             "reasoning": reason or None,
             "tool_calls": tool_calls,
-            # the SSE collector does not parse usage frames; the plain
-            # path carries it (gh #49 compaction status) and the
-            # stream path says so instead of lying with {}.
-            "usage": None}
+            # gh #55 fix 2: usage frames (no choices) are harvested;
+            # endpoints that send none still report None, not a lying
+            # {} (gh #49 rule preserved).
+            "usage": usage,
+            "finish_reason": finish}
 
 
 def chat(cfg, messages, tools=None, on_delta=None):
@@ -117,15 +136,22 @@ def chat(cfg, messages, tools=None, on_delta=None):
     # callback): parse normally. SSE-parsing a JSON body truncates the
     # turn to empty content and zero tool_calls.
     body = resp.json()
-    msg = body["choices"][0]["message"]
+    choice = body["choices"][0]
+    msg = choice["message"]
     calls = []
     for tc in msg.get("tool_calls") or []:
         fn = tc.get("function") or {}
         calls.append({"id": tc.get("id", ""), "name": fn.get("name", ""),
                       "arguments": fn.get("arguments", "")})
     return {"content": msg.get("content"),
-            "reasoning": msg.get("reasoning_content"),
+            # non-standard field: some servers answer in reasoning_content
+            "reasoning": (msg.get("reasoning_content")
+                          or msg.get("reasoning")),
             "tool_calls": calls,
+            # gh #55 fix 2: finish_reason from the plain choice; the
+            # blank-completion error text names it so the cause is on
+            # the record, not a guess to re-derive later.
+            "finish_reason": choice.get("finish_reason"),
             # gh #49: prompt_tokens from the endpoint is the real
             # window size; the compaction status reports it when the
             # server sends usage (OpenAI-compatible servers may not).
