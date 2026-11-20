@@ -337,22 +337,29 @@ class Engine:
                 return True
         return False
 
-    def deliver_check_in(self, user_id, chat_id, interest_id, text, now, important=False):
-        """Publish an eligible check-in as an assistant message, at most once."""
+    def deliver_check_in(self, user_id, chat_id, interest_id, text, now,
+                         important=False, update_key=None, watch_url=None):
+        """Publish an eligible assistant update and guard against duplicates."""
         with self._lock:
             if chat_id in self._busy:
-                return
+                return False
             settings = self.store.settings_get(user_id)
             allowed = ("all", "only-important") if important else ("all",)
             if settings["paused"] or settings["proactive"] not in allowed:
-                return
-            active = {row["id"] for row in self.store.interest_list(user_id, now)
+                return False
+            active = {row["id"]: row for row in self.store.interest_list(user_id, now)
                       if row["state"] == "active"}
-            if interest_id not in active or self.store.follow_up_sent(chat_id, interest_id):
-                return
+            if interest_id not in active:
+                return False
+            if watch_url and active[interest_id]["source"] != watch_url:
+                return False
+            if self.store.follow_up_sent(chat_id, interest_id, update_key):
+                return True
             self.emit(chat_id, "assistant_message", {
                 "text": text, "source": "engine", "follow_up_interest_id": interest_id,
+                "follow_up_update_key": update_key,
             })
+            return True
 
     def feed_post(self, user_id, kind, title, body, chat_id=None,
                   important=False, ref_id=None):

@@ -113,6 +113,8 @@ def _fire(user_id):
         ("Interest distillation", lambda: interests.distill(store, user_id, settings, int(now))),
         ("Public watch checks", lambda: interests.check_external(
             store, engine, user_id, settings, int(now))),
+        ("Browser watch checks", lambda: interests.check_browser(
+            store, engine, user_id, settings, int(now))),
         ("Open thread checks", lambda: interests.check_in(
             store, engine, user_id, settings, int(now))),
         ("Feed generation", lambda: feed_posts.generate(store, user_id, settings)),

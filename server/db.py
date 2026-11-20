@@ -256,6 +256,11 @@ class Store:
                 expires_at INTEGER NOT NULL,
                 UNIQUE (user_id, topic, kind)
             );
+            CREATE TABLE IF NOT EXISTS interest_pages (
+                interest_id INTEGER PRIMARY KEY REFERENCES interests(id) ON DELETE CASCADE,
+                url TEXT NOT NULL,
+                body TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS attachments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -797,15 +802,40 @@ class Store:
                 "UPDATE interests SET state = 'retired', evidence = '[]' "
                 "WHERE user_id = ? AND id = ? "
                 "AND state != 'retired'", (user_id, interest_id))
+            if cursor.rowcount:
+                self._conn.execute(
+                    "DELETE FROM interest_pages WHERE interest_id = ?", (interest_id,))
             self._conn.commit()
             return cursor.rowcount == 1
 
-    def follow_up_sent(self, chat_id, interest_id):
+    def interest_page(self, user_id, interest_id, url):
+        """Load an account-owned watch baseline for the same URL."""
+        row = self._conn.execute(
+            "SELECT p.body FROM interest_pages p JOIN interests i ON i.id = p.interest_id "
+            "WHERE i.user_id = ? AND i.id = ? AND p.url = ?",
+            (user_id, interest_id, url)).fetchone()
+        return row["body"] if row else ""
+
+    @_rolls_back
+    def interest_page_save(self, user_id, interest_id, url, body, now):
+        """Replace the baseline while the account still watches this URL."""
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO interest_pages (interest_id, url, body) "
+                "SELECT id, source, ? FROM interests WHERE user_id = ? AND id = ? "
+                "AND state = 'active' AND source = ? AND expires_at > ? "
+                "ON CONFLICT (interest_id) DO UPDATE SET "
+                "url = excluded.url, body = excluded.body",
+                (body, user_id, interest_id, url, now))
+            self._conn.commit()
+
+    def follow_up_sent(self, chat_id, interest_id, update_key=None):
         """Check the durable transcript for an already delivered check-in."""
         return self._conn.execute(
             "SELECT 1 FROM events WHERE chat_id = ? AND type = 'assistant_message' "
-            "AND json_extract(payload, '$.follow_up_interest_id') = ? LIMIT 1",
-            (chat_id, interest_id)).fetchone() is not None
+            "AND json_extract(payload, '$.follow_up_interest_id') = ? "
+            "AND json_extract(payload, '$.follow_up_update_key') IS ? LIMIT 1",
+            (chat_id, interest_id, update_key)).fetchone() is not None
 
     # -- goals / ideas ---------------------------------------------------------------
 
