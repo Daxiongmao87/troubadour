@@ -1296,3 +1296,31 @@ details.b__attach__text pre {
   border-radius: var(--radius-sm); background: var(--surface);
   font-family: ui-monospace, monospace; font-size: 13px;
   white-space: pre-wrap; word-break: break-word; }
+
+/* Feed prompt editor */
+.feed-prompt { margin: 0 0 16px; }
+.feed-prompt label { display: block; margin-bottom: 6px; }
+.feed-prompt textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.feed-prompt__status { margin-inline-start: 8px; }
+
+.interest-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}

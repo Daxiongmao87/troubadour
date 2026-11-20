@@ -1,10 +1,13 @@
 """Nightly proactive pass: per-user batch turn + digest feed row."""
 import json
+import logging
 import threading
 import time
 
 from . import config
-from . import deps
+from . import deps, feed_posts, interests
+
+log = logging.getLogger(__name__)
 
 
 def _parse_quiet_hours(settings):
@@ -105,6 +108,23 @@ def _fire(user_id):
     if not _quiet_ok(settings, now):
         return
     if engine.user_busy(user_id):
+        return
+    for job in (
+        ("Interest distillation", lambda: interests.distill(store, user_id, settings, int(now))),
+        ("Public watch checks", lambda: interests.check_external(
+            store, engine, user_id, settings, int(now))),
+        ("Open thread checks", lambda: interests.check_in(
+            store, engine, user_id, settings, int(now))),
+        ("Feed generation", lambda: feed_posts.generate(store, user_id, settings)),
+    ):
+        if engine.user_busy(user_id) or store.paused(user_id):
+            return
+        label, run = job
+        try:
+            run()
+        except Exception as exc:
+            log.warning("%s failed for account %s (%s)", label, user_id, type(exc).__name__)
+    if engine.user_busy(user_id) or store.paused(user_id):
         return
     chat_id = store.assistant_chat(user_id)
     prompt = _build_prompt(store, user_id)

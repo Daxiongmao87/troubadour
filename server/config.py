@@ -117,3 +117,6 @@ def ensure_paths():
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     Path(SANDBOX_ROOT).mkdir(parents=True, exist_ok=True)
     Path(UPLOAD_ROOT).mkdir(parents=True, exist_ok=True)
+
+# Country used for the public Steam storefront when checking game sales.
+STEAM_WATCH_COUNTRY = _env("TROUBADOUR_STEAM_WATCH_COUNTRY", "US").upper()

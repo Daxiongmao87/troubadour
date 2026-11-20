@@ -123,6 +123,22 @@ def settings_get(request: Request):
     return s
 
 
+@router.get("/interests")
+def interests_list(request: Request):
+    """Return the signed-in account's inferred interests and evidence."""
+    user = user_from_request(request)
+    return store.interest_list(user["id"], int(time.time()))
+
+
+@router.delete("/interests/{interest_id}")
+def interest_delete(interest_id: int, request: Request):
+    """Remove an inferred interest from future scheduled work."""
+    user = user_from_request(request)
+    if not store.interest_retire(user["id"], interest_id):
+        return _err(404, "interest not found")
+    return {"ok": True}
+
+
 @router.put("/settings")
 def settings_put(body: dict, request: Request):
     user = user_from_request(request)
@@ -344,7 +360,19 @@ def feed_list_route(request: Request, after: int = 0):
     # unseen count across all items
     all_items = store.feed_list(user["id"], after_id=0)
     unseen = sum(1 for r in all_items if r.get("seen_at") is None)
-    return {"items": rows_desc, "unseen": unseen}
+    return {"items": rows_desc, "unseen": unseen,
+            "prompt": store.feed_prompt_get(user["id"])}
+
+
+@router.put("/feed/prompt")
+def feed_prompt_put(body: dict, request: Request):
+    """Save the signed-in account's Feed prompt."""
+    user = user_from_request(request)
+    try:
+        store.feed_prompt_put(user["id"], body.get("prompt"))
+    except StoreError as exc:
+        return _err(400, str(exc))
+    return {"ok": True}
 
 
 @router.post("/feed/{item_id}/seen")

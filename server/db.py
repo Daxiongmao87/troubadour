@@ -79,6 +79,22 @@ def _rolls_back(fn):
     return inner
 
 
+_FEED_SCHEMA = """CREATE TABLE IF NOT EXISTS feed_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                chat_id INTEGER,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL CHECK (
+                    kind IN ('work_done','found','alert','digest','needs_you','post')),
+                important INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL,
+                seen_at REAL,
+                ref_id INTEGER,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )"""
+
+
 class Store:
     """Owns all persistent state for the Troubadour server."""
 
@@ -229,17 +245,16 @@ class Store:
                 PRIMARY KEY (user_id, skill_id),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
-                        CREATE TABLE IF NOT EXISTS feed_items (
+            CREATE TABLE IF NOT EXISTS interests (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                chat_id INTEGER,
-                title TEXT NOT NULL,
-                body TEXT NOT NULL DEFAULT '',
-                kind TEXT NOT NULL CHECK (kind IN ('work_done','found','alert','digest','needs_you')),
-                important INTEGER NOT NULL DEFAULT 0,
-                created_at REAL NOT NULL,
-                seen_at REAL,
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                topic TEXT NOT NULL COLLATE NOCASE,
+                kind TEXT NOT NULL CHECK (kind IN ('interest', 'open_question', 'watch')),
+                state TEXT NOT NULL CHECK (state IN ('active', 'dormant', 'retired')),
+                evidence TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                UNIQUE (user_id, topic, kind)
             );
             CREATE TABLE IF NOT EXISTS attachments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -255,6 +270,8 @@ class Store:
             );
             """
         )
+        self._conn.execute(_FEED_SCHEMA)
+        self._migrate_feed_posts()
         # gh #38: first additive migration in this store (sqlite has
         # no ADD COLUMN IF NOT EXISTS): the duplicate-column try/
         # except guard is the convention future columns follow.
@@ -274,7 +291,8 @@ class Store:
             "ALTER TABLE settings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE settings ADD COLUMN vision TEXT NOT NULL DEFAULT 'auto'",
             "ALTER TABLE crons ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
-            "ALTER TABLE feed_items ADD COLUMN ref_id INTEGER",
+            "ALTER TABLE interests ADD COLUMN source TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE settings ADD COLUMN feed_prompt TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE settings ADD COLUMN compact_chars INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE settings ADD COLUMN cross_chat_reads "
             "INTEGER NOT NULL DEFAULT 1",
@@ -308,6 +326,33 @@ class Store:
             "FROM users u WHERE u.id NOT IN ("
             "SELECT user_id FROM chats WHERE kind = 'assistant')",
             (now, now))
+        self._conn.commit()
+
+    def _migrate_feed_posts(self):
+        """Extend the feed kind constraint while preserving existing rows."""
+        self._conn.execute("BEGIN IMMEDIATE")
+        schema = self._conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name = 'feed_items'"
+        ).fetchone()[0]
+        if "'post'" not in schema:
+            columns = ("id, user_id, chat_id, title, body, kind, important, "
+                       "created_at, seen_at")
+            if "ref_id" in schema:
+                columns += ", ref_id"
+            self._conn.execute("ALTER TABLE feed_items RENAME TO old_feed_items")
+            self._conn.execute(_FEED_SCHEMA)
+            self._conn.execute(
+                f"INSERT INTO feed_items ({columns}) SELECT {columns} FROM old_feed_items")
+            self._conn.execute(
+                "UPDATE sqlite_sequence SET seq = MAX(seq, (SELECT seq FROM "
+                "sqlite_sequence WHERE name = 'old_feed_items')) WHERE "
+                "name = 'feed_items' AND EXISTS (SELECT 1 FROM sqlite_sequence "
+                "WHERE name = 'old_feed_items')")
+            self._conn.execute(
+                "INSERT INTO sqlite_sequence (name, seq) SELECT 'feed_items', seq "
+                "FROM sqlite_sequence WHERE name = 'old_feed_items' AND NOT EXISTS "
+                "(SELECT 1 FROM sqlite_sequence WHERE name = 'feed_items')")
+            self._conn.execute("DROP TABLE old_feed_items")
         self._conn.commit()
 
     @staticmethod
@@ -409,6 +454,26 @@ class Store:
         out["paused"] = bool(out["paused"])
         out["cross_chat_reads"] = bool(out["cross_chat_reads"])
         return out
+
+    def feed_prompt_get(self, user_id):
+        """Return the account's saved Feed prompt."""
+        row = self._conn.execute(
+            "SELECT feed_prompt FROM settings WHERE user_id = ?",
+            (user_id,)).fetchone()
+        if row is None:
+            raise StoreError("user not found")
+        return row["feed_prompt"]
+
+    @_rolls_back
+    def feed_prompt_put(self, user_id, prompt):
+        """Save or clear the account's Feed prompt."""
+        if not isinstance(prompt, str):
+            raise StoreError("Feed prompt must be text")
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET feed_prompt = ? WHERE user_id = ?",
+                (prompt, user_id))
+            self._conn.commit()
 
     def paused(self, user_id):
         """True when the user has paused their agent (gh #39)."""
@@ -685,6 +750,63 @@ class Store:
             out.append(d)
         return out
 
+    def recent_user_messages(self, user_id, limit=30):
+        """Return bounded, account-scoped excerpts of human chat messages."""
+        rows = self._conn.execute(
+            "SELECT e.chat_id, e.seq, e.created_at, e.payload "
+            "FROM events e JOIN chats c ON c.id = e.chat_id "
+            "WHERE c.user_id = ? AND e.type = 'user_message' "
+            "AND COALESCE(json_extract(e.payload, '$.source'), 'user') = 'user' "
+            "ORDER BY e.id DESC LIMIT ?", (user_id, limit)).fetchall()
+        return [
+            {"chat_id": row["chat_id"], "seq": row["seq"],
+             "created_at": row["created_at"],
+             "text": (json.loads(row["payload"]).get("text") or "")[:1000]}
+            for row in rows
+        ]
+
+    @_rolls_back
+    def interest_record(self, user_id, topic, kind, state, evidence, now, source=""):
+        """Record a grounded interest while preserving explicit retirements."""
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO interests (user_id, topic, kind, state, evidence, "
+                "created_at, expires_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (user_id, topic, kind) DO UPDATE SET "
+                "state = excluded.state, evidence = excluded.evidence, source = excluded.source, "
+                "expires_at = excluded.expires_at WHERE interests.state != 'retired' "
+                "AND (interests.evidence != excluded.evidence OR interests.source != excluded.source)",
+                (user_id, topic, kind, state, json.dumps(evidence), now,
+                 max(item["created_at"] for item in evidence) + 30 * 86400, source))
+            self._conn.commit()
+
+    def interest_list(self, user_id, now):
+        """List the account's current interests and their chat evidence."""
+        rows = self._conn.execute(
+            "SELECT id, topic, kind, state, evidence, created_at, expires_at, source "
+            "FROM interests WHERE user_id = ? AND state != 'retired' "
+            "AND expires_at > ? ORDER BY created_at DESC, id DESC",
+            (user_id, now)).fetchall()
+        return [dict(row, evidence=json.loads(row["evidence"])) for row in rows]
+
+    @_rolls_back
+    def interest_retire(self, user_id, interest_id):
+        """Retire an interest owned by this account."""
+        with self._lock:
+            cursor = self._conn.execute(
+                "UPDATE interests SET state = 'retired', evidence = '[]' "
+                "WHERE user_id = ? AND id = ? "
+                "AND state != 'retired'", (user_id, interest_id))
+            self._conn.commit()
+            return cursor.rowcount == 1
+
+    def follow_up_sent(self, chat_id, interest_id):
+        """Check the durable transcript for an already delivered check-in."""
+        return self._conn.execute(
+            "SELECT 1 FROM events WHERE chat_id = ? AND type = 'assistant_message' "
+            "AND json_extract(payload, '$.follow_up_interest_id') = ? LIMIT 1",
+            (chat_id, interest_id)).fetchone() is not None
+
     # -- goals / ideas ---------------------------------------------------------------
 
     @_rolls_back
@@ -811,8 +933,9 @@ class Store:
     @_rolls_back
     def feed_add(self, user_id, kind, title, body, chat_id=None,
                  important=False, ref_id=None):
+        """Add a feed event or authored post to an account."""
         if kind not in ("work_done", "found", "alert", "digest",
-                        "needs_you"):
+                        "needs_you", "post"):
             raise StoreError("invalid feed kind")
         with self._lock:
             cur = self._conn.execute(

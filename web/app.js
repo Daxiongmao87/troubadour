@@ -847,12 +847,22 @@ function drawChat(root) {
   state.events = state.events.filter((e) => e.chat_id !== state.chatId);
   state.queued = [];
   const qcid = state.chatId;
+  const evidenceSeq = state.evidenceSeq;
+  state.evidenceSeq = null;
   Promise.all([fetchEvents(),
     api(`/api/chats/${qcid}/queued`).catch(() => [])])
     .then(([, q]) => {
       /* gh #24 reload parity: live engine queue paints the same rows. */
       if (state.chatId === qcid) state.queued = Array.isArray(q) ? q : [];
       renderChat(() => {
+        const target = evidenceSeq && inner.querySelector(`[data-event-seq="${evidenceSeq}"]`);
+        if (target) {
+          target.scrollIntoView({ block: 'center' });
+          target.tabIndex = -1;
+          target.focus({ preventScroll: true });
+          pillSync();
+          return;
+        }
         const sc = $('.content');
         let saved = state.chatScroll[state.chatId];
         const mem = sessionStorage.getItem('tb-cs-' + state.chatId);
@@ -944,7 +954,10 @@ function renderChat(done) {
     while (i < evs.length) {
       try {
         const node = renderEvent(evs[i]);
-        if (node) inner.appendChild(node);
+        if (node) {
+          node.dataset.eventSeq = evs[i].seq;
+          inner.appendChild(node);
+        }
       } catch (e) {
         /* One bad row must not wedge the chat: skip it visibly, keep
            filling, leave the console receipt (seq + error). */
@@ -1319,24 +1332,60 @@ function renderApproval(ev, p) {
 /* ---------------- tabs ---------------- */
 
 async function drawFeed(root) {
+  const generation = draw.gen;
   const data = await api('/api/feed');
+  if (generation !== draw.gen) return;
   const items = (data && data.items) || [];
   setFeedBadge((data && data.unseen) || 0);
   const pendingIds = await pendingApprovalIds();
+  if (generation !== draw.gen) return;
   const sec = el('section', 'section');
   sec.appendChild(el('h2', 'section__title', 'Feed'));
+  sec.appendChild(feedPromptForm(data.prompt || ''));
   const list = el('div', 'feed-list');
   if (!items.length) {
-    list.appendChild(el('div', 'empty--section', 'Nothing in your feed yet.'));
+    list.appendChild(el('div', 'empty--section', 'Posts will appear here as your agent gets to know your interests.'));
   }
   items.forEach((i) => list.appendChild(feedItem(i, pendingIds)));
   sec.appendChild(list);
   root.appendChild(sec);
 }
 
+// Save the prompt in place and keep the draft visible if the request fails.
+function feedPromptForm(initialPrompt) {
+  const form = el('form', 'feed-prompt');
+  const label = el('label', null, 'Feed prompt');
+  label.htmlFor = 'feed-prompt';
+  const field = el('textarea');
+  field.id = label.htmlFor;
+  field.rows = 3;
+  field.placeholder = 'Make me a feed about my interests. Keep the tone clear and direct.';
+  field.value = initialPrompt;
+  const save = el('button', 'btn btn--sm btn--primary', 'Save prompt');
+  const status = el('span', 'feed-prompt__status');
+  status.setAttribute('role', 'status');
+  form.append(label, field, save, status);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (save.disabled) return;
+    save.disabled = field.readOnly = true;
+    status.textContent = 'Saving…';
+    try {
+      await api('/api/feed/prompt', { method: 'PUT', body: { prompt: field.value } });
+      status.textContent = 'Prompt saved';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      save.disabled = field.readOnly = false;
+    }
+  };
+  field.oninput = () => { status.textContent = ''; };
+  return form;
+}
+
 function feedKindLabel(k) {
   return ({ work_done: 'Work done', found: 'Found', alert: 'Alert',
-    digest: 'Digest', needs_you: 'Needs you' })[k] || k;
+    digest: 'Digest', needs_you: 'Needs you', post: 'Post' })[k] || k;
 }
 /* gh #43: the approvals still pending, derived from the approvals list
    the app already polls for the badge. A needs_you feed row is actionable
@@ -1429,6 +1478,31 @@ function feedItem(i, pendingIds) {
   if (i.kind === 'needs_you' && i.ref_id != null && pendingIds
       && pendingIds.has(i.ref_id)) {
     row.appendChild(feedApprovalActions(i.ref_id));
+  }
+  if (i.kind === 'post') {
+    const actions = el('div', 'feed-row__actions');
+    for (const label of ['Discuss', ...(i.ref_id === 1 ? ["Let's do it"] : [])]) {
+      const button = el('button', 'btn btn--sm btn--primary', label);
+      button.onclick = (event) => {
+        event.stopPropagation();
+        row.onclick();
+        const chat = state.chats.find((item) => item.kind === 'assistant');
+        if (chat) {
+          state.chatId = chat.id;
+          connectWs();
+        }
+        nav('chat');
+        const composer = $('.composer__ta');
+        if (!composer) return;
+        const prefix = label === 'Discuss' ? 'Can we discuss this Feed post?'
+          : "Let's do the work proposed in this Feed post.";
+        composer.value = `${prefix}\n\n${i.title}\n${i.body}`;
+        composer.dispatchEvent(new Event('input'));
+        composer.focus();
+      };
+      actions.appendChild(button);
+    }
+    row.appendChild(actions);
   }
   return row;
 }
@@ -1844,6 +1918,60 @@ async function drawApprovals(root) {
   root.appendChild(sec);
 }
 
+// Show inferred interests with links to the conversations that support them.
+async function drawInterests(root) {
+  const section = el('section', 'settings-interests');
+  section.appendChild(el('h4', null, 'Interests'));
+  const list = el('div');
+  section.appendChild(list);
+  root.appendChild(section);
+  try {
+    const rows = await api('/api/interests');
+    if (!rows.length) {
+      list.appendChild(el('p', 'field__hint', 'No interests recorded yet.'));
+    }
+    for (const row of rows) {
+      const item = el('div', 'interest-row');
+      item.appendChild(el('strong', null, row.topic));
+      const status = row.state === 'active' ? 'Active' : 'Dormant';
+      item.appendChild(el('span', 'chip', status));
+      row.evidence.forEach((source) => {
+        const chat = state.chats.find((c) => c.id === source.chat_id);
+        if (!chat) return;
+        const evidence = el('button', 'btn btn--sm btn--ghost',
+          `${chat.title} · message ${source.seq}`);
+        evidence.onclick = () => memGuard(() => {
+          state.chatId = chat.id;
+          state.evidenceSeq = source.seq;
+          connectWs();
+          state.view = 'chat';
+          draw();
+        });
+        item.appendChild(evidence);
+      });
+      const remove = el('button', 'btn btn--sm btn--danger-ghost', 'Remove');
+      remove.setAttribute('aria-label', `Remove interest ${row.topic}`);
+      remove.onclick = async () => {
+        remove.disabled = true;
+        try {
+          await api(`/api/interests/${row.id}`, { method: 'DELETE' });
+          item.remove();
+          if (!list.childElementCount) {
+            list.appendChild(el('p', 'field__hint', 'No interests recorded yet.'));
+          }
+        } catch (error) {
+          remove.disabled = false;
+          toast(error.message, { error: true });
+        }
+      };
+      item.appendChild(remove);
+      list.appendChild(item);
+    }
+  } catch (error) {
+    list.appendChild(el('p', 'field__hint', error.message));
+  }
+}
+
 async function drawSettings(root) {
   const gen = draw.gen;
   const s = await api('/api/settings');
@@ -2099,6 +2227,7 @@ async function drawSettings(root) {
   gag.appendChild(psw);
   gag.appendChild(el('div', 'field__hint',
     'While paused the agent refuses new messages, scheduled tasks are skipped and its desktop is stopped.'));
+  drawInterests(gag);
   /* gh #46: Skills — the desktop directory is the source of truth
      (GET syncs the DB view first), so a SKILL.md the agent authored
      with fs.write appears here and in its prompt unprompted. The
