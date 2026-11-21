@@ -31,6 +31,158 @@ _SUMMARIZE_ASK = ("Summarize the conversation above so the assistant "
 # gh #49: human user turns kept verbatim besides the current one.
 _KEEP_TURNS = 2
 
+# gh #58: token-based compaction. The ratio is the one honest size
+# signal a server without a counting endpoint can give: its own
+# prompt_tokens against a request whose char count we computed. Until
+# the first sample lands the pessimistic default over-counts, which
+# compacts early instead of dying mid-turn; measured traffic with
+# tools and code sits near 3.2 chars/token, not prose's 4.9.
+PESSIMISTIC_RATIO = 2.0
+_DEFAULT_WINDOW = 32768
+_DEFAULT_MAX_OUTPUT = 4096
+_DEFAULT_MARGIN = 1024
+try:
+    from server import config as _config
+except Exception:  # noqa: BLE001 -- agentcore standalone fallback
+    _config = None
+
+# gh #58: the endpoint refused a window for this base_url+model, so
+# the built-in default is in play. Named inside the compaction status
+# rather than as its own turn-start event: the transcript is the
+# conversation, and a guess only deserves airtime when it is actually
+# steering a fold. The resting state is visible in Settings, where the
+# Context window field shows what was and was not detected.
+
+
+# gh #58: the context-length 400 family. Wordings seen in the wild
+# across OpenAI-compatible servers; the reactive fold keys on this.
+_CONTEXT_ERR = re.compile(
+    r"context[_ -]?length|context window|too many tokens|"
+    r"maximum context|prompt is too long|exceeds the (?:model|context)",
+    re.IGNORECASE)
+
+
+def _looks_like_context_error(text) -> bool:
+    """True when an LLMError text is the window blowing up (gh #58)."""
+    return bool(_CONTEXT_ERR.search(str(text)))
+
+
+def _window(cfg) -> int:
+    """The token window this request is budgeted against (gh #58).
+
+    Engine resolves the full override chain into cfg and it never
+    lands on 0 (the built-in default closes the chain). A cfg with no
+    window -- a unit harness or a direct caller outside the engine --
+    gets 0, which means "no token trigger": that caller has no
+    resolved endpoint and must not inherit a guess, so it keeps the
+    gh #49 character cap semantics instead."""
+    try:
+        w = int(cfg.get("context_window") or 0)
+    except (TypeError, ValueError):
+        w = 0
+    return w if w > 0 else 0
+
+
+def _cfg_tokens(cfg, key, fallback) -> int:
+    """A positive token count from cfg, else the host config, else
+    the built-in fallback (gh #58)."""
+    try:
+        v = int(cfg.get(key) or 0)
+        if v > 0:
+            return v
+    except (TypeError, ValueError):
+        pass
+    if _config is not None:
+        try:
+            v = int(getattr(_config, key.upper(), 0) or 0)
+            if v > 0:
+                return v
+        except (TypeError, ValueError):
+            pass
+    return fallback
+
+
+def _ratio(cfg) -> float:
+    """Measured chars/token for this account+model (gh #58).
+
+    cfg carries the persisted EMA when one exists; with no samples
+    yet the pessimistic default stands, so an uncalibrated account
+    compacts early rather than trusting a prose-era constant."""
+    try:
+        r = float(cfg.get("token_ratio") or 0)
+    except (TypeError, ValueError):
+        r = 0.0
+    return r if r > 0 else PESSIMISTIC_RATIO
+
+
+def _estimate(cfg, messages, schema_chars=0):
+    """(chars, est_tokens) of the array about to be sent (gh #58).
+
+    schema_chars charges the tool definitions client.chat adds to the
+    real request while _context_chars only sees system + history —
+    the uncounted term that made #49's budget optimistic, worst on
+    the smallest windows."""
+    chars = _context_chars(messages) + schema_chars
+    return chars, chars / _ratio(cfg)
+
+
+def _budget(cfg):
+    """(budget_tokens, ratio): the history a request may carry (gh #58).
+
+    window - max_output - margin, with the advanced compact_chars
+    floor applied when set (gh #58: 0 means "no extra cap", not
+    "off"). A window smaller than the reserve bottoms out at 0, which
+    compacts every call -- honest for a misconfigured endpoint.
+
+    budget_tokens is None when no window is resolved: the trigger
+    then falls back to the gh #49 character cap, because inventing a
+    window for a caller outside the engine's override chain is
+    exactly the guess #58 exists to stop.
+    """
+    window = _window(cfg)
+    ratio = _ratio(cfg)
+    if not window:
+        return None, ratio
+    budget = window - _cfg_tokens(cfg, "max_output_tokens",
+                                  _DEFAULT_MAX_OUTPUT) \
+        - _cfg_tokens(cfg, "compact_margin_tokens", _DEFAULT_MARGIN)
+    cc = _cap_chars(cfg)
+    if cc > 0:
+        budget = min(budget, cc / ratio)
+    return max(budget, 0.0), ratio
+
+
+def _cap_chars(cfg) -> int:
+    """The advanced compact_chars floor (0 = no extra cap)."""
+    try:
+        return max(int(cfg.get("compact_chars") or 0), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _observe_ratio(store, user_id, cfg, messages, usage, schema_chars):
+    """Fold this call's real prompt_tokens into the calibration EMA.
+
+    gh #58: the trigger gets calibrated on the account's own traffic
+    instead of an inherited constant. Advisory by contract: a store
+    that cannot write or a usage frame with no prompt_tokens simply
+    leaves yesterday's ratio standing."""
+    try:
+        pt = int((usage or {}).get("prompt_tokens") or 0)
+    except (TypeError, ValueError):
+        return
+    if pt <= 0:
+        return
+    chars = _context_chars(messages) + schema_chars
+    if chars <= 0:
+        return
+    try:
+        store.settings_record_ratio(user_id, cfg.get("model") or "",
+                                    chars / pt)
+    except Exception:  # noqa: BLE001 -- calibration never kills a turn
+        pass
+
+
 
 def _summary_head(summary):
     """The persisted summary as the head message before the window.
@@ -234,48 +386,72 @@ def _context_chars(messages):
     return total
 
 
-def _maybe_compact(store, chat_id, cfg, emit, system):
-    """gh #49: when the assembled context exceeds
-    cfg["compact_chars"], fold everything older than the last turns
-    into a persisted ``summary`` event. Append-only: the store keeps
-    every row; _replay just stops reading below summary["covers_to"].
+def _maybe_compact(store, chat_id, cfg, emit, system, messages,
+                   schema_chars=0, force=False):
+    """gh #49 + gh #58: fold history into a persisted ``summary``
+    event when the request about to go out no longer fits its window.
 
-    The cut lands on a human user_message boundary and never eats
-    the current turn or the last _KEEP_TURNS human turns (tool rows
-    follow their user row, so keeping the row keeps the group).
-    Chained summaries fold forward: the head summary joins the
-    summarizer input and the new covers_to supersedes the old, so
-    each fold shrinks the request again and covered text is never
-    re-summarized.
+    gh #58 re-pointed the trigger from characters to tokens: the
+    budget is the resolved window minus the output and margin
+    reserves, converted with the account's measured chars/token ratio
+    (schemas charged; see _budget/_estimate), and compact_chars
+    survives only as an advanced floor. ``force`` is the reactive
+    path: the endpoint already said the request was too big, so the
+    budget check is skipped and the fold is the recovery.
 
-    One status event and an unshrunk turn on any failure (LLM error,
-    empty content, unexpected raise): a turn must never die for a
+    Append-only: the store keeps every row; _replay just stops reading
+    below summary["covers_to"]. The cut lands on a human user_message
+    boundary and never eats the current turn or the last _KEEP_TURNS
+    human turns (tool rows follow their user row, so keeping the row
+    keeps the group). Chained summaries fold forward: the head summary
+    joins the summarizer input and the new covers_to supersedes the
+    old, so each fold shrinks the request again and covered text is
+    never re-summarized.
+
+    Returns True only when a summary event landed -- the caller
+    rebuilds the request from the store on True and sends as-is on
+    False, so a fold that could not run can never loop. One status
+    event and an unshrunk turn on any failure (LLM error, empty
+    content, unexpected raise): a turn must never die for a
     compaction that could not run. The summarizer is one ordinary
     call with tools=None, so it can never spawn a tool round."""
     try:
-        limit = int(cfg.get("compact_chars") or 0)
-        if limit <= 0:
-            return
+        if not cfg.get("compact_enabled", True):
+            return False
+        budget, ratio = _budget(cfg)
+        est_chars, est_tokens = _estimate(cfg, messages, schema_chars)
+        cap = _cap_chars(cfg)
+        if budget is None:
+            # No resolved window (a caller outside the engine's
+            # chain): the gh #49 character cap alone, unchanged.
+            limit = cap if cap > 0 else int(_DEFAULT_WINDOW * ratio)
+            if not force and (cap <= 0 or est_chars <= cap):
+                return False
+        else:
+            # the char the fold's own ask must fit inside: the
+            # summarizer rides the same endpoint and window, so an
+            # unbounded ask 400s before the fold can begin (gh #49's
+            # late-enable trap).
+            limit = max(int(budget * ratio), 1)
+            if not force and est_tokens <= budget:
+                return False
         replayed, _i, _a, summary = _replay(store, chat_id)
         head = _summary_head(summary)
-        est = _context_chars([system] + head + replayed)
-        if est <= limit:
-            return
         covers = int(summary.get("covers_to") or 0) if summary else 0
         events = store.events_after(chat_id, covers)
         user_seqs = [ev["seq"] for ev in events
                      if ev["type"] == "user_message"
                      and ev["payload"].get("source") != "engine"]
         if len(user_seqs) < _KEEP_TURNS + 1:
-            return  # nothing older than the kept turns to fold
+            return False  # nothing older than the kept turns to fold
         boundary = user_seqs[-(_KEEP_TURNS + 1)]
         new_covers = boundary - 1
         if new_covers <= covers:
-            return  # the previous summary already reached here
+            return False  # the previous summary already reached here
         covered, _ci, _ca = _project(ev for ev in events
                                      if ev["seq"] < boundary)
         if not covered:
-            return  # only non-projected rows in the span; nothing to
+            return False  # only non-projected rows in the span; nothing
         # gh #49: the summarizer rides the SAME endpoint and window,
         # so on a late-enabled chat the covered span alone can exceed
         # the budget and the fold would 400 before it began. Fit the
@@ -304,28 +480,45 @@ def _maybe_compact(store, chat_id, cfg, emit, system):
             emit("status", {"text": f"compaction skipped: one turn "
                                     f"exceeds the {limit}-char "
                                     f"budget"})
-            return
+            return False
         try:
             resp = client.chat(cfg, ask, None)
         except client.LLMError as exc:
             emit("status", {"text": "compaction failed ("
                                     + str(exc)[:120] + "); context "
                                     "sent unshrunk"})
-            return
+            return False
         text = (resp or {}).get("content")
         if not text:
             emit("status", {"text": "compaction produced no "
                                     "summary; context sent unshrunk"})
-            return
+            return False
         emit("summary", {"text": text, "covers_to": new_covers})
         replayed2, _i2, _a2, summary2 = _replay(store, chat_id)
-        after = _context_chars([system] + _summary_head(summary2)
-                               + replayed2)
+        after_msgs = [system] + _summary_head(summary2) + replayed2
+        after_chars, after_tokens = _estimate(cfg, after_msgs,
+                                              schema_chars)
         tok = (resp.get("usage") or {}).get("prompt_tokens")
-        emit("status", {"text": f"context compacted: ~{est} -> "
-                                f"~{after} chars"
-                                + (f" (summarizer saw {tok} prompt "
-                                   f"tokens)" if tok else "")
+        over = (after_chars > limit) if budget is None \
+            else (after_tokens > budget)
+        if budget is None:
+            size = f"~{est_chars} -> ~{after_chars} chars"
+        else:
+            size = (f"~{est_tokens:.0f} -> ~{after_tokens:.0f} tokens "
+                    f"(~{est_chars} -> ~{after_chars} chars, "
+                    f"ratio {ratio:.1f})")
+        # gh #58: when the budget came from the built-in default
+        # rather than the endpoint or a setting, the fold says so --
+        # the number driving this cut is a guess, and the fix is one
+        # Settings field away.
+        if budget is not None and \
+                cfg.get("context_window_source") == "default":
+            size += (f"; window assumed {_window(cfg)} tokens "
+                     f"(not detected by the endpoint - set Context "
+                     f"window in Settings)")
+        emit("status", {"text": f"context compacted: {size}"
+                                + (f"; summarizer saw {tok} prompt "
+                                   f"tokens" if tok else "")
                                 + ("; turns older than the "
                                    "summarizer budget dropped (the "
                                    "chat log keeps them)"
@@ -333,10 +526,32 @@ def _maybe_compact(store, chat_id, cfg, emit, system):
                                 + ("; still over budget: the kept "
                                    "turns and the system prompt "
                                    "alone exceed it"
-                                   if after > limit else "")})
+                                   if over else "")})
+        return True
     except Exception:  # noqa: BLE001 -- gh #49: never kill a turn
         emit("status", {"text": "compaction failed unexpectedly; "
                                 "context sent unshrunk"})
+        return False
+
+def _rebuild_messages(store, chat_id, cfg, emit, system, sandbox,
+                      user_id, with_images=True):
+    """Re-assemble the request from the store after a fold landed.
+
+    gh #58: the fold only helps if the array that goes out is the
+    shrunk one, so a landed summary rebuilds from the replay instead
+    of patching the in-memory list -- the same assembly path as turn
+    start, which keeps tool pairing, head placement and the image
+    attach index exactly as _replay defines them."""
+    replayed, t_idx, t_rows, summary = _replay(store, chat_id)
+    head = [system] + _summary_head(summary)
+    messages = head + replayed
+    if not with_images or _vision_mode(cfg) == "off":
+        return messages, None
+    _attach_turn_images(messages, (t_idx + len(head)) if t_idx
+                        is not None else None, t_rows, store, emit)
+    shot_idx = _attach_latest_shot(messages, sandbox, user_id)
+    return messages, shot_idx
+
 
 # gh #55: a model that mis-serialises tool calls emits them on the
 # text channel (live chat 405 seq 646); that text is not an answer.
@@ -360,10 +575,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     policy = cfg.get("policy", "standard")
     system = {"role": "system",
               "content": prompts.system(user_id, store)}
-    if not depth:
-        # gh #49: fold old history before the request is assembled
-        # so the size check sees exactly what this turn would send.
-        _maybe_compact(store, chat_id, cfg, emit, system)
     replayed, t_idx, t_rows, summary = _replay(store, chat_id)
     head = [system] + _summary_head(summary)
     messages = head + replayed
@@ -383,6 +594,14 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     blank_retried = False
     # gh #45: rows attached during tool rounds ride the final emit.
     turn_atts: list = []
+    # gh #58: the tool schemas ride every real request while
+    # _context_chars only sees system + history; charge them with the
+    # same number in the estimate and in the calibration sample.
+    schemas = tools.schemas_for(cfg)
+    schema_chars = len(json.dumps(schemas)) if schemas else 0
+    # gh #58: the reactive fold runs at most once per turn; a second
+    # context-length failure raises exactly as the pre-#58 code did.
+    ctx_recovery_used = False
 
 
     # gh #38: per-call reasoning accumulator. on_delta runs only
@@ -416,9 +635,20 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if stop is not None and stop.is_set():
             emit("assistant_message", {"text": "Stopped."})
             return
+        if not depth and cfg.get("compact_enabled", True):
+            # gh #58: the gate #49 never had. Every tool round appends
+            # to this array and re-sends it, so the size check lives
+            # where the growth happens and measures the exact array
+            # about to go out -- turn start included, as its first
+            # call site. One fold per call site bounds the cost.
+            if _maybe_compact(store, chat_id, cfg, emit, system,
+                              messages, schema_chars):
+                messages, shot_idx = _rebuild_messages(
+                    store, chat_id, cfg, emit, system, sandbox,
+                    user_id, with_images=not img_stripped)
         think = _new_think()
         try:
-            resp = client.chat(cfg, messages, tools.schemas_for(cfg),
+            resp = client.chat(cfg, messages, schemas,
                                on_delta=on_delta)
         except client.LLMError as exc:
             if (_vision_mode(cfg) == "auto" and not img_stripped
@@ -431,10 +661,36 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 emit("status", {"text": "model rejected images — "
                                         "sent text only"})
                 continue
+            if (not depth and cfg.get("compact_enabled", True)
+                    and not ctx_recovery_used
+                    and _looks_like_context_error(exc)):
+                # gh #58: the endpoint measured the request and said
+                # it is too big -- the same shape the image-strip
+                # branch above answers, one branch #49 never needed.
+                # Forced fold, then one resend; a fold that cannot
+                # land would resend an identical body, so it raises
+                # instead of looping.
+                ctx_recovery_used = True
+                emit("status", {"text": "endpoint: context too large "
+                                        "- forcing one compaction"})
+                if _maybe_compact(store, chat_id, cfg, emit, system,
+                                  messages, schema_chars, force=True):
+                    messages, shot_idx = _rebuild_messages(
+                        store, chat_id, cfg, emit, system, sandbox,
+                        user_id, with_images=not img_stripped)
+                    continue
+                emit("status", {"text": "compaction could not shrink "
+                                        "this request"})
             raise
         except _StopStream:
             emit("assistant_message", {"text": "Stopped."})
             return
+        if schemas:
+            # gh #58: one calibration sample per call, measured
+            # against the exact array that was sent -- before the
+            # reply and the tool rows grow it.
+            _observe_ratio(store, user_id, cfg, messages,
+                           resp.get("usage"), schema_chars)
         # gh #38: one thinking event per LLM call, above the reply it
         # precedes. ms is the observed reasoning-delta window; a
         # non-stream endpoint gives no timing, so ms is 0 there.

@@ -2,7 +2,11 @@
 a replay window, and the two traps the issue measured.
 
 Pins:
-  1. compact_chars=0 (default) -> no compaction, replay byte-identical;
+  1. gh #58 semantics: the explicit opt-out (compact off) changes
+     nothing and never calls the summarizer, while compact_chars=0
+     ALONE no longer means off -- the token trigger folds at a
+     resolved window; a caller with no resolved window (outside the
+     engine's override chain) keeps the #49 char-cap semantics;
   2. over the limit -> exactly one ``summary`` event, ``covers_to`` on a
      turn boundary (the event at covers_to+1 is a non-engine user_message);
   3. the assembled context shrinks past the compaction and lands under
@@ -153,7 +157,7 @@ def seed(chat_id, turns, *, tool_group_at=None, engine_at=None, start=1):
 
 
 def run(chat_id, text, fake, *, compact_chars, vision="off",
-        atts=None, user_id=uid):
+        atts=None, user_id=uid, **cfg_extra):
     evs = []
     payload = {"text": text}
     if atts:
@@ -163,13 +167,14 @@ def run(chat_id, text, fake, *, compact_chars, vision="off",
         # mirror Engine.emit: every non-transient row persists.
         evs.append((t, p))
         store.events_append(chat_id, t, p)
+    cfg = {"base_url": "http://f/v1", "api_key": "k",
+           "model": "m", "policy": "standard",
+           "vision": vision, "compact_chars": compact_chars,
+           "timeout": 5}
+    cfg.update(cfg_extra)
     try:
         loop.run_turn(user_id, chat_id, text, store=store,
-                      sandbox=StubSandbox(),
-                      cfg={"base_url": "http://f/v1", "api_key": "k",
-                           "model": "m", "policy": "standard",
-                           "vision": vision, "compact_chars": compact_chars,
-                           "timeout": 5},
+                      sandbox=StubSandbox(), cfg=cfg,
                       emit=_emit,
                       gate=lambda *a: "deny")
     except client.LLMError as exc:
@@ -216,24 +221,45 @@ try:
           ok6, f"summaries={len(sm)} target-text="
                f"{(parts['content'][0].get('text')[:40] if parts else None)}")
 
-    # 1. default off: compact_chars=0 changes nothing.
+    # 1. gh #58 redefined the default: "off" is the explicit switch
+    #    (compact_enabled), and compact_chars=0 only removes the
+    #    advanced char cap. Check 1d pins the flip #49 made legal.
     fake = FakeClient()
     client.chat = fake.chat
     cid = store.chat_create(uid, "default")["id"]
     seed(cid, 10)
     replay_before, *_ = loop._replay(store, cid)
-    run(cid, "hello", fake, compact_chars=0)
+    run(cid, "hello", fake, compact_chars=0, compact_enabled=False)
     replay_after, *_ = loop._replay(store, cid)
     same = (json.dumps(replay_before)
             == json.dumps([m for m in replay_after
                            if m.get("content") != "hello"
                            and not (m["role"] == "assistant"
                                     and m.get("content") == "ok")]))
-    check("1a default 0 emits no summary", not summaries(cid),
+    check("1a explicit off emits no summary", not summaries(cid),
           f"n={len(summaries(cid))}")
-    check("1b replay byte-identical with default off", same)
-    check("1c summarizer never called at default",
+    check("1b replay byte-identical with compaction off", same)
+    check("1c summarizer never called with compaction off",
           not fake.summarizer_calls)
+    fake = FakeClient()
+    client.chat = fake.chat
+    cid1d = store.chat_create(uid, "zero-not-off")["id"]
+    seed(cid1d, 10)
+    # 8192 is what the engine's chain resolves to when the account,
+    # the env and /models discovery all come up empty: the default is
+    # in force, so compact_chars=0 folds anyway.
+    run(cid1d, "hello", fake, compact_chars=0, context_window=8192)
+    check("1d a resolved default window still folds at 0",
+          bool(summaries(cid1d)) and bool(fake.summarizer_calls),
+          f"summaries={len(summaries(cid1d))}")
+    fake = FakeClient()
+    client.chat = fake.chat
+    cid1e = store.chat_create(uid, "no-window")["id"]
+    seed(cid1e, 10)
+    run(cid1e, "hello", fake, compact_chars=0)
+    check("1e an unresolved window keeps the #49 char-cap semantics",
+          not summaries(cid1e) and not fake.summarizer_calls,
+          f"summaries={len(summaries(cid1e))}")
 
     # 2/3/4/5/7 together: one over-limit turn. seed(30) content is
     # ~17k chars (one 4k tool result at the KEPT turn 30 so the pairing
