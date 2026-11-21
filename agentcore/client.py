@@ -1,5 +1,7 @@
 """OpenAI-compatible chat client. Plain requests, streaming optional."""
 import json
+import threading
+import time
 
 import requests
 
@@ -8,11 +10,60 @@ class LLMError(RuntimeError):
     """Raised for non-200 responses; carries a body excerpt."""
 
 
-def _payload(cfg, messages, tools, stream):
+# gh #58: memories shared by every turn of the process.
+# _usage_rejected: base_urls whose server 400/422s on the
+# stream_options field (older OpenAI-compatible servers reject
+# unknown fields; a working endpoint must not be turned red).
+# _windows: /models context-window discovery cache, (base_url,
+# model) -> (window_or_None, expires_at). Successes live an hour,
+# misses five minutes so a blip retries; a cached None is the
+# "unknown" verdict, never an exception.
+_USAGE_LOCK = threading.Lock()
+_usage_rejected: set = set()
+_WINDOW_LOCK = threading.Lock()
+_windows: dict = {}
+_WINDOW_TTL, _MISS_TTL = 3600.0, 300.0
+#: Window fields sniffed, in priority order, first in "meta" then
+# top level: gateways (gateway) nest n_ctx, vLLM answers
+# max_model_len, llama.cpp historically carries no metadata at all.
+_WINDOW_FIELDS = ("n_ctx", "max_model_len", "max_context_length")
+
+
+def reset_usage_rejections():
+    """Forget every cached stream_options rejection (tests)."""
+    with _USAGE_LOCK:
+        _usage_rejected.clear()
+
+
+def reset_window_cache():
+    """Forget every cached /models window verdict (tests)."""
+    with _WINDOW_LOCK:
+        _windows.clear()
+
+
+def _bkey(cfg):
+    return str(cfg.get("base_url", "")).rstrip("/")
+
+
+def _usage_wanted(cfg, stream):
+    """True when this request should ask for a usage frame."""
+    if not stream:
+        return False
+    with _USAGE_LOCK:
+        return _bkey(cfg) not in _usage_rejected
+
+
+def _payload(cfg, messages, tools, stream, want_usage=True):
     body = {"model": cfg.get("model", ""), "messages": messages,
             "stream": stream}
     if tools:
         body["tools"] = tools
+    # gh #58: stream_options makes the final SSE chunk carry the real
+    # usage (prompt_tokens is the true request size the compaction
+    # trigger calibrates on). The rejection cache keeps endpoints that
+    # do not know the field answering exactly as before.
+    if _usage_wanted(cfg, stream) and want_usage:
+        body["stream_options"] = {"include_usage": True}
     return body
 
 
@@ -20,19 +71,84 @@ def _headers(cfg):
     return {"Authorization": f"Bearer {cfg.get('api_key', '')}"}
 
 
-def _post(cfg, messages, tools, stream):
+def _post(cfg, messages, tools, stream, want_usage=True):
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     timeout = cfg.get("timeout", 300)
     last = None
     for _ in range(2):
         try:
             return requests.post(url, json=_payload(cfg, messages, tools,
-                                                     stream),
+                                                    stream, want_usage),
                                  headers=_headers(cfg), timeout=timeout,
                                  stream=stream)
         except requests.RequestException as exc:
             last = exc
     raise LLMError(f"network error: {last}")
+
+
+def _excerpt(resp, limit=400):
+    """Body excerpt for an error, tolerant of a dead connection."""
+    try:
+        return resp.text[:limit]
+    except requests.RequestException:
+        return ""
+
+
+def _probe_window(cfg, timeout):
+    """One GET /models probe -> the window int for cfg's model, or None.
+
+    Sniffs, never assumes: the value may sit in entry["meta"] (some
+    gateways) or at the entry's top level (vLLM), under any of the
+    three known field names. Malformed JSON, timeouts, 401s and
+    missing entries are all the same None: discovery is best-effort
+    and must never break a turn.
+    """
+    try:
+        resp = requests.get(cfg["base_url"].rstrip("/") + "/models",
+                            headers=_headers(cfg), timeout=timeout)
+        if resp.status_code != 200:
+            return None
+        entries = (resp.json() or {}).get("data") or []
+    except Exception:  # noqa: BLE001 -- best-effort by contract
+        return None
+    for entry in entries:
+        if not isinstance(entry, dict) or \
+                entry.get("id") != cfg.get("model"):
+            continue
+        meta = entry.get("meta")
+        meta = meta if isinstance(meta, dict) else {}
+        for src in (meta, entry):
+            for field in _WINDOW_FIELDS:
+                v = src.get(field)
+                if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                    return v
+        return None
+    return None
+
+
+def discover_window(cfg, timeout=5):
+    """Best-effort context window (tokens) for cfg's model, or None.
+
+    Resolved from the endpoint's model listing, cached per
+    (base_url, model): hits for an hour, misses for five minutes so
+    a blip retries. Never raises -- None is also the answer for a
+    timeout, a 401, or malformed JSON, and the caller degrades to
+    the built-in default.
+    """
+    base, model = _bkey(cfg), str(cfg.get("model", ""))
+    if not base or not model:
+        return None
+    key = (base, model)
+    now = time.time()
+    with _WINDOW_LOCK:
+        hit = _windows.get(key)
+        if hit is not None and hit[1] > now:
+            return hit[0]
+    window = _probe_window(cfg, timeout)
+    with _WINDOW_LOCK:
+        _windows[key] = (window, now + (_WINDOW_TTL if window
+                                        else _MISS_TTL))
+    return window
 
 
 def _collect_stream(resp, on_delta):
@@ -118,14 +234,21 @@ def chat(cfg, messages, tools=None, on_delta=None):
     None when the endpoint has none (#38). Streams SSE when on_delta is
     given; the callback takes (text, channel) with channel in
     {"content", "reasoning"}."""
-    resp = _post(cfg, messages, tools, stream=on_delta is not None)
+    stream = on_delta is not None
+    asked_usage = _usage_wanted(cfg, stream)
+    resp = _post(cfg, messages, tools, stream=stream)
+    # gh #58: an older server that 400/422s on stream_options gets the
+    # request resent once WITHOUT the field, and the rejection is
+    # cached per base_url so the endpoint never pays for the probe
+    # again. Any other failure falls through to the error below.
+    if (stream and asked_usage and resp.status_code in (400, 422)
+            and "stream_options" in _excerpt(resp).lower()):
+        with _USAGE_LOCK:
+            _usage_rejected.add(_bkey(cfg))
+        resp = _post(cfg, messages, tools, stream=stream,
+                     want_usage=False)
     if resp.status_code != 200:
-        excerpt = ""
-        try:
-            excerpt = resp.text[:400]
-        except requests.RequestException:
-            pass
-        raise LLMError(f"LLM HTTP {resp.status_code}: {excerpt}")
+        raise LLMError(f"LLM HTTP {resp.status_code}: {_excerpt(resp)}")
     if on_delta is not None and \
             "event-stream" in (resp.headers.get("content-type") or ""):
         try:
