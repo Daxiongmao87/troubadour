@@ -113,13 +113,25 @@ def settings_get(request: Request):
     s["api_key_set"] = bool(key)
     # parse quiet_hours JSON string into object
     qh = s.get("quiet_hours")
+    import json as _j
     if isinstance(qh, str):
         try:
-            import json as _j
             s["quiet_hours"] = _j.loads(qh)
         except Exception:
             s["quiet_hours"] = {"on": False, "start": "01:00",
                                 "end": "05:00"}
+    # gh #58: the Settings field shows the measured ratio for the
+    # account's current model (null until a turn calibrates one);
+    # the raw map never crosses the wire.
+    raw = s.pop("token_ratio", "{}")
+    try:
+        ratio_map = _j.loads(raw or "{}")
+    except Exception:
+        ratio_map = {}
+    ratio = ratio_map.get(s.get("model")) if isinstance(ratio_map, dict) \
+        else None
+    s["token_ratio"] = float(ratio) if isinstance(
+        ratio, (int, float)) and not isinstance(ratio, bool) else None
     return s
 
 
@@ -151,7 +163,7 @@ def settings_put(body: dict, request: Request):
                            ("base_url", "api_key", "model", "policy",
                             "show_reasoning", "vision", "paused",
                             "proactive", "quiet_hours", "compact_chars",
-                            "cross_chat_reads")
+                            "cross_chat_reads", "context_window")
                            if k in body})
     except StoreError as exc:
         return _err(400, str(exc))

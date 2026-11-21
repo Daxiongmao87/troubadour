@@ -89,12 +89,42 @@ CRON_ENABLED = _env("TROUBADOUR_CRON_ENABLED", "true") == "true"
 CRON_TICK_S = int(_env("TROUBADOUR_CRON_TICK_S", "30"))
 #: Per-LLM-call timeout in seconds.
 LLM_TIMEOUT_S = int(_env("TROUBADOUR_LLM_TIMEOUT_S", "300"))
-#: Character budget per model request that triggers history
-#: compaction (gh #49): run_turn folds everything older than the
-#: last two user turns into a persisted summary event before the
-#: call. 0 disables compaction; a per-user settings value overrides
-#: this host default.
+#: Advanced char floor on the history a request may carry (gh #49,
+#: redefined by gh #58): when > 0 it caps history BELOW whatever the
+#: token window allows. 0 no longer means "off" — it means "no extra
+#: cap" — the token trigger alone decides. TROUBADOUR_COMPACT=off is
+#: the explicit opt-out (it restores the pre-#58 behavior where a
+#: blown window kills the chat).
 COMPACT_CHARS = int(_env("TROUBADOUR_COMPACT_CHARS", "0"))
+#: Per-host context window in tokens (gh #58): the middle of the
+#: override chain account -> env -> endpoint discovery -> default.
+#: 0 = unset: fall through to discovery.
+CONTEXT_WINDOW = int(_env("TROUBADOUR_CONTEXT_WINDOW", "0"))
+#: Built-in fallback window when nothing else answers (gh #58).
+#: Deliberately small -- an unknown endpoint is assumed modest, so the
+#: trigger fires early instead of killing the chat with a 400 -- but
+#: it cannot go as low as the gh #58 proposal of 8192: a request's
+#: fixed overhead is system prompt plus tool schemas (~9.4 KB of text,
+#: ~4.7k tokens at the pessimistic 2.0 ratio), and 8192 minus the
+#: 5120-token reserve leaves 3072. That budget is already overdrawn by
+#: the request skeleton alone, so every turn of every chat would fold
+#: on every undiscoverable endpoint, forever. 32768 is the smallest
+#: value where the fixed cost fits and history still has real room;
+#: an endpoint genuinely smaller than this is what the account
+#: override and TROUBADOUR_CONTEXT_WINDOW exist for (owner decision
+#: recorded in the changelog; the chain itself is unchanged).
+CONTEXT_WINDOW_DEFAULT = int(_env("TROUBADOUR_CONTEXT_WINDOW_DEFAULT",
+                                  "32768"))
+#: Tokens reserved for the model's own reply when budgeting history
+#: (gh #58).
+MAX_OUTPUT_TOKENS = int(_env("TROUBADOUR_MAX_OUTPUT_TOKENS", "4096"))
+#: Tokens of slack between the history budget and the window (gh #58)
+#: — absorbs the calibration error of a ratio that is mid-converge.
+COMPACT_MARGIN_TOKENS = int(_env("TROUBADOUR_COMPACT_MARGIN_TOKENS",
+                                 "1024"))
+#: Explicit compaction opt-out (gh #58): "off" restores the pre-#58
+#: behavior where a blown window kills the chat. Any other value = on.
+COMPACT_ENABLED = _env("TROUBADOUR_COMPACT", "on").strip().lower() != "off"
 #: Concurrent subagents allowed per turn.
 SUBAGENT_MAX = int(_env("TROUBADOUR_SUBAGENT_MAX", "4"))
 

@@ -305,6 +305,17 @@ class Store:
             " DEFAULT ''",
             "ALTER TABLE settings ADD COLUMN greeted_at INTEGER NOT "
             "NULL DEFAULT 0",
+            # gh #58: token-based compaction. context_window is the
+            # account override (0 = auto), context_window_detected the
+            # write-through cache of what /models said, token_ratio a
+            # per-model measured chars/token map maintained by the
+            # loop's calibration.
+            "ALTER TABLE settings ADD COLUMN context_window INTEGER "
+            "NOT NULL DEFAULT 0",
+            "ALTER TABLE settings ADD COLUMN context_window_detected "
+            "INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE settings ADD COLUMN token_ratio TEXT NOT "
+            "NULL DEFAULT '{}'",
         ):
             try:
                 self._conn.execute(stmt)
@@ -449,7 +460,8 @@ class Store:
             "SELECT base_url, api_key, model, policy, show_reasoning, "
             "vision, "
             "proactive, quiet_hours, nightly_last, paused, "
-            "compact_chars, cross_chat_reads, agent_name, greeted_at "
+            "compact_chars, cross_chat_reads, agent_name, greeted_at, "
+            "context_window, context_window_detected, token_ratio "
             "FROM settings "
             "WHERE user_id = ?",
             (user_id,)).fetchone()
@@ -506,6 +518,11 @@ class Store:
         fields = dict(fields)
         if str(fields.get("api_key", "")).startswith("****"):
             fields.pop("api_key")
+        # gh #58: the calibration map and the discovery cache have
+        # dedicated writers; the generic settings form can never
+        # round-trip them (same posture as nightly_last).
+        fields.pop("token_ratio", None)
+        fields.pop("context_window_detected", None)
         vals = dict(cur)
         if "paused" in fields and not isinstance(fields["paused"], bool):
             raise StoreError("paused must be true or false")
@@ -559,12 +576,26 @@ class Store:
                 raise StoreError("compact_chars must be an "
                                  "integer >= 0")
         vals.setdefault("compact_chars", 0)
+        if "context_window" in vals:
+            cw = vals["context_window"]
+            # gh #58: 0 / "" means auto (resolve per chain); any
+            # other value is an explicit window in tokens.
+            if cw == "" or cw is None:
+                cw = 0
+            elif isinstance(cw, str) and cw.strip().isdigit():
+                cw = int(cw.strip())
+            if isinstance(cw, bool) or not isinstance(cw, int) or cw < 0:
+                raise StoreError("context_window must be an "
+                                 "integer >= 0")
+            vals["context_window"] = cw
+        vals.setdefault("context_window", 0)
         with self._lock:
             self._conn.execute(
                 "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
                 "policy = ?, show_reasoning = ?, vision = ?, proactive = ?, "
                 "quiet_hours = ?, nightly_last = ?, paused = ?, "
-                "compact_chars = ?, cross_chat_reads = ? "
+                "compact_chars = ?, cross_chat_reads = ?, "
+                "context_window = ? "
                 "WHERE user_id = ?",
                 (vals["base_url"], vals["api_key"], vals["model"],
                  vals["policy"], vals["show_reasoning"], vals["vision"],
@@ -573,6 +604,7 @@ class Store:
                  1 if vals.get("paused") else 0,
                  int(vals["compact_chars"]),
                  1 if vals.get("cross_chat_reads") else 0,
+                 int(vals["context_window"]),
                  user_id))
             self._conn.commit()
 
@@ -582,6 +614,68 @@ class Store:
             self._conn.execute(
                 "UPDATE settings SET nightly_last = ? WHERE user_id = ?",
                 (float(value), user_id))
+            self._conn.commit()
+
+    # -- gh #58: calibration + discovery write-through --------------------------
+
+    _RATIO_MIN, _RATIO_MAX = 1.5, 8.0
+
+    def settings_token_ratio(self, user_id):
+        """The account's measured chars-per-token map, {model: float}.
+
+        Parse-equals-{} on junk: a corrupt map degrades to "no
+        samples yet", which the loop reads as the pessimistic
+        default, never as an error."""
+        row = self._conn.execute(
+            "SELECT token_ratio FROM settings WHERE user_id = ?",
+            (user_id,)).fetchone()
+        if row is None:
+            raise StoreError("user not found")
+        try:
+            data = json.loads(row["token_ratio"] or "{}")
+        except (ValueError, TypeError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): float(v) for k, v in data.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+    @_rolls_back
+    def settings_record_ratio(self, user_id, model, sample):
+        """Fold one measured chars/token sample into the model's EMA.
+
+        gh #58: the endpoint's own prompt_tokens against a request
+        whose char count we computed is the only honest size signal;
+        each turn contributes one sample. The EMA is the 0.8/0.2 mix
+        (~5-sample smoothing) so one atypical request cannot flip the
+        trigger, and the clamp stops a junk sample (a usage frame
+        with the wrong scope) from poisoning it. Returns the new
+        value."""
+        sample = float(sample)
+        sample = max(self._RATIO_MIN, min(self._RATIO_MAX, sample))
+        cur = self.settings_token_ratio(user_id)
+        prev = cur.get(model)
+        new = sample if prev is None else prev * 0.8 + sample * 0.2
+        new = max(self._RATIO_MIN, min(self._RATIO_MAX, new))
+        cur[model] = new
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET token_ratio = ? WHERE user_id = ?",
+                (json.dumps(cur), user_id))
+            self._conn.commit()
+        return new
+
+    @_rolls_back
+    def settings_set_window_detected(self, user_id, window):
+        """Remember what /models discovery last said (gh #58).
+
+        The Settings UI shows it as the auto value; 0 means "never
+        discovered or undiscoverable"."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET context_window_detected = ? "
+                "WHERE user_id = ?",
+                (int(window), user_id))
             self._conn.commit()
 
     # -- chats + events ------------------------------------------------------------

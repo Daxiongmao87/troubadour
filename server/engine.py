@@ -155,6 +155,17 @@ class Engine:
         cfg["timeout"] = config.LLM_TIMEOUT_S
         cfg["sandbox_root"] = config.SANDBOX_ROOT
         cfg["subagent_max"] = config.SUBAGENT_MAX
+        # gh #58: token-based compaction inputs. The window resolves
+        # account -> host env -> endpoint discovery -> default, and
+        # the source travels so the loop can say out loud when the
+        # chain bottomed out at the conservative default.
+        cfg["compact_enabled"] = config.COMPACT_ENABLED
+        cfg["max_output_tokens"] = config.MAX_OUTPUT_TOKENS
+        cfg["compact_margin_tokens"] = config.COMPACT_MARGIN_TOKENS
+        cfg["token_ratio"] = self.store.settings_token_ratio(
+            user_id).get(cfg.get("model") or "")
+        cfg["context_window"], cfg["context_window_source"] = \
+            self._resolve_window(user_id, cfg)
         # gh #1: the host-side vault travels by reference, never by value;
         # tools resolve a secret name to its value only at exec time.
         cfg["_vault"] = self.vault
@@ -163,6 +174,44 @@ class Engine:
         cfg["_feed_post"] = feed_post
         cfg["_uploads"] = uploads  # gh #45: attach stores through it
         return cfg
+
+    def _resolve_window(self, user_id: int, cfg: dict) -> tuple[int, str]:
+        """Context window in tokens plus the name of where it came from.
+
+        gh #58: per-account Settings value first, then the host env
+        override, then best-effort GET /models discovery (cached in
+        the client; its answer is written through to Settings so the
+        UI can show it), and finally the deliberately small built-in
+        default. Discovery failing is a normal outcome, not an
+        error: 22 of the owner's gateway's 24 models carry no window
+        metadata at all.
+        """
+        win = int(cfg.get("context_window") or 0)
+        if win:
+            return win, "account"
+        if config.CONTEXT_WINDOW:
+            return int(config.CONTEXT_WINDOW), "env"
+        from agentcore import client  # lazy, as with run_turn below
+        try:
+            win = client.discover_window(cfg) or 0
+        except Exception:  # noqa: BLE001 -- resolution never kills a turn
+            win = 0
+        detected = int(cfg.get("context_window_detected") or 0)
+        if win:
+            if detected != win:
+                # advisory cache for the Settings UI: a failed write
+                # costs the placeholder text, never the turn.
+                try:
+                    self.store.settings_set_window_detected(user_id, win)
+                except Exception:  # noqa: BLE001
+                    pass
+            return win, "discovered"
+        if detected:
+            try:
+                self.store.settings_set_window_detected(user_id, 0)
+            except Exception:  # noqa: BLE001
+                pass
+        return int(config.CONTEXT_WINDOW_DEFAULT), "default"
 
     def _run_turn(self, user_id: int, chat_id: int, text: str,
                   source: str = "user",
