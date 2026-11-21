@@ -2017,6 +2017,19 @@ async function drawSettings(root) {
       placeholder: s.api_key_set ? '•••• (saved)' : 'sk-…' });
   const model = mk('Model', s.model, '',
     { placeholder: 'model name', autocomplete: 'off' });
+  /* gh #58: the context window the compaction trigger budgets
+     against. Blank = the override chain (endpoint discovery, then
+     the small built-in default); the detected value and the live
+     measured ratio show through so a blank field is not a blind one. */
+  const winPh = s.context_window_detected
+    ? `auto - detected ${s.context_window_detected} tokens`
+    : 'auto - not detected';
+  const winHint = (typeof s.token_ratio === 'number' && s.token_ratio)
+    ? `blank = auto-detect; measured ${s.token_ratio.toFixed(2)} `
+      + 'chars/token on your traffic'
+    : 'blank = auto-detect from the endpoint';
+  const win = mk('Context window', s.context_window ? s.context_window : '',
+    winHint, { type: 'number', autocomplete: 'off', placeholder: winPh });
   const f = el('div', 'field');
   const plab = el('label', null, 'Policy');
   plab.htmlFor = 'set-policy';
@@ -2076,10 +2089,22 @@ async function drawSettings(root) {
   g1.appendChild(cf);
   const save = el('button', 'btn btn--primary btn--sm', 'Save');
   save.onclick = async () => {
+    /* gh #58: blank saves 0 (auto); a typed value must be a positive
+       whole number before it costs the user a round trip. */
+    let winTok = 0;
+    if (win.value !== '') {
+      winTok = parseInt(win.value, 10);
+      if (Number.isNaN(winTok) || winTok < 1) {
+        toast('context window must be a positive whole number',
+          { error: true });
+        return;
+      }
+    }
     const body = { base_url: url.value, model: model.value,
                    policy: pol.value, show_reasoning: rea.value,
                    vision: vis.value,
-                   cross_chat_reads: cch.value === 'on' };
+                   cross_chat_reads: cch.value === 'on',
+                   context_window: winTok };
     if (key.value) body.api_key = key.value;
     try {
       await api('/api/settings', { method: 'PUT', body });
