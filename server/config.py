@@ -5,6 +5,7 @@ LAN, and under the e2e harness. Defaults match the host (port 8123, since
 8090 is taken here) and are overridable entirely through the environment;
 nothing here varies by deployment except the env vars below.
 """
+import logging
 import os
 from pathlib import Path
 
@@ -12,6 +13,32 @@ from pathlib import Path
 def _env(name, default):
     """Return os.environ[name] as text, or ``default`` when unset."""
     return os.environ.get(name, default)
+
+
+def setup_logging() -> None:
+    """Put one handler on the root logger (gh #60).
+
+    Nothing in this process configured logging: every existing call site
+    logged at WARNING or above, which Python's ``lastResort`` handler
+    pushes to stderr regardless. That silent default would have dropped
+    the compaction diagnostics #60 moved out of the transcript, because
+    they are INFO. ``basicConfig`` is a no-op once a handler exists, so
+    calling it here and again in ``__main__`` is safe and the earlier
+    caller wins.
+
+    ``TROUBADOUR_LOG_LEVEL`` names a ``logging`` level; an unrecognised
+    name falls back to INFO rather than to a crash at boot.
+    """
+    level = getattr(logging, LOG_LEVEL, logging.INFO)
+    logging.basicConfig(level=level,
+                        format="%(asctime)s %(levelname)s %(name)s"
+                               ": %(message)s")
+
+
+# --- Logging ----------------------------------------------------------------
+#: Level the app's own loggers write at. INFO is what the compaction
+#: diagnostics need; WARNING restores the pre-#60 quiet.
+LOG_LEVEL = _env("TROUBADOUR_LOG_LEVEL", "INFO").upper()
 
 
 # --- HTTP surface -----------------------------------------------------------

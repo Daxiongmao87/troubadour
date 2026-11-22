@@ -20,6 +20,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    config.setup_logging()
     hub.bind_loop(asyncio.get_running_loop())
     stop = threading.Event()
     cron = threading.Thread(target=engine.cron_loop, args=(stop,),
