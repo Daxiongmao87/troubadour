@@ -18,8 +18,9 @@ Expected values, declared before measuring:
   mobile 375         at most TWO lines, horizontal overflow delta <=1px,
                      the bubble's body fully inside the viewport
   measure control    a row carrying the old verbose sentence measures
-                     MORE than one line under the same probe, so the
-                     single-line assertion cannot pass vacuously
+                     MORE than one line under the same probe at 1280 and
+                     at least four lines at 375, so the single-line
+                     assertion cannot pass vacuously
 
 Screenshots land in /tmp (ephemeral, never committed).
 """
@@ -160,6 +161,9 @@ def run_ui(pg, s):
           f"lines={mq.get('lines')} left={mq.get('left')} "
           f"right={mq.get('right')}")
     pg.screenshot(path="/tmp/tb60_compaction_mobile.png")
+    mo = next((r for r in m["rows"] if r["text"] == EXP_OLD), {})
+    check("5c the control row is measurably worse at 375 too",
+          mo.get("lines", 0) >= 4, f"control_lines={mo.get('lines')}")
     pg.set_viewport_size({"width": 1280, "height": 900})
 
 
