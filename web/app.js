@@ -435,7 +435,18 @@ async function renderShell() {
     pane.classList.toggle('open', state.paneOpen);
     draw();
   });
-  header.append(burger, tabs, av, paneBtn);
+  /* gh #59: taking the desktop has to read from every view. The pane's
+     own status line is inside a drawer that is display:none until
+     opened, so the header carries the persistent state. */
+  const tkChip = el('span', 'chip chip--takeover header__takeover');
+  /* Two labels, one painted: the sentence reads properly on a desktop
+     header and costs the tab strip too much room at 375px. */
+  tkChip.append(
+    el('span', 'header__takeover__long', 'You have control'),
+    el('span', 'header__takeover__short', 'Your control'));
+  tkChip.hidden = true;
+  tkChip.title = 'You hold the desktop - the agent is paused';
+  header.append(burger, tabs, av, tkChip, paneBtn);
   main.appendChild(header);
   const content = el('div', 'content');
   const inner = el('div', 'content__inner');
@@ -490,6 +501,7 @@ async function renderShell() {
   const tk = el('button', 'btn btn--sm btn--ghost pane__takeover', 'Take control');
   tk.disabled = true;
   tk.title = TK_NOT_LIVE;
+  tk.setAttribute('aria-pressed', 'false');
   tk.onclick = async () => {
     let s;
     try {
@@ -2503,6 +2515,36 @@ async function drawSettings(root) {
 
 /* ---------------- sandbox + activity ---------------- */
 
+/* gh #59: one paint of the control state, from every source that knows
+   it (the click that toggled it, the pane refresh, the poll). The
+   drawer's button says what it will do next and reads as pressed while
+   taken; the header chip says the same thing with the drawer closed. */
+function paintTakeover(on) {
+  const chip = $('.header__takeover');
+  if (chip) chip.hidden = !on;
+  const tk = $('.pane__takeover');
+  if (tk) {
+    tk.textContent = on ? 'You have control' : 'Take control';
+    tk.setAttribute('aria-pressed', on ? 'true' : 'false');
+    tk.classList.toggle('is-on', !!on);
+  }
+}
+
+/* The flag is server-side, so a control taken in another tab or from
+   the phone has to reach this view. Read-only: unlike refreshSandbox
+   this never asks the server to ensure a desktop and never rebuilds the
+   pane, so it is safe on the shared poll. */
+async function syncTakeover() {
+  let s;
+  try {
+    s = await api('/api/sandbox');
+  } catch (e) {
+    return;
+  }
+  state.takeover = !!s.takeover;
+  paintTakeover(state.takeover);
+}
+
 async function refreshSandbox() {
   try {
     const s = await api('/api/sandbox');
@@ -2510,11 +2552,14 @@ async function refreshSandbox() {
     state.sbPaused = !!s.paused;
     if (s.status === 'running') state.sbFailed = null;
     const chip = sandboxChip(s);
+    paintTakeover(state.takeover);
     const tkEl = $('.pane__takeover');
     if (tkEl) {
       const live = chip === 'live';
       tkEl.disabled = !live;
-      tkEl.title = live ? '' : TK_NOT_LIVE;
+      tkEl.title = !live ? TK_NOT_LIVE
+        : state.takeover ? 'Hand the desktop back to the agent'
+          : 'Hold the desktop; the agent pauses while you do';
     }
     const statusEl = $('.pane__status');
     if (statusEl) {
@@ -2690,7 +2735,12 @@ async function showActivity() {
     state.user = await api('/api/me');
     renderShell();
     refreshApprovalBadge();
-    setInterval(refreshApprovalBadge, APPROVAL_POLL_MS);
+    /* gh #59: the control flag rides the poll that already exists; a
+       third timer for one chip would only cost another round trip. */
+    setInterval(() => {
+      refreshApprovalBadge();
+      syncTakeover();
+    }, APPROVAL_POLL_MS);
     refreshFeedBadge();
     setInterval(refreshFeedBadge, APPROVAL_POLL_MS);
   } catch (e) {

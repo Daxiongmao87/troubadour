@@ -555,6 +555,21 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
 .chip--deny { background: rgba(220, 38, 38, 0.13); color: var(--danger); }
 .chip--always { background: rgba(29, 78, 216, 0.14); color: var(--primary); }
 
+/* gh #59: the desktop-control state has to read with the drawer shut,
+   so the header carries it. Warn-toned like a pending approval: the
+   agent is waiting on you, which is not a fault but is not idle. */
+.header__takeover { flex: 0 0 auto; white-space: nowrap; }
+/* .chip paints itself display:inline-block, which beats the UA rule for
+   the hidden attribute; without this the chip would never paint out and
+   would claim control forever after the first hand-over. */
+.header__takeover[hidden] { display: none; }
+.header__takeover__short { display: none; }
+.chip--takeover {
+  background: rgba(180, 83, 9, 0.14);
+  color: var(--warn);
+  border: 1px solid rgba(180, 83, 9, 0.35);
+}
+
 /* Composer */
 
 .composer {
@@ -774,6 +789,15 @@ details.b__attach__text pre {
 }
 .pane__retry { margin-left: auto; }
 .pane__chip[data-state="failed"] { color: var(--danger); }
+/* gh #59: taken control is a live state, and the ghost default reads as
+   an inert label. Filled like the primary action, warn-toned to match
+   the header chip that says the same thing. */
+.pane__takeover.is-on,
+.pane__takeover.is-on:not(:disabled):hover {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: var(--primary-ink);
+}
 .pane__controls {
   padding: 12px 14px;
   display: flex;
@@ -1094,6 +1118,10 @@ details.b__attach__text pre {
 }
 
 @media (max-width: 767px) {
+  /* gh #59: the long label costs the tab strip ~40px it does not have
+     at phone width; the short one says the same thing in 10 characters. */
+  .header__takeover__long { display: none; }
+  .header__takeover__short { display: inline; }
   .pane {
     display: flex;
     position: fixed;
