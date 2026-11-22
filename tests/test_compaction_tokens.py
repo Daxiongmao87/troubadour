@@ -23,11 +23,15 @@ Pins:
      request reach the endpoint; the context-length 400 forces ONE
      fold and the resend succeeds; a second failure still raises and
      can never loop.
-  5. a budget spent from the built-in default is named inside the
-     fold it drives, and a resolved window is not; the chain itself
-     (account -> env -> discovery -> default) is pinned in
+  5. the diagnostics a fold produces (tokens, ratio, window, where the
+     window came from) go to the log, never to the transcript, which
+     gets one quiet sentence (gh #60); the chain itself (account ->
+     env -> discovery -> default) is pinned in
      tests/test_settings_window.py.
   6. compact_enabled=false still means off on the new path.
+  7. the log the diagnostics moved to is actually configured: the
+     default level is INFO and the root logger has a handler, or every
+     line above would be swallowed at WARNING.
 
 Script-style like tests/test_compaction.py: PASS/FAIL per check, exit
 non-zero on any FAIL. Pure store + fake client.chat; no network, no
@@ -36,6 +40,7 @@ browser.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -53,6 +58,26 @@ RESULTS: list[tuple[str, bool]] = []
 def check(name: str, ok: bool, detail: str = "") -> None:
     RESULTS.append((name, ok))
     print(f"{'PASS' if ok else 'FAIL'} {name} {detail[:160]}")
+
+
+class _LogCapture(logging.Handler):
+    """gh #60: the measurements a fold made have to exist somewhere
+    once they stop riding the transcript, so the suite reads them back
+    off the logger instead of off the status text."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.INFO)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.lines.append(record.getMessage())
+
+
+LOGS = _LogCapture()
+AGENT_LOG = logging.getLogger("troubadour.agent")
+AGENT_LOG.addHandler(LOGS)
+AGENT_LOG.setLevel(logging.INFO)
+AGENT_LOG.propagate = False
 
 
 class ToolEndpoint:
@@ -274,7 +299,7 @@ try:
           f"400s={ep.context_400s}")
     sts = [p.get("text", "") for t, p in evs if t == "status"]
     check("2d a status named the compaction",
-          any("context compacted" in s for s in sts),
+          any("Compacted the earlier conversation" in s for s in sts),
           f"n_status={len(sts)}")
 
     # 3. the three production shapes (chats 13/405/925: 4/5/67 tool
@@ -333,7 +358,7 @@ try:
               context_window=14000, token_ratio=8.0,
               max_output_tokens=1000, compact_margin_tokens=500)
     sts = [p.get("text", "") for t, p in evs if t == "status"]
-    forced = [s for s in sts if "forcing one compaction" in s]
+    forced = [s for s in sts if "compacting and retrying" in s]
     check("4a wrong ratio still ends in a reply, not a death",
           any(t == "assistant_message" for t, _ in evs)
           and not any(t == "error" for t, _ in evs)
@@ -355,43 +380,51 @@ try:
               context_window=14000, token_ratio=8.0,
               max_output_tokens=1000, compact_margin_tokens=500)
     sts = [p.get("text", "") for t, p in evs if t == "status"]
-    forced = [s for s in sts if "forcing one compaction" in s]
+    forced = [s for s in sts if "compacting and retrying" in s]
     check("4c a second context failure still raises",
           any(t == "error" for t, _ in evs)
           and len(ep.turn_calls) == 2 and len(forced) == 1,
           f"calls={len(ep.turn_calls)} forced={len(forced)} "
           f"types={sorted({t for t, _ in evs})}")
 
-    # 5. a budget that came from the built-in default says so inside
-    #    the fold that spends it; a resolved window says nothing. The
-    #    resting "not detected" state lives in Settings, not in the
-    #    transcript -- an event per turn would be noise.
+    # 5. gh #60: what a fold measured goes to the log, and the
+    #    transcript keeps one sentence with no numbers in it -- whatever
+    #    the window's source was. The resting "not detected" state lives
+    #    in Settings; an event per turn would be noise.
     uid6 = new_user("fallback@x.io")
     ep = ToolEndpoint(rounds=0)
     client.chat = ep.chat
     cid = store.chat_create(uid6, "fallback")["id"]
     seed(cid, 9, size=2980)
+    LOGS.lines.clear()
     evs = run(uid6, cid, "hi", ep, context_window=20000,
               token_ratio=3.2, max_output_tokens=1000,
               compact_margin_tokens=500,
               context_window_source="default")
     sts = [str(p.get("text", "")) for t, p in evs if t == "status"]
-    check("5a a defaulted window is named where it bites",
-          any("context compacted" in s and "window assumed 20000" in s
-              and "Settings" in s for s in sts), f"sts={len(sts)}")
+    quiet = [s for s in sts if s.startswith("Compacted the earlier")]
+    check("5a an assumed window reaches the log, not the transcript",
+          len(quiet) == 1
+          and not any(ch.isdigit() for s in sts for ch in s)
+          and any("compacted chat=" in line and "window=20000" in line
+                  and "source=default" in line for line in LOGS.lines),
+          f"sts={sts[:1]} log={len(LOGS.lines)}")
     uid6b = new_user("resolved@x.io")
     ep = ToolEndpoint(rounds=0)
     client.chat = ep.chat
     cid = store.chat_create(uid6b, "resolved")["id"]
     seed(cid, 9, size=2980)
+    LOGS.lines.clear()
     evs = run(uid6b, cid, "hi", ep, context_window=20000,
               token_ratio=3.2, max_output_tokens=1000,
               compact_margin_tokens=500,
               context_window_source="account")
     sts = [str(p.get("text", "")) for t, p in evs if t == "status"]
-    check("5b a resolved window never mentions an assumption",
-          any("context compacted" in s for s in sts)
-          and not any("assumed" in s for s in sts), f"sts={sts[:1]}")
+    check("5b a resolved window logs itself and stays quiet",
+          any(s.startswith("Compacted the earlier") for s in sts)
+          and not any("assumed" in s for s in sts)
+          and any("source=account" in line for line in LOGS.lines),
+          f"sts={sts[:1]}")
 
     # 6. the explicit opt-out still owns the new path: no gate, no
     #    reactive fold, the 400 kills the turn exactly as pre-#58.
@@ -407,6 +440,23 @@ try:
     check("6 compact off restores the terminal failure",
           any(t == "error" for t, _ in evs) and not summaries(cid),
           f"types={sorted({t for t, _ in evs})}")
+
+    # 7. gh #60 moved the diagnostics out of the transcript and into the
+    #    log, which is only a destination if something configures it:
+    #    nothing in this process ever called basicConfig, so the root
+    #    sat at WARNING and Python's lastResort handler would have
+    #    swallowed every INFO line. Measured on a logger this suite has
+    #    not attached its own capture handler to, or the check would
+    #    pass off AGENT_LOG's private level.
+    check("7a the default log level is INFO",
+          config.LOG_LEVEL == "INFO", f"level={config.LOG_LEVEL}")
+    config.setup_logging()
+    fresh = logging.getLogger("troubadour.routes")
+    check("7b an INFO compaction line can actually reach a handler",
+          fresh.getEffectiveLevel() <= logging.INFO
+          and logging.getLogger().handlers,
+          f"effective={fresh.getEffectiveLevel()} "
+          f"handlers={len(logging.getLogger().handlers)}")
 
 finally:
     tools.execute = orig_execute

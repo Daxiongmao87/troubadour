@@ -6,13 +6,21 @@ Messages are rebuilt from stored events every turn; the loop is
 unbounded — a turn ends only when the model stops calling tools.
 """
 import json
+import logging
 import re
 import shlex
 import time
 
 from . import client, prompts, skills as skills_mod, tools, vision
 
+log = logging.getLogger("troubadour.agent")
+
 _SHOT = re.compile(r"(/home/guest/workspace/screenshots/\S+\.png)")
+
+# gh #60: the transcript's whole vocabulary for a fold. Numbers and
+# causes belong to the log; the chat gets one quiet line.
+_COMPACTED = "Compacted the earlier conversation to fit the model's context."
+_UNSHRUNK = "Could not compact the context — it was sent unshrunk."
 
 class _StopStream(Exception):
     """Raised from the delta callback when Stop fires mid-stream."""
@@ -477,21 +485,26 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
         dropped = len(flat) != len(covered)
         ask = ask_head + flat + ask_tail
         if _context_chars(ask) > limit:
-            emit("status", {"text": f"compaction skipped: one turn "
-                                    f"exceeds the {limit}-char "
-                                    f"budget"})
+            log.info("compaction skipped chat=%s mode=%s: one turn "
+                     "exceeds the %d-char summariser budget",
+                     chat_id, "chars" if budget is None else "tokens",
+                     limit)
+            emit("status", {"text": "One message here is larger than the "
+                                    "model's context, so folding the "
+                                    "older turns cannot help."})
             return False
         try:
             resp = client.chat(cfg, ask, None)
         except client.LLMError as exc:
-            emit("status", {"text": "compaction failed ("
-                                    + str(exc)[:120] + "); context "
-                                    "sent unshrunk"})
+            log.warning("compaction failed chat=%s: summariser error: %s",
+                        chat_id, str(exc)[:300])
+            emit("status", {"text": _UNSHRUNK})
             return False
         text = (resp or {}).get("content")
         if not text:
-            emit("status", {"text": "compaction produced no "
-                                    "summary; context sent unshrunk"})
+            log.warning("compaction failed chat=%s: the summariser "
+                        "returned no content", chat_id)
+            emit("status", {"text": _UNSHRUNK})
             return False
         emit("summary", {"text": text, "covers_to": new_covers})
         replayed2, _i2, _a2, summary2 = _replay(store, chat_id)
@@ -501,36 +514,28 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
         tok = (resp.get("usage") or {}).get("prompt_tokens")
         over = (after_chars > limit) if budget is None \
             else (after_tokens > budget)
-        if budget is None:
-            size = f"~{est_chars} -> ~{after_chars} chars"
-        else:
-            size = (f"~{est_tokens:.0f} -> ~{after_tokens:.0f} tokens "
-                    f"(~{est_chars} -> ~{after_chars} chars, "
-                    f"ratio {ratio:.1f})")
-        # gh #58: when the budget came from the built-in default
-        # rather than the endpoint or a setting, the fold says so --
-        # the number driving this cut is a guess, and the fix is one
-        # Settings field away.
-        if budget is not None and \
-                cfg.get("context_window_source") == "default":
-            size += (f"; window assumed {_window(cfg)} tokens "
-                     f"(not detected by the endpoint - set Context "
-                     f"window in Settings)")
-        emit("status", {"text": f"context compacted: {size}"
-                                + (f"; summarizer saw {tok} prompt "
-                                   f"tokens" if tok else "")
-                                + ("; turns older than the "
-                                   "summarizer budget dropped (the "
-                                   "chat log keeps them)"
-                                   if dropped else "")
-                                + ("; still over budget: the kept "
-                                   "turns and the system prompt "
-                                   "alone exceed it"
-                                   if over else "")})
+        # gh #60: the numbers are diagnostics for whoever runs the
+        # server, not a message for whoever is chatting. They land on
+        # one log line -- including the window and where it came from,
+        # which gh #58 had riding the bubble; the assumed window's fix
+        # already lives in the Settings field, so the transcript keeps
+        # one quiet sentence and nothing else.
+        log.info("compacted chat=%s mode=%s est_tokens=%.0f->%.0f "
+                 "chars=%d->%d ratio=%.2f window=%d source=%s "
+                 "summariser_prompt_tokens=%s dropped_turns=%s "
+                 "still_over_budget=%s budget=%s",
+                 chat_id, "chars" if budget is None else "tokens",
+                 est_tokens, after_tokens, est_chars, after_chars,
+                 ratio, _window(cfg), cfg.get("context_window_source"),
+                 tok, dropped, over, budget)
+        emit("status", {"text": (
+            "Compacted the earlier conversation, but the newest turns "
+            "are still over budget." if over else _COMPACTED)})
         return True
     except Exception:  # noqa: BLE001 -- gh #49: never kill a turn
-        emit("status", {"text": "compaction failed unexpectedly; "
-                                "context sent unshrunk"})
+        log.exception("compaction failed unexpectedly chat=%s; context "
+                      "sent unshrunk", chat_id)
+        emit("status", {"text": _UNSHRUNK})
         return False
 
 def _rebuild_messages(store, chat_id, cfg, emit, system, sandbox,
@@ -671,16 +676,19 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # land would resend an identical body, so it raises
                 # instead of looping.
                 ctx_recovery_used = True
-                emit("status", {"text": "endpoint: context too large "
-                                        "- forcing one compaction"})
+                log.warning("chat=%s endpoint refused the request as "
+                            "context_length_exceeded; forcing one fold "
+                            "and one resend", chat_id)
+                emit("status", {"text": "Out of context — compacting "
+                                        "and retrying once."})
                 if _maybe_compact(store, chat_id, cfg, emit, system,
                                   messages, schema_chars, force=True):
                     messages, shot_idx = _rebuild_messages(
                         store, chat_id, cfg, emit, system, sandbox,
                         user_id, with_images=not img_stripped)
                     continue
-                emit("status", {"text": "compaction could not shrink "
-                                        "this request"})
+                emit("status", {"text": "Compaction could not shrink "
+                                        "this conversation enough."})
             raise
         except _StopStream:
             emit("assistant_message", {"text": "Stopped."})
@@ -742,7 +750,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 args = {}
             while sandbox.get_takeover(user_id):
                 if not takeover_notified:
-                    emit("status", {"text": "paused: user takeover"})
+                    # gh #59: the row is persisted, so it has to
+                    # explain itself -- who holds the desktop and how
+                    # the agent gets it back.
+                    emit("status", {"text": "Paused — you hold the "
+                                            "desktop. Hand it back to "
+                                            "resume."})
                     takeover_notified = True
                 time.sleep(10)
             takeover_notified = False
