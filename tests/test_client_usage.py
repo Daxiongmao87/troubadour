@@ -20,6 +20,9 @@ Pins:
      non-200 each resolve to an int or None -- never a raise -- and
      the verdict is cached (one probe) until reset.
   6. usage still rides back on the plain-JSON path (gh #49 behavior).
+  7. gh #62: max_tokens reaches the payload when the caller asks for a
+     bounded answer (the compaction summary bound), and is absent when
+     it does not.
 
 Script-style: PASS/FAIL per check, exit non-zero on any FAIL.
 """
@@ -253,6 +256,21 @@ try:
     check("6b streamed usage still harvested",
           out.get("usage") == {"prompt_tokens": 7},
           f"usage={out.get('usage')}")
+
+    # 7. gh #62: max_tokens reaches the payload when the caller asks for
+    #    a bounded answer and is absent when it does not. The fold's
+    #    summary bound is only real if the wire carries it.
+    fake = FakeRequests()
+    client.requests = fake
+    client.reset_usage_rejections()
+    client.chat(CFG, MSGS, None)
+    client.chat(CFG, MSGS, None, max_tokens=512)
+    check("7a max_tokens is absent unless it is asked for",
+          "max_tokens" not in fake.posts[0],
+          f"payload={json.dumps(fake.posts[0])[:120]}")
+    check("7b max_tokens reaches the payload when asked for",
+          fake.posts[1].get("max_tokens") == 512,
+          f"payload={json.dumps(fake.posts[1])[:120]}")
 finally:
     client.requests = orig_requests
 

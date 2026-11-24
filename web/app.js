@@ -1359,6 +1359,42 @@ async function drawFeed(root) {
     list.appendChild(el('div', 'empty--section', 'Posts will appear here as your agent gets to know your interests.'));
   }
   items.forEach((i) => list.appendChild(feedItem(i, pendingIds)));
+  /* gh #61: the table is append-only and its read was uncapped, so the
+     tab now takes one page at a time. The end of the feed says so out
+     loud -- a silently shortened list is the thing this app refuses to
+     do to a reader elsewhere. */
+  let before = data.next_before_id || null;
+  let busy = false;
+  const ctl = el('div', 'feed-older');
+  const renderCtl = () => {
+    ctl.textContent = '';
+    if (!before) {
+      ctl.appendChild(el('div', 'feed-older__end', 'That is the whole feed.'));
+      return;
+    }
+    const b = el('button', 'btn btn--sm btn--ghost feed-older__btn',
+      'Load older posts');
+    b.onclick = async () => {
+      if (busy) return;
+      busy = true;
+      b.disabled = true;
+      try {
+        const page = await api(`/api/feed?before=${before}`);
+        if (generation !== draw.gen) return;
+        ((page && page.items) || []).forEach((r) => list
+          .insertBefore(feedItem(r, pendingIds), ctl));
+        before = page.next_before_id || null;
+      } catch (error) {
+        toast(String(error.message || error), { error: true });
+      } finally {
+        busy = false;
+        renderCtl();
+      }
+    };
+    ctl.appendChild(b);
+  };
+  renderCtl();
+  list.appendChild(ctl);
   sec.appendChild(list);
   root.appendChild(sec);
 }
@@ -1446,10 +1482,23 @@ function feedItem(i, pendingIds) {
   row.dataset.kind = i.kind;
   const kind = el('span', 'feed-kind chip', feedKindLabel(i.kind));
   const title = el('div', 'feed-title card__title', i.title);
-  const body = el('div', 'feed-body card__body', i.body || '');
+  /* gh #61: the body is markdown-capable text - the nightly digest
+     arrives as LLM prose with paragraph breaks and bullets - and it was
+     set through textContent into a div with no white-space rule, so
+     every newline collapsed and the row the owner actually reads each
+     morning rendered as one run-on wall with literal asterisks. Chat
+     already trusts renderMarkdown; the Feed now uses the same renderer. */
+  const body = el('div', 'feed-body card__body');
+  body.appendChild(renderMarkdown(i.body || ''));
   const meta = el('div', 'feed-meta card__meta',
     new Date((i.created_at || 0) * 1000).toLocaleString());
   row.append(kind, title, body, meta);
+  /* gh #61: every card can die, from a menu on its own meta line. Until
+     now the only way a feed row ended was account deletion. */
+  const more = el('button', 'feed__more', '⋯');
+  more.title = more.ariaLabel = 'Post actions';
+  more.onclick = (e) => { e.stopPropagation(); feedMenu(more, i, row); };
+  meta.appendChild(more);
   if (unseen) {
     const m = el('span', 'unread-marker feed__unread marker', 'unread');
     m.dataset.unread = 'true';
@@ -1493,8 +1542,13 @@ function feedItem(i, pendingIds) {
   }
   if (i.kind === 'post') {
     const actions = el('div', 'feed-row__actions');
-    for (const label of ['Discuss', ...(i.ref_id === 1 ? ["Let's do it"] : [])]) {
-      const button = el('button', 'btn btn--sm btn--primary', label);
+    /* gh #61: the card's own flag, not ref_id === 1. That column is the
+       approval-id namespace on needs_you rows. */
+    for (const label of ['Discuss', ...(i.actionable ? ["Let's do it"] : [])]) {
+      /* gh #61: two filled blue buttons under every post competed with
+         the composer's primary action; a card's own actions are quiet.
+         Same labels, same behaviour, ghost face. */
+      const button = el('button', 'btn btn--sm btn--ghost', label);
       button.onclick = (event) => {
         event.stopPropagation();
         row.onclick();
@@ -1517,6 +1571,42 @@ function feedItem(i, pendingIds) {
     row.appendChild(actions);
   }
   return row;
+}
+
+/* gh #61: the card menu. One item today -- Delete -- because the row had
+   no death path at all: the store only ever dropped feed rows when the
+   account did. Dismissal is soft server-side, so the toast carries Undo
+   for as long as it lives, which is why no inline confirm is needed the
+   way an unrecoverable goal delete needs one. */
+function feedMenu(anchor, i, row) {
+  document.querySelectorAll('.menu').forEach((m) => m.remove());
+  const m = el('div', 'menu');
+  const del = el('button', 'danger', 'Delete');
+  del.onclick = async () => {
+    try {
+      await api(`/api/feed/${i.id}/dismiss`, { method: 'POST' });
+    } catch (e) {
+      toast(String(e.message || e), { error: true });
+      return;
+    }
+    m.remove();
+    row.remove();
+    toast('Post deleted', {
+      action: {
+        label: 'Undo',
+        fn: async () => {
+          try {
+            await api(`/api/feed/${i.id}/restore`, { method: 'POST' });
+          } catch (e) { /* the poll below is the recovery path */ }
+          draw();
+        },
+      },
+    });
+    refreshFeedBadge();
+  };
+  m.append(del);
+  anchor.parentElement.appendChild(m);
+  menuDismiss(m);
 }
 
 function ideaCard(i) {
@@ -1753,12 +1843,18 @@ function goalMenu(anchor, x) {
   };
   m.append(done, rename, detail, mv, del);
   anchor.parentElement.appendChild(m);
-  /* gh #25: the old { once: true } listener fired on the bubbled first
-     Delete click and destroyed the menu before the inline confirm could
-     run. Dismiss only on clicks outside the menu; Escape always closes.
-     Registered synchronously: the opening click is stopped at the "⋯"
-     button, and a deferred register raced real keypresses (live probe —
-     Escape landed before the next macrotask and hit no listener). */
+  menuDismiss(m);
+}
+
+/* Shared menu dismissal, factored out of goalMenu for the Feed menu in
+   gh #61 and unchanged in behaviour (gh #25): the old { once: true }
+   listener fired on the bubbled first Delete click and destroyed the
+   menu before the inline confirm could run. Dismiss only on clicks
+   outside the menu; Escape always closes. Registered synchronously: the
+   opening click is stopped at the "⋯" button, and a deferred register
+   raced real keypresses (live probe — Escape landed before the next
+   macrotask and hit no listener). */
+function menuDismiss(m) {
   const dismiss = () => {
     m.remove();
     document.removeEventListener('click', off);

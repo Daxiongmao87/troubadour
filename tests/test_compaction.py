@@ -33,8 +33,9 @@ Pins:
      event and its result still pairs (ok=False, "no result").
  14. late enable: the covered span overflows the summarizer's own
      window -- the fold trims to budget and still recovers the turn.
- 15. over-budget kept window: the fold still lands, the status says
-     so, and the turn still gets its reply.
+ 15. a cap below the agent's own skeleton: the fold still lands, the
+     retired "over budget" sentence never appears, the log names the
+     unreachable cap, and the turn still gets its reply.
 
 Script-style like the other tests/: PASS/FAIL per check, exit non-zero
 on any FAIL. Pure store + fake client.chat — no browser, no endpoint.
@@ -44,6 +45,7 @@ tools.TOOL_SCHEMAS for turn calls and None for the summarizer.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -53,7 +55,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PIL import Image  # noqa: E402
 
-from agentcore import client, loop  # noqa: E402
+from agentcore import client, loop, context, fold  # noqa: E402
 from server import config  # noqa: E402
 from server.db import Store  # noqa: E402
 
@@ -88,7 +90,7 @@ class FakeClient:
                    + len(json.dumps(m.get("tool_calls") or ""))
                    for m in messages)
 
-    def chat(self, cfg, messages, tools=None, on_delta=None):
+    def chat(self, cfg, messages, tools=None, on_delta=None, **kw):
         snapshot = json.loads(json.dumps(messages, default=str))
         if tools is None:
             self.summarizer_calls.append(snapshot)
@@ -228,9 +230,9 @@ try:
     client.chat = fake.chat
     cid = store.chat_create(uid, "default")["id"]
     seed(cid, 10)
-    replay_before, *_ = loop._replay(store, cid)
+    replay_before, *_ = fold._replay(store, cid)
     run(cid, "hello", fake, compact_chars=0, compact_enabled=False)
-    replay_after, *_ = loop._replay(store, cid)
+    replay_after, *_ = fold._replay(store, cid)
     same = (json.dumps(replay_before)
             == json.dumps([m for m in replay_after
                            if m.get("content") != "hello"
@@ -244,11 +246,18 @@ try:
     fake = FakeClient()
     client.chat = fake.chat
     cid1d = store.chat_create(uid, "zero-not-off")["id"]
-    seed(cid1d, 10)
-    # 8192 is what the engine's chain resolves to when the account,
-    # the env and /models discovery all come up empty: the default is
-    # in force, so compact_chars=0 folds anyway.
-    run(cid1d, "hello", fake, compact_chars=0, context_window=8192)
+    # 32768 is context._DEFAULT_WINDOW -- what the engine's chain resolves
+    # to when the account, the env and /models discovery all come up
+    # empty. The default is in force, so compact_chars=0 folds anyway.
+    # 8192 (this fixture's old number) is not a foldable window any
+    # more: the system prompt plus the tool schemas alone measure ~9.4k
+    # chars, so an 8192-token window cannot hold a single request -- such
+    # a window now degrades (instructions trimmed, tools dropped) and
+    # the smallest request still goes out instead of the turn being
+    # refused. 120 turns is what it takes for history to exceed the real
+    # default's own budget.
+    seed(cid1d, 120)
+    run(cid1d, "hello", fake, compact_chars=0, context_window=32768)
     check("1d a resolved default window still folds at 0",
           bool(summaries(cid1d)) and bool(fake.summarizer_calls),
           f"summaries={len(summaries(cid1d))}")
@@ -271,7 +280,7 @@ try:
     client.chat = fake.chat
     cid = store.chat_create(uid, "compact")["id"]
     seed(cid, 30, tool_group_at=30, engine_at=20)
-    before_msgs, *_ = loop._replay(store, cid)
+    before_msgs, *_ = fold._replay(store, cid)
     before_chars = sum(len(str(m.get("content") or "")) for m in before_msgs)
     LIMIT = 8000
     evs = run(cid, "next question", fake, compact_chars=LIMIT)
@@ -287,7 +296,7 @@ try:
           f"covers_to={sm[0]['payload'].get('covers_to') if sm else None}")
     check("2c engine-source user rows are never kept boundaries",
           boundary_ok)
-    after_msgs, *_ = loop._replay(store, cid)
+    after_msgs, *_ = fold._replay(store, cid)
     after_chars = sum(len(str(m.get("content") or "")) for m in after_msgs)
     check("3a context shrank", after_chars < before_chars,
           f"{before_chars} -> {after_chars}")
@@ -315,10 +324,10 @@ try:
           f"keys={sorted(sm[0]['payload']) if sm else None}")
 
     # 8. idempotent + reopen-stable.
-    r1, *_ = loop._replay(store, cid)
-    r2, *_ = loop._replay(store, cid)
+    r1, *_ = fold._replay(store, cid)
+    r2, *_ = fold._replay(store, cid)
     store2 = Store(str(tmp / "t.db"))
-    r3, *_ = loop._replay(store2, cid)
+    r3, *_ = fold._replay(store2, cid)
     j = lambda ms: json.dumps(ms, sort_keys=True)  # noqa: E731
     check("8a replay idempotent", j(r1) == j(r2))
     check("8b replay stable across Store reopen", j(r1) == j(r3))
@@ -327,12 +336,29 @@ try:
     fake = FakeClient(fail_summarizer=True)
     client.chat = fake.chat
     cid9 = store.chat_create(uid, "sumfail")["id"]
-    seed(cid9, 12)
-    evs = run(cid9, "after failure", fake, compact_chars=3000)
+    # The cap has to be one a cut CAN reach for the status to mean
+    # anything: 12000 sits above the agent's own skeleton (~9.6k chars of
+    # system prompt plus tool schemas) and below this seeded history, and
+    # the tool group gives the fit a row worth cutting. At 3000 the cap
+    # was unreachable, so the fit sent untrimmed and rightly said nothing.
+    seed(cid9, 12, tool_group_at=12)
+    evs = run(cid9, "after failure", fake, compact_chars=12000)
     st = [p for t, p in evs if t == "status"]
     check("9a no summary event when summarizer fails",
           not summaries(cid9))
-    check("9b exactly one status", len(st) == 1, f"n={len(st)}")
+    # gh #62 amended 11-22: with no fold to shrink, this 12000-char
+    # window walks the ladder past the rows -- history, instructions,
+    # tools -- and the contract is one transcript line per kind of
+    # loss, never one per round and never a repeat. The old pin of a
+    # single status held only while the fit refused to touch the
+    # floor; here it cut three kinds and named each exactly once.
+    texts = [str(p.get("text")) for p in st]
+    check("9b one status per loss kind",
+          len(texts) == len(set(texts))
+          and any(t.startswith("Trimmed older tool output")
+                  for t in texts)
+          and not any("still over budget" in t for t in texts),
+          f"n={len(st)} sts={[t[:40] for t in texts]}")
     check("9c turn sent unshrunk", fake.turn_calls
           and len(fake.turn_calls[0]) >= 12 * 2 + 2,
           f"turn-msg-count={len(fake.turn_calls[0]) if fake.turn_calls else 0}")
@@ -357,7 +383,7 @@ try:
           f"n={len(sm2)} covers={[s['payload']['covers_to'] for s in sm2]}")
     check("10b second summarizer call saw the first summary",
           any("SUMMARY-1" in json.dumps(c) for c in fake.summarizer_calls))
-    replayed, *_ = loop._replay(store, cid10)
+    replayed, *_ = fold._replay(store, cid10)
     check("10c replay windows from the newest summary",
           not any("turn 29 question" in str(m.get("content"))
                   for m in replayed)
@@ -452,23 +478,44 @@ try:
           and not any(t == "error" for t, _ in evs),
           f"types={sorted({t for t, _ in evs})}")
 
-    # 15. an honest budget overshoot: kept turns + the system prompt
-    #     can exceed the limit in a way no fold can reach (they stay
-    #     verbatim by contract). The summary must still land and the
-    #     status must admit the budget was not met -- never a silent
-    #     "compacted" while the request is still over.
+    # 15. a cap below the agent's own skeleton. compact_chars=2000 is
+    #     smaller than the system prompt plus the tool schemas (~9.4k
+    #     chars), so no fold, no cut and no escalation can reach it. The
+    #     gh #62 answer used to be a transcript line admitting the request
+    #     went out over budget; that sentence is retired on purpose -- the
+    #     cap is a trim target the operator picked, not the endpoint's
+    #     bound, and the window is what the fit guarantees. This check now
+    #     pins the two halves of the replacement: the user is not told
+    #     about a failure that is not happening, and the operator is told
+    #     in the log that the cap cannot be met.
     fake = FakeClient()
     client.chat = fake.chat
     cid15 = store.chat_create(uid, "overbudget")["id"]
     seed(cid15, 6)
-    evs = run(cid15, "still here?", fake, compact_chars=2000)
+    cap_logs = []
+
+    class _Grab(logging.Handler):
+        def emit(self, record):
+            cap_logs.append(record.getMessage())
+
+    _h = _Grab(level=logging.WARNING)
+    _log = logging.getLogger("troubadour.agent")
+    _log.addHandler(_h)
+    try:
+        evs = run(cid15, "still here?", fake, compact_chars=2000)
+    finally:
+        _log.removeHandler(_h)
     sm15 = summaries(cid15)
     sts = [p.get("text", "") for t, p in evs if t == "status"]
-    check("15a fold lands despite the unreachable budget",
+    check("15a fold lands despite the unreachable cap",
           len(sm15) == 1, f"n={len(sm15)}")
-    check("15b status admits the kept window is still over budget",
-          any("over budget" in s for s in sts), f"status={sts}")
-    check("15c the turn still gets its reply",
+    check("15b no status claims a budget failure that is not happening",
+          not any("over budget" in s for s in sts), f"status={sts}")
+    check("15c the operator is told the cap cannot be met",
+          any("smallest possible request" in m
+              or "is below the agent's own prompt" in m for m in cap_logs),
+          f"logs={[m[:70] for m in cap_logs][:2]}")
+    check("15d the turn still gets its reply",
           any(t == "assistant_message" for t, _ in evs),
           f"types={sorted({t for t, _ in evs})}")
 

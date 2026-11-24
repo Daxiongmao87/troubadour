@@ -53,11 +53,17 @@ def _usage_wanted(cfg, stream):
         return _bkey(cfg) not in _usage_rejected
 
 
-def _payload(cfg, messages, tools, stream, want_usage=True):
+def _payload(cfg, messages, tools, stream, want_usage=True,
+             max_tokens=None):
     body = {"model": cfg.get("model", ""), "messages": messages,
             "stream": stream}
     if tools:
         body["tools"] = tools
+    # gh #62: a caller that must bound what comes BACK (the compaction
+    # summariser) says so here. Absent everywhere else, so no existing
+    # request changes shape.
+    if max_tokens:
+        body["max_tokens"] = int(max_tokens)
     # gh #58: stream_options makes the final SSE chunk carry the real
     # usage (prompt_tokens is the true request size the compaction
     # trigger calibrates on). The rejection cache keeps endpoints that
@@ -71,16 +77,17 @@ def _headers(cfg):
     return {"Authorization": f"Bearer {cfg.get('api_key', '')}"}
 
 
-def _post(cfg, messages, tools, stream, want_usage=True):
+def _post(cfg, messages, tools, stream, want_usage=True, max_tokens=None):
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     timeout = cfg.get("timeout", 300)
     last = None
     for _ in range(2):
         try:
-            return requests.post(url, json=_payload(cfg, messages, tools,
-                                                    stream, want_usage),
-                                 headers=_headers(cfg), timeout=timeout,
-                                 stream=stream)
+            return requests.post(
+                url,
+                json=_payload(cfg, messages, tools, stream, want_usage,
+                              max_tokens),
+                headers=_headers(cfg), timeout=timeout, stream=stream)
         except requests.RequestException as exc:
             last = exc
     raise LLMError(f"network error: {last}")
@@ -228,15 +235,19 @@ def _collect_stream(resp, on_delta):
             "finish_reason": finish}
 
 
-def chat(cfg, messages, tools=None, on_delta=None):
+def chat(cfg, messages, tools=None, on_delta=None, max_tokens=None):
     """One chat completion. Returns {content, reasoning, tool_calls:
     [{id,name,arguments}]}: reasoning is the model's thinking channel,
     None when the endpoint has none (#38). Streams SSE when on_delta is
     given; the callback takes (text, channel) with channel in
-    {"content", "reasoning"}."""
+    {"content", "reasoning"}. ``max_tokens`` (gh #62) bounds the
+    completion: the compaction summariser uses it, because a summary
+    with no ceiling can come back bigger than the history it replaced
+    and the fold stops being a fold."""
     stream = on_delta is not None
     asked_usage = _usage_wanted(cfg, stream)
-    resp = _post(cfg, messages, tools, stream=stream)
+    resp = _post(cfg, messages, tools, stream=stream,
+                 max_tokens=max_tokens)
     # gh #58: an older server that 400/422s on stream_options gets the
     # request resent once WITHOUT the field, and the rejection is
     # cached per base_url so the endpoint never pays for the probe
@@ -246,7 +257,7 @@ def chat(cfg, messages, tools=None, on_delta=None):
         with _USAGE_LOCK:
             _usage_rejected.add(_bkey(cfg))
         resp = _post(cfg, messages, tools, stream=stream,
-                     want_usage=False)
+                     want_usage=False, max_tokens=max_tokens)
     if resp.status_code != 200:
         raise LLMError(f"LLM HTTP {resp.status_code}: {_excerpt(resp)}")
     if on_delta is not None and \

@@ -365,15 +365,29 @@ def ideas_list(request: Request):
 
 
 @router.get("/feed")
-def feed_list_route(request: Request, after: int = 0):
+def feed_list_route(request: Request, after: int = 0,
+                    before: int = 0, limit: int = 0):
+    """The newest page of the feed, oldest-first, plus its unread count.
+
+    gh #61: one read of the page and one COUNT off the index, where the
+    route previously fetched the whole table twice per poll to count
+    unseen rows in Python. ``before`` pages older than the oldest row the
+    client already holds; ``limit`` 0 means the configured page size.
+    """
     user = user_from_request(request)
-    rows = store.feed_list(user["id"], after_id=after)
-    rows_desc = list(reversed(rows))
-    # unseen count across all items
-    all_items = store.feed_list(user["id"], after_id=0)
-    unseen = sum(1 for r in all_items if r.get("seen_at") is None)
-    return {"items": rows_desc, "unseen": unseen,
-            "prompt": store.feed_prompt_get(user["id"])}
+    size = limit if limit > 0 else config.FEED_PAGE
+    # One row more than the page: the extra is what proves there is an
+    # older page, without a second query to ask the question.
+    rows = store.feed_list(user["id"], after_id=after, limit=size + 1,
+                           before_id=before or None)
+    has_more = len(rows) > size
+    if has_more:
+        rows = rows[1:]
+    return {"items": list(reversed(rows)),
+            "unseen": store.feed_unseen(user["id"]),
+            "prompt": store.feed_prompt_get(user["id"]),
+            "has_more": has_more,
+            "next_before_id": rows[0]["id"] if has_more and rows else None}
 
 
 @router.put("/feed/prompt")
@@ -392,6 +406,25 @@ def feed_seen(item_id: int, request: Request):
     user = user_from_request(request)
     ok = store.feed_mark_seen(user["id"], item_id)
     return {"ok": bool(ok)}
+
+
+@router.post("/feed/{item_id}/dismiss")
+def feed_dismiss(item_id: int, request: Request):
+    """Kill one feed row (gh #61).
+
+    Until this the only way a feed row died was account deletion, while
+    the model the Feed copies lets a reader delete any card. Soft, so the
+    toast can offer Undo through /restore.
+    """
+    user = user_from_request(request)
+    return {"ok": bool(store.feed_set_dismissed(user["id"], item_id, True))}
+
+
+@router.post("/feed/{item_id}/restore")
+def feed_restore(item_id: int, request: Request):
+    """Undo a dismissal (gh #61)."""
+    user = user_from_request(request)
+    return {"ok": bool(store.feed_set_dismissed(user["id"], item_id, False))}
 
 
 @router.post("/ideas")

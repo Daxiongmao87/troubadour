@@ -64,7 +64,8 @@ class Scripted:
         self.rounds = list(rounds)
         self.calls: list = []
 
-    def chat(self, cfg, messages, tool_schemas=None, on_delta=None):
+    def chat(self, cfg, messages, tool_schemas=None, on_delta=None,
+             **kw):
         self.calls.append([m["function"]["name"] if isinstance(
             m, dict) and "function" in m else str(m)
             for m in (tool_schemas or [])])

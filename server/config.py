@@ -41,6 +41,11 @@ def setup_logging() -> None:
 LOG_LEVEL = _env("TROUBADOUR_LOG_LEVEL", "INFO").upper()
 
 
+# --- Feed -------------------------------------------------------------------
+#: Feed rows one page carries (gh #61). The table is append-only and had
+#: no read cap at all, and the poll timer asked it for everything twice.
+FEED_PAGE = int(_env("TROUBADOUR_FEED_PAGE", "100"))
+
 # --- HTTP surface -----------------------------------------------------------
 #: Host address the server binds. Loopback keeps the app private; the owner
 #: exposes the LAN explicitly with TROUBADOUR_BIND.
@@ -149,6 +154,15 @@ MAX_OUTPUT_TOKENS = int(_env("TROUBADOUR_MAX_OUTPUT_TOKENS", "4096"))
 #: — absorbs the calibration error of a ratio that is mid-converge.
 COMPACT_MARGIN_TOKENS = int(_env("TROUBADOUR_COMPACT_MARGIN_TOKENS",
                                  "1024"))
+#: Tokens charged against the context window for one attached image
+#: (gh #62). An image part carries no text, so a request carrying a
+#: screenshot used to measure as if the screenshot were not there and
+#: the endpoint paid real tokens for it. agentcore/vision.py caps every
+#: attachment at 1024px JPEG q85, so one frame is a bounded cost; a
+#: mid-detail 1024px frame is around a thousand tokens on the vision
+#: encoders this app talks to. It is configuration because which
+#: endpoint is being talked to decides the number.
+COMPACT_IMAGE_TOKENS = int(_env("TROUBADOUR_COMPACT_IMAGE_TOKENS", "1024"))
 #: Explicit compaction opt-out (gh #58): "off" restores the pre-#58
 #: behavior where a blown window kills the chat. Any other value = on.
 COMPACT_ENABLED = _env("TROUBADOUR_COMPACT", "on").strip().lower() != "off"

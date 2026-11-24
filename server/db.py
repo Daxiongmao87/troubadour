@@ -91,8 +91,14 @@ _FEED_SCHEMA = """CREATE TABLE IF NOT EXISTS feed_items (
                 created_at REAL NOT NULL,
                 seen_at REAL,
                 ref_id INTEGER,
+                actionable INTEGER NOT NULL DEFAULT 0,
+                dismissed_at REAL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )"""
+
+#: Every feed row's columns, in the order the store hands them back.
+_FEED_COLS = ("id, user_id, chat_id, title, body, kind, important, "
+              "created_at, seen_at, ref_id, actionable, dismissed_at")
 
 
 class Store:
@@ -316,12 +322,31 @@ class Store:
             "INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE settings ADD COLUMN token_ratio TEXT NOT "
             "NULL DEFAULT '{}'",
+            # gh #61: the feed gains the row-death path it never had
+            # (dismissed_at) and a real actionable flag, because ref_id
+            # is the approval-id namespace for needs_you rows and must
+            # not also carry a boolean.
+            "ALTER TABLE feed_items ADD COLUMN actionable INTEGER "
+            "NOT NULL DEFAULT 0",
+            "ALTER TABLE feed_items ADD COLUMN dismissed_at REAL",
         ):
             try:
                 self._conn.execute(stmt)
                 self._conn.commit()
             except sqlite3.OperationalError:
                 pass  # already present
+        self._conn.commit()
+        # gh #61: GET /feed read the whole table twice per poll with no
+        # index on user_id at all; every read is (user_id, id) shaped.
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_feed_user "
+                           "ON feed_items (user_id, id)")
+        # gh #61: ref_id=1 was the actionable flag on authored posts.
+        # Move it to its own column and clear the borrowed value, so
+        # ref_id means one thing again. Idempotent: after the first run
+        # no post row carries ref_id 1.
+        self._conn.execute("UPDATE feed_items SET actionable = 1, "
+                           "ref_id = NULL WHERE kind = 'post' "
+                           "AND ref_id = 1")
         self._conn.commit()
         # gh #48: the anchored assistant chat. Pre-upgrade users keep
         # their most recently active chat as the anchor (that is what)
@@ -1056,33 +1081,97 @@ class Store:
 
     @_rolls_back
     def feed_add(self, user_id, kind, title, body, chat_id=None,
-                 important=False, ref_id=None):
-        """Add a feed event or authored post to an account."""
+                 important=False, ref_id=None, actionable=False):
+        """Add a feed event or authored post to an account.
+
+        gh #61: ``actionable`` is its own flag. It used to be written as
+        ``ref_id=1``, which is the approval-id namespace on needs_you
+        rows; one column must not carry two unrelated meanings.
+        """
         if kind not in ("work_done", "found", "alert", "digest",
                         "needs_you", "post"):
             raise StoreError("invalid feed kind")
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO feed_items (user_id, chat_id, title, body, "
-                "kind, important, created_at, ref_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "kind, important, created_at, ref_id, actionable) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, chat_id, title, body or "", kind,
-                 1 if important else 0, time.time(), ref_id))
+                 1 if important else 0, time.time(), ref_id,
+                 1 if actionable else 0))
             self._conn.commit()
             row = self._conn.execute(
-                "SELECT id, user_id, chat_id, title, body, kind, "
-                "important, created_at, seen_at, ref_id "
-                "FROM feed_items WHERE id = ?",
+                f"SELECT {_FEED_COLS} FROM feed_items WHERE id = ?",
                 (cur.lastrowid,)).fetchone()
             return dict(row) if row else {"id": cur.lastrowid}
 
-    def feed_list(self, user_id, after_id=0):
-        rows = self._conn.execute(
-            "SELECT id, user_id, chat_id, title, body, kind, important, "
-            "created_at, seen_at, ref_id FROM feed_items "
-            "WHERE user_id = ? AND id > ? ORDER BY id ASC",
-            (user_id, after_id)).fetchall()
-        return [dict(r) for r in rows]
+    def feed_list(self, user_id, after_id=0, limit=None, before_id=None):
+        """One account's live feed rows, oldest first.
+
+        gh #61: a dismissed row is dead and never returned; ``limit``
+        keeps only the newest N (the result is still oldest-first, so the
+        caller's reverse is still newest-first); ``before_id`` pages
+        older than a row the caller already holds.
+        """
+        sql = (f"SELECT {_FEED_COLS} FROM feed_items WHERE user_id = ? "
+               "AND id > ? AND dismissed_at IS NULL")
+        vals = [user_id, after_id]
+        if before_id is not None:
+            sql += " AND id < ?"
+            vals.append(int(before_id))
+        sql += " ORDER BY id DESC"
+        if limit:
+            sql += " LIMIT ?"
+            vals.append(int(limit))
+        rows = self._conn.execute(sql, vals).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+    def feed_unseen(self, user_id):
+        """Rows this account has never opened (gh #61).
+
+        ``GET /feed`` used to read the entire table a second time per
+        poll and count in Python; this is the same number off the index,
+        and it does not grow with the table.
+        """
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS n FROM feed_items WHERE user_id = ? "
+            "AND seen_at IS NULL AND dismissed_at IS NULL",
+            (user_id,)).fetchone()
+        return int(row["n"])
+
+    @_rolls_back
+    def feed_set_dismissed(self, user_id, item_id, dismissed):
+        """Kill or revive one feed row (gh #61).
+
+        Soft on purpose: the toast's Undo can revive the exact row
+        without a trash-recovery flow, and every read path (list and
+        unseen count) drops it the moment it is dismissed.
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE feed_items SET dismissed_at = ? "
+                "WHERE id = ? AND user_id = ?",
+                (time.time() if dismissed else None, item_id, user_id))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    @_rolls_back
+    def feed_mark_seen_ref(self, user_id, ref_id, kind="needs_you"):
+        """Mark the feed row naming one approval as seen (gh #61).
+
+        A needs_you row whose approval was decided on the Approvals tab
+        or in the chat stayed unread forever and kept the badge lit;
+        resolving the approval IS the resolution of that row.
+        """
+        if ref_id is None:
+            return False
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE feed_items SET seen_at = ? WHERE user_id = ? "
+                "AND kind = ? AND ref_id = ? AND seen_at IS NULL",
+                (time.time(), user_id, kind, int(ref_id)))
+            self._conn.commit()
+            return cur.rowcount > 0
 
     @_rolls_back
     def feed_mark_seen(self, user_id, item_id):

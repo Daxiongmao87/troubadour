@@ -63,5 +63,5 @@ def generate(store, user_id, settings):
         if not title or not body or title.casefold() in titles:
             continue
         store.feed_add(user_id, "post", title, body,
-                       ref_id=1 if card.get("actionable") is True else None)
+                       actionable=card.get("actionable") is True)
         titles.add(title.casefold())

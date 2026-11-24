@@ -32,6 +32,16 @@ Pins:
   7. the log the diagnostics moved to is actually configured: the
      default level is INFO and the root logger has a handler, or every
      line above would be swallowed at WARNING.
+  8. gh #62: a fold that cannot shrink is not a fold. The summariser's
+     OUTPUT is bounded (max_tokens, plus a character clamp on what gets
+     stored), the candidate is measured before its row lands, and the
+     cut escalates only while going deeper still helps. gh #62 went
+     further down the same road: when the agent's own skeleton -- system
+     prompt plus tool schemas -- is bigger than the window, the turn is
+     refused at entry with the setting named, because a fold, a
+     summariser call and a 400 all buy the same nothing. Checks
+     8d/8e/8f pin that, including the absence of the "still over
+     budget" sentence gh #62 retired.
 
 Script-style like tests/test_compaction.py: PASS/FAIL per check, exit
 non-zero on any FAIL. Pure store + fake client.chat; no network, no
@@ -48,7 +58,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agentcore import client, loop, tools  # noqa: E402
+from agentcore import client, loop, context, tools  # noqa: E402
 from server import config  # noqa: E402
 from server.db import Store  # noqa: E402
 
@@ -102,6 +112,9 @@ class ToolEndpoint:
         TOOL_OUT[0] = chunk  # the stub's tool_result body
         self.turn_calls: list[list] = []
         self.summarizer_calls: list[list] = []
+        # gh #62: whether the fold ASKED for a bounded summary is a
+        # property of the request, so the fake has to keep the kwargs.
+        self.summarizer_kw: list[dict] = []
         self.context_400s = 0
 
     @staticmethod
@@ -110,10 +123,11 @@ class ToolEndpoint:
                    + len(json.dumps(m.get("tool_calls") or ""))
                    for m in messages)
 
-    def chat(self, cfg, messages, tools=None, on_delta=None):
+    def chat(self, cfg, messages, tools=None, on_delta=None, **kw):
         snapshot = json.loads(json.dumps(messages, default=str))
         if tools is None:
             self.summarizer_calls.append(snapshot)
+            self.summarizer_kw.append(dict(kw))
             return {"content": self.summary_text, "reasoning": None,
                     "tool_calls": [], "usage": {"prompt_tokens": 1000}}
         self.turn_calls.append(snapshot)
@@ -224,7 +238,7 @@ try:
     run(uid1, cid, "hello", ep)
     recorded = store.settings_token_ratio(uid1).get("m")
     first = ep.turn_calls[0]
-    want = (loop._context_chars(first)
+    want = (context._context_chars(first)
             + len(json.dumps(tools.schemas_for({})))) / 4000
     check("1a usage frame records one calibration sample",
           recorded is not None and abs(recorded - want) < 0.01,
@@ -248,11 +262,11 @@ try:
           and abs(one - 1.5) < 0.01,
           f"hi={hi:.2f} lo={lo:.2f} first_small={one:.2f}")
     check("1d no samples means the pessimistic 2.0",
-          loop._ratio({}) == loop.PESSIMISTIC_RATIO)
-    est_slow = loop._estimate({"token_ratio": 2.0},
+          context._ratio({}) == context.PESSIMISTIC_RATIO)
+    est_slow = context._estimate({"token_ratio": 2.0},
                               [{"role": "user", "content": "x" * 32000}],
                               0)[1]
-    est_fast = loop._estimate({"token_ratio": 3.2},
+    est_fast = context._estimate({"token_ratio": 3.2},
                               [{"role": "user", "content": "x" * 32000}],
                               0)[1]
     check("1e uncalibrated 2.0 triggers earlier than 3.2",
@@ -457,6 +471,112 @@ try:
           and logging.getLogger().handlers,
           f"effective={fresh.getEffectiveLevel()} "
           f"handlers={len(logging.getLogger().handlers)}")
+
+    # 8. gh #62: a fold that cannot shrink is not a fold. The summary is
+    #    bounded at both ends (max_tokens on the request, a character
+    #    clamp on what gets stored), the candidate is measured before its
+    #    row lands, and a cut goes deeper ONLY when measuring says deeper
+    #    can reach the budget -- never when the system prompt and tool
+    #    schemas alone exceed the window, because there the extra
+    #    summariser calls and the extra discarded turns buy nothing.
+    uid8 = new_user("cap@x.io")
+    ep = ToolEndpoint(rounds=0)
+    client.chat = ep.chat
+    cid = store.chat_create(uid8, "cap")["id"]
+    seed(cid, 9, size=2980)
+    run(uid8, cid, "hi", ep, context_window=20000, token_ratio=3.2,
+        max_output_tokens=1000, compact_margin_tokens=500)
+    check("8a the summariser is asked for a bounded answer",
+          bool(ep.summarizer_kw)
+          and ep.summarizer_kw[0].get("max_tokens") == 2000,
+          f"kw={ep.summarizer_kw[:1]}")
+
+    #    8b the endpoint that ignores max_tokens still cannot write a
+    #    summary past the clamp, and the fold still lands quietly (same
+    #    history shape as 5a, which folds).
+    uid8b = new_user("clamp@x.io")
+    ep = ToolEndpoint(rounds=0, summary_text="S" * 200000)
+    client.chat = ep.chat
+    cid = store.chat_create(uid8b, "clamp")["id"]
+    seed(cid, 9, size=2980)
+    LOGS.lines.clear()
+    evs = run(uid8b, cid, "hi", ep, context_window=20000,
+              token_ratio=3.2, max_output_tokens=1000,
+              compact_margin_tokens=500)
+    sm = summaries(cid)
+    stored = len(sm[-1]["payload"]["text"]) if sm else None
+    sts = [str(p.get("text", "")) for t, p in evs if t == "status"]
+    check("8b a runaway summary is clamped and the fold still fits",
+          bool(sm) and stored is not None and stored <= 6400
+          and any(s.startswith("Compacted the earlier conversation to "
+                               "fit") for s in sts)
+          and not any("still over budget" in s for s in sts)
+          and any("clamped=True" in line for line in LOGS.lines),
+          f"stored={stored} sts={sts[:1]}")
+
+    #    8c the fold goes deeper when the contract depth cannot fit: the
+    #    recent turns are giants, so keeping two of them busts the
+    #    budget and keeping one clears it. 10500 - 1500 = 9000 tokens at
+    #    ratio 4.0: two giants measure ~12.4k, one ~7.4k.
+    uid8c = new_user("escalate@x.io")
+    ep = ToolEndpoint(rounds=0)
+    client.chat = ep.chat
+    cid = store.chat_create(uid8c, "escalate")["id"]
+    seed(cid, 2, size=60)
+    seed(cid, 3, start=3, size=10000)
+    LOGS.lines.clear()
+    evs = run(uid8c, cid, "keep going", ep, context_window=10500,
+              token_ratio=4.0, max_output_tokens=1000,
+              compact_margin_tokens=500)
+    sm = summaries(cid)
+    last = ep.turn_calls[-1] if ep.turn_calls else []
+    flat = " ".join(str(m.get("content") or "") for m in last)
+    sts = [str(p.get("text", "")) for t, p in evs if t == "status"]
+    check("8c the fold goes deeper when deeper reaches the budget",
+          len(sm) == 1 and any("keep=1" in line for line in LOGS.lines)
+          and any("folding deeper" in line for line in LOGS.lines)
+          and "turn 4 question" not in flat and "turn 5 question" in flat
+          and "keep going" in flat
+          and not any("still over budget" in s for s in sts),
+          f"summaries={len(sm)} sts={sts[:1]} "
+          f"log={[l for l in LOGS.lines if 'compacted chat=' in l][:1]}")
+
+    #    8d/8e/8f the floor that no cut can lower: window 4096 - 500 - 200
+    #    = 3396 tokens of history room, while the agent's own skeleton
+    #    (29 tool schemas 8019 chars + system prompt 1386 chars = 9405
+    #    chars, 4702 tokens at ratio 2.0) is larger than the whole window.
+    #    No turn is refused any more: the ladder degrades -- the fold
+    #    summary head is elided, the agent's own instructions are
+    #    trimmed, the tool schemas are dropped -- and the smallest
+    #    request still goes out. The old refusal ("raise the context
+    #    window in Settings") is gone, so this block pins its absence.
+    uid8d = new_user("floor@x.io")
+    ep = ToolEndpoint(rounds=1)
+    client.chat = ep.chat
+    cid = store.chat_create(uid8d, "floor")["id"]
+    seed(cid, 6, size=2000)
+    LOGS.lines.clear()
+    evs = run(uid8d, cid, "hi", ep, context_window=4096, token_ratio=2.0,
+              max_output_tokens=500, compact_margin_tokens=200)
+    kinds = [t for t, _p in evs]
+    errs = [str(p.get("text", "")) for t, p in evs if t == "error"]
+    sts = [str(p.get("text", "")) for t, p in evs if t == "status"]
+    check("8d a window below the skeleton floor still sends",
+          len(ep.turn_calls) >= 1,
+          f"turn_calls={len(ep.turn_calls)}")
+    check("8e the degrade is loud and the turn completes",
+          not errs
+          and any(any(sub in s for sub in ("without tool definitions",
+                                          "agent's own instructions",
+                                          "summary of older history"))
+                  for s in sts)
+          and "assistant_message" in kinds,
+          f"errs={errs[:1]} sts={sts[:2]} kinds={kinds}")
+    check("8f no refusal is logged and no status admits being over budget",
+          not any("refused chat=" in line for line in LOGS.lines)
+          and not any("still over budget" in s for s in sts),
+          f"log={[l for l in LOGS.lines if 'refused' in l][:1]} "
+          f"sts={sts[:1]}")
 
 finally:
     tools.execute = orig_execute

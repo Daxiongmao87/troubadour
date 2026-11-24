@@ -8,6 +8,7 @@ SPEC.json
 .opencode/
 .cursor/
 TODO.md
+projectlog/
 
 # configuration and environment — real values never committed
 .env

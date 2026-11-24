@@ -156,8 +156,22 @@ def feed_row(pg, title):
     return pg.locator(f".feed-row:has-text('{title}')")
 
 
-def button_count(pg, title):
-    return feed_row(pg, title).locator("button").count()
+def decision_count(pg, title):
+    """Decision controls on one card, excluding the card's own menu.
+
+    gh #61 gave EVERY feed card a permanent ``⋯`` post-actions menu (the
+    row-death path the schema never had). Counting bare ``button``
+    descendants therefore conflates a decision control with a menu
+    affordance and reports a resolved card as offering controls.
+    Decision controls live in ``.feed-row__actions``; the menu is
+    ``.feed__more``, pinned separately below.
+    """
+    return feed_row(pg, title).locator(".feed-row__actions button").count()
+
+
+def menu_count(pg, title):
+    """The gh #61 post-actions menu on one card (expected: exactly 1)."""
+    return feed_row(pg, title).locator(".feed__more").count()
 
 
 def open_feed(pg):
@@ -199,15 +213,21 @@ def main() -> int:
                       pg.locator(".feed-row").count() == 3,
                       f"count={pg.locator('.feed-row').count()}")
 
-                check("pending row shows 2 buttons",
-                      button_count(pg, "pending action") == 2,
-                      f"count={button_count(pg, 'pending action')}")
-                check("resolved row shows 0 buttons",
-                      button_count(pg, "resolved action") == 0,
-                      f"count={button_count(pg, 'resolved action')}")
-                check("no-ref row shows 0 buttons",
-                      button_count(pg, "no ref action") == 0,
-                      f"count={button_count(pg, 'no ref action')}")
+                check("pending row shows 2 decision buttons",
+                      decision_count(pg, "pending action") == 2,
+                      f"count={decision_count(pg, 'pending action')}")
+                check("resolved row shows 0 decision buttons",
+                      decision_count(pg, "resolved action") == 0,
+                      f"count={decision_count(pg, 'resolved action')}")
+                check("no-ref row shows 0 decision buttons",
+                      decision_count(pg, "no ref action") == 0,
+                      f"count={decision_count(pg, 'no ref action')}")
+                # gh #61 G1: every card can die, so the menu is permanent
+                # and independent of approval state.
+                check("every needs_you card carries the post-actions menu",
+                      all(menu_count(pg, t) == 1 for t in
+                          ("pending action", "resolved action", "no ref action")),
+                      f"menus={[menu_count(pg, t) for t in ('pending action', 'resolved action', 'no ref action')]}")
                 deny_btn = feed_row(pg, "pending action").locator(
                     "button:has-text('Deny')")
                 check("pending row has a Deny button",
@@ -247,13 +267,16 @@ def main() -> int:
                 # re-reads /api/approvals and no longer sees the pending id.
                 pg.locator(".tab[data-tab='ideas']").click()
                 open_feed(pg)
-                check("second render: pending row no buttons",
-                      button_count(pg, "pending action") == 0,
-                      f"count={button_count(pg, 'pending action')}")
-                # controls stable: still zero
-                check("second render: resolved row still 0 buttons",
-                      button_count(pg, "resolved action") == 0,
-                      f"count={button_count(pg, 'resolved action')}")
+                check("second render: pending row no decision buttons",
+                      decision_count(pg, "pending action") == 0,
+                      f"count={decision_count(pg, 'pending action')}")
+                # controls stable: still zero, menu still present
+                check("second render: resolved row still 0 decision buttons",
+                      decision_count(pg, "resolved action") == 0,
+                      f"count={decision_count(pg, 'resolved action')}")
+                check("second render: menu survives the resolve",
+                      menu_count(pg, "pending action") == 1,
+                      f"count={menu_count(pg, 'pending action')}")
 
                 # resolved-state screenshot
                 resolved_shot = SHOTS / "feed_resolved.png"

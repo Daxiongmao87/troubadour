@@ -471,6 +471,12 @@ class Engine:
         if row is None or row["user_id"] != user_id:
             raise LookupError("approval not found")
         self.store.approvals_set(approval_id, decision)
+        # gh #61: a needs_you Feed row names this approval. Decided
+        # anywhere -- the Approvals tab or the chat's own card -- the row
+        # is resolved too, and must stop counting as something to look
+        # at. It stays in the list as history; only its unread state
+        # clears.
+        self.store.feed_mark_seen_ref(user_id, approval_id)
         with self._lock:
             slot = self._pending.pop(approval_id, None)
         if row["chat_id"]:
