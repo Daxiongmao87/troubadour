@@ -61,12 +61,17 @@ _buf = io.BytesIO()
 Image.new("RGB", (1600, 900), (12, 40, 90)).save(_buf, format="PNG")
 PNG = _buf.getvalue()
 
-#: One-shot flags: the scripted capture fires once per model id, so a
-#: title-generation call can never consume the turn's tool call.
-SHOT_DONE = {"fake-shot": False, "fake-miss": False}
+#: The scripted capture fires exactly once per (model, human ask). The
+#: engine's own first-meeting turn asks different text, so it can never
+#: spend the call, and any later pass of the same turn gets plain text and
+#: ends. A once-per-model flag let the greeting consume the frame.
+THREAD = "look at the screen"  # the side chat the gate sends into
+CAPTURE_ASK = {("fake-shot", THREAD), ("fake-miss", "and again?")}
 REPLY = {"fake-shot": "The screen shows a blue window.",
          "fake-miss": "The capture did not come back.",
          "fake-plain": "Nothing to capture here."}
+
+SPENT: set = set()  # (model, ask) whose scripted capture already fired
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
@@ -86,7 +91,7 @@ class OkHandler(BaseHTTPRequestHandler):
 
 
 class FakeLLM(BaseHTTPRequestHandler):
-    """Tool call once per capture model, then plain text.
+    """Tool call once per scripted ask, plain text on every other pass.
 
     ``desktop.screenshot`` is the scripted call; the loop's second pass
     for the closing text falls through to plain content, so every turn
@@ -96,8 +101,23 @@ class FakeLLM(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(length) or b"{}")
         model = body.get("model", "fake-plain")
-        if not SHOT_DONE.get(model, True):
-            SHOT_DONE[model] = True
+        msgs = body.get("messages") or []
+        # Key the capture on the human ask, once per ask -- not on a shared
+        # flag, and not on the request tail. The tail cannot work: a
+        # successful tool round is answered with an attached-frame USER row
+        # (agentcore/loop.py _attach_shot), so the closing request does not
+        # end with a tool message, and a failed round appends nothing at
+        # all. Answering either with another call loops the turn until the
+        # harness caps it (242 attach rows, no reply).
+        last_user = next((m for m in reversed(msgs)
+                          if m.get("role") == "user"), None)
+        content = (last_user or {}).get("content")
+        ask = content if isinstance(content, str) else " ".join(
+            str(p.get("text", "")) for p in content or []
+            if isinstance(p, dict))
+        key = (model, ask.strip())
+        if key in CAPTURE_ASK and key not in SPENT:
+            SPENT.add(key)
             msg = {"content": None, "tool_calls": [{
                 "id": "call-shot", "type": "function",
                 "function": {"name": "desktop.screenshot",
@@ -217,6 +237,32 @@ def lost_rows(pg) -> list[dict]:
     return [b for b in bubbles(pg) if "could not be read" in b["text"]]
 
 
+def open_chat(pg, title: str) -> int:
+    """Open the sidebar thread named `title`; return its chat id.
+
+    A reload re-targets the anchor chat (web/app.js:587-590 opens the
+    first non-agent chat), so a thread-scoped assertion must select it
+    again first. Measuring whatever the boot draws reads a transcript the
+    test never sent into."""
+    cid = pg.evaluate("""async (t) => {
+        const j = await (await fetch('/api/chats')).json();
+        const c = (Array.isArray(j) ? j : (j.chats || []))
+            .find((x) => x.title === t);
+        return c ? c.id : null; }""", title)
+    assert cid, f"no thread titled {title!r}"
+    pg.locator(f"button.thread__title:has-text({title!r})").first.click()
+    assert wait_for(lambda: pg.evaluate("() => state.chatId") == cid), \
+        f"view never switched to chat {cid}"
+    time.sleep(0.3)
+    return cid
+
+
+def user_rows(pg, needle: str) -> list[dict]:
+    """Transcript rows the sender sees as their own bubble."""
+    return [b for b in bubbles(pg)
+            if needle in b["text"] and "bubble--user" in b["cls"]]
+
+
 def wait_for(pred, timeout: float = 25.0):
     end = time.time() + timeout
     while time.time() < end:
@@ -250,14 +296,26 @@ def run_ui(pg, s, tmp: Path) -> None:
     # its own defect instead of being pinned here as expected behaviour.
     use_model(s, "fake-shot")
     pg.reload(wait_until="networkidle")
+    anchor = pg.evaluate("() => state.chatId")
     pg.locator("button:has-text('New chat'), .newchat").first.click()
     time.sleep(0.4)
-    send(pg, "look at the screen")
+    send(pg, THREAD)
     landed = wait_for(lambda: any("blue window" in b["text"]
                                   for b in bubbles(pg)), timeout=30)
     check("capture turn ends with its reply (control)", landed, "")
+    check("the capture turn is this send, not the anchor's greeting",
+          pg.evaluate("() => state.chatId") != anchor,
+          f"view={pg.evaluate('() => state.chatId')} anchor={anchor}")
+
+    # From here every frame assertion is scoped to the chat this send
+    # opened. An earlier run of this gate measured whatever the reload
+    # re-targeted (the anchor), where the frame row had been produced by
+    # the engine's first-meeting turn, not by the send under test.
     pg.reload(wait_until="networkidle")
-    time.sleep(0.5)
+    open_chat(pg, THREAD)
+    check("the sender's own message renders as a user bubble",
+          len(user_rows(pg, THREAD)) == 1,
+          str([b["cls"] for b in bubbles(pg) if THREAD in b["text"]]))
     fr = frame_rows(pg)
     check("capture turn paints exactly one attach row", len(fr) == 1,
           fr[0]["text"][:150] if fr else "no attach row")
@@ -274,13 +332,14 @@ def run_ui(pg, s, tmp: Path) -> None:
 
     # --- reload: the row is a stored event, not a live status ----------
     pg.reload(wait_until="networkidle")
-    time.sleep(0.5)
+    open_chat(pg, THREAD)
     check("reload keeps the attach row (stored event)",
           len(frame_rows(pg)) == 1, str(len(frame_rows(pg))))
 
     # --- control: a turn with no capture paints no frame row -----------
     use_model(s, "fake-plain")
     pg.reload(wait_until="networkidle")
+    open_chat(pg, THREAD)
     send(pg, "and now?")
     ok = wait_for(lambda: any("Nothing to capture here." in b["text"]
                               for b in bubbles(pg)), timeout=30)
@@ -293,12 +352,13 @@ def run_ui(pg, s, tmp: Path) -> None:
     (tmp / "miss").write_text("1")
     use_model(s, "fake-miss")
     pg.reload(wait_until="networkidle")
+    open_chat(pg, THREAD)
     send(pg, "and again?")
     ok = wait_for(lambda: any("did not come back" in b["text"]
                               for b in bubbles(pg)), timeout=30)
     check("failed capture ends with its reply (control)", ok, "")
     pg.reload(wait_until="networkidle")
-    time.sleep(0.5)
+    open_chat(pg, THREAD)
     lr = lost_rows(pg)
     check("unreadable capture paints the lost-frame row", len(lr) == 1,
           lr[0]["text"][:150] if lr else "no lost-frame row")
@@ -322,6 +382,31 @@ def run_ui(pg, s, tmp: Path) -> None:
     sw375 = pg.evaluate("() => document.documentElement.scrollWidth")
     check("mobile 375: overflow delta <= 1px", sw375 - 375 <= 1,
           f"scrollWidth={sw375}")
+    # The lost-frame row is the row this fix introduces, so its pixels
+    # belong to the gate: an earlier run asserted it in the DOM only, and
+    # the capture showed the transcript above it. Expected: the row is
+    # scrolled clear of the fixed composer and fully inside a 375-wide
+    # viewport (1px tolerance, as above). Measuring only "rect inside the
+    # viewport" passed while the composer covered the row at bottom 720,
+    # so occlusion is asserted against the composer's own edge.
+    box = pg.evaluate(
+        """() => { const b = [...document.querySelectorAll(
+             '.chat__inner .bubble')].find(n => n.innerText.includes(
+             'could not be read'));
+           if (!b) return null;
+           b.scrollIntoView({block: 'center'});
+           const r = b.getBoundingClientRect();
+           const c = document.querySelector('.composer');
+           const cr = c ? c.getBoundingClientRect() : null;
+           return {left: Math.round(r.left), right: Math.round(r.right),
+                   top: Math.round(r.top), bottom: Math.round(r.bottom),
+                   composerTop: cr ? Math.round(cr.top) : 9999};
+        }""")
+    check("mobile 375: lost-frame row visible and clear of the composer",
+          bool(box) and box["left"] >= 0 and box["right"] <= 376
+          and box["top"] >= 0 and box["bottom"] <= box["composerTop"],
+          str(box))
+    time.sleep(0.3)
     pg.screenshot(path="/tmp/tb77_frame_mobile.png")
 
 
