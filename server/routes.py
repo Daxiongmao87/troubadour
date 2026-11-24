@@ -244,9 +244,22 @@ def chats_list(request: Request):
 
 @router.post("/chats")
 def chats_create(body: dict, request: Request):
+    """Create a chat the caller owns; the anchor is not obtainable here.
+
+    gh #64: ``main`` was a stamp for rows that predate the #48 anchor,
+    not a category a user could ask for, so a legacy caller sending it
+    lands in ``side``. gh #63: asking for the ``assistant`` row is a
+    400 -- that thread is minted once by the store, never by a POST.
+    """
     user = user_from_request(request)
-    return store.chat_create(user["id"], body.get("title") or "New chat",
-                             body.get("kind") or "main")
+    kind = body.get("kind") or "side"
+    if kind == "main":
+        kind = "side"
+    try:
+        return store.chat_create(user["id"], body.get("title") or "New chat",
+                                 kind)
+    except StoreError as exc:
+        return _err(400, str(exc))
 
 
 @router.get("/chats/{chat_id}/events")

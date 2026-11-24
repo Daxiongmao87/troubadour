@@ -22,6 +22,15 @@ from . import config
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MEMORY_NAMES = ("MEMORY", "SOUL", "IDENTITY")
 _MEMORY_TEMPLATE = "# {name}\n"
+# gh #63: the anchored main thread's label of record. Every write site
+# and the sidebar read this one constant; the word the owner never
+# chose no longer ships from a literal.
+ANCHOR_TITLE = "Main Chat"
+# gh #64: the whole taxonomy. ``assistant`` is the anchor, ``side`` the
+# user's own threads, ``agent`` a machine transcript. ``main`` was never
+# a category -- it is what a row was stamped with before #48 anchored
+# the main thread -- so it is migrated away at boot and never written.
+CHAT_KINDS = ("assistant", "side", "agent")
 
 
 class StoreError(RuntimeError):
@@ -166,7 +175,7 @@ class Store:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
                 title TEXT NOT NULL,
-                kind TEXT NOT NULL DEFAULT 'main',
+                kind TEXT NOT NULL DEFAULT 'side',
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -363,11 +372,44 @@ class Store:
             " WHERE rn = 1)")
         self._conn.execute(
             "INSERT INTO chats (user_id, title, kind, created_at, "
-            "updated_at) SELECT u.id, 'Assistant', 'assistant', ?, ? "
+            "updated_at) SELECT u.id, ?, 'assistant', ?, ? "
             "FROM users u WHERE u.id NOT IN ("
             "SELECT user_id FROM chats WHERE kind = 'assistant')",
-            (now, now))
+            (ANCHOR_TITLE, now, now))
         self._conn.commit()
+        self._migrate_chat_kinds()
+
+    def _migrate_chat_kinds(self):
+        """Heal the rows the pre-#63/#64 code wrote (gh #63, gh #64).
+
+        Three statements, each idempotent, run after the #48 anchor
+        backfill so a freshly promoted anchor is already final:
+
+        * ``main`` -> ``side``: the fossil has no group in the sidebar,
+          and its rows are the user's own threads.
+        * an anchor still titled ``Assistant`` -> :data:`ANCHOR_TITLE`.
+          Only the literal this code wrote is renamed: #48 promoted
+          pre-existing chats to anchors and no column records whether a
+          human typed those titles.
+        * a ``side`` chat whose events hold no HUMAN turn -> ``agent``.
+          That is a machine transcript, which is why #35 hid ``side``
+          behind the agent toggle in the first place. A chat with NO
+          events stays ``side`` -- a fresh thread belongs to the user.
+        """
+        self._conn.execute("UPDATE chats SET kind = 'side' "
+                           "WHERE kind = 'main'")
+        self._conn.execute("UPDATE chats SET title = ? "
+                           "WHERE kind = 'assistant' AND title = 'Assistant'",
+                           (ANCHOR_TITLE,))
+        self._conn.execute(
+            "UPDATE chats SET kind = 'agent' WHERE kind = 'side' "
+            "AND EXISTS (SELECT 1 FROM events e WHERE e.chat_id = chats.id)"
+            " AND NOT EXISTS (SELECT 1 FROM events e"
+            " WHERE e.chat_id = chats.id AND e.type = 'user_message'"
+            " AND COALESCE(json_extract(e.payload, '$.source'), 'user')"
+            " = 'user')")
+        self._conn.commit()
+
 
     def _migrate_feed_posts(self):
         """Extend the feed kind constraint while preserving existing rows."""
@@ -421,7 +463,7 @@ class Store:
             self._conn.execute(
                 "INSERT INTO settings (user_id) VALUES (?)", (user_id,))
             self._conn.commit()
-        self.chat_create(user_id, "Assistant", kind="assistant")
+        self._insert_chat(user_id, ANCHOR_TITLE, "assistant")
         return user_id
 
     def get_user_by_email(self, email):
@@ -714,7 +756,7 @@ class Store:
         return [dict(r) for r in rows]
 
     @_rolls_back
-    def chat_create(self, user_id, title, kind="main"):
+    def _insert_chat(self, user_id, title, kind):
         now = self._now()
         with self._lock:
             cur = self._conn.execute(
@@ -723,6 +765,23 @@ class Store:
                 (user_id, title or "New chat", kind, now, now))
             self._conn.commit()
         return self.chat_get(user_id, cur.lastrowid)
+
+    @_rolls_back
+    def chat_create(self, user_id, title, kind="side"):
+        """A new chat owned by ``user_id`` -- never an anchor.
+
+        gh #64: the default was ``main``, a stamp meaning "this row
+        predates #48" rather than "a primary chat", and the sidebar paid
+        a heading for it. gh #63: the anchor is minted by
+        :meth:`create_user` and :meth:`assistant_chat` through
+        :meth:`_insert_chat`, so no caller can hand a second
+        ``assistant`` row into existence through this door.
+        """
+        if kind not in CHAT_KINDS:
+            raise StoreError(f"unknown chat kind {kind!r}")
+        if kind == "assistant":
+            raise StoreError("the assistant anchor is not created here")
+        return self._insert_chat(user_id, title, kind)
 
     def chat_get(self, user_id, chat_id):
         row = self._conn.execute(
@@ -792,8 +851,7 @@ class Store:
             "'assistant' ORDER BY id LIMIT 1", (user_id,)).fetchone()
         if row:
             return row["id"]
-        return self.chat_create(user_id, "Assistant",
-                                kind="assistant")["id"]
+        return self._insert_chat(user_id, ANCHOR_TITLE, "assistant")["id"]
 
     def is_fresh(self, user_id):
         """First-login state (gh #48): no HUMAN turn anywhere and an

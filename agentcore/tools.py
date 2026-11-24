@@ -41,8 +41,9 @@ _I = {"type": "integer"}
 _XY = {"x": _I, "y": _I}
 _CHAT_SCHEMAS = [
     _fn("chat.list", "List your own chats: id, title, kind, "
-        "updated. Side chats are hidden unless show_side.",
-        {"show_side": {"type": "boolean"}}),
+        "updated. The agent's own transcripts are hidden unless "
+        "show_agent.",
+        {"show_agent": {"type": "boolean"}}),
     _fn("chat.read", "Read one of your own chats, compacted to "
         "text: user/assistant/system lines, tool rows as "
         "name+status only. Paginate with after=<next_after>. "
@@ -156,8 +157,12 @@ def schemas_for(cfg):
 
 def _chat_list(store, user_id, a):
     rows = store.chats_list(user_id)
-    if not a.get("show_side"):
-        rows = [r for r in rows if r.get("kind") != "side"]
+    if not a.get("show_agent"):
+        # gh #64: the machine transcript is the agent's working record,
+        # not one of the user's threads, so it stays off the list until
+        # the call asks for it. ``side`` is NOT hidden -- that is the
+        # user's own chat, and #35's toggle was always about this kind.
+        rows = [r for r in rows if r.get("kind") != "agent"]
     lines = [f"id={r['id']} title={r['title']!r} "
              f"kind={r['kind']} updated={r['updated_at']}"
              for r in rows]
@@ -407,7 +412,7 @@ def _subagent(user_id, task, store, sandbox, cfg):
         return False, "subagent limit reached; try later"
     try:
         from .loop import run_turn
-        chat = store.chat_create(user_id, task[:60], "side")
+        chat = store.chat_create(user_id, task[:60], "agent")
         seen = []
 
         def emit(t, p):

@@ -11,9 +11,12 @@ const state = {
   takeover: false, sandboxStatus: '', memName: 'MEMORY', memBase: null,
   sbPaused: false, sbFailed: null, sbEnsuring: false,
   chatScroll: {}, tabScroll: {}, streamNode: null, streamThink: null,
-  showReason: 'collapsed', errors: [], llmSet: true, sideOpen: false,
+  showReason: 'collapsed', errors: [], llmSet: true, agentOpen: false,
   queued: [],
-  showSide: localStorage.getItem('tb-showside') === '1',
+  /* gh #64: this flag governs the agent's own transcripts. The storage
+     key predates the rename and stays put so a saved preference
+     survives the upgrade. */
+  showAgent: localStorage.getItem('tb-showside') === '1',
 };
 
 function el(tag, cls, text) {
@@ -362,11 +365,11 @@ async function renderShell() {
   sHead.appendChild(el('span', 'wordmark', 'T'));
   const newBtn = el('button', 'sidebar__new', '＋ New chat');
   newBtn.onclick = () => memGuard(async () => {
-    /* gh #48: New chat is a side chat; open the section so the new
-       thread is visible where it was created. */
+    /* gh #48: New chat is a side chat. gh #64: side threads are always
+       visible now, so nothing has to be expanded for the new row to
+       appear where it was created. */
     const c = await api('/api/chats',
       { body: { title: 'New chat', kind: 'side' } });
-    state.sideOpen = true;
     await loadChats(); state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
   });
   sHead.appendChild(newBtn);
@@ -378,17 +381,18 @@ async function renderShell() {
   setBtn.onclick = () => nav('settings');
   const outBtn = el('button', null, '⎋ Sign out');
   outBtn.onclick = async () => { await api('/api/logout', { method: 'POST' }); renderAuth(); };
-  const sideBtn = el('button', null,
-    '🤖 agent chats: ' + (state.showSide ? 'shown' : 'hidden'));
-  sideBtn.title = 'Show or hide chats created by subagents (gh #35)';
-  sideBtn.onclick = () => {
-    state.showSide = !state.showSide;
-    localStorage.setItem('tb-showside', state.showSide ? '1' : '0');
-    sideBtn.textContent = '🤖 agent chats: ' +
-      (state.showSide ? 'shown' : 'hidden');
+  const agentBtn = el('button', null,
+    '🤖 agent chats: ' + (state.showAgent ? 'shown' : 'hidden'));
+  agentBtn.title = 'Show or hide chats created by subagents (gh #35, '
+    'gh #64: the kind is agent)';
+  agentBtn.onclick = () => {
+    state.showAgent = !state.showAgent;
+    localStorage.setItem('tb-showside', state.showAgent ? '1' : '0');
+    agentBtn.textContent = '🤖 agent chats: ' +
+      (state.showAgent ? 'shown' : 'hidden');
     loadChats();
   };
-  foot.append(sideBtn, setBtn, outBtn);
+  foot.append(agentBtn, setBtn, outBtn);
   side.appendChild(foot);
   /* main */
   const main = el('main', 'main');
@@ -562,7 +566,7 @@ async function renderShell() {
   } catch (e) { state.llmSet = false; }
   await loadChats();
   if (!state.chatId) {
-    const first = state.chats.find((c) => state.showSide || c.kind !== 'side');
+    const first = state.chats.find((c) => state.showAgent || c.kind !== 'agent');
     if (first) state.chatId = first.id;
   }
   maybeGreet(); /* gh #48: chatId exists only from here */
@@ -575,8 +579,11 @@ function threadRow(c, anchored) {
   const row = el('div', 'thread' + (c.id === state.chatId ? ' is-active' : ''));
   /* gh #29: sibling buttons, no nesting - Tab reaches open / rename /
      delete and each carries its own accessible name. */
+  /* gh #63: the row names a place, not a persona. gh #30 pulled the
+     invented name out of the header; this was the same noun's second
+     home, so the anchor reads for what it is. */
   const title = el('button', 'thread__title',
-    anchored ? (state.user?.agent_name || 'Assistant') : (c.title || 'Chat'));
+    anchored ? 'Main Chat' : (c.title || 'Chat'));
   title.title = 'Open chat';
   title.onclick = () => memGuard(() => {
     state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
@@ -592,7 +599,7 @@ function threadRow(c, anchored) {
       state.chats = state.chats.filter((x) => x.id !== id);
       if (state.chatId === id) {
         const nxt = state.chats.find(
-          (x) => state.showSide || state.sideOpen || x.kind !== 'side');
+          (x) => state.showAgent || state.agentOpen || x.kind !== 'agent');
         state.chatId = nxt ? nxt.id : null;
       }
       loadChats(); draw();
@@ -642,19 +649,22 @@ async function loadChats() {
   const list = draw._list;
   if (!list) return;
   list.textContent = '';
-  /* gh #48: Assistant (anchor, fixed) / Chats / Side chats sections.
-     gh #35's transparency toggle starts the side section open. */
-  const groups = [['assistant', null], ['main', 'Chats'],
-    ['side', 'Side chats']];
+  /* gh #48: the anchored main thread leads, fixed, with no heading.
+     gh #64: the taxonomy is assistant / side / agent. The pre-#48
+     ``main`` fossil is migrated away at boot, so it earns no group and
+     no heading; the section that hides behind the toggle is the
+     agent's own transcripts, never the user's side threads. */
+  const groups = [['assistant', null], ['side', 'Side chats'],
+    ['agent', 'Agent chats']];
   for (const [kind, label] of groups) {
-    const rows = state.chats.filter((c) => (c.kind || 'main') === kind);
+    const rows = state.chats.filter((c) => (c.kind || 'side') === kind);
     if (!rows.length) continue;
-    if (kind === 'side') {
-      const open = state.sideOpen || state.showSide;
+    if (kind === 'agent') {
+      const open = state.agentOpen || state.showAgent;
       const head = el('button', 'thread-group' + (open ? ' is-open' : ''));
       head.textContent = `${label} (${rows.length})`;
-      head.title = 'Show or hide side chats';
-      head.onclick = () => { state.sideOpen = !state.sideOpen; loadChats(); };
+      head.title = "Show or hide the agent's own transcripts";
+      head.onclick = () => { state.agentOpen = !state.agentOpen; loadChats(); };
       list.appendChild(head);
       if (!open) continue;
     } else if (label) {
@@ -2330,10 +2340,10 @@ async function drawSettings(root) {
     toast('memory saved');
   };
   const redoBtn = el('button', 'btn btn--sm', 'Regenerate persona…');
-  redoBtn.title = 'Re-run the persona interview in your Assistant chat';
+  redoBtn.title = 'Re-run the persona interview in your Main Chat';
   redoBtn.onclick = () => memGuard(async () => {
     await api('/api/persona/interview', { body: {} });
-    toast('Persona interview restarted in your Assistant chat');
+    toast('Persona interview restarted in your Main Chat');
   });
   g3.append(tabs, memField, saveMem, redoBtn);
   /* gh #39: Agent group — Pause, plus the VM-admin actions as a

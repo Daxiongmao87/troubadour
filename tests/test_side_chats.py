@@ -1,14 +1,19 @@
-"""Regression: gh #35 - subagent 'side' chats must not crowd the sidebar.
+"""Regression: gh #35 + gh #64 - machine transcripts do not crowd the
+sidebar, and they are the ONLY thing the sidebar hides.
 
-A machine-created chat (POST /api/chats kind='side') is transcript
-transparency, not a user conversation: by default the sidebar shows the
-assistant anchor and 'kind':'main' chats, never side ones. One
-transparency toggle in the sidebar foot reveals them; the choice
-persists per browser via localStorage.
+A subagent's transcript (POST /api/chats kind='agent') is the agent's
+working record, not a user conversation: by default the sidebar shows
+the anchored main thread and the user's own ``side`` chats, never the
+agent's. One transparency toggle in the sidebar foot reveals them; the
+choice persists per browser via localStorage.
+
+gh #64 cut this suite over. Before it the transcript was stamped
+``side``, so the suite pinned ``side`` as the hidden kind and the
+toggle ended up hiding the user's own threads.
 
 Pins the contract at the layer where the defect lived (client-side list
 rendering). Negative controls are load-bearing: the API MUST still return
-the side chat (else "hidden" passes vacuously through a server filter),
+the agent chat (else "hidden" passes vacuously through a server filter),
 and toggling MUST reveal it (else "hidden" passes vacuously through a
 missing row).
 
@@ -59,16 +64,20 @@ def main() -> int:
         return 1
 
     main_chat = s.post(f"{BASE}/api/chats", json={"title": "Main one"}).json()
-    side_chat = s.post(f"{BASE}/api/chats",
-                       json={"title": "Side one", "kind": "side"}).json()
-    check("API creates kind=side", side_chat.get("kind") == "side",
-          str(side_chat)[:120])
+    own_chat = s.post(f"{BASE}/api/chats",
+                      json={"title": "Own one", "kind": "side"}).json()
+    machine = s.post(f"{BASE}/api/chats",
+                     json={"title": "Machine one", "kind": "agent"}).json()
+    check("API creates kind=agent", machine.get("kind") == "agent",
+          str(machine)[:120])
 
     listed = s.get(f"{BASE}/api/chats").json()
     ids = {c["id"]: c.get("kind") for c in listed}
-    check("control: API lists the side chat too",
-          main_chat["id"] in ids and side_chat["id"] in ids
-          and ids[side_chat["id"]] == "side", str(ids))
+    check("control: API lists the agent chat too",
+          main_chat["id"] in ids and machine["id"] in ids
+          and ids[machine["id"]] == "agent", str(ids))
+    check("gh #64 control: the user's own side chat exists",
+          ids.get(own_chat["id"]) == "side", str(ids))
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -82,23 +91,25 @@ def main() -> int:
         page.goto(BASE, wait_until="networkidle")
         page.wait_for_selector(".sidebar__list .thread__title", timeout=8000)
         ts = titles(page)
-        check("hidden by default", "Main one" in ts and "Side one" not in ts,
-              str(ts))
+        check("hidden by default",
+              "Main one" in ts and "Machine one" not in ts, str(ts))
+        check("gh #64: the user's own side chat is never hidden",
+              "Own one" in ts, str(ts))
         check("toggle present", "agent chats: hidden" in foot_text(page),
               foot_text(page)[:80])
 
         page.click(".sidebar__foot >> text=agent chats")
         page.wait_for_function(
             "() => [...document.querySelectorAll('.thread__title')]"
-            ".some(n => n.textContent === 'Side one')")
+            ".some(n => n.textContent === 'Machine one')")
         ts = titles(page)
-        check("toggle reveals the side chat",
-              "Side one" in ts and "Main one" in ts, str(ts))
+        check("toggle reveals the agent transcript",
+              "Machine one" in ts and "Own one" in ts, str(ts))
 
         page.reload(wait_until="networkidle")
         page.wait_for_selector(".sidebar__list .thread__title", timeout=8000)
         ts = titles(page)
-        check("shown choice persists across reload", "Side one" in ts,
+        check("shown choice persists across reload", "Machine one" in ts,
               str(ts))
         check("toggle label follows state",
               "agent chats: shown" in foot_text(page))
@@ -106,30 +117,32 @@ def main() -> int:
         page.click(".sidebar__foot >> text=agent chats")
         page.wait_for_function(
             "() => ![...document.querySelectorAll('.thread__title')]"
-            ".some(n => n.textContent === 'Side one')")
+            ".some(n => n.textContent === 'Machine one')")
         page.reload(wait_until="networkidle")
         page.wait_for_selector(".sidebar__list .thread__title", timeout=8000)
         ts = titles(page)
-        check("hidden choice persists across reload", "Side one" not in ts,
+        check("hidden choice persists across reload", "Machine one" not in ts,
               str(ts))
+        check("hiding the transcript never hides the user's thread",
+              "Own one" in ts, str(ts))
         check("no page errors", not errors, "; ".join(errors))
 
         # A fresh session for the auto-open guard, repinned under the
-        # gh #48 anchor contract: every account carries a visible
-        # anchor, so "#35 boot with nothing selected" is unreachable —
-        # what MUST still hold is that boot lands on the anchor, never
-        # on the hidden side chat behind an anchor-only sidebar.
+        # gh #48 anchor contract and the gh #64 taxonomy: every account
+        # carries a visible anchor, so "#35 boot with nothing selected"
+        # is unreachable -- what MUST still hold is that boot lands on
+        # the anchor, never on the hidden agent transcript.
         s2 = requests.Session()
         cookie2, why2 = login(s2, f"sideonly{TS}", "pw-side-2")
-        check("register side-only user", bool(cookie2), why2)
+        check("register transcript-only user", bool(cookie2), why2)
         r = s2.post(f"{BASE}/api/chats",
-                    json={"title": "Only side", "kind": "side"})
-        check("API creates the only-chat as side",
-              r.json().get("kind") == "side", str(r.json())[:120])
+                    json={"title": "Only machine", "kind": "agent"})
+        check("API creates the only-chat as agent",
+              r.json().get("kind") == "agent", str(r.json())[:120])
         listed2 = s2.get(f"{BASE}/api/chats").json()
         anchor_id = next(c["id"] for c in listed2
                          if c.get("kind") == "assistant")
-        side_id = r.json().get("id")
+        machine_id = r.json().get("id")
         page2 = ctx.new_page()
         page2.goto(BASE, wait_until="domcontentloaded")
         page2.evaluate(
@@ -141,11 +154,11 @@ def main() -> int:
         hidden_open = page2.evaluate("state.chatId")
         n_rows = page2.eval_on_selector_all(
             ".thread__title", "ns => ns.length")
-        check("boot opens the anchor, never the hidden side chat",
-              hidden_open == anchor_id and hidden_open != side_id
+        check("boot opens the anchor, never the hidden transcript",
+              hidden_open == anchor_id and hidden_open != machine_id
               and n_rows == 1,
               f"chatId={hidden_open} anchor={anchor_id} "
-              f"side={side_id} rows={n_rows}")
+              f"machine={machine_id} rows={n_rows}")
         browser.close()
 
     bad = [n for n, ok in RESULTS if not ok]

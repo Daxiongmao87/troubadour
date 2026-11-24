@@ -7,8 +7,9 @@ Checks:
  1. default-on: chat.list/chat.read ride schemas_for({}).
  2. toggle off: both vanish from schemas_for entirely.
  3. toggle off: execute refuses even a direct call.
- 4. chat.list: own main chats listed; kind=side excluded by default.
- 5. chat.list: show_side includes the side chat.
+ 4. chat.list: the user's own chats listed; kind=agent excluded by
+    default (gh #64 cut this over from hiding ``side``).
+ 5. chat.list: show_agent includes the agent transcript.
  6. chat.list never shows another user's chat.
  7. chat.read: user/assistant/system text rendered.
  8. chat.read: tool rows render name+status only -- never payloads,
@@ -83,6 +84,8 @@ uid = store.create_user("r1@x.io", "pass-123")
 uid2 = store.create_user("r2@x.io", "pass-123")
 main = store.chat_create(uid, "Main")["id"]
 side = store.chat_create(uid, "Secret side", "side")["id"]
+# gh #64: the machine transcript is the kind chat.list hides now.
+agent_chat = store.chat_create(uid, "Agent transcript", "agent")["id"]
 other = store.chat_create(uid2, "Not yours")["id"]
 
 
@@ -156,19 +159,26 @@ try:
     check("3 disabled direct execute refuses", not ok,
           f"out={out!r:.120}")
 
-    # 4. chat.list: own chats, side hidden by default.
+    # 4. chat.list: the user's own threads; the machine record hidden.
+    # gh #64: the pre-#64 expectation here ("side excluded by default")
+    # encoded the old taxonomy, where a subagent transcript was stamped
+    # ``side``. ``side`` is the user's own chat and is listed; the kind
+    # that hides is ``agent``.
     ok, out = ex("chat.list", {})
     check("4a chat.list ok", ok, f"out={out!r:.140}")
     check("4b own main chat listed", "Main" in str(out))
-    check("4c side excluded by default", "Secret side" not in str(out))
+    check("4c own side chat listed by default", "Secret side" in str(out))
+    check("4d agent transcript excluded by default",
+          f"id={agent_chat} " not in str(out), f"out={out!r:.140}")
 
-    # 5. show_side opts in.
-    ok, out = ex("chat.list", {"show_side": True})
-    check("5 show_side includes side chat",
-          ok and "Secret side" in str(out))
+    # 5. show_agent opts in (gh #64: renamed from show_side, which now
+    # names a kind that is never hidden).
+    ok, out = ex("chat.list", {"show_agent": True})
+    check("5 show_agent includes the agent transcript",
+          ok and f"id={agent_chat} " in str(out), f"out={out!r:.140}")
 
-    # 6. another user's chat never appears.
-    ok, out = ex("chat.list", {"show_side": True})
+    # 6. another user's chat never appears, even with the opt-in.
+    ok, out = ex("chat.list", {"show_agent": True})
     check("6 foreign chat never listed", "Not yours" not in str(out))
 
     # 7. compacted text rows render the conversation.
