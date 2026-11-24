@@ -5,10 +5,13 @@ emit, gate, depth=0). The caller persists user_message before calling.
 Messages are rebuilt from stored events every turn; the loop is
 unbounded — a turn ends only when the model stops calling tools.
 """
+import base64
 import json
 import logging
+import os
 import re
 import shlex
+import tempfile
 import time
 
 from . import client, prompts, skills as skills_mod, tools, vision
@@ -22,24 +25,73 @@ from .fold import _maybe_compact, _replay
 log = logging.getLogger("troubadour.agent")
 
 
-_SHOT = re.compile(r"(/home/guest/workspace/screenshots/\S+\.png)")
+#: gh #77: a capture tool's entire output IS the path it saved --
+#: tools._screenshot_to_file returns ``(ok, path)``. Anchor on that shape
+#: instead of searching arbitrary text: a traceback quoting an old frame
+#: or a grep pattern that happens to match one is a path *mentioned*, not
+#: a frame *produced*, and must not put an image on the wire.
+_CAPTURE_PATH = re.compile(
+    r"^(/home/guest/workspace/screenshots/[\w.\-]+\.png)$")
+
+
+def _capture_path(out) -> str | None:
+    """The frame a capture tool just saved, else ``None``.
+
+    Only a line that is nothing but a capture path counts, so the two
+    false triggers from the owner's chat 1246 -- a Python traceback
+    quoting ``desktop-1795530215.png`` and the agent's own ``\\S+\\.png``
+    grep pattern -- stop attaching anything (gh #77, bug 2)."""
+    for line in str(out).strip().splitlines():
+        m = _CAPTURE_PATH.match(line.strip())
+        if m:
+            return m.group(1)
+    return None
 
 
 class _StopStream(Exception):
     """Raised from the delta callback when Stop fires mid-stream."""
 
 
-def _attach_shot(messages, sandbox, user_id, path, label, idx=None):
+def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
+                 emit=None):
     """Append the screenshot at ``path`` as a vision part, text first;
     replace the previously attached shot so only the newest survives.
     The text part carries harness provenance (gh #19): the frame is
     auto-attached by the harness, never user input, and the user is
     watching the same stream — without this the model credits the
-    user with "their screenshot"."""
+    user with "their screenshot".
+
+    gh #77: the bytes go through :func:`agentcore.vision.data_url`, the
+    gh #45 <=1024px JPEG q85 contract uploads already obey, so a frame
+    costs what the context estimator already charges for an image instead
+    of a raw 1600x900 PNG re-read and re-encoded on every call.
+
+    A capture whose file is gone degrades LOUDLY through ``emit``. The
+    old silent ``return idx`` was indistinguishable from "the desktop did
+    not change", so a lost frame read to the agent as a stable screen."""
+    name = path.rsplit("/", 1)[-1]
     res = sandbox.run(user_id, f"base64 -w0 {shlex.quote(path)}")
     b64 = (res.get("out") or "").strip()
     if res.get("rc") != 0 or not b64:
+        if emit is not None:
+            emit("status", {"text": f"desktop frame {name} could not be "
+                                    "read — the model got no frame this "
+                                    "round"})
         return idx
+    tmp = None
+    try:
+        tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+        tmp.write(base64.b64decode(b64))
+        tmp.close()
+        url = vision.data_url(tmp.name)
+    except Exception:                               # noqa: BLE001
+        if emit is not None:
+            emit("status", {"text": f"desktop frame {name} could not be "
+                                    "encoded — sent without it"})
+        return idx
+    finally:
+        if tmp is not None:
+            os.unlink(tmp.name)
     if idx is not None:
         messages[idx] = {"role": "user",
                          "content": "[prior harness-attached frame]"}
@@ -48,21 +100,11 @@ def _attach_shot(messages, sandbox, user_id, path, label, idx=None):
          "text": f"[harness auto-attached sandbox desktop frame: "
                  f"{label}] — not user input; the user sees this same "
                  f"frame in their UI"},
-        {"type": "image_url",
-         "image_url": {"url": f"data:image/png;base64,{b64}"}}]})
+        {"type": "image_url", "image_url": {"url": url}}]})
+    if emit is not None:
+        emit("status", {"text": f"desktop frame attached to this request "
+                                f"({label}: {name})"})
     return len(messages) - 1
-
-
-def _attach_latest_shot(messages, sandbox, user_id):
-    """Attach the newest screenshot path found in replayed tool results."""
-    for msg in reversed(messages):
-        content = msg.get("content")
-        if msg.get("role") == "tool" and isinstance(content, str):
-            m = _SHOT.search(content)
-            if m:
-                return _attach_shot(messages, sandbox, user_id, m.group(1),
-                                    "desktop (latest)")
-    return None
 
 
 def _vision_mode(cfg) -> str:
@@ -131,15 +173,21 @@ def _strip_img_parts(messages) -> None:
             m["content"] = txt or "(image attachment)"
 
 
-def _rebuild_messages(store, chat_id, cfg, emit, system, sandbox,
-                      user_id, with_images=True):
+def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
+                      with_images=True):
     """Re-assemble the request from the store after a fold landed.
 
     gh #58: the fold only helps if the array that goes out is the
     shrunk one, so a landed summary rebuilds from the replay instead
     of patching the in-memory list -- the same assembly path as turn
     start, which keeps tool pairing, head placement and the image
-    attach index exactly as _replay defines them."""
+    attach index exactly as _replay defines them.
+
+    gh #77: it attaches no desktop frame. A frame rides only the turn
+    whose tool round captured it. Scanning replayed history for the
+    newest screenshot path re-read an old capture from disk and rode it
+    on every later call for the rest of the chat, captioned "desktop
+    (latest)" -- a stale screen presented as the current one."""
     replayed, t_idx, t_rows, summary = _replay(store, chat_id)
     head = [system] + _summary_head(summary)
     messages = head + replayed
@@ -147,8 +195,7 @@ def _rebuild_messages(store, chat_id, cfg, emit, system, sandbox,
         return messages, None
     _attach_turn_images(messages, (t_idx + len(head)) if t_idx
                         is not None else None, t_rows, store, emit)
-    shot_idx = _attach_latest_shot(messages, sandbox, user_id)
-    return messages, shot_idx
+    return messages, None
 
 
 # gh #55: a model that mis-serialises tool calls emits them on the
@@ -182,8 +229,11 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         _attach_turn_images(messages, (t_idx + len(head)) if t_idx
                             is not None else None, t_rows, store,
                             emit)
-    shot_idx = _attach_latest_shot(messages, sandbox, user_id) \
-        if _vision_mode(cfg) != "off" else None
+    # gh #77: no frame before the model has asked for one. The only path
+    # that attaches a desktop frame is the tool round below, so a turn
+    # with no desktop call sends no frame -- which is the owner's test:
+    # "did you invoke a desktop tool call? if not, that's a defect."
+    shot_idx = None
     takeover_notified = False
     img_stripped = False
     # gh #55: a contentless completion retries exactly once; the
@@ -249,8 +299,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if _maybe_compact(store, chat_id, cfg, emit, system,
                               messages, schema_chars):
                 messages, shot_idx = _rebuild_messages(
-                    store, chat_id, cfg, emit, system, sandbox,
-                    user_id, with_images=not img_stripped)
+                    store, chat_id, cfg, emit, system, user_id,
+                    with_images=not img_stripped)
         if cfg.get("compact_enabled", True):
             # gh #62: the guarantee lives at the send site, so every
             # tool round and every depth is covered and not only the
@@ -322,8 +372,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 if _maybe_compact(store, chat_id, cfg, emit, system,
                                   messages, schema_chars, force=True):
                     messages, shot_idx = _rebuild_messages(
-                        store, chat_id, cfg, emit, system, sandbox,
-                        user_id, with_images=not img_stripped)
+                        store, chat_id, cfg, emit, system, user_id,
+                        with_images=not img_stripped)
                 # The next pass re-measures with the adopted bound, so
                 # the body that goes out is smaller whether or not the
                 # fold landed. ctx_recovery_used still allows exactly one
@@ -443,7 +493,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     turn_atts.append(json.loads(str(out)))
                 except ValueError:
                     pass
-            m = _SHOT.search(str(out)) if ok else None
-            if m and _vision_mode(cfg) != "off":
-                shot_idx = _attach_shot(messages, sandbox, user_id,
-                                        m.group(1), name, shot_idx)
+            shot = _capture_path(out) if ok else None
+            if shot and _vision_mode(cfg) != "off":
+                shot_idx = _attach_shot(messages, sandbox, user_id, shot,
+                                        name, shot_idx, emit)

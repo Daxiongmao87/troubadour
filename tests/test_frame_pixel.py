@@ -1,0 +1,365 @@
+"""gh #77 visual gate: a desktop frame's trip is a row the human can read.
+
+The owner's question was "did the agent actually take that screenshot, and
+did the model get it?" The old harness answered it in neither direction: a
+frame resurrected from history rode every later request silently, and a
+frame that could not be read vanished without a trace. Both are now events
+(``agentcore/loop.py`` ``_attach_shot``), and this suite proves they REACH
+THE SCREEN, driven through the real flow: register, send a message, the
+model calls ``desktop.screenshot``, look at the transcript.
+
+Expected values, declared before measuring:
+  capture turn       exactly one row whose text starts "desktop frame
+                     attached to this request (desktop.screenshot:" and
+                     names the png; it is a .bubble--system row, never a
+                     user or agent bubble
+  after reload       still exactly one such row (a stored event, not a
+                     transient status line)
+  turn with no
+     capture         the count is UNCHANGED -- this is the resurrection
+                     control: the older capture is in the replayed history
+                     and must not paint a second row
+  capture whose
+     bytes are gone  exactly one row containing "could not be read", and
+                     zero new attach rows
+  desktop 1280       no horizontal overflow (scrollWidth <= 1280) and the
+                     attach row's right edge <= 1280
+  mobile 375         horizontal overflow delta <= 1px
+
+Screenshots land in /tmp (ephemeral, never committed). Private ports
+8291/8292/8293 so a live server is never touched.
+"""
+import base64
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import requests
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+PORT = "8291"
+BASE = f"http://127.0.0.1:{PORT}"
+FAKE_PORT = 8292
+NOVNC_PORT = 8293
+PASSWORD = "frame-pass-1234"
+
+RESULTS: list[tuple[str, bool, str]] = []
+
+_buf = io.BytesIO()
+Image.new("RGB", (1600, 900), (12, 40, 90)).save(_buf, format="PNG")
+PNG = _buf.getvalue()
+
+#: One-shot flags: the scripted capture fires once per model id, so a
+#: title-generation call can never consume the turn's tool call.
+SHOT_DONE = {"fake-shot": False, "fake-miss": False}
+REPLY = {"fake-shot": "The screen shows a blue window.",
+         "fake-miss": "The capture did not come back.",
+         "fake-plain": "Nothing to capture here."}
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((name, bool(ok), detail))
+    print(f"{'PASS' if ok else 'FAIL'} {name}"
+          + (f" [{detail[:150]}]" if detail else ""))
+
+
+class OkHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *a):
+        pass
+
+
+class FakeLLM(BaseHTTPRequestHandler):
+    """Tool call once per capture model, then plain text.
+
+    ``desktop.screenshot`` is the scripted call; the loop's second pass
+    for the closing text falls through to plain content, so every turn
+    terminates."""
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        model = body.get("model", "fake-plain")
+        if not SHOT_DONE.get(model, True):
+            SHOT_DONE[model] = True
+            msg = {"content": None, "tool_calls": [{
+                "id": "call-shot", "type": "function",
+                "function": {"name": "desktop.screenshot",
+                             "arguments": "{}"}}]}
+        else:
+            msg = {"content": REPLY.get(model, "Noted.")}
+        raw = json.dumps({
+            "id": "c", "object": "chat.completion", "model": model,
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", **msg}}],
+            "usage": {},
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *a):
+        pass
+
+
+_STUB = """#!/usr/bin/env bash
+case "$1" in
+  inspect) echo running ;;
+  port) echo "6080/tcp -> 127.0.0.1:@NOVNC@" ;;
+  exec)
+    cmd="${@: -1}"
+    case "$cmd" in
+      *"base64 -w0 "*)
+        f="${cmd##*base64 -w0 }"
+        # The capture tool reads its own bytes back from /tmp/d.png
+        # (agentcore/desktop.py:49-51); only the harness's re-read of the
+        # SAVED frame under workspace/screenshots may fail, or the toggle
+        # breaks the tool and the attach is never attempted at all.
+        case "$f" in
+          /home/guest/workspace/screenshots/*)
+            if [ -f "$STUB_MISS" ]; then
+              echo "base64: read failed" >&2; exit 1; fi ;;
+        esac
+        base64 -w0 "$STUB_FIXTURES/frame.png" ;;
+      *) cat >/dev/null; echo ok ;;
+    esac ;;
+esac
+exit 0
+"""
+# The container's capture file is named desktop-<epoch>.png at call time,
+# so the stub serves the fixture for WHATEVER path the loop asks for: the
+# point under test is the frame's trip through the harness, not the
+# container's file naming.
+
+
+def write_stub(tmp: Path) -> Path:
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    (tmp / "fix").mkdir(exist_ok=True)
+    stub = bin_dir / "docker"
+    stub.write_text(_STUB.replace("@NOVNC@", str(NOVNC_PORT)))
+    stub.chmod(stub.stat().st_mode | 0o111)
+    return stub
+
+
+def boot_server(tmp: Path) -> subprocess.Popen:
+    stub = write_stub(tmp)
+    env = dict(os.environ,
+               PATH=f"{stub.parent}:{os.environ['PATH']}",
+               STUB_FIXTURES=str(tmp / "fix"),
+               STUB_MISS=str(tmp / "miss"),
+               TROUBADOUR_PORT=PORT,
+               TROUBADOUR_DB_PATH=str(tmp / "d.db"),
+               TROUBADOUR_SANDBOX_ROOT=str(tmp / "sand"),
+               TROUBADOUR_UPLOAD_ROOT=str(tmp / "upl"),
+               TROUBADOUR_SANDBOX_MODE="elastic",
+               TROUBADOUR_CRON_ENABLED="false",
+               TROUBADOUR_NIGHTLY_ENABLED="false",
+               TROUBADOUR_DISK_FLOOR_GB="1")
+    srv = subprocess.Popen([sys.executable, "-m", "server.main"], env=env,
+                           cwd=str(ROOT), stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+    for _ in range(80):
+        time.sleep(0.25)
+        try:
+            if requests.get(f"{BASE}/", timeout=1).status_code < 500:
+                return srv
+        except requests.RequestException:
+            pass
+    raise RuntimeError("server did not boot")
+
+
+def register(email: str) -> requests.Session:
+    s = requests.Session()
+    r = s.post(f"{BASE}/api/register",
+               json={"email": email, "password": PASSWORD}, timeout=10)
+    assert r.status_code == 201, r.text[:120]
+    return s
+
+
+def use_model(s: requests.Session, model: str) -> None:
+    r = s.put(f"{BASE}/api/settings", json={
+        "base_url": f"http://127.0.0.1:{FAKE_PORT}/v1",
+        "api_key": "sk-fake", "model": model}, timeout=10)
+    assert r.status_code == 200, r.text[:120]
+
+
+def bubbles(pg) -> list[dict]:
+    return pg.evaluate("""() => [...document.querySelectorAll(
+        '.chat__inner .bubble')].map(n => ({cls: n.className,
+                                            text: n.innerText}))""")
+
+
+def frame_rows(pg) -> list[dict]:
+    return [b for b in bubbles(pg)
+            if "desktop frame attached to this request" in b["text"]]
+
+
+def lost_rows(pg) -> list[dict]:
+    return [b for b in bubbles(pg) if "could not be read" in b["text"]]
+
+
+def wait_for(pred, timeout: float = 25.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def send(pg, text: str) -> None:
+    pg.fill(".composer__ta", text)
+    pg.keyboard.press("Enter")
+
+
+def run_ui(pg, s, tmp: Path) -> None:
+    pg.goto(BASE, wait_until="domcontentloaded")
+    pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",
+                s.cookies.get("tb_session"))
+    pg.goto(BASE, wait_until="networkidle")
+    pg.set_viewport_size({"width": 1280, "height": 800})
+
+    # --- turn 1: the model really calls desktop.screenshot -------------
+    # Rows are measured after a reload -- the full render the app performs
+    # from STORED events, which is what makes the transcript answer the
+    # owner's question. Measured live they do not appear, and the reason is
+    # NOT this feature: a control socket subscribed to the chat before the
+    # turn received only ['user_message', 'assistant_message'] for a turn
+    # that also emitted tool_call, tool_result and the frame status row,
+    # all of which are in the store. Every mid-turn row (tool rows, the
+    # compaction notice) shares that gap, so live delivery is reported as
+    # its own defect instead of being pinned here as expected behaviour.
+    use_model(s, "fake-shot")
+    pg.reload(wait_until="networkidle")
+    pg.locator("button:has-text('New chat'), .newchat").first.click()
+    time.sleep(0.4)
+    send(pg, "look at the screen")
+    landed = wait_for(lambda: any("blue window" in b["text"]
+                                  for b in bubbles(pg)), timeout=30)
+    check("capture turn ends with its reply (control)", landed, "")
+    pg.reload(wait_until="networkidle")
+    time.sleep(0.5)
+    fr = frame_rows(pg)
+    check("capture turn paints exactly one attach row", len(fr) == 1,
+          fr[0]["text"][:150] if fr else "no attach row")
+    check("attach row names the capture tool and the png",
+          len(fr) == 1 and "desktop.screenshot" in fr[0]["text"]
+          and ".png" in fr[0]["text"],
+          fr[0]["text"][:150] if fr else "")
+    check("attach row is a system row, never a user or agent bubble",
+          len(fr) == 1 and "bubble--system" in fr[0]["cls"]
+          and "bubble--user" not in fr[0]["cls"]
+          and "bubble--agent" not in fr[0]["cls"],
+          fr[0]["cls"] if fr else "")
+    pg.screenshot(path="/tmp/tb77_frame_desktop.png")
+
+    # --- reload: the row is a stored event, not a live status ----------
+    pg.reload(wait_until="networkidle")
+    time.sleep(0.5)
+    check("reload keeps the attach row (stored event)",
+          len(frame_rows(pg)) == 1, str(len(frame_rows(pg))))
+
+    # --- control: a turn with no capture paints no frame row -----------
+    use_model(s, "fake-plain")
+    pg.reload(wait_until="networkidle")
+    send(pg, "and now?")
+    ok = wait_for(lambda: any("Nothing to capture here." in b["text"]
+                              for b in bubbles(pg)), timeout=30)
+    check("no-capture turn still ends with its reply (control)", ok, "")
+    time.sleep(0.6)
+    check("no-capture turn paints no second frame row (gh #77 defect)",
+          len(frame_rows(pg)) == 1, str(len(frame_rows(pg))))
+
+    # --- a capture whose bytes are gone says so ------------------------
+    (tmp / "miss").write_text("1")
+    use_model(s, "fake-miss")
+    pg.reload(wait_until="networkidle")
+    send(pg, "and again?")
+    ok = wait_for(lambda: any("did not come back" in b["text"]
+                              for b in bubbles(pg)), timeout=30)
+    check("failed capture ends with its reply (control)", ok, "")
+    pg.reload(wait_until="networkidle")
+    time.sleep(0.5)
+    lr = lost_rows(pg)
+    check("unreadable capture paints the lost-frame row", len(lr) == 1,
+          lr[0]["text"][:150] if lr else "no lost-frame row")
+    check("lost frame adds no attach row (nothing was sent)",
+          len(frame_rows(pg)) == 1, str(len(frame_rows(pg))))
+
+    # --- geometry at both widths the design claims ---------------------
+    pg.set_viewport_size({"width": 1280, "height": 800})
+    time.sleep(0.3)
+    sw = pg.evaluate("() => document.documentElement.scrollWidth")
+    edge = pg.evaluate(
+        """() => { const b = [...document.querySelectorAll(
+             '.chat__inner .bubble')].find(n => n.innerText.includes(
+             'desktop frame attached to this request'));
+           return b ? b.getBoundingClientRect().right : -1; }""")
+    check("desktop 1280: no horizontal overflow, row inside",
+          sw <= 1280 and 0 < edge <= 1280, f"scrollWidth={sw} right={edge}")
+
+    pg.set_viewport_size({"width": 375, "height": 720})
+    time.sleep(0.3)
+    sw375 = pg.evaluate("() => document.documentElement.scrollWidth")
+    check("mobile 375: overflow delta <= 1px", sw375 - 375 <= 1,
+          f"scrollWidth={sw375}")
+    pg.screenshot(path="/tmp/tb77_frame_mobile.png")
+
+
+def main() -> int:
+    tmp = Path(tempfile.mkdtemp(prefix="tb77pix-"))
+    srv = None
+    fake = novnc = None
+    try:
+        fake = ThreadingHTTPServer(("127.0.0.1", FAKE_PORT), FakeLLM)
+        threading.Thread(target=fake.serve_forever, daemon=True).start()
+        novnc = ThreadingHTTPServer(("127.0.0.1", NOVNC_PORT), OkHandler)
+        threading.Thread(target=novnc.serve_forever, daemon=True).start()
+        srv = boot_server(tmp)
+        s = register("frame77@x.io")
+        (tmp / "fix" / "frame.png").write_bytes(PNG)
+        with sync_playwright() as p:
+            b = p.chromium.launch()
+            pg = b.new_page()
+            try:
+                run_ui(pg, s, tmp)
+            finally:
+                b.close()
+    finally:
+        if srv:
+            srv.terminate()
+            try:
+                srv.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                srv.kill()
+        if fake:
+            fake.shutdown()
+        if novnc:
+            novnc.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+    bad = sum(1 for _, ok, _ in RESULTS if not ok)
+    print(f"TOTAL {len(RESULTS)} FAIL {bad}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
