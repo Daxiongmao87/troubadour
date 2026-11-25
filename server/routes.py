@@ -111,6 +111,12 @@ def settings_get(request: Request):
     key = s.pop("api_key", "")
     s["api_key"] = "****" + key[-4:] if key else ""
     s["api_key_set"] = bool(key)
+    # gh #75: the subagent key is a secret like the main one --
+    # masked outbound; the **** form coming back means "keep it"
+    # (db.settings_put drops it for both keys).
+    skey = s.pop("subagent_api_key", "")
+    s["subagent_api_key"] = "****" + skey[-4:] if skey else ""
+    s["subagent_api_key_set"] = bool(skey)
     # parse quiet_hours JSON string into object
     qh = s.get("quiet_hours")
     import json as _j
@@ -173,7 +179,10 @@ def settings_put(body: dict, request: Request):
                            ("base_url", "api_key", "model", "policy",
                             "show_reasoning", "vision", "paused",
                             "proactive", "quiet_hours", "compact_chars",
-                            "cross_chat_reads", "context_window")
+                            "cross_chat_reads", "context_window",
+                            # gh #75: the optional subagent endpoint.
+                            "subagent_base_url", "subagent_api_key",
+                            "subagent_model")
                            if k in body})
     except StoreError as exc:
         return _err(400, str(exc))

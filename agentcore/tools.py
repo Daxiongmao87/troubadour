@@ -634,7 +634,7 @@ def _subagent(user_id, task, store, sandbox, cfg):
     if not _sem.acquire(blocking=False):
         return False, "subagent limit reached; try later"
     try:
-        from .loop import run_turn
+        from .loop import run_turn, subagent_cfg
         chat = store.chat_create(user_id, task[:60], "agent")
         seen = []
 
@@ -643,8 +643,9 @@ def _subagent(user_id, task, store, sandbox, cfg):
             if t == "assistant_message":
                 seen.append(p.get("text", ""))
 
-        run_turn(user_id, chat["id"], task, store=store, sandbox=sandbox,
-                 cfg=cfg, emit=emit, gate=cfg.get("_gate"), depth=1)
+        run_turn(user_id, chat["id"], task, store=store,
+                 sandbox=sandbox, cfg=subagent_cfg(cfg), emit=emit,
+                 gate=cfg.get("_gate"), depth=1)
         return True, (seen[-1] if seen else "(no answer)")[:4000]
     finally:
         _sem.release()

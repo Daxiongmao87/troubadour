@@ -208,6 +208,9 @@ class Store:
                 paused INTEGER NOT NULL DEFAULT 0,
                 agent_name TEXT NOT NULL DEFAULT '',
                 greeted_at INTEGER NOT NULL DEFAULT 0,
+                subagent_base_url TEXT NOT NULL DEFAULT '',
+                subagent_api_key TEXT NOT NULL DEFAULT '',
+                subagent_model TEXT NOT NULL DEFAULT '',
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
             CREATE TABLE IF NOT EXISTS chats (
@@ -409,6 +412,15 @@ class Store:
             "ALTER TABLE feed_items ADD COLUMN deliver_at REAL",
             "ALTER TABLE settings ADD COLUMN nightly_compose_last "
             "REAL NOT NULL DEFAULT 0",
+            # gh #75: optional endpoint for subagents only. Blank =
+            # inherit the main model (loop.subagent_cfg); the secret
+            # follows api_key's mask-on-read rule.
+            "ALTER TABLE settings ADD COLUMN subagent_base_url "
+            "TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE settings ADD COLUMN subagent_api_key "
+            "TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE settings ADD COLUMN subagent_model "
+            "TEXT NOT NULL DEFAULT ''",
         ):
             try:
                 self._conn.execute(stmt)
@@ -634,7 +646,8 @@ class Store:
             "proactive, quiet_hours, nightly_last, "
             "nightly_compose_last, paused, "
             "compact_chars, cross_chat_reads, agent_name, greeted_at, "
-            "context_window, context_window_detected, token_ratio "
+            "context_window, context_window_detected, token_ratio, "
+            "subagent_base_url, subagent_api_key, subagent_model "
             "FROM settings "
             "WHERE user_id = ?",
             (user_id,)).fetchone()
@@ -689,8 +702,12 @@ class Store:
         """
         cur = self.settings_get(user_id)
         fields = dict(fields)
-        if str(fields.get("api_key", "")).startswith("****"):
-            fields.pop("api_key")
+        # gh #75: both API keys reach the form already masked; the
+        # **** round-trip means "keep the stored secret", never
+        # "store this".
+        for masked in ("api_key", "subagent_api_key"):
+            if str(fields.get(masked, "")).startswith("****"):
+                fields.pop(masked)
         # gh #58: the calibration map and the discovery cache have
         # dedicated writers; the generic settings form can never
         # round-trip them (same posture as nightly_last).
@@ -768,7 +785,8 @@ class Store:
                 "policy = ?, show_reasoning = ?, vision = ?, proactive = ?, "
                 "quiet_hours = ?, nightly_last = ?, paused = ?, "
                 "compact_chars = ?, cross_chat_reads = ?, "
-                "context_window = ? "
+                "context_window = ?, subagent_base_url = ?, "
+                "subagent_api_key = ?, subagent_model = ? "
                 "WHERE user_id = ?",
                 (vals["base_url"], vals["api_key"], vals["model"],
                  vals["policy"], vals["show_reasoning"], vals["vision"],
@@ -778,6 +796,9 @@ class Store:
                  int(vals["compact_chars"]),
                  1 if vals.get("cross_chat_reads") else 0,
                  int(vals["context_window"]),
+                 vals.get("subagent_base_url", ""),
+                 vals.get("subagent_api_key", ""),
+                 vals.get("subagent_model", ""),
                  user_id))
             self._conn.commit()
 

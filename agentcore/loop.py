@@ -209,6 +209,50 @@ def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
 _PSEUDO_TC = re.compile(r"<tool_call|<function=|<parameter=")
 
 
+def subagent_cfg(main_cfg):
+    """gh #75: the subagent's own endpoint, or exactly today's cfg.
+
+    Blank subagent settings are the common case: the returned dict is
+    the parent cfg unchanged, so the feature stays invisible until it
+    is used. A partial fill inherits the missing parts from the main
+    model. Any override keeps the main triple as ``_fallback`` --
+    run_turn spends it on exactly one retry if the subagent endpoint
+    fails before the turn's first tool result.
+    """
+    cfg = dict(main_cfg)
+    if not (main_cfg.get("subagent_base_url")
+            or main_cfg.get("subagent_api_key")
+            or main_cfg.get("subagent_model")):
+        return cfg
+    cfg["base_url"] = (main_cfg.get("subagent_base_url")
+                       or main_cfg.get("base_url", ""))
+    cfg["api_key"] = (main_cfg.get("subagent_api_key")
+                      or main_cfg.get("api_key", ""))
+    cfg["model"] = (main_cfg.get("subagent_model")
+                    or main_cfg.get("model", ""))
+    cfg["_fallback"] = {"base_url": main_cfg.get("base_url", ""),
+                        "api_key": main_cfg.get("api_key", ""),
+                        "model": main_cfg.get("model", "")}
+    return cfg
+
+
+def _fallback_eligible(exc):
+    """gh #75: retry on the main model only for failures a different
+    client may answer differently -- a connection error or a 4xx
+    refusal. A 429 is the host throttling the endpoint, so a second
+    client inherits the same refusal; a 5xx is a host already down,
+    and retrying there only adds load to it.
+    """
+    s = str(exc)
+    if s.startswith("network error"):
+        return True
+    m = re.search(r"LLM HTTP (\d{3})", s)
+    if not m:
+        return False
+    code = int(m.group(1))
+    return 400 <= code < 500 and code != 429
+
+
 def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
              gate, depth=0):
     cfg = dict(cfg)
@@ -240,6 +284,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     shot_idx = None
     takeover_notified = False
     img_stripped = False
+    # gh #75: the subagent endpoint is retried on the main model at
+    # most once per turn, and only while this turn has run no tool --
+    # once a tool has run, its side effects belong to the endpoint
+    # that asked for them.
+    fell_back = False
+    tools_ran = False
     # gh #55: a contentless completion retries exactly once; the
     # second blank ends the turn with a named error, never a third
     # upstream call.
@@ -337,6 +387,24 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 img_stripped = True
                 emit("status", {"text": "model rejected images — "
                                         "sent text only"})
+                continue
+            if (cfg.get("_fallback") and not fell_back
+                    and not tools_ran and _fallback_eligible(exc)):
+                fb = cfg["_fallback"]
+                cfg["base_url"] = fb["base_url"]
+                cfg["api_key"] = fb["api_key"]
+                cfg["model"] = fb["model"]
+                fell_back = True
+                if not img_stripped and _has_img_parts(messages):
+                    # the main model may not be a vision model; the
+                    # safe first ask on it is text only
+                    _strip_img_parts(messages)
+                    img_stripped = True
+                log.warning("chat=%s subagent endpoint failed (%s); "
+                            "one retry on the main model", chat_id,
+                            str(exc)[:120])
+                emit("status", {"text": "subagent endpoint failed — "
+                                        "used main model"})
                 continue
             if (not depth and cfg.get("compact_enabled", True)
                     and not ctx_recovery_used
@@ -482,6 +550,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 ok, out = False, f"no result: {exc!r}"
             emit("tool_result", {"call_id": c["id"], "ok": bool(ok),
                                  "output": str(out)[:4000]})
+            tools_ran = True
             if ok and name in ("chat.list", "chat.read"):
                 # gh #47: chat reads are read-class (gate-free), so
                 # this status event is the user's ONLY view of them.

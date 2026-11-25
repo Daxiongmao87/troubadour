@@ -3041,6 +3041,64 @@ async function drawSettings(root) {
   gag.appendChild(psw);
   gag.appendChild(el('div', 'field__hint',
     'While paused the agent refuses new messages, scheduled tasks are skipped and its desktop is stopped.'));
+  /* gh #75: an optional dedicated endpoint for subagents. Blank =
+     the main model; when set, the main model becomes the one-shot
+     fallback if that endpoint fails before the delegated turn's
+     first tool call (loop.subagent_cfg owns the rule). */
+  const sub = el('div', 'settings-subagent');
+  sub.appendChild(el('h4', null, 'Subagent model (optional)'));
+  const mkSub = (label, val, hint, opts = {}) => {
+    const f = el('div', 'field');
+    const id = 'set-' + (++n);
+    const lab = el('label', null, label);
+    lab.htmlFor = id;
+    f.appendChild(lab);
+    const i = el('input');
+    i.id = id; i.value = val || '';
+    if (opts.type) i.type = opts.type;
+    if (opts.placeholder) i.placeholder = opts.placeholder;
+    if (opts.autocomplete) i.autocomplete = opts.autocomplete;
+    f.appendChild(i);
+    if (opts.toggle) {
+      const b = el('button', 'btn btn--sm btn--ghost field__toggle',
+        'Show');
+      b.type = 'button';
+      b.onclick = () => {
+        const p = i.type === 'password';
+        i.type = p ? 'text' : 'password';
+        b.textContent = p ? 'Hide' : 'Show';
+      };
+      f.appendChild(b);
+    }
+    if (hint) f.appendChild(el('div', 'field__hint', hint));
+    sub.appendChild(f);
+    return i;
+  };
+  const INHERIT = 'defaults to your main model';
+  sub.appendChild(el('div', 'field__hint',
+    'Leave blank to use your main model. When set, your main model '
+    + 'is used as fallback if this one fails.'));
+  const su = mkSub('Base URL', s.subagent_base_url, '',
+    { placeholder: INHERIT, autocomplete: 'off' });
+  const sk = mkSub('API key', '',
+    s.subagent_api_key_set ? 'a key is saved — type to replace, '
+      + 'leave empty to keep it' : '',
+    { type: 'password', autocomplete: 'new-password', toggle: true,
+      placeholder: s.subagent_api_key_set ? '•••• (saved)' : 'sk-…' });
+  const sm = mkSub('Model', s.subagent_model, '',
+    { placeholder: INHERIT, autocomplete: 'off' });
+  const ssave = el('button', 'btn btn--primary btn--sm', 'Save');
+  ssave.onclick = async () => {
+    const sbody = { subagent_base_url: su.value,
+                    subagent_model: sm.value };
+    if (sk.value) sbody.subagent_api_key = sk.value;
+    try {
+      await api('/api/settings', { method: 'PUT', body: sbody });
+      toast('saved');
+    } catch (e) { toast(String(e.message || e), { error: true }); }
+  };
+  sub.appendChild(ssave);
+  gag.appendChild(sub);
   drawInterests(gag);
   /* gh #46: Skills — the desktop directory is the source of truth
      (GET syncs the DB view first), so a SKILL.md the agent authored
