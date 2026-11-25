@@ -2395,9 +2395,13 @@ async function drawIdeas(root) {
       };
       const dismiss = el('button', 'btn btn--sm btn--danger-ghost', 'Dismiss (Never)');
       dismiss.dataset.action = 'dismiss';
-      dismiss.onclick = async () => {
-        try { await api(`/api/ideas/${i.id}`, { method: 'DELETE' }); } catch (e) { toast(String(e.message||e), {error:true}); }
-        draw();
+      dismiss.onclick = () => {
+        const holder = card.parentElement;
+        const next = card.nextElementSibling;
+        optimistic(() => card.remove(),
+          () => api(`/api/ideas/${i.id}`, { method: 'POST',
+                                           body: { state: 'dismissed' } }),
+          () => holder.insertBefore(card, next));
       };
       act.append(uns, dismiss);
       card.appendChild(act);

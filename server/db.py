@@ -1230,6 +1230,12 @@ class Store:
             return cur.lastrowid
 
     def idea_list(self, user_id):
+        """The working list: every idea except the dismissed ones.
+
+        gh #69: "Never" removes an idea from view without deleting
+        the intent; the suppression consumers read it via
+        idea_dismissals(), and a hard idea_delete() erases it.
+        """
         rows = self._conn.execute(
             "SELECT id, title, body, source, state, created_at, "
             "link_kind, link_id "
