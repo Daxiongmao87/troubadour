@@ -34,25 +34,56 @@ _SUMMARIZE_ASK = ("Summarize the conversation above so the assistant "
 _KEEP_TURNS = 2
 
 
+def _is_image(row) -> bool:
+    """The one predicate for "this attachment row is a picture".
+
+    Owned by the projection because both halves of gh #76 ask the same
+    question: which images ride the request, and which must be marked as
+    absent. SVG keeps the exclusion it shipped with in the gh #45 attach
+    path, which never recorded a reason for it."""
+    mime = (row or {}).get("mime") or ""
+    return mime.startswith("image/") and mime != "image/svg+xml"
+
+
+def _img_window(turns):
+    """Split image-bearing human turns into ``(ride, marked)``.
+
+    ``TROUBADOUR_IMAGE_TURNS`` bounds what rides: image tokens are paid on
+    every call, so the window is the honest cost knob (gh #76). What falls
+    outside it is written into its own turn text rather than dropped in
+    silence -- that silence made the owner re-upload one screenshot eight
+    times, and the marker is what lets the agent answer "I saw it then, I
+    cannot see it now" instead of inventing or denying.
+    """
+    from server import config as _config
+    n = max(1, int(_config.IMAGE_TURNS))
+    return turns[-n:], turns[:-n]
+
+
 def _project(events):
     """Map stored events to the model's chat.completions view.
 
-    Returns (messages, last_idx, last_atts): the messages, the index
-    into them of the LAST human user turn, and that turn's
-    attachment rows, so run_turn can attach its images (gh #45
-    Phase 3). Engine rows are not human context (gh #42), hence the
-    skip. Callers pass exactly the events to project -- _replay does
-    the gh #49 windowing before calling this."""
+    Returns ``(messages, ride)``: the messages, and the ``[(index,
+    attachment_rows)]`` pairs of the human turns whose images go out as
+    content parts this call -- the newest ``TROUBADOUR_IMAGE_TURNS``, not
+    merely the last turn (gh #76; gh #45 Phase 3 shipped one turn, which
+    is what the owner hit). A human turn with pictures outside the window
+    keeps a written trace in its own text, because replaying it as bare
+    text -- or, for an image-only turn, as an empty string -- tells the
+    model nothing about what it used to have. Engine rows are not human
+    context (gh #42), hence the skip. Callers pass exactly the events to
+    project -- _replay does the gh #49 windowing before calling this."""
     messages = []
     pending_calls = None
-    last_idx, last_atts = None, []
+    image_turns = []
     for ev in events:
         t, p = ev["type"], ev["payload"]
         if t == "user_message":
             if p.get("source") == "engine":
                 continue  # #42: machine turns are not human context
-            last_idx = len(messages)
-            last_atts = p.get("attachments") or []
+            atts = p.get("attachments") or []
+            if any(_is_image(a) for a in atts):
+                image_turns.append((len(messages), atts))
             messages.append({"role": "user",
                              "content": p.get("text", "")})
             pending_calls = None
@@ -77,13 +108,21 @@ def _project(events):
                              "content":
                                  f"ok={p.get('ok')} {out}"[:6000]})
             pending_calls = None
-    return messages, last_idx, last_atts
+    ride, marked = _img_window(image_turns)
+    for idx, atts in marked:
+        names = ", ".join(str(a.get("name") or "image")
+                          for a in atts if _is_image(a))
+        text = messages[idx].get("content") or ""
+        note = f"attachments: {names} (image not sent this turn)"
+        messages[idx]["content"] = f"{text}\n\n{note}" if text else note
+    return messages, ride
 
 
 def _replay(store, chat_id):
     """Stored events -> model view, windowed at the newest summary.
 
-    Returns (messages, last_idx, last_atts, summary). gh #49: when a
+    Returns (messages, ride, summary); ride is the gh #76 image window
+    from _project. gh #49: when a
     summary event exists the replay starts at its covers_to seq --
     the summarized rows leave the request by construction, never by
     rewriting, and the store keeps every row. The summary is
@@ -98,9 +137,9 @@ def _replay(store, chat_id):
             summary = ev["payload"]
             covers = int(summary.get("covers_to") or 0)
             break
-    messages, last_idx, last_atts = _project(
+    messages, ride = _project(
         ev for ev in events if ev["seq"] > covers)
-    return messages, last_idx, last_atts, summary
+    return messages, ride, summary
 
 
 def _fit_ask(head, tail, covered, limit):
@@ -194,7 +233,7 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
             limit = max(int(budget * ratio), 1)
             if not force and est_tokens <= budget:
                 return False
-        _replayed, _i, _a, summary = _replay(store, chat_id)
+        _replayed, _ride, summary = _replay(store, chat_id)
         head = _summary_head(summary)
         covers = int(summary.get("covers_to") or 0) if summary else 0
         events = store.events_after(chat_id, covers)
@@ -229,7 +268,7 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
         if not cuts:
             return False  # nothing older than the kept turns to fold
         deepest = cuts[-1]
-        kept_deep, _di, _da = _project(
+        kept_deep, _ride = _project(
             ev for ev in events if ev["seq"] >= user_seqs[-(deepest + 1)])
         # The floor's summary is the LARGEST the clamp allows, so this is
         # an upper bound on the best any fold could ever measure.
@@ -276,11 +315,11 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
         for keep in cuts:
             boundary = user_seqs[-(keep + 1)]
             new_covers = boundary - 1
-            covered, _ci, _ca = _project(ev for ev in events
+            covered, _ride = _project(ev for ev in events
                                          if ev["seq"] < boundary)
             if not covered:
                 continue   # only non-projected rows in the span
-            kept, _ki, _ka = _project(ev for ev in events
+            kept, _ride = _project(ev for ev in events
                                       if ev["seq"] >= boundary)
             ask, dropped = _fit_ask(ask_head, ask_tail, covered, limit)
             if ask is None:

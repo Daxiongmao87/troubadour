@@ -261,8 +261,12 @@ def feat_feed(pg, s, uid, shots):
     time.sleep(0.4)
     row = pg.locator(f".feed-row:has-text('{FEED_TITLE}')")
     check("feed: ref-free row renders", row.count() == 1, f"count={row.count()}")
-    # no-ref_id control: no Run now / Delete ghost buttons inside the row.
-    btns = row.locator("button").all()
+    # no-ref_id control: the gh #52 ghost buttons ("Run now", "Delete")
+    # stay absent. gh #61 gave every card a menu of its own (web/app.js
+    # :1543 .feed__more), so "zero buttons in the row" is no longer the
+    # contract; drop the menu and pin the ghosts this check was about.
+    btns = [b for b in row.locator("button").all()
+            if "feed__more" not in (b.get_attribute("class") or "")]
     btn_texts = [b.inner_text() for b in btns]
     check("feed: no Run now/Delete ghost buttons (no ref_id)",
           len(btns) == 0, f"buttons={btn_texts}")

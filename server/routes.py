@@ -132,6 +132,10 @@ def settings_get(request: Request):
         else None
     s["token_ratio"] = float(ratio) if isinstance(
         ratio, (int, float)) and not isinstance(ratio, bool) else None
+    # gh #76: the client mirrors the send window so a picture chip that
+    # no longer rides the request can say so (fold.py:_img_window owns
+    # the rule; this only publishes the bound).
+    s["image_turns"] = int(config.IMAGE_TURNS)
     return s
 
 
@@ -380,7 +384,7 @@ def ideas_list(request: Request):
 @router.get("/feed")
 def feed_list_route(request: Request, after: int = 0,
                     before: int = 0, limit: int = 0):
-    """The newest page of the feed, oldest-first, plus its unread count.
+    """The newest page of the feed, newest-first, plus its unread count.
 
     gh #61: one read of the page and one COUNT off the index, where the
     route previously fetched the whole table twice per poll to count

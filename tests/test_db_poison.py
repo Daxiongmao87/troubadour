@@ -97,6 +97,16 @@ def _undecorated_writes(src: str) -> list[str]:
     missing = []
     for k, (dl, name) in enumerate(defs):
         end = defs[k + 1][0] if k + 1 < len(defs) else len(lines)
+        # A 4-space def's body ends where its block does: the first
+        # column-0 line below it. Without that cut, a nested def that
+        # is not a class method (`_rolls_back`'s own `inner`) sweeps
+        # the module-level schema constants under it and reads their
+        # ON DELETE CASCADE as a write of its own. The cut is above
+        # the grant_add span, so the negative control still bites.
+        for j in range(dl + 1, end):
+            if lines[j][:1] not in (" ", "\t", ""):
+                end = j
+                break
         if not any(re.search(r"\bINSERT\b|\bUPDATE\b|\bDELETE\b"
                              r"|\bREPLACE\b", b) for b in lines[dl:end]):
             continue

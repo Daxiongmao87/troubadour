@@ -46,6 +46,14 @@ LOG_LEVEL = _env("TROUBADOUR_LOG_LEVEL", "INFO").upper()
 #: no read cap at all, and the poll timer asked it for everything twice.
 FEED_PAGE = int(_env("TROUBADOUR_FEED_PAGE", "100"))
 
+# --- Vision -----------------------------------------------------------------
+#: The newest N human turns whose image attachments ride the request as
+#: image content parts (gh #76). Image tokens are paid on every call, so
+#: this is a budget knob and not an oversight; one turn was too few. The
+#: owner re-uploaded the same screenshot eight times in chat 1246 because
+#: nothing in the transcript or the prompt said the pixels had left.
+IMAGE_TURNS = int(_env("TROUBADOUR_IMAGE_TURNS", "2"))
+
 # --- HTTP surface -----------------------------------------------------------
 #: Host address the server binds. Loopback keeps the app private; the owner
 #: exposes the LAN explicitly with TROUBADOUR_BIND.

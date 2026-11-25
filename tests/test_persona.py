@@ -19,7 +19,9 @@ Pins the issue's four accepted behaviors at the layers that own them:
    purpose shows the before/after of SOUL.md; execution sets
    settings.agent_name, REPLACES SOUL.md, APPENDS IDENTITY.md. The
    prompt gains "Your name is {name}." and persona.write guidance.
-4. New-chat API default stays kind='main' (existing consumers);
+4. New-chat API default is kind='side' since #63: `main` was a stamp for
+   rows predating the #48 anchor, `chat_create` defaults to `side` and
+   refuses `assistant`, so no caller can mint a second anchor.
    POST /api/persona/interview re-runs the interview on the anchor.
 
 Script-style like the other tests/: PASS/FAIL per check, exit code =
@@ -171,7 +173,12 @@ def main() -> int:
             check("server boot", False, "timeout")
             return 1
 
-        from server.db import Store
+        # Imported here, after the TROUBADOUR_* env is in os.environ: the
+        # config module reads those at import time, and an earlier import
+        # would pin this process's memory root to the default path while
+        # the server subprocess reads the suite's tmp root (gh #65 sweep
+        # receipt -- an in-process memory_write went invisible to /api/me).
+        from server.db import ANCHOR_TITLE, Store
         from agentcore import prompts, tools as toolsmod
 
         store = Store(str(db_path))
@@ -185,8 +192,11 @@ def main() -> int:
         def c_anchor():
             chats = s.get(f"{BASE}/api/chats", timeout=10).json()
             first = chats[0] if chats else {}
+            # gh #64 moved the anchor's displayed name to one home,
+            # server/db.ANCHOR_TITLE; the suite imports that owner rather
+            # than re-typing the old literal "Assistant" here.
             return (first.get("kind") == "assistant"
-                    and first.get("title") == "Assistant"), str(chats)[:150]
+                    and first.get("title") == ANCHOR_TITLE), str(chats)[:150]
         safe("register creates anchor chat first", c_anchor)
         chats = s.get(f"{BASE}/api/chats", timeout=10).json()
         a_id = anchor_id(chats)
@@ -330,8 +340,8 @@ def main() -> int:
         def c_default_main():
             cc = s.post(f"{BASE}/api/chats", json={"title": "Plain"},
                         timeout=10).json()
-            return cc.get("kind") == "main", json.dumps(cc)[:120]
-        safe("POST /chats default stays kind=main", c_default_main)
+            return cc.get("kind") == "side", json.dumps(cc)[:120]
+        safe("POST /chats defaults to kind=side (gh #63)", c_default_main)
 
         # --- 5. interview re-entry --------------------------------------
         def c_interview():
@@ -354,7 +364,7 @@ def main() -> int:
         def c_create_anchor():
             rows = st.chats_list(cuid)
             return (len(rows) == 1 and rows[0]["kind"] == "assistant"
-                    and rows[0]["title"] == "Assistant"), str(rows)[:150]
+                    and rows[0]["title"] == ANCHOR_TITLE), str(rows)[:150]
         safe("create_user inserts the anchor", c_create_anchor)
 
         safe("assistant_chat stable",
@@ -468,7 +478,7 @@ def main() -> int:
         def c_migrate_bare():
             rows = sm2.chats_list(u_bare)
             return (len(rows) == 1 and rows[0]["kind"] == "assistant"
-                    and rows[0]["title"] == "Assistant"), str(rows)[:150]
+                    and rows[0]["title"] == ANCHOR_TITLE), str(rows)[:150]
         safe("migration inserts an anchor for chat-less users",
              c_migrate_bare)
 

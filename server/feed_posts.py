@@ -18,7 +18,7 @@ def seed_onboarding(store, user_id, posts):
     capabilities = store.feed_add(
         user_id, "post", "Bring me something you want to do",
         "I can help plan work in chat, save ideas for later, and keep track of "
-        "goals we set together.", ref_id=1)
+        "goals we set together.", actionable=True)
     return [guidance, capabilities]
 
 

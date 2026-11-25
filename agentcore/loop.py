@@ -20,7 +20,7 @@ from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _window)
 from .summary import _summary_head
 from .fit import _fit, _FIT_STATUS
-from .fold import _maybe_compact, _replay
+from .fold import _is_image, _maybe_compact, _replay
 
 log = logging.getLogger("troubadour.agent")
 
@@ -119,38 +119,45 @@ def _vision_mode(cfg) -> str:
     return v if v in ("off", "auto", "on") else "auto"
 
 
-def _attach_turn_images(messages, idx, rows, store, emit) -> None:
-    """gh #45: the CURRENT turn's image attachments ride the request
-    as OpenAI content parts (issue #45 Phase 3). Only the newest
-    turn: image tokens are paid per call, so earlier turns replay as
-    text. Each row refetches its disk path from the store (the event
-    row is a projection, not a path) and is downscaled once by
-    agentcore.vision. An undecodable row degrades loudly: a status
-    event names it and the turn proceeds without that image."""
-    if idx is None or not rows:
-        return
-    urls = []
-    for r in rows:
-        mime = r.get("mime") or ""
-        if not mime.startswith("image/") or mime == "image/svg+xml":
-            continue
-        try:
-            dbrow = store.attachment_get(r.get("id"))
-            if dbrow is None:
+def _attach_turn_images(messages, head, turns, store, emit) -> None:
+    """Attach the images of every human turn still inside the window.
+
+    gh #76: the window belongs to the projection
+    (:func:`agentcore.fold._img_window`, bounded by
+    ``TROUBADOUR_IMAGE_TURNS``), so this puts the newest N picture-bearing
+    human turns on the wire instead of only the last one. ``head`` is how
+    many messages precede the replay, so a present summary shifts every
+    index exactly once -- gh #49 trap (a), now honoured per turn rather
+    than once for a single attach.
+
+    Each row refetches its disk path from the store (the event row is a
+    projection, not a path) and is downscaled once by agentcore.vision. An
+    undecodable row degrades loudly: a status event names it and the turn
+    proceeds without that image."""
+    for idx, rows in turns or ():
+        urls = []
+        for r in rows:
+            if not _is_image(r):
                 continue
-            urls.append(vision.data_url(store.attachment_abs_path(dbrow)))
-        except Exception:
-            emit("status", {"text": f"attachment {r.get('name')} "
-                                    "could not be encoded for vision "
-                                    "— sent without it"})
-    if not urls:
-        return
-    orig = messages[idx].get("content")
-    parts = [{"type": "text", "text": orig if isinstance(orig, str)
-              else ""}]
-    parts += [{"type": "image_url", "image_url": {"url": u}}
-              for u in urls]
-    messages[idx] = {"role": "user", "content": parts}
+            try:
+                dbrow = store.attachment_get(r.get("id"))
+                if dbrow is None:
+                    continue
+                urls.append(vision.data_url(
+                    store.attachment_abs_path(dbrow)))
+            except Exception:
+                emit("status", {"text": f"attachment {r.get('name')} "
+                                        "could not be encoded for vision "
+                                        "— sent without it"})
+        if not urls:
+            continue
+        at = idx + head
+        orig = messages[at].get("content")
+        parts = [{"type": "text", "text": orig if isinstance(orig, str)
+                  else ""}]
+        parts += [{"type": "image_url", "image_url": {"url": u}}
+                  for u in urls]
+        messages[at] = {"role": "user", "content": parts}
 
 
 def _has_img_parts(messages) -> bool:
@@ -188,13 +195,12 @@ def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
     newest screenshot path re-read an old capture from disk and rode it
     on every later call for the rest of the chat, captioned "desktop
     (latest)" -- a stale screen presented as the current one."""
-    replayed, t_idx, t_rows, summary = _replay(store, chat_id)
+    replayed, t_turns, summary = _replay(store, chat_id)
     head = [system] + _summary_head(summary)
     messages = head + replayed
     if not with_images or _vision_mode(cfg) == "off":
         return messages, None
-    _attach_turn_images(messages, (t_idx + len(head)) if t_idx
-                        is not None else None, t_rows, store, emit)
+    _attach_turn_images(messages, len(head), t_turns, store, emit)
     return messages, None
 
 
@@ -220,15 +226,13 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     policy = cfg.get("policy", "standard")
     system = {"role": "system",
               "content": prompts.system(user_id, store)}
-    replayed, t_idx, t_rows, summary = _replay(store, chat_id)
+    replayed, t_turns, summary = _replay(store, chat_id)
     head = [system] + _summary_head(summary)
     messages = head + replayed
     if _vision_mode(cfg) != "off":
         # gh #49 trap (a): the attach index counts the whole head,
         # so a present summary shifts it exactly once.
-        _attach_turn_images(messages, (t_idx + len(head)) if t_idx
-                            is not None else None, t_rows, store,
-                            emit)
+        _attach_turn_images(messages, len(head), t_turns, store, emit)
     # gh #77: no frame before the model has asked for one. The only path
     # that attaches a desktop frame is the tool round below, so a turn
     # with no desktop call sends no frame -- which is the owner's test:

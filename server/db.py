@@ -31,6 +31,11 @@ ANCHOR_TITLE = "Main Chat"
 # a category -- it is what a row was stamped with before #48 anchored
 # the main thread -- so it is migrated away at boot and never written.
 CHAT_KINDS = ("assistant", "side", "agent")
+# gh #65: the event types that END a turn. A chat whose newest row is
+# anything else belongs to a turn whose process died before it could
+# write the closing line -- see Store._heal_interrupted_turns.
+# ``interrupted`` is written only by that heal, never by a live turn.
+TERMINAL_EVENT_TYPES = ("assistant_message", "error", "interrupted")
 
 
 class StoreError(RuntimeError):
@@ -378,7 +383,9 @@ class Store:
             (ANCHOR_TITLE, now, now))
         self._conn.commit()
         self._migrate_chat_kinds()
+        self._heal_interrupted_turns()
 
+    @_rolls_back
     def _migrate_chat_kinds(self):
         """Heal the rows the pre-#63/#64 code wrote (gh #63, gh #64).
 
@@ -410,7 +417,39 @@ class Store:
             " = 'user')")
         self._conn.commit()
 
+    @_rolls_back
+    def _heal_interrupted_turns(self):
+        """Close the turns a dead process left open (gh #65).
 
+        At boot this process owns no turn: the engine's busy set is
+        in-memory and starts empty. So a chat whose newest event is not
+        one of :data:`TERMINAL_EVENT_TYPES` is a turn that died
+        mid-flight, and nothing will ever write its closing row. The
+        transcript then reads "in progress" forever -- and the client,
+        which re-derives busy from replayed history, painted a Stop
+        button that survived every reload and every restart, because the
+        lie was regenerated from the database at each boot. Writing the
+        closing row makes the transcript and the server's own answer
+        agree. Idempotent: the row it writes is itself terminal, so a
+        second boot heals nothing.
+
+        Writes through :meth:`events_append`, the one owner of the
+        seq/lock discipline (#50), never a bare INSERT.
+        """
+        marks = ",".join("?" * len(TERMINAL_EVENT_TYPES))
+        rows = self._conn.execute(
+            "SELECT e.chat_id FROM events e JOIN"
+            " (SELECT chat_id, MAX(seq) AS m FROM events"
+            "  GROUP BY chat_id) t ON t.chat_id = e.chat_id AND t.m = e.seq"
+            f" WHERE e.type NOT IN ({marks})",
+            TERMINAL_EVENT_TYPES).fetchall()
+        for r in rows:
+            self.events_append(
+                r["chat_id"], "interrupted",
+                {"text": "That turn ended before it finished; nothing is"
+                         " running now."})
+
+    @_rolls_back
     def _migrate_feed_posts(self):
         """Extend the feed kind constraint while preserving existing rows."""
         self._conn.execute("BEGIN IMMEDIATE")

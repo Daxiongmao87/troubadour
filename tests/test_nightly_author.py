@@ -149,6 +149,11 @@ def main():
                TROUBADOUR_CRON_TICK_S="2",
                TROUBADOUR_SUBAGENT_ENABLED="false",
                TROUBADOUR_DISK_FLOOR_GB="1")
+    # server.db is imported here, not at module scope: server.config reads
+    # the TROUBADOUR_* env at import time, and an earlier import pins the
+    # memory root to its default path (gh #65 sweep receipt).
+    sys.path.insert(0, str(ROOT))
+    from server.db import ANCHOR_TITLE  # noqa: E402
     srv = subprocess.Popen([sys.executable, "-m", "server.main"], env=env,
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
@@ -195,8 +200,11 @@ def main():
         title = next((c["title"] for c in s.get(f"{BASE}/api/chats",
                                                 timeout=10).json()
                       if c["id"] == anchor_id), None)
+        # gh #64 owns the anchor's displayed name (server/db.ANCHOR_TITLE);
+        # what this check guards is that a nightly turn does not rename it,
+        # so it compares against the owner, not a literal it would drift.
         check("anchor not renamed by the nightly turn",
-              title == "Assistant", str(title))
+              title == ANCHOR_TITLE, str(title))
 
         # real user turn -> replay pin
         cookie = s.cookies.get("tb_session")

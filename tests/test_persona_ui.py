@@ -5,10 +5,11 @@ Drives the shipped surfaces the acceptance names:
    the reply renders as an assistant bubble, the engine prompt as a
    slim system row - NEVER a .bubble--user (#42 guard).
 2. Header slot shows the agent (name + status), not the user's email
-   initial; the sidebar anchor row carries the agent name and has no
-   rename/delete affordances.
-3. After the persona is set (name + SOUL), reload: header and anchor
-   row show the name, /api/me says not fresh (no re-greeting).
+   initial; the sidebar anchor row carries the place-name gh #64 gave
+   it (server/db.ANCHOR_TITLE) and no rename/delete affordances.
+3. After the persona is set (name + SOUL), reload: the header shows the
+   name while the anchor keeps its place-name (gh #63: the row names a
+   place, not a persona), and /api/me says not fresh (no re-greeting).
 4. Activity panel: titled "{name} — today" with an Approved
    permissions section listing allowed tools.
 5. ＋ New chat creates a side chat inside the collapsible "Side chats"
@@ -132,7 +133,11 @@ def main() -> int:
             check("server boot", False, "timeout")
             return 1
 
-        from server.db import Store
+        # Inside main(), after the TROUBADOUR_* env exists: server.config
+        # resolves the memory root at import time, so a module-level import
+        # would leave this process pointed at the default path while the
+        # server subprocess reads the suite's tmp root.
+        from server.db import ANCHOR_TITLE, Store
 
         store = Store(str(db_path))
         s = requests.Session()
@@ -185,7 +190,7 @@ def main() -> int:
                 first = rows.nth(0)
                 txt = first.locator(".thread__title").text_content() or ""
                 dels = first.locator(".thread__del").count()
-                return txt == "Assistant" and dels == 0, f"{txt} dels={dels}"
+                return txt == ANCHOR_TITLE and dels == 0, f"{txt} dels={dels}"
             safe("anchor row labeled, no rename/delete buttons",
                  c_anchor_default)
 
@@ -207,12 +212,15 @@ def main() -> int:
             safe("header shows the agent name after persona",
                  c_header_named)
 
-            def c_anchor_named():
+            def c_anchor_place():
                 first = pg.locator(".sidebar .thread").nth(0)
                 txt = first.locator(".thread__title").text_content() or ""
-                return txt == "Veda", txt
-            safe("sidebar anchor labeled with the agent name",
-                 c_anchor_named)
+                # gh #63: the anchor row names a place, not a persona, so
+                # the name lives in the header alone (the check above pins
+                # it there). This row keeps ANCHOR_TITLE across the persona.
+                return txt == ANCHOR_TITLE, txt
+            safe("sidebar anchor keeps its place-name after the persona",
+                 c_anchor_place)
 
             def c_no_regreet():
                 me = s.get(f"{BASE}/api/me", timeout=10).json()
@@ -247,7 +255,7 @@ def main() -> int:
                 anchor_first = (pg.locator(".sidebar .thread").nth(0)
                                 .locator(".thread__title").text_content()
                                 or "")
-                return "Side chats" in head and anchor_first == "Veda", \
+                return "Side chats" in head and anchor_first == ANCHOR_TITLE, \
                     f"{head!r} first={anchor_first!r}"
             safe("New chat lands in the Side chats section, anchor first",
                  c_side_section)

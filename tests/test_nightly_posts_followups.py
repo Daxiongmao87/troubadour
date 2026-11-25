@@ -51,7 +51,18 @@ def test_nightly_posts_followups():
             assert 'Hiking news, concise' in str(complete.call_args)
             assert 'Tuesday hike' in str(complete.call_args)
         posts = [row for row in store.feed_list(uid) if row['kind'] == 'post']
-        assert len(posts) == 3 and posts[-1]['ref_id'] == 1
+        # gh #61 moved "this card proposes work" off ref_id and onto its own
+        # column. The pin here asserted the overload (`ref_id == 1`), which is
+        # the approval-id namespace: a post row must never carry one. The seed
+        # card is included because #61's backfill erases that overload from
+        # upgraded accounts (`SET actionable = 1, ref_id = NULL WHERE kind =
+        # 'post' AND ref_id = 1`), so a fresh seed must not re-create what the
+        # migration deletes: one state for one logical row, not one per
+        # install path.
+        assert len(posts) == 3
+        assert [row['ref_id'] for row in posts] == [None, None, None], posts
+        assert [bool(row['actionable']) for row in posts] == [False, True,
+                                                              True], posts
         engine = Engine(store, manager=None, hub=Hub())
         with patch.object(interests.client, 'chat', return_value={'content': json.dumps({
             'id': record['id'], 'text': 'You mentioned your Tuesday hike. How did it go?'

@@ -266,6 +266,14 @@ function connectWs() {
   const ws = new WebSocket(`${proto}://${location.host}/ws/chat/${state.chatId}`);
   state.ws = ws;
   ws.onmessage = (ev) => handleEvent(JSON.parse(ev.data));
+  /* gh #65: a fresh socket is the moment the busy picture can have gone
+     stale -- the server died mid-turn, or a turn finished while the tab
+     had no connection. Re-take the authoritative flag and repaint the
+     composer, so a stale Stop outlives the turn by a reconnect instead
+     of by every reload after it. */
+  ws.onopen = () => {
+    loadChats().then(() => state.refreshSend?.()).catch(() => {});
+  };
   ws.onclose = () => { if (state.chatId) setTimeout(connectWs, 2000); };
 }
 
@@ -280,12 +288,22 @@ function handleEvent(ev) {
   handleEvent.seen.add(key);
   state.events.push(ev);
   if (ev.chat_id === state.chatId) streamClear();
-  if (ev.type === 'user_message') state.busy[ev.chat_id] = true;
+  /* gh #65: busy has exactly two owners -- the server's flag from
+     loadChats, and the LIVE frames on this socket. Replaying history
+     through handleEvent must not touch it: the last row of a turn that
+     died mid-flight is not terminal, so the replay alone decided a dead
+     chat was still running, and the Stop button survived every reload
+     and every restart because the lie was rebuilt from the database at
+     each boot. fetchEvents sets .pause around exactly that loop. */
+  if (!handleEvent.pause && ev.type === 'user_message')
+    state.busy[ev.chat_id] = true;
   /* gh #24: the drain echoes the queued text with its qid; the real
      user bubble replaces the pending row. */
   if (ev.type === 'user_message' && ev.payload && ev.payload.qid != null)
     queueDel(ev.payload.qid);
-  if (ev.type === 'assistant_message' || ev.type === 'error') state.busy[ev.chat_id] = false;
+  if (!handleEvent.pause && (ev.type === 'assistant_message'
+      || ev.type === 'error' || ev.type === 'interrupted'))
+    state.busy[ev.chat_id] = false;
   if (ev.type === 'approval_request' || ev.type === 'approval_resolved')
     refreshApprovalBadge();
   state.refreshSend?.();
@@ -295,7 +313,8 @@ function handleEvent(ev) {
     const c = state.chats.find((x) => x.id === state.chatId);
     if (c && c.title === 'New chat') loadChats();
   }
-  if (ev.type === 'status' || ev.type === 'error') setStatus(ev.type, ev.payload?.text || '');
+  if (ev.type === 'status' || ev.type === 'error' || ev.type === 'interrupted')
+    setStatus(ev.type, ev.payload?.text || '');
 }
 handleEvent.seen = new Set();
 
@@ -563,6 +582,11 @@ async function renderShell() {
     state.llmSet = !!(set.base_url && set.model);
     /* gh #38: thinking rows honor the server-side preference. */
     state.showReason = set.show_reasoning || 'collapsed';
+    /* gh #76: the picture-send window, so a preview whose pixels are no
+       longer sent can be marked. Absent means no marking, never a
+       client-side guess at the server's default. */
+    state.imageTurns = Number.isFinite(set.image_turns)
+      ? set.image_turns : null;
   } catch (e) { state.llmSet = false; }
   await loadChats();
   if (!state.chatId) {
@@ -855,7 +879,19 @@ function drawChat(root) {
   ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } };
   send.onclick = () => {
     if (send.classList.contains('composer__stop')) {
-      api('/api/chats/' + state.chatId + '/stop', { method: 'POST' });
+      /* gh #65: Stop answers for what it did. Discarding the response
+         left the button lying about an inert press, which is the same
+         defect as the stale flag that produced it. */
+      memGuard(async () => {
+        try {
+          const r = await api('/api/chats/' + state.chatId + '/stop',
+            { method: 'POST' });
+          toast(r && r.stopped ? 'stopping the turn'
+            : 'nothing was running');
+          await loadChats();
+          refreshSend();
+        } catch (e) { toast(String(e.message || e), { error: true }); }
+      });
     } else submit();
   };
   box.append(clip, ta, send, fileIn);
@@ -994,6 +1030,7 @@ function renderChat(done) {
     filling = false;
     renderQueued();
     pinOrPill(sc, wasBottom);
+    markStalePictures();
     if (done) done();
   };
   step();
@@ -1007,7 +1044,14 @@ function appendEvent(ev) {
   if (filling) { renderChat(); return; }
   const wasBottom = atBottom(sc);
   const node = renderEvent(ev);
-  if (node) insertAboveQueued(inner, node);
+  if (node) {
+    /* gh #76: the seq is what the stale-picture pass reads back to find
+       this row's event; skipping it left live-appended rows invisible to
+       the pass, which is the bug the chip-state first shipped with. */
+    node.dataset.eventSeq = ev.seq;
+    insertAboveQueued(inner, node);
+  }
+  markStalePictures();
   pinOrPill(sc, wasBottom);
 }
 
@@ -1231,11 +1275,69 @@ function openLightbox(src, name, raw) {
   document.body.appendChild(box);
 }
 
+/* gh #76: a picture the model can no longer see says so in the
+   transcript. The server writes its own copy of the turn with
+   `attachments: <name> (image not sent this turn)`
+   (agentcore/fold.py:_img_window); nothing told the human, so the
+   preview looked identical whether or not the pixels were on the
+   wire. The client mirrors that rule over what it renders: of the
+   human turns carrying a picture, the newest `state.imageTurns`
+   ride. Engine rows (gh #42) are not human turns and never carry
+   pictures; the svg exclusion is the server's own predicate
+   (`_is_image`). The marking is a DOM pass, not a row verdict: a
+   live send appends ONE node, and the row that falls out of the
+   window is an already-rendered row -- deciding freshness inside
+   renderEvent would freeze it at its own append time. */
+function stalePictureMap() {
+  const out = new Map();                  /* event seq -> turns ago */
+  const n = state.imageTurns;
+  if (!Number.isFinite(n) || n < 1) return out;
+  const pic = (e) => ((e.payload || {}).attachments || []).some((a) =>
+    (a.mime || '').startsWith('image/') && a.mime !== 'image/svg+xml');
+  const evs = (state.events || []).filter((e) => e.chat_id === state.chatId)
+    .sort((a, b) => a.seq - b.seq);
+  const turns = evs.filter((e) => e.type === 'user_message'
+    && ((e.payload || {}).source !== 'engine'));
+  const pics = turns.filter(pic);
+  pics.forEach((e, rank) => {
+    if (pics.length - 1 - rank >= n) out.set(e.seq,
+      turns.length - 1 - turns.indexOf(e));
+  });
+  return out;
+}
+
+/* gh #76: paint the map onto the rendered strips. Idempotent in both
+   directions: a strip that rides again loses class and note, so a
+   redraw can never stack notes. */
+function markStalePictures() {
+  const map = stalePictureMap();
+  document.querySelectorAll('.bubble--user').forEach((b) => {
+    const strip = b.querySelector('.b__attach');
+    if (!strip) return;
+    const ago = map.get(Number(b.dataset.eventSeq));
+    const note = strip.querySelector('.b__attach__note');
+    if (ago === undefined) {
+      strip.classList.remove('b__attach--stale');
+      if (note) note.remove();
+      return;
+    }
+    strip.classList.add('b__attach--stale');
+    const text = `sent ${ago} turn${ago === 1 ? '' : 's'} ago · image`
+      + ' not in this request';
+    if (note) note.textContent = text;
+    else strip.appendChild(el('div', 'b__attach__note', text));
+  });
+}
+
 function renderEvent(ev) {
   const p = ev.payload || {};
   const t = ev.type;
   if (t === 'user_message' || t === 'assistant_message' || t === 'system'
-      || t === 'error' || t === 'status' || t === 'summary') {
+      || t === 'error' || t === 'status' || t === 'summary'
+      /* gh #65: the closing row a boot heal writes for a turn whose
+         process died mid-flight. It renders as a system line: the turn
+         genuinely did not finish, and the human never wrote it. */
+      || t === 'interrupted') {
     if (t === 'user_message' && p.source === 'engine') {
       /* gh #42: an engine-authored instruction (nightly/cron) renders
          as a slim muted row - the human never wrote it, so never a

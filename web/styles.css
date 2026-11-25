@@ -660,6 +660,11 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   border: 1px solid var(--border);
   display: block;
 }
+/* gh #76: a picture whose pixels are no longer sent to the model dims
+   and gets its own line under the previews. Dimmed, never hidden: the
+   human can still open what they uploaded. */
+.b__attach--stale img { opacity: .45; }
+.b__attach__note { flex-basis: 100%; color: var(--muted); font-size: 12px; }
 .b__attach__file {
   background: var(--surface-2);
   border: 1px solid var(--border);
