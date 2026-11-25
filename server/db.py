@@ -256,6 +256,16 @@ class Store:
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS cron_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cron_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                triggered_by TEXT NOT NULL DEFAULT 'scheduler',
+                started_at INTEGER NOT NULL,
+                finished_at INTEGER,
+                status TEXT NOT NULL DEFAULT 'running',
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
             CREATE TABLE IF NOT EXISTS skills (
                 user_id INTEGER NOT NULL,
                 skill_id TEXT NOT NULL,
@@ -326,6 +336,8 @@ class Store:
             "ALTER TABLE settings ADD COLUMN nightly_last REAL NOT NULL DEFAULT 0",
             "ALTER TABLE ideas ADD COLUMN source TEXT NOT NULL DEFAULT 'user'",
             "ALTER TABLE ideas ADD COLUMN state TEXT NOT NULL DEFAULT 'open'",
+            "ALTER TABLE ideas ADD COLUMN link_kind TEXT",
+            "ALTER TABLE ideas ADD COLUMN link_id INTEGER",
             "ALTER TABLE settings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE settings ADD COLUMN vision TEXT NOT NULL DEFAULT 'auto'",
             "ALTER TABLE crons ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
@@ -1014,6 +1026,37 @@ class Store:
                  max(item["created_at"] for item in evidence) + 30 * 86400, source))
             self._conn.commit()
 
+    @_rolls_back
+    def interest_watch(self, user_id, topic, url, now, ttl_s):
+        """Watch one page the user named directly (gh #69 graduation).
+
+        The nightly browser pass reads this row exactly like a
+        distilled watch; the difference is provenance — the URL is
+        the whole evidence, so the row starts active with empty
+        evidence and lives ``ttl_s`` instead of expiring on message
+        freshness. A retired topic stays retired: this refuses
+        rather than silently overriding that intent.
+        """
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO interests (user_id, topic, kind, state, "
+                "evidence, created_at, expires_at, source) "
+                "VALUES (?, ?, 'watch', 'active', '[]', ?, ?, ?) "
+                "ON CONFLICT (user_id, topic, kind) DO UPDATE SET "
+                "state = 'active', source = excluded.source, "
+                "expires_at = excluded.expires_at "
+                "WHERE interests.state != 'retired'",
+                (user_id, topic[:120], now, now + ttl_s, url))
+            row = self._conn.execute(
+                "SELECT id, state FROM interests WHERE user_id = ? "
+                "AND topic = ? AND kind = 'watch'",
+                (user_id, topic[:120])).fetchone()
+            self._conn.commit()
+            if row is None or row["state"] != "active":
+                raise StoreError("that topic is retired; un-retire it "
+                                 "before watching it again")
+            return row["id"]
+
     def interest_list(self, user_id, now):
         """List the account's current interests and their chat evidence."""
         rows = self._conn.execute(
@@ -1138,8 +1181,10 @@ class Store:
 
     def idea_list(self, user_id):
         rows = self._conn.execute(
-            "SELECT id, title, body, source, state, created_at FROM ideas "
-            "WHERE user_id = ? ORDER BY created_at DESC",
+            "SELECT id, title, body, source, state, created_at, "
+            "link_kind, link_id "
+            "FROM ideas WHERE user_id = ? AND state != 'dismissed' "
+            "ORDER BY created_at DESC",
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
@@ -1174,8 +1219,15 @@ class Store:
 
     @_rolls_back
     def set_state(self, user_id, idea_id, state):
-        if state not in ("open", "accepted", "snoozed"):
-            raise StoreError("state must be open, accepted or snoozed")
+        """Move an idea between the states it can hold.
+
+        gh #69: 'dismissed' is the "Never" intent — the row leaves
+        idea_list and becomes a suppression input (idea_dismissals),
+        it is not deleted.
+        """
+        if state not in ("open", "accepted", "snoozed", "dismissed"):
+            raise StoreError("state must be open, accepted, snoozed "
+                             "or dismissed")
         with self._lock:
             cur = self._conn.execute(
                 "UPDATE ideas SET state = ? WHERE id = ? AND user_id = ?",
@@ -1463,6 +1515,11 @@ class Store:
             cur = self._conn.execute(
                 "DELETE FROM crons WHERE id = ? AND user_id = ?",
                 (cron_id, user_id))
+            # gh #69: run history belongs to the cron; deleting the
+            # task erases the log of its runs too.
+            self._conn.execute(
+                "DELETE FROM cron_runs WHERE cron_id = ? AND user_id = ?",
+                (cron_id, user_id))
             self._conn.commit()
             if cur.rowcount == 0:
                 raise StoreError("cron not found")
@@ -1486,6 +1543,41 @@ class Store:
                 "UPDATE crons SET next_run = ? WHERE id = ?",
                 (self._next_run(spec), cron_id))
             self._conn.commit()
+
+    @_rolls_back
+    def cron_run_start(self, cron_id, user_id, triggered_by="scheduler"):
+        """Open a run-history row for a fired cron (gh #69)."""
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO cron_runs (cron_id, user_id, triggered_by, "
+                "started_at, status) VALUES (?, ?, ?, ?, 'running')",
+                (cron_id, user_id, triggered_by, self._now()))
+            self._conn.commit()
+            return cur.lastrowid
+
+    @_rolls_back
+    def cron_run_finish(self, run_id, status):
+        """Close a run row with what actually happened.
+
+        A missing row (the cron was deleted while its last turn was
+        still streaming) is a silent False: the watcher thread must
+        not die over a row nobody will ever read.
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE cron_runs SET status = ?, finished_at = ? "
+                "WHERE id = ?", (status, self._now(), run_id))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def cron_runs(self, user_id, cron_id, limit=20):
+        """Run history for one cron, newest first (gh #69)."""
+        rows = self._conn.execute(
+            "SELECT id, cron_id, triggered_by, started_at, finished_at, "
+            "status FROM cron_runs WHERE user_id = ? AND cron_id = ? "
+            "ORDER BY started_at DESC, id DESC LIMIT ?",
+            (user_id, cron_id, limit)).fetchall()
+        return [dict(r) for r in rows]
 
     # -- artifacts ----------------------------------------------------------------------
 

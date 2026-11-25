@@ -427,6 +427,8 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
   border-color: var(--primary);
 }
 .field__hint { font-size: 12px; color: var(--muted-2); }
+.field__note { font-size: 12px; color: var(--muted-2);
+  line-height: 1.45; margin: 8px 0; }
 
 /* ---------------- Chat ---------------- */
 
@@ -1429,3 +1431,13 @@ details.b__attach__text pre {
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
+
+/* gh #69: per-cron run history disclosure in Settings. */
+.cron-history {
+  margin: -4px 0 10px 26px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cron-history summary { cursor: pointer; }
+.cron-history__row { padding: 2px 0; }
+.cron-history__empty { padding: 2px 0; font-style: italic; }

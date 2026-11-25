@@ -116,6 +116,10 @@ function modalForm(title, fields, onSave) {
   card.appendChild(el('h3', null, title));
   const inputs = {};
   fields.forEach((f) => {
+    if (f.type === 'note') {
+      card.appendChild(el('div', 'field__note', f.text || f.label));
+      return;
+    }
     const wrap = el('div', 'field');
     const lab = el('label', null, f.label);
     let inp;
@@ -2161,6 +2165,64 @@ function feedMenu(anchor, i, row) {
   menuDismiss(m);
 }
 
+/* gh #69: "Do" graduates an idea into an object the user can edit
+   afterwards — a schedule, a goal, a watched page — instead of only a
+   composer string. The modal states what each kind does; chat is the
+   default because that is what the button always did. */
+function graduateModal(i, card) {
+  modalForm('Make it real', [
+    { key: 'spec', label: 'What this becomes', type: 'note',
+      text: 'Scheduled task — runs on its cadence and posts a summary '
+          + 'to the Feed, not a chat interruption; edit or delete it '
+          + 'in Settings. Goal — appears in your Goals list. Watch a '
+          + 'page — the nightly pass reads it and posts material '
+          + 'changes to the Feed. Just talk — nothing is created; the '
+          + 'idea opens a chat turn.' },
+    { key: 'kind', label: 'Make it', type: 'select', value: 'chat',
+      options: [
+        { value: 'chat', label: 'Just talk about it' },
+        { value: 'cron', label: 'Scheduled task' },
+        { value: 'goal', label: 'Goal' },
+        { value: 'watch', label: 'Watch a page' }] },
+    { key: 'every', label: 'Every (seconds, or HH:MM daily)',
+      value: '86400' },
+    { key: 'url', label: 'Page URL (https://…)', value: '' },
+  ], async (vals) => {
+    const body = { kind: vals.kind };
+    if (vals.kind === 'cron') body.every = vals.every;
+    if (vals.kind === 'watch') body.url = vals.url;
+    await api(`/api/ideas/${i.id}/graduate`, { method: 'POST', body });
+    card.remove();
+    if (vals.kind === 'chat') {
+      const text = `Let's do this: ${i.title}. ${i.body || ''}`;
+      if (!state.chatId) {
+        const c = await api('/api/chats',
+          { body: { title: 'New chat' } });
+        await loadChats(); state.chatId = c.id; connectWs();
+        await waitSocket(3000);
+      }
+      /* gh #74: the send rides the optimistic rail; offline hands
+         the text to the composer, never drops it. */
+      if (!sendFrame(text, [])) {
+        nav('chat');
+        const ta = $('.composer__ta');
+        if (ta) { ta.value = text; ta.focus(); }
+        setConn('reconnecting…');
+      } else {
+        toast('Sent to chat',
+          { action: { label: 'Open chat', fn: () => nav('chat') } });
+      }
+    } else if (vals.kind === 'cron') {
+      toast('Scheduled — summaries land in the Feed');
+    } else if (vals.kind === 'goal') {
+      toast('Added to your Goals',
+        { action: { label: 'Open Goals', fn: () => nav('goals') } });
+    } else {
+      toast('Watching — nightly checks post changes to the Feed');
+    }
+  });
+}
+
 function ideaCard(i) {
   const card = el('div', 'card' + (i.source === 'agent' ? ' card--agent' : ''));
   if (i.source === 'agent') {
@@ -2174,23 +2236,7 @@ function ideaCard(i) {
   if (i.source === 'agent') {
     const go = el('button', 'btn btn--sm btn--primary', 'Do');
     go.dataset.action = 'do';
-    go.onclick = async () => {
-      const text = `Let's do this: ${i.title}. ${i.body || ''}`;
-      if (!state.chatId) {
-        const c = await api('/api/chats', { body: { title: 'New chat' } });
-        await loadChats(); state.chatId = c.id; connectWs();
-      }
-      const sendNow = (n) => {
-        if (state.ws && state.ws.readyState === 1) {
-          state.ws.send(JSON.stringify({ type: 'user_message', text }));
-          toast('Sent to chat', { action: { label: 'Open chat', fn: () => nav('chat') } });
-        } else if (n > 0) { setTimeout(() => sendNow(n - 1), 300); }
-        else { nav('chat'); const ta = $('.composer__ta'); if (ta) { ta.value = text; ta.focus(); } }
-      };
-      sendNow(6);
-      try { await api(`/api/ideas/${i.id}`, { method: 'POST', body: { state: 'accepted' } }); } catch (e) { /* keep */ }
-      draw();
-    };
+    go.onclick = () => graduateModal(i, card);
     const snooze = el('button', 'btn btn--sm btn--ghost', 'Snooze (Later)');
     snooze.dataset.action = 'snooze';
     snooze.onclick = () => {
@@ -2202,28 +2248,20 @@ function ideaCard(i) {
     };
     const dismiss = el('button', 'btn btn--sm btn--danger-ghost', 'Dismiss (Never)');
     dismiss.dataset.action = 'dismiss';
-    dismiss.onclick = async () => {
-      try { await api(`/api/ideas/${i.id}`, { method: 'DELETE' }); } catch (e) { toast(String(e.message||e), {error:true}); }
-      draw();
+    dismiss.onclick = () => {
+      const holder = card.parentElement; const next = card.nextElementSibling;
+      /* gh #69: "Never" is an intent, not amnesia — it records the
+         dismissal (the suppression input for the nightly writers);
+         hard delete stays on the user card's 🗑. */
+      optimistic(() => card.remove(),
+        () => api(`/api/ideas/${i.id}`, { method: 'POST',
+                                         body: { state: 'dismissed' } }),
+        () => holder.insertBefore(card, next));
     };
     act.append(go, snooze, dismiss);
   } else {
     const go = el('button', 'btn btn--sm btn--primary', "Let's do it");
-    go.onclick = async () => {
-      const text = `Let's do this: ${i.title}. ${i.body || ''}`;
-      if (!state.chatId) {
-        const c = await api('/api/chats', { body: { title: 'New chat' } });
-        await loadChats(); state.chatId = c.id; connectWs();
-      }
-      const sendNow = (n) => {
-        if (state.ws && state.ws.readyState === 1) {
-          state.ws.send(JSON.stringify({ type: 'user_message', text }));
-          toast('Sent to chat', { action: { label: 'Open chat', fn: () => nav('chat') } });
-        } else if (n > 0) { setTimeout(() => sendNow(n - 1), 300); }
-        else { nav('chat'); const ta = $('.composer__ta'); if (ta) { ta.value = text; ta.focus(); } }
-      };
-      sendNow(6);
-    };
+    go.onclick = () => graduateModal(i, card);
     const edit = el('button', 'btn btn--sm btn--ghost', 'Edit');
     edit.dataset.action = 'edit';
     edit.onclick = async () => {
@@ -2292,9 +2330,14 @@ function bindAddRow(t, addFn) {
 async function drawIdeas(root) {
   const ideas = await api('/api/ideas');
   const all = ideas || [];
-  const agentOpen = all.filter((i) => i.source === 'agent' && i.state !== 'snoozed');
-  const agentSnoozed = all.filter((i) => i.source === 'agent' && i.state === 'snoozed');
-  const userIdeas = all.filter((i) => i.source !== 'agent');
+  /* gh #69: 'accepted' is read, not inert — a Do'd suggestion has
+     graduated into the chat turn, so it leaves the working grids. */
+  const agentOpen = all.filter((i) => i.source === 'agent'
+    && i.state !== 'snoozed' && i.state !== 'accepted');
+  const agentSnoozed = all.filter((i) => i.source === 'agent'
+    && i.state === 'snoozed');
+  const userIdeas = all.filter((i) => i.source !== 'agent'
+    && i.state !== 'accepted');
 
   const sec = el('section', 'section');
   sec.appendChild(el('h2', 'section__title', 'Suggestions'));
@@ -3099,7 +3142,7 @@ async function drawSettings(root) {
       edit.onclick = () => {
         modalForm('Edit scheduled task', [
           { key: 'prompt', label: 'Prompt', value: c.prompt },
-          { key: 'cron', label: 'Cron expression', value: c.cron },
+          { key: 'cron', label: 'Every (seconds, or HH:MM daily)', value: c.cron },
           { key: 'active', label: 'Active', type: 'checkbox', value: (c.active !== 0) },
         ], async (vals) => {
           const body = { prompt: vals.prompt, cron: vals.cron,
@@ -3134,6 +3177,34 @@ async function drawSettings(root) {
       };
       row.append(toggle, mainEl, edit, del, runNow);
       cronList.appendChild(row);
+      /* gh #69: one cron's run history, fetched on first open —
+         each closed run as status · trigger · time, newest first. */
+      const hist = el('details', 'cron-history');
+      hist.appendChild(el('summary', null, 'Run history'));
+      const histBody = el('div', 'cron-history__body');
+      hist.appendChild(histBody);
+      hist.ontoggle = async () => {
+        if (!hist.open || hist.dataset.loaded) return;
+        hist.dataset.loaded = '1';
+        try {
+          const runs = (await api(`/api/crons/${c.id}/runs`)).items || [];
+          if (!runs.length) {
+            histBody.appendChild(el('div', 'cron-history__empty',
+              'No runs yet.'));
+            return;
+          }
+          runs.forEach((r) => {
+            const when = new Date(r.started_at * 1000).toLocaleString();
+            histBody.appendChild(el('div', 'cron-history__row',
+              `${r.status} · ${r.triggered_by} · ${when}`));
+          });
+        } catch (e) {
+          hist.dataset.loaded = '';
+          histBody.appendChild(el('div', 'cron-history__empty',
+            'Could not load runs.'));
+        }
+      };
+      cronList.appendChild(hist);
     });
   };
   const cronAdd = el('button', 'btn btn--sm btn--primary', 'Add');
@@ -3141,7 +3212,7 @@ async function drawSettings(root) {
   cronAdd.onclick = () => {
     modalForm('New scheduled task', [
       { key: 'prompt', label: 'Prompt', value: '' },
-      { key: 'cron', label: 'Cron expression', value: '' },
+      { key: 'cron', label: 'Every (seconds, or HH:MM daily)', value: '' },
       { key: 'active', label: 'Active', type: 'checkbox', value: true },
     ], async (vals) => {
       if (!vals.prompt || !vals.prompt.trim()) throw new Error('prompt required');

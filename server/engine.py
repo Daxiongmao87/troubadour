@@ -496,6 +496,53 @@ class Engine:
 
     # -- cron loop ---------------------------------------------------------------------
 
+    def fire_cron(self, uid, cron, triggered_by="scheduler"):
+        """Fire one cron occurrence: recorded, engine-sourced, watched.
+
+        gh #69 run history: the cron_runs row opens 'running' and
+        the watcher thread closes it with what actually happened.
+        Returns the assistant chat the turn runs in.
+        """
+        chat_id = self.store.assistant_chat(uid)
+        # gh #53: the digest may only carry what this cron turn
+        # stores - capture the tip before submitting.
+        seq0 = self.store.events_last_seq(chat_id)
+        run_id = self.store.cron_run_start(cron["id"], uid, triggered_by)
+        self.submit_user_message(uid, chat_id, cron["prompt"],
+                                 source="engine",
+                                 label="Scheduled task")
+        threading.Thread(target=self._watch_cron_run,
+                         args=(uid, chat_id, seq0, run_id),
+                         daemon=True).start()
+        return chat_id
+
+    def _watch_cron_run(self, uid, chat_id, seq0, run_id):
+        """Close one cron run row when its turn ends (gh #69).
+
+        The status is the honest outcome: timeout (still busy when
+        CRON_WAIT_S expires — gh #53, no digest is harvested from a
+        half-finished turn), error, silent (the turn said nothing,
+        gh #43), or ok — which alone also posts the quiet digest.
+        """
+        deadline = time.time() + config.CRON_WAIT_S
+        while self.is_busy(chat_id) and time.time() < deadline:
+            time.sleep(0.2)
+        if self.is_busy(chat_id):
+            self.store.cron_run_finish(run_id, "timeout")
+            return
+        evs = self.store.events_after(chat_id, seq0)
+        if any(e.get("type") == "error" for e in evs):
+            self.store.cron_run_finish(run_id, "error")
+            return
+        from .nightly import _digest_text
+        text = _digest_text(evs)
+        if not text:
+            self.store.cron_run_finish(run_id, "silent")
+            return
+        self.store.cron_run_finish(run_id, "ok")
+        feed_post(uid, "digest", "Cron summary", text[:200],
+                  chat_id=chat_id, important=False)
+
     def cron_loop(self, stop: threading.Event) -> None:
         while not stop.wait(config.CRON_TICK_S):
             if not config.CRON_ENABLED:
@@ -508,35 +555,7 @@ class Engine:
                     self.store.cron_mark_run(cron["id"], cron["cron"])
                     if self.store.paused(cron["user_id"]):
                         continue
-                    uid = cron["user_id"]
-                    chat_id = self.store.assistant_chat(uid)
-                    # gh #53: the digest may only carry what this cron
-                    # turn stores - capture the tip before submitting.
-                    seq0 = self.store.events_last_seq(chat_id)
-                    self.submit_user_message(uid, chat_id, cron["prompt"],
-                                             source="engine",
-                                             label="Scheduled task")
-                    # post a digest feed row once the turn finishes
-                    def _wait_and_post(u=uid, c=chat_id, s0=seq0):
-                        deadline = time.time() + config.CRON_WAIT_S
-                        while self.is_busy(c) and time.time() < deadline:
-                            time.sleep(0.2)
-                        # gh #53: a turn still running at the deadline
-                        # earns no digest row - harvesting now would
-                        # post an older turn's text as this one's.
-                        if self.is_busy(c):
-                            return
-                        # gh #43: a cron digest is background
-                        # reporting, not an interruption - it obeys the
-                        # only-important dial; and a turn that said
-                        # nothing surfaces nothing.
-                        from .nightly import _digest_text
-                        text = _digest_text(self.store.events_after(c, s0))
-                        if not text:
-                            return
-                        feed_post(u, "digest", "Cron summary", text[:200],
-                                  chat_id=c, important=False)
-                    threading.Thread(target=_wait_and_post, daemon=True).start()
+                    self.fire_cron(cron["user_id"], cron)
             except Exception:  # noqa: BLE001 - loop must not die
                 log.exception("cron pass failed")
 

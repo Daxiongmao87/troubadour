@@ -4,14 +4,19 @@ import json
 
 from agentcore import client
 
-from . import browser_watch, config, pypi_watch, steam_watch
+from . import browser_watch, config, pypi_watch, steam_watch, suppression
 
 
 def distill(store, user_id, settings, now):
-    """Record only candidates backed by eligible human messages."""
+    """Record only candidates backed by eligible human messages.
+
+    gh #69: a topic the user dismissed with "Never" is refused —
+    the negative preference outranks a model's re-derivation.
+    """
     messages = store.recent_user_messages(user_id)
     if not messages:
         return
+    never = suppression.titles(store, user_id)
     result = client.chat(dict(settings, timeout=config.NIGHTLY_WAIT_S), [
         {"role": "system", "content":
          "Infer up to three things this person is likely to still care about. "
@@ -59,6 +64,8 @@ def distill(store, user_id, settings, now):
             source = browser_watch.evidence_url(source, [messages[i] for i in indices])
             if not source:
                 state = "dormant"
+        if suppression.hits(topic, never):
+            continue
         store.interest_record(user_id, topic.strip()[:120], kind, state, evidence, now, source)
 
 

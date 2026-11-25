@@ -183,9 +183,22 @@ NIGHTLY_ENABLED = _env("TROUBADOUR_NIGHTLY_ENABLED", "true") == "true"
 #: harvesting it (gh #53). A turn still running at the deadline posts
 #: no digest row at all; cadence advances regardless.
 NIGHTLY_WAIT_S = int(_env("TROUBADOUR_NIGHTLY_WAIT_S", "120"))
+#: gh #68: the nightly memory-tidy pass. A file shorter than the
+#: floor gets no LLM call at all; a reply outside
+#: [MIN_RATIO, MAX_RATIO] of the file's current size is discarded -
+#: the pass may shrink MEMORY.md, never gut or inflate it.
+MEMORY_TIDY_FLOOR = int(_env("TROUBADOUR_MEMORY_TIDY_FLOOR", "2000"))
+MEMORY_TIDY_MIN_RATIO = float(
+    _env("TROUBADOUR_MEMORY_TIDY_MIN_RATIO", "0.25"))
+MEMORY_TIDY_MAX_RATIO = float(
+    _env("TROUBADOUR_MEMORY_TIDY_MAX_RATIO", "1.2"))
 #: Seconds a cron digest waits for its own turn before harvesting
 #: (gh #53); same no-post-while-busy rule.
 CRON_WAIT_S = int(_env("TROUBADOUR_CRON_WAIT_S", "60"))
+#: How long a page watch the user created by hand (gh #69 graduation)
+#: stays current. A distilled interest expires on its chat evidence;
+#: a manual watch has none, so it carries its own fixed horizon.
+WATCH_TTL_S = int(_env("TROUBADOUR_WATCH_TTL_S", str(365 * 86400)))
 
 #: When true, the subagent.spawn tool is available.
 SUBAGENT_ENABLED = _env("TROUBADOUR_SUBAGENT_ENABLED", "false") == "true"

@@ -475,6 +475,51 @@ def idea_add(body: dict, request: Request):
                                  body.get("body", ""))}
 
 
+@router.post("/ideas/{idea_id}/graduate")
+def idea_graduate(idea_id: int, body: dict, request: Request):
+    """Promote an idea into the object it describes (gh #69).
+
+    The commitment must outlive the chat bubble: a cron the user can
+    edit, a goal in their list, a page the nightly pass reads. 'chat'
+    graduates with no object — the user only wanted to talk. Every
+    kind ends accepted; the link records where the idea went.
+    """
+    user = user_from_request(request)
+    body = body or {}
+    kind = body.get("kind", "chat")
+    if kind not in ("cron", "goal", "watch", "chat"):
+        return _err(400, "kind must be cron, goal, watch or chat")
+    idea = next((x for x in store.idea_list(user["id"])
+                 if x["id"] == idea_id), None)
+    if idea is None:
+        return _err(404, "idea not found")
+    obj_id = None
+    try:
+        if kind == "cron":
+            obj_id = store.cron_add(
+                user["id"],
+                f"Let's do this: {idea['title']}. {idea['body']}".strip(),
+                body.get("every") or "86400")
+        elif kind == "goal":
+            obj_id = store.goal_add(user["id"], idea["title"],
+                                    idea["body"])
+        elif kind == "watch":
+            url = str(body.get("url") or "").strip()
+            if not url.startswith("https://"):
+                return _err(400, "watch needs an https:// URL")
+            obj_id = store.interest_watch(user["id"], idea["title"], url,
+                                          int(time.time()),
+                                          config.WATCH_TTL_S)
+    except StoreError as exc:
+        return _err(400, str(exc))
+    try:
+        store.idea_promote(user["id"], idea_id,
+                           kind if kind != "chat" else None, obj_id)
+    except StoreError as exc:
+        return _err(404, str(exc))
+    return {"ok": True, "kind": kind, "id": obj_id}
+
+
 @router.delete("/ideas/{idea_id}")
 def idea_delete(idea_id: int, request: Request):
     user = user_from_request(request)
@@ -569,10 +614,15 @@ def cron_run(cron_id: int, request: Request):
                 if c["id"] == cron_id), None)
     if row is None:
         return _err(404, "cron not found")
-    chat_id = store.assistant_chat(user["id"])
-    engine.submit_user_message(user["id"], chat_id, row["prompt"],
-                               source="engine", label="Scheduled task")
+    chat_id = engine.fire_cron(user["id"], row, "manual")
     return {"ok": True, "chat_id": chat_id}
+
+
+@router.get("/crons/{cron_id}/runs")
+def cron_runs_route(cron_id: int, request: Request, limit: int = 20):
+    """Run history for one cron, newest first (gh #69)."""
+    user = user_from_request(request)
+    return {"items": store.cron_runs(user["id"], cron_id, limit=limit)}
 
 
 @router.get("/artifacts")
