@@ -417,9 +417,22 @@ except Exception as exc:  # noqa: BLE001
 # ---------------------------------------------------------------- stop wins
 try:
     p = new_project()
+    # Flake fix ("stopped=False" once in five): this section's own
+    # project_set(cancelled) raced the turn thread's cancelled
+    # guard - _project_turn returns without starting when the row
+    # reads cancelled before project_begin_turn (engine.py "the
+    # stop landed between the tick and this launch"), busy is
+    # already released when stop() runs, and "nothing running" is
+    # the correct answer. That guard is pinned by the next check;
+    # this one is about stop reaching a RUNNING turn, so the
+    # section now waits until the scripted request is in flight -
+    # past every guard - before flipping the row and stopping.
+    slots = wait_for(lambda: eng._project_sem._value == config.SUBAGENT_MAX,
+                     10)
     s = run_script([("sleep", 1.0, "late. [project: done]")])
     eng._project_tick(store.project_get(p["id"]))
-    wait_for(lambda: eng.is_busy(p["chat_id"]), 2)
+    inflight = wait_for(lambda: s.n >= 1, 10)
+    busy_seen = inflight and eng.is_busy(p["chat_id"])
     store.project_set(p["id"], {"status": "cancelled",
                                 "finished_at": time.time(),
                                 "next_check_at": 0})
@@ -428,7 +441,8 @@ try:
     restore()
     row = store.project_get(p["id"])
     check("stop reaches the running project turn",
-          stopped and finished, f"stopped={stopped}")
+          slots and busy_seen and stopped and finished,
+          f"slots={slots} busy_seen={busy_seen} stopped={stopped}")
     check("cancelled wins over the turn's late done verdict",
           row["status"] == "cancelled", str(row["status"]))
 except Exception as exc:  # noqa: BLE001
