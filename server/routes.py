@@ -533,7 +533,10 @@ def _cron_patch(cron_id: int, body: dict, request: Request):
         if "not found" in msg:
             return _err(404, msg)
         return _err(400, msg)
-    return {"ok": True}
+    # gh #74: answer with the stored row so the settings list patches
+    # in place (next_run is server truth) instead of refetching.
+    return next((c for c in store.cron_list(user["id"])
+                 if c["id"] == cron_id), {"ok": True})
 
 @router.post("/crons/{cron_id}/run")
 def cron_run(cron_id: int, request: Request):

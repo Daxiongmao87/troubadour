@@ -28,10 +28,13 @@ async def ws_chat(ws: WebSocket, chat_id: int, hub, engine) -> None:
                 msg = json.loads(await ws.receive_text())
                 kind = msg.get("type")
                 if kind == "user_message":
+                    # gh #74: the client's optimistic-row id rides the
+                    # frame; submit_user_message validates it.
                     engine.submit_user_message(user["id"], chat_id,
                                                msg.get("text", ""),
                                                attachments=msg.get(
-                                                   "attachments"))
+                                                   "attachments"),
+                                               qid=msg.get("qid"))
                 elif kind == "approval":
                     engine.resolve_approval(
                         user["id"], msg.get("approval_id"),

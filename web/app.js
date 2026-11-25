@@ -272,9 +272,42 @@ function connectWs() {
      composer, so a stale Stop outlives the turn by a reconnect instead
      of by every reload after it. */
   ws.onopen = () => {
+    setConn('');
     loadChats().then(() => state.refreshSend?.()).catch(() => {});
   };
-  ws.onclose = () => { if (state.chatId) setTimeout(connectWs, 2000); };
+  ws.onclose = () => {
+    if (state.chatId) {
+      setConn('reconnecting…');
+      setTimeout(connectWs, 2000);
+    }
+  };
+}
+
+/* gh #74: the app's one rollback idiom. Paint the user's intent now;
+   revert with a visible toast only if the request refuses. The server
+   still decides what is true — optimistic is a head start, not a lie. */
+async function optimistic(apply, request, revert) {
+  apply();
+  try { await request(); return true; }
+  catch (e) {
+    if (revert) revert();
+    toast(String(e.message || e), { error: true });
+    return false;
+  }
+}
+
+/* gh #74: the connection line. The socket reconnected silently before;
+   the user learned it was down only when nothing they typed appeared. */
+let connEl = null;
+function setConn(text) {
+  if (!connEl) {
+    connEl = el('div', 'conn');
+    connEl.id = 'conn-banner';
+    connEl.setAttribute('role', 'status');
+    document.body.appendChild(connEl);
+  }
+  connEl.textContent = text || '';
+  connEl.hidden = !text;
 }
 
 function handleEvent(ev) {
@@ -867,11 +900,15 @@ function drawChat(root) {
   state.refreshSend = refreshSend;
   const submit = () => {
     const text = ta.value.trim();
-    if ((!text && !pending.length)
-        || !state.ws || state.ws.readyState !== 1) return;
-    const frame = { type: 'user_message', text };
-    if (pending.length) frame.attachments = pending.map((a) => a.id);
-    state.ws.send(JSON.stringify(frame));
+    if (!text && !pending.length) return;
+    /* gh #74: never a silent no-op. With the socket down the draft
+       stays exactly where it is and the banner says what is wrong. */
+    if (!sendFrame(text, pending.slice())) {
+      setConn('reconnecting…');
+      toast('not sent — reconnecting; your draft is still here',
+        { error: true });
+      return;
+    }
     ta.value = '';
     pending.length = 0;
     renderTray();
@@ -904,15 +941,19 @@ function drawChat(root) {
   root.textContent = '';
   root.appendChild(chat);
   state.events = state.events.filter((e) => e.chat_id !== state.chatId);
-  state.queued = [];
+  /* gh #74: rows the server has never seen ride across redraws; the
+     engine's queue is refetched below and owns the rest. */
+  state.queued = state.queued.filter((e) => e.sending || e.failed);
   const qcid = state.chatId;
   const evidenceSeq = state.evidenceSeq;
   state.evidenceSeq = null;
   Promise.all([fetchEvents(),
     api(`/api/chats/${qcid}/queued`).catch(() => [])])
     .then(([, q]) => {
-      /* gh #24 reload parity: live engine queue paints the same rows. */
-      if (state.chatId === qcid) state.queued = Array.isArray(q) ? q : [];
+      /* gh #24 reload parity: live engine queue paints the same rows;
+         gh #74: unsent local rows are kept and paint on their chat. */
+      if (state.chatId === qcid) state.queued = (Array.isArray(q) ? q : [])
+        .concat(state.queued);
       renderChat(() => {
         const target = evidenceSeq && inner.querySelector(`[data-event-seq="${evidenceSeq}"]`);
         if (target) {
@@ -1124,7 +1165,8 @@ function queueSet(ev) {
   const p = ev.payload || {};
   state.queued = state.queued.filter((i) => i.qid !== p.qid);
   state.queued.push({ qid: p.qid, text: p.text,
-                      attachments: p.attachments || [] });
+                      attachments: p.attachments || [],
+                      chat: ev.chat_id });
   renderQueued();
 }
 
@@ -1134,16 +1176,68 @@ function queueDel(qid) {
   if (state.queued.length !== n) renderQueued();
 }
 
+/* gh #74: the local pending row. The frame carries a client qid so the
+   echo — the direct user_message or the busy queued frame — retires
+   this exact row; if neither lands inside the window, the row says
+   failed and offers Retry instead of letting the message evaporate. */
+const SEND_TIMEOUT_MS = 8000;
+function sendFrame(text, atts) {
+  if (!state.ws || state.ws.readyState !== 1) return false;
+  const qid = Date.now() * 100 + Math.floor(Math.random() * 100);
+  const frame = { type: 'user_message', text, qid };
+  if (atts.length) frame.attachments = atts.map((a) => a.id);
+  state.ws.send(JSON.stringify(frame));
+  state.queued.push({ qid, text, attachments: atts.slice(),
+                      sending: true, chat: state.chatId });
+  renderQueued();
+  setTimeout(() => {
+    const it = state.queued.find((x) => x.qid === qid);
+    if (it && it.sending) {
+      it.sending = false;
+      it.failed = true;
+      renderQueued();
+    }
+  }, SEND_TIMEOUT_MS);
+  return true;
+}
+
+/* gh #74: the bounded form of the old 6×300 ms blind retry — the send
+   fires the moment the fresh socket actually opens. */
+function waitSocket(ms) {
+  return new Promise((res) => {
+    const t0 = Date.now();
+    const iv = setInterval(() => {
+      if (state.ws && state.ws.readyState === 1) {
+        clearInterval(iv); res(true);
+      } else if (Date.now() - t0 > ms) {
+        clearInterval(iv); res(false);
+      }
+    }, 100);
+  });
+}
+
 function renderQueued() {
   const inner = $('.chat__inner');
   if (!inner) return;
   if (filling) return;   /* fill end paints the queued rows, in order */
   inner.querySelectorAll('.queued-row').forEach((n) => n.remove());
+  /* gh #74: a row that lands below the fold is a message the user
+     cannot see they sent. Chase the bottom only when the view was
+     already pinned there; a scrolled-up reader keeps their place. */
+  const sc = $('.content');
+  const pinned = !!sc
+    && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
   const act = (path, method) => api(path, { method }).catch((e) => {
     if (!/not queued/.test(e.message)) toast(e.message, { error: true });
   });
   for (const item of state.queued) {
-    const row = el('div', 'queued-row');
+    /* gh #74: unsent local rows ride across chat switches inside the
+       module-level list; only the owning chat paints them. */
+    if (item.chat && item.chat !== state.chatId) continue;
+    const cls = 'queued-row'
+      + (item.sending ? ' queued-row--sending' : '')
+      + (item.failed ? ' queued-row--failed' : '');
+    const row = el('div', cls);
     row.append(el('div', 'queued-row__text', item.text));
     /* gh #45: the queued frame carries attachment rows; the pending
        row names them so a mid-turn send shows what rides with it. */
@@ -1152,18 +1246,44 @@ function renderQueued() {
         item.attachments.map((a) => a.name).join(', ')));
     }
     const acts = el('div', 'queued-row__acts');
-    const send = el('button', 'queued-row__btn', 'Send now');
-    send.title = 'Stop this turn and send it next';
-    send.onclick = () => act(
-      `/api/chats/${state.chatId}/queue/${item.qid}/force`, 'POST');
-    const kill = el('button', 'queued-row__btn', '✕');
-    kill.title = 'Cancel this queued message';
-    kill.onclick = () => act(
-      `/api/chats/${state.chatId}/queue/${item.qid}`, 'DELETE');
-    acts.append(send, kill);
+    if (item.sending) {
+      acts.append(el('span', 'queued-row__meta', 'sending…'));
+    } else if (item.failed) {
+      acts.append(el('span', 'queued-row__meta', 'not delivered'));
+      const retry = el('button', 'queued-row__btn', 'Retry');
+      retry.title = 'Send this message again';
+      retry.onclick = () => {
+        state.queued = state.queued.filter((x) => x !== item);
+        if (!sendFrame(item.text, item.attachments || [])) {
+          state.queued.push(item);
+          setConn('reconnecting…');
+          toast('still offline — the message waits here',
+            { error: true });
+          renderQueued();
+        }
+      };
+      const drop = el('button', 'queued-row__btn', '✕');
+      drop.title = 'Drop this undelivered message';
+      drop.onclick = () => {
+        state.queued = state.queued.filter((x) => x !== item);
+        renderQueued();
+      };
+      acts.append(retry, drop);
+    } else {
+      const send = el('button', 'queued-row__btn', 'Send now');
+      send.title = 'Stop this turn and send it next';
+      send.onclick = () => act(
+        `/api/chats/${state.chatId}/queue/${item.qid}/force`, 'POST');
+      const kill = el('button', 'queued-row__btn', '✕');
+      kill.title = 'Cancel this queued message';
+      kill.onclick = () => act(
+        `/api/chats/${state.chatId}/queue/${item.qid}`, 'DELETE');
+      acts.append(send, kill);
+    }
     row.append(acts);
     inner.appendChild(row);
   }
+  if (pinned && sc) sc.scrollTop = sc.scrollHeight;
 }
 
 /* gh #20: placeholder rows painted synchronously; draw() removes them
@@ -1706,15 +1826,20 @@ function renderApproval(ev, p) {
   card.appendChild(el('div', 'approval__tool', `Approve ${p.tool}?`));
   card.appendChild(el('div', 'approval__purpose', p.purpose || JSON.stringify(p.args).slice(0, 200)));
   const actions = el('div', 'approval__actions');
-  const resolve = async (decision) => {
-    try {
-      await api(`/api/approvals/${p.approval_id}`, { body: { decision } });
-      card.classList.add('approval--resolved');
+  const resolve = (decision) => {
+    /* gh #74: the chip lands on click; a refused request puts the
+       buttons back with a toast (the shared rollback idiom). */
+    const prev = Array.from(actions.childNodes);
+    const chip = `chip chip--${decision === 'deny'
+      ? 'deny' : decision === 'always' ? 'always' : 'allow'}`;
+    const paint = (on) => {
       actions.textContent = '';
-      actions.appendChild(el('span', `chip chip--${decision === 'deny'
-        ? 'deny' : decision === 'always' ? 'always' : 'allow'}`, decision));
-      refreshApprovalBadge();
-    } catch (e) { toast(String(e.message || e), { error: true }); }
+      if (on) actions.appendChild(el('span', chip, decision));
+      else prev.forEach((n) => actions.appendChild(n));
+    };
+    optimistic(() => { paint(true); refreshApprovalBadge(); },
+      () => api(`/api/approvals/${p.approval_id}`, { body: { decision } }),
+      () => { paint(false); refreshApprovalBadge(); });
   };
   const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
   deny.onclick = () => resolve('deny');
@@ -1842,14 +1967,19 @@ async function pendingApprovalIds() {
    inline action does not also fire the row's mark-seen / deep-link. */
 function feedApprovalActions(refId) {
   const actions = el('div', 'feed-row__actions');
-  const resolve = async (decision) => {
-    try {
-      await api(`/api/approvals/${refId}`, { body: { decision } });
+  const resolve = (decision) => {
+    /* gh #74: same rollback idiom as the inline approval card. */
+    const prev = Array.from(actions.childNodes);
+    const chip = `chip chip--${decision === 'deny'
+      ? 'deny' : decision === 'always' ? 'always' : 'allow'}`;
+    const paint = (on) => {
       actions.textContent = '';
-      actions.appendChild(el('span', `chip chip--${decision === 'deny'
-        ? 'deny' : decision === 'always' ? 'always' : 'allow'}`, decision));
-      refreshApprovalBadge();
-    } catch (e) { toast(String(e.message || e), { error: true }); }
+      if (on) actions.appendChild(el('span', chip, decision));
+      else prev.forEach((n) => actions.appendChild(n));
+    };
+    optimistic(() => { paint(true); refreshApprovalBadge(); },
+      () => api(`/api/approvals/${refId}`, { body: { decision } }),
+      () => { paint(false); refreshApprovalBadge(); });
   };
   const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
   deny.addEventListener('click', (ev) => { ev.stopPropagation(); resolve('deny'); });
@@ -2030,9 +2160,12 @@ function ideaCard(i) {
     };
     const snooze = el('button', 'btn btn--sm btn--ghost', 'Snooze (Later)');
     snooze.dataset.action = 'snooze';
-    snooze.onclick = async () => {
-      try { await api(`/api/ideas/${i.id}`, { method: 'POST', body: { state: 'snoozed' } }); } catch (e) { toast(String(e.message||e), {error:true}); }
-      draw();
+    snooze.onclick = () => {
+      const holder = card.parentElement; const next = card.nextElementSibling;
+      optimistic(() => card.remove(),
+        () => api(`/api/ideas/${i.id}`, { method: 'POST',
+                                         body: { state: 'snoozed' } }),
+        () => holder.insertBefore(card, next));
     };
     const dismiss = el('button', 'btn btn--sm btn--danger-ghost', 'Dismiss (Never)');
     dismiss.dataset.action = 'dismiss';
@@ -2068,14 +2201,23 @@ function ideaCard(i) {
         const body = {};
         if (vals.title && vals.title.trim()) body.title = vals.title.trim();
         body.body = vals.body || '';
+        /* gh #74: patch the card in place; no view redraw, no skeleton. */
         await api(`/api/ideas/${i.id}`, { method: 'POST', body });
-        draw();
+        i.title = body.title || i.title;
+        i.body = body.body;
+        card.querySelector('.card__title').textContent = i.title;
+        card.querySelector('.card__body').textContent = i.body || '';
       });
     };
     const del = el('button', 'btn btn--sm btn--ghost', '🗑');
     del.title = 'Delete idea';
     del.dataset.action = 'delete';
-    del.onclick = async () => { await api(`/api/ideas/${i.id}`, { method: 'DELETE' }); draw(); };
+    del.onclick = () => {
+      const holder = card.parentElement; const next = card.nextElementSibling;
+      optimistic(() => card.remove(),
+        () => api(`/api/ideas/${i.id}`, { method: 'DELETE' }),
+        () => holder.insertBefore(card, next));
+    };
     act.append(go, edit, del);
   }
   card.appendChild(act);
@@ -2167,9 +2309,13 @@ async function drawIdeas(root) {
       const act = el('div', 'idea-actions');
       const uns = el('button', 'btn btn--sm btn--primary', 'Unsnooze (restore)');
       uns.dataset.action = 'unsnooze';
-      uns.onclick = async () => {
-        try { await api(`/api/ideas/${i.id}`, { method: 'POST', body: { state: 'open' } }); } catch (e) { toast(String(e.message||e), {error:true}); }
-        draw();
+      uns.onclick = () => {
+        const holder = card.parentElement;
+        const next = card.nextElementSibling;
+        optimistic(() => card.remove(),
+          () => api(`/api/ideas/${i.id}`, { method: 'POST',
+                                           body: { state: 'open' } }),
+          () => holder.insertBefore(card, next));
       };
       const dismiss = el('button', 'btn btn--sm btn--danger-ghost', 'Dismiss (Never)');
       dismiss.dataset.action = 'dismiss';
@@ -2193,39 +2339,63 @@ function goalMenu(anchor, x) {
   document.querySelectorAll('.menu').forEach((m) => m.remove());
   const m = el('div', 'menu');
   const done = el('button', null, x.done ? 'Reopen' : 'Complete');
-  done.onclick = async () => {
-    await api(`/api/goals/${x.id}`, { body: { done: !x.done } });
-    m.remove(); draw();
+  done.onclick = () => {
+    m.remove();
+    const row = anchor.closest('.goal-row');
+    const want = !x.done;
+    const paint = (v) => {
+      x.done = v;
+      row.classList.toggle('is-done', v);
+      const c = row.querySelector('input');
+      if (c) c.checked = v;
+    };
+    optimistic(() => paint(want),
+      () => api(`/api/goals/${x.id}`, { body: { done: want } }),
+      () => paint(!want));
   };
   const mv = el('button', null,
     x.section === 'goal' ? 'Move to Tracking' : 'Move to Goals');
   mv.onclick = async () => {
-    await api(`/api/goals/${x.id}`, { body: { section: x.section === 'goal' ? 'tracking' : 'goal' } });
-    m.remove(); draw();
+    m.remove();
+    const to = x.section === 'goal' ? 'tracking' : 'goal';
+    await api(`/api/goals/${x.id}`, { body: { section: to } });
+    draw();
   };
   const rename = el('button', null, 'Rename…');
   rename.onclick = () => {
     m.remove();
+    const row = anchor.closest('.goal-row');
     promptModal('Rename goal', x.title, async (t) => {
-      if (t && t.trim()) {
-        await api(`/api/goals/${x.id}`, { body: { title: t.trim() } });
-        draw();
-      }
+      if (!t || !t.trim()) return;
+      const titleEl = row.querySelector('.g__title');
+      const old = x.title;
+      optimistic(() => { x.title = t.trim(); titleEl.textContent = x.title; },
+        () => api(`/api/goals/${x.id}`, { body: { title: x.title } }),
+        () => { x.title = old; titleEl.textContent = old; });
     });
   };
   const detail = el('button', null, 'Add detail…');
   detail.onclick = () => {
     m.remove();
-    promptModal('Add detail', x.subtitle || '', async (s) => {
-      await api(`/api/goals/${x.id}`, { body: { subtitle: s || '' } });
-      draw();
+    const row = anchor.closest('.goal-row');
+    promptModal('Add detail', x.subtitle || '', async (v) => {
+      const subEl = row.querySelector('.g__sub');
+      const oldText = subEl.textContent;
+      const old = x.subtitle;
+      optimistic(() => { x.subtitle = v || ''; subEl.textContent = v || oldText; },
+        () => api(`/api/goals/${x.id}`, { body: { subtitle: v || '' } }),
+        () => { x.subtitle = old; subEl.textContent = oldText; });
     });
   };
   const del = el('button', 'danger', 'Delete');
-  del.onclick = async () => {
+  del.onclick = () => {
     if (del.dataset.c) {
-      await api(`/api/goals/${x.id}`, { method: 'DELETE' });
-      m.remove(); draw();
+      m.remove();
+      const row = anchor.closest('.goal-row');
+      const holder = row.parentElement; const next = row.nextElementSibling;
+      optimistic(() => row.remove(),
+        () => api(`/api/goals/${x.id}`, { method: 'DELETE' }),
+        () => holder.insertBefore(row, next));
     } else {
       del.dataset.c = '1'; del.textContent = 'Confirm delete?';
     }
@@ -2295,8 +2465,17 @@ async function drawGoals(root) {
         const r = el('div', 'goal-row' + (x.done ? ' is-done' : ''));
         const lab = el('label');
         const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!x.done;
-        cb.onchange = async () => {
-          await api(`/api/goals/${x.id}`, { body: { done: cb.checked } }); draw();
+        cb.onchange = () => {
+          /* gh #74: the row answers the click, not the network. */
+          const want = cb.checked;
+          const paint = (v) => {
+            x.done = v;
+            cb.checked = v;
+            r.classList.toggle('is-done', v);
+          };
+          optimistic(() => paint(want),
+            () => api(`/api/goals/${x.id}`, { body: { done: want } }),
+            () => paint(!want));
         };
         lab.appendChild(cb);
         const mainEl = el('div', 'g__main');
@@ -2871,12 +3050,16 @@ async function drawSettings(root) {
       const next = c.next_run ? relFuture(c.next_run) : '';
       const sub = el('div', 'g__sub', `every ${c.cron} · next ${next}`);
       if (c.next_run) sub.title = abs;
-      mainEl.append(el('div', 'g__title', c.prompt), sub);
+      const titleEl = el('div', 'g__title', c.prompt);
+      mainEl.append(titleEl, sub);
       const toggle = el('input'); toggle.type = 'checkbox';
       toggle.checked = (c.active !== 0);
-      toggle.onchange = async () => {
-        try { await api(`/api/crons/${c.id}`, { method: 'PUT', body: { active: toggle.checked } }); }
-        catch (e) { toast(String(e.message||e), {error:true}); toggle.checked = !toggle.checked; }
+      toggle.onchange = () => {
+        const want = toggle.checked;
+        optimistic(() => { c.active = want; },
+          () => api(`/api/crons/${c.id}`, { method: 'PUT',
+                                           body: { active: want } }),
+          () => { c.active = !want; toggle.checked = !want; });
       };
       const edit = el('button', 'btn btn--sm btn--ghost', 'Edit');
       edit.dataset.action = 'edit';
@@ -2886,9 +3069,21 @@ async function drawSettings(root) {
           { key: 'cron', label: 'Cron expression', value: c.cron },
           { key: 'active', label: 'Active', type: 'checkbox', value: (c.active !== 0) },
         ], async (vals) => {
-          const body = { prompt: vals.prompt, cron: vals.cron, active: !!vals.active };
-          await api(`/api/crons/${c.id}`, { method: 'PUT', body });
-          renderCrons();
+          const body = { prompt: vals.prompt, cron: vals.cron,
+                         active: !!vals.active };
+          /* gh #74: the PUT answers with the stored row, whose next_run
+             is server truth, so the row patches in place — no list
+             refetch and no settings redraw. */
+          const fresh = await api(`/api/crons/${c.id}`,
+            { method: 'PUT', body });
+          Object.assign(c, fresh && fresh.id ? fresh : body);
+          titleEl.textContent = c.prompt;
+          const nx = c.next_run ? relFuture(c.next_run) : '';
+          sub.textContent = `every ${c.cron} · next ${nx}`;
+          if (c.next_run) {
+            sub.title = new Date(c.next_run * 1000).toLocaleString();
+          }
+          toggle.checked = (c.active !== 0);
         });
       };
       const del = el('button', 'btn btn--sm btn--danger-ghost', 'Delete');

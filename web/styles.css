@@ -1344,6 +1344,18 @@ details.b__attach__text pre {
   cursor: pointer; }
 .queued-row__btn:hover { color: var(--text); background: var(--surface-2); }
 
+/* gh #74: the pending row's own states and the connection banner.
+   A sending row awaits its echo; a failed one keeps its text on the
+   screen with Retry instead of evaporating. */
+.queued-row--sending { opacity: 0.72; border-style: solid; }
+.queued-row--failed { border-color: var(--danger); border-style: solid; }
+.queued-row__meta { font-size: 12.5px; color: var(--muted); }
+.queued-row--failed .queued-row__meta { color: var(--danger); }
+.conn { position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+  z-index: 90; padding: 6px 16px; border-radius: 999px; font-size: 13px;
+  background: var(--surface-2); color: var(--text);
+  border: 1px solid var(--border); }
+
 /* gh #38: model thinking. The stored row is a collapsed disclosure
    (gh #31 details precedent); the live bubble shares the muted tone
    and keeps the caret animation from bubble--stream. */

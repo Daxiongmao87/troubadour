@@ -60,7 +60,8 @@ class Engine:
     def submit_user_message(self, user_id: int, chat_id: int, text: str,
                             source: str = "user",
                             label: str | None = None,
-                            attachments: list | None = None) -> None:
+                            attachments: list | None = None,
+                            qid: int | None = None) -> None:
         """Run now, or queue the message if a turn is running (#24).
 
         source="engine" (gh #42) marks machine-authored instructions:
@@ -69,6 +70,9 @@ class Engine:
         attachments (gh #45) is a list of uploaded-attachment ids; every
         id must belong to this user, or the whole message is refused
         with a stored error and the turn never starts.
+        qid (gh #74) is the client's optimistic-row id: a valid one is
+        kept so the queued frame or the echo retires exactly that row;
+        absent or malformed, the engine allocates its own.
         """
         text = (text or "").strip()
         chat = self.store.chat_get(user_id, chat_id)
@@ -91,11 +95,15 @@ class Engine:
             # not queued, no sandbox ensure, no LLM call.
             self.emit(chat_id, "error", {"text": "agent paused"})
             return
+        qid = (qid if isinstance(qid, int) and not isinstance(qid, bool)
+               and qid > 0 else None)
         item = None
         with self._lock:
             if chat_id in self._busy:
-                self._qid += 1
-                item = {"qid": self._qid, "user_id": user_id,
+                if qid is None:
+                    self._qid += 1
+                    qid = self._qid
+                item = {"qid": qid, "user_id": user_id,
                         "text": text, "source": source, "label": label,
                         "attachments": atts}
                 self._queue.setdefault(chat_id, []).append(item)
@@ -109,7 +117,7 @@ class Engine:
             self.emit(chat_id, "queued", payload)
             return
         self._start_turn(user_id, chat_id, text, chat, source=source,
-                         label=label, attachments=atts)
+                         label=label, attachments=atts, qid=qid)
 
     def _start_turn(self, user_id: int, chat_id: int, text: str,
                     chat: dict, qid: int | None = None,
