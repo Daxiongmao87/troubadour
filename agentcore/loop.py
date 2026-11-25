@@ -485,11 +485,17 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if ok and name in ("chat.list", "chat.read"):
                 # gh #47: chat reads are read-class (gate-free), so
                 # this status event is the user's ONLY view of them.
+                # gh #73: kind=activity marks this row as machinery the
+                # client may fold into an activity group; status rows
+                # with no kind default to visible, which is what keeps
+                # every compaction notice (and all history written
+                # before this field existed) un-hidden by construction.
                 emit("status", {"text":
                     f"agent read chat {args.get('chat_id')} for "
                     f"context" if name == "chat.read"
                     else "agent looked through your chat list for "
-                         "context"})
+                         "context",
+                    "kind": "activity"})
             messages.append({"role": "tool", "tool_call_id": c["id"],
                              "content": f"ok={ok} {out}"[:6000]})
             if ok and name == "message.attach":

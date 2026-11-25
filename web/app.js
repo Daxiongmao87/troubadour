@@ -776,6 +776,7 @@ function drawChat(root) {
     return;
   }
   const chat = el('section', 'chat');
+  chat.appendChild(chatbar());
   const scroll = el('div', 'chat__scroll');
   const inner = el('div', 'chat__inner');
   scroll.appendChild(inner);
@@ -1002,6 +1003,7 @@ function renderChat(done) {
   streamClear();
   inner.textContent = '';
   const gen = ++fillGen;
+  groupReset();
   filling = true;
   const evs = state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
@@ -1011,10 +1013,12 @@ function renderChat(done) {
     const t0 = performance.now();
     while (i < evs.length) {
       try {
-        const node = renderEvent(evs[i]);
-        if (node) {
-          node.dataset.eventSeq = evs[i].seq;
-          inner.appendChild(node);
+        if (!ingestRun(evs[i], (node) => inner.appendChild(node))) {
+          const node = renderEvent(evs[i]);
+          if (node) {
+            node.dataset.eventSeq = evs[i].seq;
+            inner.appendChild(node);
+          }
         }
       } catch (e) {
         /* One bad row must not wedge the chat: skip it visibly, keep
@@ -1024,9 +1028,13 @@ function renderChat(done) {
           'This message could not be rendered.'));
       }
       i += 1;
+      if (performance.now() - t0 > RENDER_CHUNK_MS && i < evs.length) {
+        requestAnimationFrame(step);
+        return;
+      }
     }
+    actFlush((node) => inner.appendChild(node));
     if (wasBottom) pinOrPill(sc, true);
-    if (i < evs.length) { requestAnimationFrame(step); return; }
     filling = false;
     renderQueued();
     pinOrPill(sc, wasBottom);
@@ -1043,13 +1051,17 @@ function appendEvent(ev) {
   if (!inner) return;
   if (filling) { renderChat(); return; }
   const wasBottom = atBottom(sc);
-  const node = renderEvent(ev);
-  if (node) {
-    /* gh #76: the seq is what the stale-picture pass reads back to find
-       this row's event; skipping it left live-appended rows invisible to
-       the pass, which is the bug the chip-state first shipped with. */
-    node.dataset.eventSeq = ev.seq;
-    insertAboveQueued(inner, node);
+  const ins = (node) => insertAboveQueued(inner, node);
+  if (!ingestRun(ev, ins)) {
+    const node = renderEvent(ev);
+    if (node) {
+      /* gh #76: the seq is what the stale-picture pass reads back to
+         find this row's event; skipping it left live-appended rows
+         invisible to the pass, which is the bug the chip-state first
+         shipped with. */
+      node.dataset.eventSeq = ev.seq;
+      insertAboveQueued(inner, node);
+    }
   }
   markStalePictures();
   pinOrPill(sc, wasBottom);
@@ -1342,7 +1354,7 @@ function copyBtn(what, text) {
   b.addEventListener('click', (e) => {
     e.preventDefault();   // hosted inside a <summary>: never toggle it
     e.stopPropagation();
-    copyBlock(text, b);
+    copyBlock(typeof text === 'function' ? text() : text, b);
   });
   return b;
 }
@@ -1355,6 +1367,219 @@ function selectAllIn(e) {
   const sel = getSelection();
   sel.removeAllRanges();
   sel.addRange(r);
+}
+
+/* gh #73: display-only clustering. A run of consecutive machinery rows
+   (tool_call/tool_result, thinking, and the chat-read chatter the
+   server tags kind:"activity") collapses into one activity group: a
+   count line, a failure line that never hides, and an expander that
+   reuses the per-row renderers untouched. A run of one is not worth a
+   wrapper and renders exactly as before. Compaction notices carry no
+   kind and default to visible top-level rows - they are the user's
+   only signal that history was folded. Nothing here touches what is
+   sent to the model: _project never sees status rows at all. */
+const ACT_CAP = 25;
+let runBuf = [];      // the held noise run; length 1 until it groups
+let runGroup = null;  // the open group: {det, list, cnt, fail, more,...}
+let revealAll = false;
+
+function isNoisyRun(ev) {
+  if (ev.type === 'status') return (ev.payload || {}).kind === 'activity';
+  return ev.type === 'tool_call' || ev.type === 'tool_result'
+    || ev.type === 'thinking';
+}
+
+function groupReset() { runBuf = []; runGroup = null; }
+
+function actText(ev) {
+  const p = ev.payload || {};
+  if (ev.type === 'tool_call') {
+    return JSON.stringify(p.args === undefined ? null : p.args, null, 2);
+  }
+  if (ev.type === 'tool_result') return String(p.output || '');
+  return String(p.text || '');
+}
+
+function actHead() {
+  const g = runGroup;
+  if (!g) return;
+  const parts = Object.keys(g.counts)
+    .map((name) => `${name} ×${g.counts[name]}`);
+  if (g.thinks) {
+    parts.push(g.ms >= 1000
+      ? `thought ${Math.max(1, Math.round(g.ms / 1000))}s` : 'thought');
+  }
+  if (g.chatter) parts.push(`read ×${g.chatter}`);
+  g.cnt.textContent = '⚙ ' + (parts.join(' · ') || `${g.n} steps`);
+  g.more.hidden = g.n <= ACT_CAP
+    || g.det.classList.contains('actgroup--all');
+  if (!g.more.hidden) g.more.textContent = `+${g.n - ACT_CAP} more`;
+}
+
+function actAddStep(ev) {
+  const g = runGroup;
+  runBuf.push(ev);
+  g.texts.push(actText(ev));
+  const p = ev.payload || {};
+  if (ev.type === 'tool_call') {
+    const k = p.name || 'tool';
+    g.counts[k] = (g.counts[k] || 0) + 0 + 1;
+  } else if (ev.type === 'thinking' && state.showReason !== 'off') {
+    g.thinks += 1;
+    g.ms += p.ms || 0;
+  } else if (ev.type === 'status') g.chatter += 1;
+  if (ev.type === 'tool_result' && !p.ok) {
+    g.fail.appendChild(el('div', null, '⚠ failed: ' + (p.name || 'step')
+      + ' → "' + String(p.output || '').slice(0, 90) + '"'));
+  }
+  const node = renderEvent(ev);
+  if (node) {
+    node.dataset.eventSeq = ev.seq;
+    g.list.appendChild(node);
+  }
+  g.n += 1;
+  g.det.dataset.eventSeq = ev.seq;
+  actHead();
+}
+
+function actFlush(ins) {
+  if (runBuf.length === 1) {
+    const ev = runBuf[0];
+    const node = renderEvent(ev);
+    if (node) {
+      node.dataset.eventSeq = ev.seq;
+      ins(node);
+    }
+  }
+  runBuf = [];
+  if (runGroup) {
+    if (!runGroup.list.childNodes.length) runGroup.det.remove();
+    runGroup = null;
+  }
+}
+
+/* One ingest path for both passes (replay fill and live append), so a
+   reload lands on exactly the closed state live rendering built
+   (gh #73 acceptance 4). Returns true when the grouping layer consumed
+   the event; the caller renders normally otherwise. */
+function ingestRun(ev, ins) {
+  if (!isNoisyRun(ev)) {
+    actFlush(ins);
+    return false;
+  }
+  if (runGroup) {
+    actAddStep(ev);
+    return true;
+  }
+  if (!runBuf.length) {
+    runBuf.push(ev);
+    return true;
+  }
+  const first = runBuf.shift();
+  const det = el('details', 'actgroup');
+  if (revealAll || state.showReason === 'expanded') det.open = true;
+  const g = { det, cnt: el('span', 'actgroup__count'),
+              fail: el('div', 'actgroup__fail'), list: null, more: null,
+              texts: [], n: 0, ms: 0, thinks: 0, chatter: 0,
+              counts: {} };
+  const sum = el('summary', 'actgroup__sum');
+  sum.appendChild(g.cnt);
+  sum.appendChild(g.fail);
+  sum.appendChild(copyBtn('activity', () => g.texts.join('\n\n')));
+  g.list = el('div', 'actgroup__list');
+  g.more = el('button', 'btn btn--sm btn--ghost actgroup__more', '');
+  g.more.type = 'button';
+  g.more.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    det.classList.add('actgroup--all');
+    g.more.hidden = true;
+  });
+  det.append(sum, g.list, g.more);
+  ins(det);
+  runGroup = g;
+  actAddStep(first);
+  actAddStep(ev);
+  return true;
+}
+
+/* gh #73: the verbosity dial inside the chat surface, on the existing
+   show_reasoning enum. The server PUT is partial, so this sends only
+   its own field, and the chat repaints in place - no reload, neither
+   here nor from the Settings page (whose save now writes state too). */
+function chatbar() {
+  const bar = el('div', 'chatbar');
+  const lab = el('label', 'chatbar__lab', 'Reasoning');
+  lab.htmlFor = 'chat-reason';
+  bar.appendChild(lab);
+  const sel = el('select', 'chatbar__sel');
+  sel.id = 'chat-reason';
+  ['off', 'collapsed', 'expanded'].forEach((v) => {
+    const o = el('option', null, v);
+    o.value = v;
+    if ((state.showReason || 'collapsed') === v) o.selected = true;
+    sel.appendChild(o);
+  });
+  sel.onchange = async () => {
+    const v = sel.value;
+    try {
+      await api('/api/settings',
+        { method: 'PUT', body: { show_reasoning: v } });
+      state.showReason = v;
+      renderChat();
+      toast('saved');
+    } catch (e) {
+      sel.value = state.showReason;
+      toast(String(e.message || e), { error: true });
+    }
+  };
+  bar.appendChild(sel);
+  const help = el('button', 'btn btn--sm btn--ghost chatbar__help', '?');
+  help.type = 'button';
+  help.setAttribute('aria-label', 'Keyboard shortcuts');
+  help.onclick = shortcutsOverlay;
+  bar.appendChild(help);
+  return bar;
+}
+
+/* gh #73: the first keyboard entry, documented where it is bound. */
+window.addEventListener('keydown', (e) => {
+  if (!e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key !== 'a' && e.key !== 'A') return;
+  if (state.view !== 'chat') return;
+  const t = e.target;
+  if (t && t.closest && t.closest('textarea, input, select')) return;
+  e.preventDefault();
+  revealAll = !revealAll;
+  document.querySelectorAll('.actgroup')
+    .forEach((d) => { d.open = revealAll; });
+});
+
+function shortcutsOverlay() {
+  document.querySelectorAll('.overlay').forEach((o) => o.remove());
+  const ov = el('div', 'overlay');
+  const card = el('div', 'modal__card');
+  card.appendChild(el('h3', null, 'Keyboard shortcuts'));
+  const row = el('div', 'modal__row');
+  row.appendChild(el('kbd', null, 'Alt+A'));
+  row.appendChild(el('span', null, 'Open or close every activity group'));
+  card.appendChild(row);
+  const close = el('button', 'btn btn--sm btn--ghost', 'Close');
+  close.type = 'button';
+  close.onclick = () => ov.remove();
+  const rowB = el('div', 'modal__row');
+  rowB.appendChild(close);
+  card.appendChild(rowB);
+  ov.appendChild(card);
+  ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+  const esc = (e) => {
+    if (e.key === 'Escape') {
+      ov.remove();
+      window.removeEventListener('keydown', esc);
+    }
+  };
+  window.addEventListener('keydown', esc);
+  document.body.appendChild(ov);
 }
 
 function renderEvent(ev) {
@@ -2380,6 +2605,7 @@ async function drawSettings(root) {
     if (key.value) body.api_key = key.value;
     try {
       await api('/api/settings', { method: 'PUT', body });
+      state.showReason = body.show_reasoning;
       toast('saved');
     } catch (e) { toast(String(e.message || e), { error: true }); }
   };
