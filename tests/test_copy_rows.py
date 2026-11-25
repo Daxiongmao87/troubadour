@@ -194,6 +194,11 @@ def main():
         det_open = pg.locator(".tool__more").first.evaluate("e => e.open")
         check("control: long output still shows its disclosure",
               not det_open)
+        pg.locator(".tool").nth(1).locator(".tool__body").first.click()
+        sel_txt = pg.evaluate("getSelection().toString()")
+        check("gh #70 req 5: clicking a tool payload selects all of it",
+              sel_txt.startswith("line 0 alpha bravo")
+              and len(sel_txt) > 550, f"len={len(sel_txt)}")
         was = pg.locator(".think").first.evaluate("e => e.open")
         copy_one(pg, pg.locator(".think summary .copybtn"), THINK,
                  "thinking")
