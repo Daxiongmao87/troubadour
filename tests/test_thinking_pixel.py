@@ -65,7 +65,10 @@ def dom_state(pg):
         nThink: inner.querySelectorAll('details.think').length,
         nStream: inner.querySelectorAll('.bubble--stream').length,
         open: think ? think.open : null,
-        summary: think ? think.querySelector('summary').textContent : null,
+        summary: think
+          ? (think.querySelector('summary span') || {}).textContent
+          : null,
+        nCopy: think ? think.querySelectorAll('summary button').length : 0,
         body: think ? think.querySelector('.think__body').textContent
                     : null,
         reply: inner.querySelector('.bubble--agent:not(.bubble--stream)'
@@ -108,8 +111,15 @@ def run_ui(pg, s):
           str(st["kids"]))
     check("row: collapsed by default policy", st["open"] is False,
           str(st["open"]))
+    # The label text is read from the summary's span: since gh #70
+    # the copy control lives in the summary row, so the summary's
+    # whole textContent also carries the button's own "Copy". The
+    # expectation is the label unchanged plus a check that the row
+    # carries the copy control - not the label text alone.
     check("row: summary label", st["summary"] == "Thought for 1s · 5 words",
           str(st["summary"]))
+    check("row: summary carries the copy control", st["nCopy"] == 1,
+          str(st["nCopy"]))
     check("row: body is the streamed reasoning", st["body"] == tt.REASON_A,
           str(st["body"])[:80])
     ki = st["kids"]
