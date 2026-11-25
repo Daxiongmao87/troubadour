@@ -116,6 +116,12 @@ class FakeStore:
 
     def idea_dismissals(self, user_id):
         return self.dismissed
+    def memory_read(self, user_id, name):
+        # gh #67: the seams consult the consent file's Never section
+        # (suppression.never_list, feed_posts.generate); this fake
+        # keeps no consent text, so refusals come from dismissals
+        # alone - prefs_never("") is the empty section.
+        return ""
 
     def feed_list(self, user_id, after_id=0, limit=None, before_id=None):
         return [{"id": 1, "kind": "post", "title": "seed card", "body": ""}]

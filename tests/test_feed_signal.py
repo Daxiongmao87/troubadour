@@ -326,6 +326,8 @@ def main() -> int:
 
             def user_busy(self, u):
                 return False
+            def user_busy_human(self, u):
+                return False
 
             def submit_user_message(self, u, c, prompt, source="user",
                                     label=None):

@@ -68,6 +68,10 @@ class FakeEngine:
 
     def user_busy(self, user_id):
         return False
+    def user_busy_human(self, user_id):
+        # gh #72: the proactive pass asks the humans-only predicate;
+        # the scripted engine is never busy on either axis.
+        return False
 
     def submit_user_message(self, user_id, chat_id, text, source="engine",
                             label=None, **kw):

@@ -1,7 +1,11 @@
 """Browser watch evidence, state transitions and chat delivery."""
 import json
+import os
+import sys
 import time
 from unittest.mock import Mock, patch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from server import browser_watch, interests
 from server.bus import Hub
