@@ -2988,7 +2988,8 @@ async function drawSettings(root) {
     stamp.textContent = m.mtime ? 'edited ' + ago(m.mtime) : '';
     memNote.append(stamp);
   };
-  ['MEMORY', 'SOUL', 'IDENTITY'].forEach((n2) => {
+  ['MEMORY', 'SOUL', 'IDENTITY', 'AGENTS', 'TOOLS', 'USER']
+    .forEach((n2) => {
     const b = el('button', null, n2);
     b.onclick = () => memGuard(() => load(n2));
     tabs.appendChild(b);
