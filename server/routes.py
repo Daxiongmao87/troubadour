@@ -169,9 +169,15 @@ def interest_delete(interest_id: int, request: Request):
 
 @router.get("/projects")
 def projects_list(request: Request):
-    """The signed-in account's projects and their supervision ledger."""
+    """The signed-in account's projects and their supervision ledger.
+
+    A bare array, the same listing shape as ideas and artifacts:
+    app.js consumes /api/projects with rows.length/rows.map, and a
+    wrapper object here made the Projects tab draw "No projects
+    yet." over live rows (gh #72, caught by the pixel suite).
+    """
     user = user_from_request(request)
-    return {"projects": store.project_list(user["id"])}
+    return store.project_list(user["id"])
 
 
 @router.post("/projects/{project_id}/stop")
