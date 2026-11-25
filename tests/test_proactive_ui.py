@@ -96,6 +96,8 @@ def main():
             store.feed_add(uid, kind, f"Feed {kind}", f"body {kind}", important=True)
         store.idea_add(uid, "agent idea one", "agent body one", source="agent")
         store.idea_add(uid, "agent idea two", "agent body two", source="agent")
+        store.idea_add(uid, "agent idea three", "agent body three",
+                       source="agent")
         store.idea_add(uid, "user idea one", "user body one", source="user")
         s.put(f"{BASE}/api/settings", json={
             "base_url": f"http://127.0.0.1:{FAKE_PORT}/v1",
@@ -115,10 +117,15 @@ def main():
             pg.wait_for_selector(".feed-row", timeout=8000)
             rows = pg.locator(".feed-row")
             check("feed: renders 5 rows", rows.count() == 5, f"count={rows.count()}")
-            # all kinds labels present
-            kinds_ok = all(pg.locator(f".feed-row:has-text('{k}')").count() >= 1
-                           for k in ["Work done", "Found", "Alert", "Digest", "Needs you"])
-            check("feed: all kinds render", kinds_ok)
+            # gh #61 presentation replaced the per-kind word chips
+            # with a tile on every card; only needs_you keeps a word.
+            # The old word-for-every-kind expectation encoded the
+            # pre-#61 row and is replaced by the shipped shape.
+            tiles = pg.locator(".feed-row .feed-tile").count()
+            check("feed: all kinds render",
+                  tiles == 5
+                  and pg.locator(".feed-row:has-text('Needs you')")
+                      .count() >= 1, f"tiles={tiles}")
             unseen_markers = pg.locator(".unread-marker").count()
             check("feed: unseen markers on all 5", unseen_markers == 5,
                   f"markers={unseen_markers}")
@@ -160,7 +167,7 @@ def main():
                   first_chip.count() >= 1 and "agent" in first_chip.inner_text().lower(),
                   first_chip.inner_text() if first_chip.count() else "none")
             agent_count = pg.locator(".card--agent").count()
-            check("ideas: 2 agent cards", agent_count == 2, f"agent={agent_count}")
+            check("ideas: 3 agent cards", agent_count == 3, f"agent={agent_count}")
 
             # Do on an agent card
             agent_card = pg.locator(".card--agent").first
@@ -168,6 +175,12 @@ def main():
             title_txt = agent_card.locator(".card__title").inner_text()
             ws_state = pg.evaluate("() => state.ws ? state.ws.readyState : -1")
             agent_card.locator("button:has-text('Do')").first.click()
+            # gh #69: Do now asks what will exist first; chat ("Just
+            # talk") is the modal's default. The old expectation -
+            # Do sends straight to chat with no modal - encoded the
+            # pre-#69 button and blocked every later click here.
+            pg.wait_for_selector(".modal__card", timeout=4000)
+            pg.locator(".modal__card .btn--primary").click()
             deadline = time.time() + 8
             delivered = False
             seen = []
@@ -184,7 +197,7 @@ def main():
                     texts = [str((e.get("payload") or {}).get("text", ""))[:40]
                              for e in rows_ev]
                     seen.append(f"chat{c['id']}({c.get('kind')}):{texts}")
-                    if any("agent idea" in t for t in texts):
+                    if any(title_txt[:20] in t for t in texts):
                         hit = True
                 if hit:
                     delivered = True
@@ -196,15 +209,26 @@ def main():
             acc = [i for i in ideas_now if i["title"] == title_txt and i.get("state") == "accepted"]
             check("ideas: Do flips state accepted", len(acc) >= 1)
 
-            # Snooze -> snoozed section; unsnooze restores
+            # Snooze -> snoozed section; unsnooze restores.
+            # gh #69 ships optimistic removal: the card leaves the
+            # working grid at once and the Snoozed section is built
+            # at the next draw. The old expectation - a live
+            # Unsnooze button with no redraw - encoded the pre-#69
+            # full repaint.
             second_agent = pg.locator(".card--agent").first
             stitle = second_agent.locator(".card__title").inner_text()
             second_agent.locator("button:has-text('Snooze')").first.click()
             time.sleep(0.8)
-            snoozed_card = pg.locator(".snoozed .card--agent, section:has-text('Snoozed') .card--agent")
-            # fallback: search whole page for unsnooze button
+            check("ideas: snooze removes the card in place",
+                  pg.locator(
+                      f".card--agent .card__title:has-text('{stitle}')")
+                  .count() == 0, "")
+            pg.reload(wait_until="networkidle")
+            pg.locator(".tab[data-tab='ideas']").click()
+            pg.wait_for_selector(".card, .section__title", timeout=8000)
             unsnooze_btns = pg.locator("button:has-text('Unsnooze')")
-            check("ideas: snooze creates unsnooze control", unsnooze_btns.count() >= 1,
+            check("ideas: snooze creates unsnooze control",
+                  unsnooze_btns.count() >= 1,
                   f"unsnooze={unsnooze_btns.count()}")
             # state snoozed via API
             ideas_now2 = s.get(f"{BASE}/api/ideas").json()
@@ -217,19 +241,23 @@ def main():
             op = [i for i in ideas_now3 if i["title"] == stitle and i.get("state") == "open"]
             check("ideas: unsnooze restores open (api)", len(op) >= 1)
 
-            # Dismiss
-            # find an agent card still present
-            if pg.locator(".card--agent").count() > 0:
-                dcard = pg.locator(".card--agent").first
-                dtitle = dcard.locator(".card__title").inner_text()
-                dcard.locator("button:has-text('Dismiss')").first.click()
-                time.sleep(0.8)
-                ideas_now4 = s.get(f"{BASE}/api/ideas").json()
-                gone = all(i["title"] != dtitle for i in ideas_now4)
-                check("ideas: dismiss removes via API", gone)
-                # DOM gone
-                check("ideas: dismiss removes from DOM",
-                      pg.locator(f".card__title:has-text('{dtitle}')").count() == 0)
+            # Dismiss: Do and snooze above consumed exactly two agent
+            # cards; the third seeded card must remain. The old
+            # `if count > 0` guard ran zero checks once both cards
+            # were gone - a silent free pass, never a failure.
+            check("ideas: an agent card remains for dismiss",
+                  pg.locator(".card--agent").count() >= 1,
+                  f"cards={pg.locator('.card--agent').count()}")
+            dcard = pg.locator(".card--agent").first
+            dtitle = dcard.locator(".card__title").inner_text()
+            dcard.locator("button:has-text('Dismiss')").first.click()
+            time.sleep(0.8)
+            ideas_now4 = s.get(f"{BASE}/api/ideas").json()
+            gone = all(i["title"] != dtitle for i in ideas_now4)
+            check("ideas: dismiss removes via API", gone)
+            # DOM gone
+            check("ideas: dismiss removes from DOM",
+                  pg.locator(f".card__title:has-text('{dtitle}')").count() == 0)
 
             pg.screenshot(path="/tmp/tb34_ideas_1280.png")
             pg.set_viewport_size({"width": 375, "height": 800})
@@ -343,7 +371,13 @@ def main():
                 pg.locator("#cron-add").click()
                 pg.wait_for_selector(".modal__card", timeout=5000)
                 pg.locator(".modal__card input[placeholder='Prompt']").fill("cron prompt one")
-                pg.locator(".modal__card input[placeholder='Cron expression']").fill("999999")
+                # modalForm uses the field label as placeholder
+                # (web/app.js:141-142); the shipped cron field reads
+                # 'Every (seconds, or HH:MM daily)'. The old
+                # 'Cron expression' placeholder predates that label.
+                pg.locator(
+                    ".modal__card input[placeholder^='Every']").fill(
+                    "999999")
                 pg.locator(".modal__card button:has-text('Save')").click()
                 time.sleep(0.8)
                 check("cron: created in DOM", pg.locator(".cron-row:has-text('cron prompt one')").count() >= 1)
