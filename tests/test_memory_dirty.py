@@ -145,12 +145,15 @@ def main() -> None:
         check("beforeunload_guard", dirty_guard and not clean_guard,
               f"dirty={dirty_guard} clean={clean_guard}")
 
-        # gh #68: six user-owned files, read contract, edit stamp.
+        # gh #68: six persona files, tabbed. gh #67 grew the shipped
+        # contract to eight user-owned files (PROACTIVE_PREFERENCES,
+        # HEARTBEAT); this expectation encoded the pre-#67 six.
         tabs = pg.evaluate("""() => [...document.querySelectorAll(
             '.memory-tabs button')].map(b => b.textContent)""")
-        check("six_files_tabbed",
+        check("eight_files_tabbed",
               tabs == ["MEMORY", "SOUL", "IDENTITY", "AGENTS", "TOOLS",
-                       "USER"], str(tabs))
+                       "USER", "PROACTIVE_PREFERENCES", "HEARTBEAT"],
+              str(tabs))
         try:
             pg.click(".memory-tabs button:has-text('AGENTS')",
                      timeout=4000)

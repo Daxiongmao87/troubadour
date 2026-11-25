@@ -93,6 +93,10 @@ class StubEngine:
 
     def user_busy(self, user_id: int) -> bool:
         return False
+    def user_busy_human(self, user_id: int) -> bool:
+        # gh #72: the nightly pass asks the human-only predicate; the
+        # stub is never busy on either axis.
+        return False
 
     def is_busy(self, chat_id: int) -> bool:
         return False
