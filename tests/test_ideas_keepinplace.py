@@ -105,6 +105,11 @@ def main():
             check("'Let's do it' keeps you on Ideas",
                   pg.locator(".tab[data-tab='ideas'].is-active").count() == 1,
                   f"top={tab_top(pg)}")
+            # gh #69: the click now opens the graduation modal and the
+            # chat send happens on confirm; the no-navigation contract
+            # above is unchanged by the modal.
+            pg.wait_for_selector(".modal__card", timeout=4000)
+            pg.locator(".modal__card .btn--primary").click()
             act = wait_for(lambda:
                            pg.locator(".toast__action:has-text('Open chat')"
                                       ":visible").count() >= 1, 6)
