@@ -998,6 +998,54 @@ class Store:
             out.append(d)
         return out
 
+    def events_recall(self, user_id, like=None, chat_id=None,
+                      types=None, after_id=0, limit=200):
+        """gh #71: owner-scoped search over stored event payloads.
+        The owner predicate joins through chats.user_id inside the
+        WHERE clause -- filtering a cross-user scan afterwards
+        would make result counts an existence oracle for other
+        users' chats. LIKE over the JSON payload scans; at this
+        table's size that is the honest first step (FTS5 is the
+        documented follow-up on the issue). `like` arrives with
+        the caller's LIKE metacharacters already escaped."""
+        sql = ("SELECT e.id, e.chat_id, e.seq, e.type, e.payload "
+               "FROM events e JOIN chats c ON c.id = e.chat_id "
+               "WHERE c.user_id = ? AND e.id > ?")
+        args = [user_id, int(after_id)]
+        if chat_id is not None:
+            sql += " AND e.chat_id = ?"
+            args.append(int(chat_id))
+        if types:
+            sql += (" AND e.type IN ("
+                    + ",".join("?" * len(types)) + ")")
+            args.extend(types)
+        if like:
+            sql += " AND e.payload LIKE ? ESCAPE '\\'"
+            args.append(f"%{like}%")
+        sql += " ORDER BY e.id ASC LIMIT ?"
+        args.append(int(limit))
+        rows = self._conn.execute(sql, args).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["payload"] = json.loads(d["payload"])
+            out.append(d)
+        return out
+
+    def event_at(self, chat_id, seq):
+        """One event by (chat_id, seq) -- the chat:seq handle the
+        recall scout hands the drill (gh #71). Payload decoded
+        like events_after; None when the address is not there."""
+        r = self._conn.execute(
+            "SELECT id, chat_id, seq, type, payload, created_at "
+            "FROM events WHERE chat_id = ? AND seq = ?",
+            (chat_id, int(seq))).fetchone()
+        if r is None:
+            return None
+        d = dict(r)
+        d["payload"] = json.loads(d["payload"])
+        return d
+
     def recent_user_messages(self, user_id, limit=30):
         """Return bounded, account-scoped excerpts of human chat messages."""
         rows = self._conn.execute(

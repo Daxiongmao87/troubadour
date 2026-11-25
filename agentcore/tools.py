@@ -49,6 +49,20 @@ _CHAT_SCHEMAS = [
         "name+status only. Paginate with after=<next_after>. "
         "Read-only; another user's chat does not exist here.",
         {"chat_id": _P, "after": _I, "limit": _I}, ["chat_id"]),
+    _fn("chat.recall", "Search your own chats: one row per match "
+        "(chat+seq handle, type, lines= total, two-line snippet), "
+        "never a body. Omit query to walk recent rows. Drill "
+        "into a handle with chat.read_at. Read-only; another "
+        "user's chat does not exist here.",
+        {"query": _P, "chat_id": _P, "after": _I,
+         "max_bytes": _I}),
+    _fn("chat.read_at", "Drill into chat.recall handles at line "
+        "precision: refs are \"chat_id:seq\", lines is \"A-B\" "
+        "over the stored payload (absent = whole payload when it "
+        "fits). Every block is labelled with its own address. "
+        "Read-only.",
+        {"refs": {"type": "array", "items": _P}, "lines": _P,
+         "max_bytes": _I}, ["refs"]),
 ]
 
 TOOL_SCHEMAS = [
@@ -150,6 +164,25 @@ _CHAT_CAP = 12000
 # to the model rather than silently dropped.
 _SKILL_CAP = 32768
 
+# gh #71: recall budgets and snippet shape. The footer announces
+# bytes=used/budget so the model sees what it spent -- the
+# _SKILL_CAP announce-truncation house rule. Snippets cut on LINE
+# boundaries: a char cut would break the line addressing the
+# drill is built on.
+_RECALL_ROWS = 200
+_RECALL_BYTES = 2000
+_READAT_BYTES = 8000
+_RECALL_SNIP = 2
+_FOOTER_MAX = 72
+# loop.py stores tool_result as str(out)[:4000]: the tail is gone
+# before the event exists, so a drill that would look complete
+# must announce the ceiling instead of lying (#71).
+_OUTPUT_CAP = 4000
+_CAP_NOTICE = ("[stored output truncated to 4000 chars at write "
+               "time]")
+_RECALL_TYPES = ("user_message", "assistant_message", "system",
+                 "tool_call", "tool_result", "thinking")
+
 
 def schemas_for(cfg):
     """gh #47: the per-turn tool surface. cross_chat_reads off
@@ -226,9 +259,169 @@ def _chat_read(store, user_id, a):
     head = f"chat {target}: {len(lines)} events after seq {after}"
     return True, head + "\n" + "\n".join(lines) + "\n" + tail
 
+
+def _recall_text(t, p):
+    """The searchable and drillable bytes of one event row: the
+    payload text chat.read drops today -- args for a call, output
+    for a result, reasoning for thinking (gh #71)."""
+    if t in ("user_message", "assistant_message", "system",
+             "thinking"):
+        return str(p.get("text") or "")
+    if t == "tool_result":
+        return str(p.get("output") or "")
+    if t == "tool_call":
+        return json.dumps(p.get("args") or {}, sort_keys=True)
+    return ""
+
+
+def _recall_row(r, names):
+    """One scout row: address handle, type (and tool name/status),
+    the payload's total line count, and a snippet cut on LINE
+    boundaries. Tool names resolve within the scanned page -- the
+    chat.read names-map precedent; the drill carries the rest.
+    """
+    p = r.get("payload") or {}
+    lines = _recall_text(r["type"], p).splitlines()
+    extra = ""
+    if r["type"] == "tool_call":
+        extra = f" {p.get('name') or '?'}"
+    elif r["type"] == "tool_result":
+        nm = names.get(p.get("call_id")) or "?"
+        extra = f" {nm} {'ok' if p.get('ok') else 'fail'}"
+    snip = " ⏎ ".join(lines[:_RECALL_SNIP])
+    return (f"chat {r['chat_id']} seq {r['seq']} {r['type']}"
+            f"{extra} lines={len(lines)} | {snip}")
+
+
+def _chat_recall(store, user_id, a):
+    """gh #71 scout: one bounded row per match over the user's own
+    events. The owner predicate joins through chats.user_id INSIDE
+    the WHERE (store.events_recall): filtering a cross-user scan
+    afterwards would make result counts an existence oracle. A
+    scoped chat not yours and a chat not there answer identically,
+    the chat.read no-oracle rule."""
+    target = None
+    if a.get("chat_id") not in (None, ""):
+        try:
+            target = int(str(a["chat_id"]).strip())
+        except ValueError:
+            return False, "chat not found"
+        if store.chat_get(user_id, target) is None:
+            return False, "chat not found"
+    budget = min(max(int(a.get("max_bytes") or _RECALL_BYTES), 64),
+                 20000)
+    after = max(int(a.get("after") or 0), 0)
+    q = str(a.get("query") or "").strip()
+    like = (q.replace("\\", "\\\\").replace("%", "\\%")
+            .replace("_", "\\_")) if q else None
+    rows = store.events_recall(user_id, like=like, chat_id=target,
+                               types=_RECALL_TYPES,
+                               after_id=after, limit=_RECALL_ROWS)
+    names = {r["payload"].get("call_id"): r["payload"].get("name")
+             for r in rows if r["type"] == "tool_call"}
+    kept: list = []
+    consumed = after
+    stopped = False
+    for r in rows:
+        row = _recall_row(r, names)
+        body = "\n".join(kept + [row]) + "\n"
+        if len(body.encode()) + _FOOTER_MAX > budget:
+            stopped = True
+            break
+        kept.append(row)
+        consumed = r["id"]
+    if not kept and rows:
+        # A budget too small for even one row still advances the
+        # cursor: paging never stalls on an unfittable row.
+        consumed = rows[0]["id"]
+    more = stopped or len(rows) >= _RECALL_ROWS
+    body = ("\n".join(kept) + "\n") if kept else ""
+    footer = (f"{len(kept)} matches · next_after={consumed} · "
+              f"bytes=0/{budget}")
+    used = len((body + footer).encode())
+    footer = (f"{len(kept)} matches · next_after={consumed} · "
+              f"bytes={used}/{budget}") + (
+        " · more=true" if more else "")
+    return True, body + footer
+
+
+def _readat_span(s):
+    """Parse a lines= value: \"A-B\" or \"N\"; anything else means
+    whole-payload (no span)."""
+    m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d+)\s*)?", str(s or ""))
+    if not m:
+        return None
+    lo = int(m.group(1))
+    hi = int(m.group(2) or lo)
+    return (lo, hi) if hi >= lo else None
+
+
+def _chat_read_at(store, user_id, a):
+    """gh #71 drill: line ranges over a stored payload, addressed
+    by the chat:seq handle the scout hands out. Every block names
+    its own address so a quoted line can be cited back exactly.
+    An unowned ref and a missing one produce no block at all, and
+    an all-dead call answers the identical `chat not found` -- the
+    response never says which kind of dead it was."""
+    refs = a.get("refs")
+    if isinstance(refs, str):
+        refs = [refs]
+    budget = min(max(int(a.get("max_bytes") or _READAT_BYTES), 256),
+                 32000)
+    span = _readat_span(a.get("lines"))
+    blocks: list = []
+    touched: set = set()
+    used = 0
+    for ref in [str(x) for x in (refs or [])][:8]:
+        cid, _, sq = ref.partition(":")
+        try:
+            chat_id, seq = int(cid), int(sq)
+        except ValueError:
+            continue
+        if store.chat_get(user_id, chat_id) is None:
+            continue
+        row = store.event_at(chat_id, seq)
+        if row is None:
+            continue
+        t = row["type"]
+        text = _recall_text(t, row.get("payload") or {})
+        lines = text.splitlines() or [""]
+        total = len(lines)
+        lo = max(1, span[0]) if span else 1
+        hi = min(total, span[1]) if span else total
+        capped = (t == "tool_result" and len(text) >= _OUTPUT_CAP)
+        note = f"\n{_CAP_NOTICE}" if capped else ""
+        chunk: list = []
+        for ln in (lines[lo - 1:hi] if lo <= hi else []):
+            head = (f"chat {chat_id} seq {seq} {t} lines "
+                    f"{lo}-{lo + len(chunk)} (of {total})")
+            probe = head + "\n" + "\n".join(chunk + [ln]) + note
+            if len((probe + "\n").encode()) > budget - 80:
+                break
+            chunk.append(ln)
+        b_eff = lo + len(chunk) - 1
+        head = (f"chat {chat_id} seq {seq} {t} lines "
+                f"{lo}-{b_eff} (of {total})")
+        block = head + ("\n" + "\n".join(chunk) if chunk else "")
+        if chunk and b_eff < hi:
+            block += (f"\n[{total - b_eff} more lines remain; "
+                      "ask with lines=]")
+        block += note
+        if used + len(block.encode()) > budget:
+            break
+        blocks.append(block)
+        used += len(block.encode())
+        touched.add(chat_id)
+    if not blocks:
+        return False, "chat not found"
+    for chat_id in sorted(touched):
+        store.chat_touch(user_id, chat_id)
+    return True, "\n\n".join(blocks)
+
 TOOL_CLASS = {
     "fs.list": "read", "fs.read": "read", "shell.readonly": "read",
     "chat.list": "read", "chat.read": "read",
+    "chat.recall": "read", "chat.read_at": "read",
     "desktop.screenshot": "read", "desktop.cursor": "read",
     "desktop.windows": "read", "desktop.zoom": "read", "read_skill": "read",
     "shell": "write", "fs.write": "write", "desktop.click": "write",
@@ -425,6 +618,10 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
             return False, "chat reads are off (Settings -> Agent)"
         if name == "chat.list":
             return _chat_list(store, user_id, a)
+        if name == "chat.recall":
+            return _chat_recall(store, user_id, a)
+        if name == "chat.read_at":
+            return _chat_read_at(store, user_id, a)
         return _chat_read(store, user_id, a)
     return False, f"unknown tool {name}"
 
