@@ -136,6 +136,12 @@ def settings_get(request: Request):
     # no longer rides the request can say so (fold.py:_img_window owns
     # the rule; this only publishes the bound).
     s["image_turns"] = int(config.IMAGE_TURNS)
+    # gh #67: the heartbeat cadence is server-owned -- the UI mirrors
+    # it and never hardcodes a schedule. Read-only: the PUT whitelist
+    # above does not list these keys, so a settings PUT cannot move
+    # the schedule.
+    s["heartbeat_tick_s"] = int(config.HEARTBEAT_TICK_S)
+    s["heartbeat_enabled"] = bool(config.HEARTBEAT_ENABLED)
     return s
 
 

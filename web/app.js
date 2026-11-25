@@ -2962,6 +2962,11 @@ async function drawSettings(root) {
       + 'aliases, workarounds.',
     USER: 'Who you are - only what you have told the agent. It '
       + 'never assumes what you have not said.',
+    PROACTIVE_PREFERENCES: 'Your consent sheet for reaching out '
+      + 'unasked: what to say, what never to say, when and how. Read '
+      + 'before every compose; never-topics never surface.',
+    HEARTBEAT: 'One check per line, run on the schedule set under '
+      + 'Proactive. An empty file means nothing runs.',
   };
   const memNote = el('p', 'memory-note');
   /* gh #26: bound label + filename-aware aria/Save; memBase holds the
@@ -2992,7 +2997,8 @@ async function drawSettings(root) {
     stamp.textContent = m.mtime ? 'edited ' + ago(m.mtime) : '';
     memNote.append(stamp);
   };
-  ['MEMORY', 'SOUL', 'IDENTITY', 'AGENTS', 'TOOLS', 'USER']
+  ['MEMORY', 'SOUL', 'IDENTITY', 'AGENTS', 'TOOLS', 'USER',
+   'PROACTIVE_PREFERENCES', 'HEARTBEAT']
     .forEach((n2) => {
     const b = el('button', null, n2);
     b.onclick = () => memGuard(() => load(n2));
@@ -3295,6 +3301,40 @@ async function drawSettings(root) {
   };
   const hintEl = el('div', 'field__hint', nextDigestText(s.nightly_last));
   gpro.appendChild(hintEl);
+  /* gh #67: the heartbeat checklist is HEARTBEAT.md itself; the
+     schedule belongs to the server (heartbeat_tick_s), never to this
+     file. The count parses the same rule the server uses: body lines
+     under "## Checks"; parenthetical guidance is not a check. */
+  const hbChecks = (text) => {
+    const lines = String(text || '').split('\n');
+    const start = lines.findIndex((l) => /^##\s*checks\b/i.test(l.trim()));
+    if (start < 0) return 0;
+    let n = 0;
+    for (const l of lines.slice(start + 1)) {
+      const t = l.trim();
+      if (t.startsWith('#')) break;
+      if (!t || (t.startsWith('(') && t.endsWith(')'))) continue;
+      n += 1;
+    }
+    return n;
+  };
+  const hbRow = el('div', 'field settings-heartbeat');
+  const hbText = el('span', 'settings-heartbeat__status',
+                   'Heartbeat: loading…');
+  const hbEdit = el('button', 'btn btn--sm', 'Edit checks…');
+  hbEdit.onclick = () => memGuard(() => load('HEARTBEAT'));
+  hbRow.append(hbText, hbEdit);
+  gpro.appendChild(hbRow);
+  const tickMin = Math.round(Number(s.heartbeat_tick_s || 1800) / 60);
+  api('/api/memory/HEARTBEAT').then((m) => {
+    const n = hbChecks(m.text);
+    hbText.textContent = 'Heartbeat: '
+      + (n ? n + ' scheduled check' + (n === 1 ? '' : 's') : 'no checks yet')
+      + ' — runs about every ' + tickMin + ' minutes';
+  }).catch(() => {
+    hbText.textContent = 'Heartbeat — runs about every ' + tickMin
+      + ' minutes';
+  });
 
   const errEl = el('div', 'field__hint', '');
   errEl.style.color = 'var(--danger)';

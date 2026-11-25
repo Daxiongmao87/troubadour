@@ -11,12 +11,14 @@ def distill(store, user_id, settings, now):
     """Record only candidates backed by eligible human messages.
 
     gh #69: a topic the user dismissed with "Never" is refused —
-    the negative preference outranks a model's re-derivation.
+    the negative preference outranks a model's re-derivation. gh #67:
+    the PROACTIVE_PREFERENCES.md deny list feeds the same refusal, so
+    a never-topic never becomes an interest in the first place.
     """
     messages = store.recent_user_messages(user_id)
     if not messages:
         return
-    never = suppression.titles(store, user_id)
+    never = suppression.never_list(store, user_id)
     result = client.chat(dict(settings, timeout=config.NIGHTLY_WAIT_S), [
         {"role": "system", "content":
          "Infer up to three things this person is likely to still care about. "
@@ -75,11 +77,16 @@ def check_in(store, engine, user_id, settings, now):
         return
     destination = store.assistant_chat(user_id)
     recent = store.recent_user_messages(user_id)
+    # gh #67: PROACTIVE_PREFERENCES' deny list filters candidate
+    # threads before the model is called -- a denied topic never
+    # reaches the prompt at all.
+    never = suppression.never_list(store, user_id)
     candidates = [
         row for row in store.interest_list(user_id, now)
         if row["kind"] == "open_question" and row["state"] == "active"
         and now - max(item["created_at"] for item in row["evidence"]) >= 2 * 86400
         and not store.follow_up_sent(destination, row["id"])
+        and not suppression.hits(row["topic"], never)
     ][:10]
     if not candidates:
         return
@@ -116,12 +123,15 @@ def check_external(store, engine, user_id, settings, now):
     if engine.user_busy(user_id):
         return
     destination = store.assistant_chat(user_id)
+    # gh #67: never-topics drop out before any watch fetch or model call.
+    never = suppression.never_list(store, user_id)
     watches = [
         row for row in store.interest_list(user_id, now)
         if row["kind"] == "watch" and row["state"] == "active"
         and (row["source"] == "steam"
              or row["source"] == "pypi" and settings["proactive"] == "all")
         and not store.follow_up_sent(destination, row["id"])
+        and not suppression.hits(row["topic"], never)
     ][:3]
     for row in watches:
         timeout = min(config.NIGHTLY_WAIT_S, 10)
@@ -164,9 +174,11 @@ def check_browser(store, engine, user_id, settings, now):
     """Compare Chromium observations and deliver a material, sourced update."""
     if settings.get("proactive") != "all" or engine.user_busy(user_id):
         return
+    never = suppression.never_list(store, user_id)
     watches = [row for row in store.interest_list(user_id, now)
                if row["state"] == "active" and row["kind"] == "watch"
-               and row["source"].startswith("https://")][:3]
+               and row["source"].startswith("https://")
+               and not suppression.hits(row["topic"], never)][:3]
     for row in watches:
         url = row["source"]
         current = browser_watch.snapshot(engine.manager, user_id, url)

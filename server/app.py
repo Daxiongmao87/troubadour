@@ -35,6 +35,12 @@ async def lifespan(app: FastAPI):
         nt = threading.Thread(target=_nightly.nightly_loop,
                              args=(stop,), name="tb-nightly", daemon=True)
         nt.start()
+    if config.HEARTBEAT_ENABLED:
+        from . import heartbeat as _heartbeat
+        ht = threading.Thread(target=_heartbeat.heartbeat_loop,
+                              args=(stop,), name="tb-heartbeat",
+                              daemon=True)
+        ht.start()
     yield
     stop.set()
 

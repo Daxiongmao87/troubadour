@@ -50,7 +50,8 @@ def boot_server(tmp):
                TROUBADOUR_SANDBOX_MODE="elastic",
                TROUBADOUR_CRON_ENABLED="false",
                TROUBADOUR_DISK_FLOOR_GB="1",
-               TROUBADOUR_NIGHTLY_ENABLED="false")
+               TROUBADOUR_NIGHTLY_ENABLED="false",
+               TROUBADOUR_HEARTBEAT_TICK_S="900")
     srv = subprocess.Popen([sys.executable, "-m", "server.main"], env=env,
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
@@ -346,7 +347,7 @@ def main():
             time.sleep(0.8)
             err_visible = pg.locator(".settings-proactive .field__hint").count() > 0
             # check any hint with color danger text
-            inline_err = pg.evaluate("() => { const els = document.querySelectorAll('.settings-proactive .field__hint'); return Array.from(els).some(e => e.textContent.trim().length > 0); }")
+            inline_err = pg.evaluate("() => { const els = document.querySelectorAll('.settings-proactive .field__hint'); return Array.from(els).some(e => e.getAttribute('style') && e.textContent.trim().length > 0); }")
             check("proactive: invalid quiet hours inline error", bool(inline_err), "err shown")
             st2 = s.get(f"{BASE}/api/settings").json()
             # stored unchanged: start still original (01:00) or whatever
@@ -364,6 +365,28 @@ def main():
             check("proactive: next-digest hint present",
                   any("Next digest" in h or "within 24 hours" in h for h in all_hints),
                   str(all_hints))
+
+            # gh #67: consent files as tabs + heartbeat row in Proactive
+            pg.click(".memory-tabs button:has-text('PROACTIVE_PREFERENCES')")
+            pg.wait_for_function(
+                "() => document.querySelector('.memory__ta').value"
+                ".includes('Never tell me about')", timeout=5000)
+            check("gh67: consent file tab opens its template", True)
+            hb_line = pg.evaluate(
+                "() => { const e = document.querySelector"
+                "('.settings-heartbeat__status'); return e ? e.textContent : ''; }")
+            check("gh67: heartbeat row carries server cadence, zero-state",
+                  "Heartbeat" in hb_line and "15 minutes" in hb_line
+                  and "no checks yet" in hb_line, hb_line)
+            pg.click(".settings-heartbeat button:has-text('Edit checks')")
+            pg.wait_for_function(
+                "() => document.querySelector('.memory__ta').value"
+                ".includes('# HEARTBEAT')", timeout=5000)
+            active = pg.evaluate(
+                "() => document.querySelector('.memory-tabs button.is-active')"
+                ".textContent")
+            check("gh67: Edit checks opens HEARTBEAT.md in the editor",
+                  active == "HEARTBEAT", active)
 
             # Cron create via dialog (in settings scheduled)
             if pg.locator("button:has-text('Add')").count():

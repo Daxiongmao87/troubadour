@@ -143,18 +143,28 @@ def main() -> None:
         check("responsive while rendering", worst < 0.5,
               f"worst probe={worst:.2f}s")
 
-        # 3. Completeness and order: every row present, seq order kept.
+        # 3. Completeness and order: every seeded seq present, order kept.
+        # gh #73 (committed) folds a run of consecutive machinery rows into
+        # one <details class="actgroup">, so a collapsed pair of tool rows
+        # is ONE child for two events. The old "children of .chat__inner
+        # >= N" counted the pre-#73 DOM and fails against the shipped
+        # contract (900 children for 1200 events = 300 folded pairs) —
+        # the test encoded the wrong expectation, not a lost row. What the
+        # check owns is: every seeded seq exists in the chat DOM somewhere.
+        # A group element's own data-event-seq always equals its last
+        # folded row (app.js actAddStep), so unique-seq counting is exact.
+        dom_seqs = ("new Set([...document.querySelectorAll("
+                    "'[data-event-seq]')].map(e => e.dataset.eventSeq)"
+                    ").size")
         try:
             page.wait_for_function(
-                "document.querySelectorAll('.chat__inner > *').length >= %d"
-                % N, timeout=15000)
+                dom_seqs + " >= %d" % N, timeout=15000)
             complete = True
         except Exception:
             complete = False
-        got = page.evaluate(
-            "document.querySelectorAll('.chat__inner > *').length")
+        got = page.evaluate(dom_seqs)
         check("all rows rendered", complete and got >= N,
-              f"children={got}/{N}")
+              f"domSeqs={got}/{N}")
         # Seed rotation pins both ends: seq 1 = assistant 'word...',
         # seq 1200 (m=0) = user 'u1200'. Earlier expectation of
         # user-first/tool_result-last was a misread of the rotation.

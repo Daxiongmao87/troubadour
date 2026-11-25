@@ -164,7 +164,17 @@ def main():
                     cookie)
         pg.goto(BASE, wait_until="networkidle")
         pg.locator(".thread__title:has-text('Copy70')").first.click()
-        pg.wait_for_selector(".tool", timeout=8000)
+        # gh #73 collapses the seeded thinking+tool_call+tool_result run
+        # into a closed .actgroup details. The per-row copy contract this
+        # suite owns belongs to EXPANDED rows (the collapsed group carries
+        # its own group-copy button, pinned by test_activity_groups), so
+        # open groups as the boot fill draws them and wait for both tool
+        # rows to exist in the DOM.
+        pg.wait_for_function(
+            """() => { document.querySelectorAll('details.actgroup')
+                   .forEach(d => d.open = true);
+                 return document.querySelectorAll('.tool').length === 2; }""",
+            timeout=8000)
 
         # -- control: every seeded row rendered ------------------------
         counts = pg.evaluate("""() => ({

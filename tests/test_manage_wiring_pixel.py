@@ -262,14 +262,21 @@ def feat_feed(pg, s, uid, shots):
     row = pg.locator(f".feed-row:has-text('{FEED_TITLE}')")
     check("feed: ref-free row renders", row.count() == 1, f"count={row.count()}")
     # no-ref_id control: the gh #52 ghost buttons ("Run now", "Delete")
-    # stay absent. gh #61 gave every card a menu of its own (web/app.js
-    # :1543 .feed__more), so "zero buttons in the row" is no longer the
-    # contract; drop the menu and pin the ghosts this check was about.
-    btns = [b for b in row.locator("button").all()
-            if "feed__more" not in (b.get_attribute("class") or "")]
-    btn_texts = [b.inner_text() for b in btns]
+    # stay absent. This check once demanded "zero buttons in the row";
+    # that was never the contract — two waves shipped real row actions
+    # into the same element: gh #61's per-card menu (.feed__more,
+    # web/app.js:2030) and gh #61's react heart (.feed-react, :2037).
+    # The pin is the GHOSTS by text, plus a positive control that the
+    # shipped controls are present — absence must not be satisfiable
+    # vacuously by a row that rendered no buttons at all.
+    texts = [b.inner_text().strip() for b in row.locator("button").all()]
     check("feed: no Run now/Delete ghost buttons (no ref_id)",
-          len(btns) == 0, f"buttons={btn_texts}")
+          not any(t in ("Run now", "Delete") for t in texts),
+          f"buttons={texts}")
+    check("feed: row shows its shipped controls (heart + menu)",
+          row.locator("button.feed-react").count() == 1
+          and row.locator("button.feed__more").count() == 1,
+          f"buttons={texts}")
     # click still performs its action (unseen -> marks seen).
     unseen = row.locator(".unread-marker").count()
     row.click()

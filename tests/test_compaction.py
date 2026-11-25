@@ -337,21 +337,26 @@ try:
     client.chat = fake.chat
     cid9 = store.chat_create(uid, "sumfail")["id"]
     # The cap has to be one a cut CAN reach for the status to mean
-    # anything: 12000 sits above the agent's own skeleton (~9.6k chars of
-    # system prompt plus tool schemas) and below this seeded history, and
-    # the tool group gives the fit a row worth cutting. At 3000 the cap
-    # was unreachable, so the fit sent untrimmed and rightly said nothing.
+    # anything: 14500 sits above the floor the fit guards (the agent's
+    # own skeleton -- system prompt plus tool schemas plus the minimal
+    # live turn, ~9.9k chars) and below the seeded request with its
+    # schemas (~21.5k), and the tool group gives the fit a row worth
+    # cutting. The old 12000 was #62-era scale: gh #58's token
+    # accounting moved that floor above it, the fit's unreachable-cap
+    # guard then raised the aim to the floor and nothing cut -- the
+    # same vacuous cap that once made 3000 mean nothing.
     seed(cid9, 12, tool_group_at=12)
-    evs = run(cid9, "after failure", fake, compact_chars=12000)
+    evs = run(cid9, "after failure", fake, compact_chars=14500)
     st = [p for t, p in evs if t == "status"]
     check("9a no summary event when summarizer fails",
           not summaries(cid9))
-    # gh #62 amended 11-22: with no fold to shrink, this 12000-char
-    # window walks the ladder past the rows -- history, instructions,
-    # tools -- and the contract is one transcript line per kind of
-    # loss, never one per round and never a repeat. The old pin of a
-    # single status held only while the fit refused to touch the
-    # floor; here it cut three kinds and named each exactly once.
+    # gh #62 amended 11-22: with no fold to shrink, this window walks
+    # the ladder past the rows -- history, instructions, tools -- and
+    # the contract is one transcript line per kind of loss, never one
+    # per round and never a repeat. The old pin of a single status
+    # held only while the fit refused to touch the floor; here it cut
+    # three kinds and named each exactly once. The 14500 retune under
+    # gh #58 moved the trigger's scale, never this expectation.
     texts = [str(p.get("text")) for p in st]
     check("9b one status per loss kind",
           len(texts) == len(set(texts))

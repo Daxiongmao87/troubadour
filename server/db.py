@@ -20,10 +20,39 @@ from pathlib import Path
 from . import config
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-# gh #68: six files the user owns. AGENTS.md is how work gets done
+# gh #68: files the user owns. AGENTS.md is how work gets done
 # here, TOOLS.md this machine's quirks, USER.md who the user is.
-MEMORY_NAMES = ("MEMORY", "SOUL", "IDENTITY", "AGENTS", "TOOLS", "USER")
+# gh #67: two of them carry consent -- PROACTIVE_PREFERENCES.md says
+# what may be spoken of, HEARTBEAT.md what the heartbeat re-asks.
+MEMORY_NAMES = ("MEMORY", "SOUL", "IDENTITY", "AGENTS", "TOOLS", "USER",
+                "PROACTIVE_PREFERENCES", "HEARTBEAT")
 _MEMORY_TEMPLATE = "# {name}\n"
+# gh #67: the consent files ship written out -- a bare heading is not
+# a document a user can react to. The parenthetical lines guide
+# without scheduling or denying anything (both parsers skip them).
+_CONSENT_TEMPLATES = {
+    "PROACTIVE_PREFERENCES": (
+        "# PROACTIVE_PREFERENCES\n\n"
+        "## Tell me about\n"
+        "(topics you want brought to you; the Feed and check-ins "
+        "follow this)\n\n"
+        "## Never tell me about\n"
+        "(one topic per line; these are refused before anything is "
+        "written)\n\n"
+        "## When\n"
+        "(quiet hours live in Settings; the agent speaks inside them "
+        "only)\n\n"
+        "## How\n"
+        "(how direct, how often, what tone)\n"
+    ),
+    "HEARTBEAT": (
+        "# HEARTBEAT\n\n"
+        "Questions the agent re-asks itself on its heartbeat. An "
+        "empty list means the heartbeat stays silent.\n\n"
+        "## Checks\n"
+        "(one question per line, e.g. Is the deploy green?)\n"
+    ),
+}
 # gh #63: the anchored main thread's label of record. Every write site
 # and the sidebar read this one constant; the word the owner never
 # chose no longer ships from a literal.
@@ -109,12 +138,14 @@ _FEED_SCHEMA = """CREATE TABLE IF NOT EXISTS feed_items (
                 ref_id INTEGER,
                 actionable INTEGER NOT NULL DEFAULT 0,
                 dismissed_at REAL,
+                deliver_at REAL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )"""
 
 #: Every feed row's columns, in the order the store hands them back.
 _FEED_COLS = ("id, user_id, chat_id, title, body, kind, important, "
-              "created_at, seen_at, ref_id, actionable, dismissed_at")
+              "created_at, seen_at, ref_id, actionable, dismissed_at, "
+              "deliver_at")
 
 
 class Store:
@@ -173,6 +204,7 @@ class Store:
                 proactive TEXT NOT NULL DEFAULT 'only-important',
                 quiet_hours TEXT NOT NULL DEFAULT '{"on":false,"start":"01:00","end":"05:00"}',
                 nightly_last REAL NOT NULL DEFAULT 0,
+                nightly_compose_last REAL NOT NULL DEFAULT 0,
                 paused INTEGER NOT NULL DEFAULT 0,
                 agent_name TEXT NOT NULL DEFAULT '',
                 greeted_at INTEGER NOT NULL DEFAULT 0,
@@ -370,6 +402,13 @@ class Store:
             "ALTER TABLE feed_items ADD COLUMN actionable INTEGER "
             "NOT NULL DEFAULT 0",
             "ALTER TABLE feed_items ADD COLUMN dismissed_at REAL",
+            # gh #67: compose/deliver split -- a feed row composed
+            # inside the quiet window carries the moment that window
+            # ends and stays hidden until then; the nightly pass keeps
+            # a second cadence for the compose half.
+            "ALTER TABLE feed_items ADD COLUMN deliver_at REAL",
+            "ALTER TABLE settings ADD COLUMN nightly_compose_last "
+            "REAL NOT NULL DEFAULT 0",
         ):
             try:
                 self._conn.execute(stmt)
@@ -592,7 +631,8 @@ class Store:
         row = self._conn.execute(
             "SELECT base_url, api_key, model, policy, show_reasoning, "
             "vision, "
-            "proactive, quiet_hours, nightly_last, paused, "
+            "proactive, quiet_hours, nightly_last, "
+            "nightly_compose_last, paused, "
             "compact_chars, cross_chat_reads, agent_name, greeted_at, "
             "context_window, context_window_detected, token_ratio "
             "FROM settings "
@@ -748,6 +788,18 @@ class Store:
                 "UPDATE settings SET nightly_last = ? WHERE user_id = ?",
                 (float(value), user_id))
             self._conn.commit()
+
+    @_rolls_back
+    def settings_set_nightly_compose_last(self, user_id, value):
+        """gh #67: the compose half of the nightly pass keeps its own
+        cadence: a quiet-hours night composes, queues, and retries
+        delivery without re-running composition."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET nightly_compose_last = ? "
+                "WHERE user_id = ?", (float(value), user_id))
+            self._conn.commit()
+
 
     # -- gh #58: calibration + discovery write-through --------------------------
 
@@ -1332,12 +1384,16 @@ class Store:
 
     @_rolls_back
     def feed_add(self, user_id, kind, title, body, chat_id=None,
-                 important=False, ref_id=None, actionable=False):
+                 important=False, ref_id=None, actionable=False,
+                 deliver_at=None):
         """Add a feed event or authored post to an account.
 
         gh #61: ``actionable`` is its own flag. It used to be written as
         ``ref_id=1``, which is the approval-id namespace on needs_you
         rows; one column must not carry two unrelated meanings.
+        gh #67: ``deliver_at`` composes a row now and reveals it when
+        the stamp passes -- a card written inside the quiet window is
+        deferred, never dropped.
         """
         if kind not in ("work_done", "found", "alert", "digest",
                         "needs_you", "post"):
@@ -1345,28 +1401,36 @@ class Store:
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO feed_items (user_id, chat_id, title, body, "
-                "kind, important, created_at, ref_id, actionable) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "kind, important, created_at, ref_id, actionable, "
+                "deliver_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, chat_id, title, body or "", kind,
                  1 if important else 0, time.time(), ref_id,
-                 1 if actionable else 0))
+                 1 if actionable else 0,
+                 float(deliver_at) if deliver_at is not None else None))
             self._conn.commit()
             row = self._conn.execute(
                 f"SELECT {_FEED_COLS} FROM feed_items WHERE id = ?",
                 (cur.lastrowid,)).fetchone()
             return dict(row) if row else {"id": cur.lastrowid}
 
-    def feed_list(self, user_id, after_id=0, limit=None, before_id=None):
+    def feed_list(self, user_id, after_id=0, limit=None, before_id=None,
+                  now=None):
         """One account's live feed rows, oldest first.
 
         gh #61: a dismissed row is dead and never returned; ``limit``
         keeps only the newest N (the result is still oldest-first, so the
         caller's reverse is still newest-first); ``before_id`` pages
         older than a row the caller already holds.
+        gh #67: a row whose ``deliver_at`` has not passed is not live
+        yet -- the window end releases it. ``now`` lets a caller stand
+        at a given minute and ask what is visible.
         """
+        if now is None:
+            now = time.time()
         sql = (f"SELECT {_FEED_COLS} FROM feed_items WHERE user_id = ? "
-               "AND id > ? AND dismissed_at IS NULL")
-        vals = [user_id, after_id]
+               "AND id > ? AND dismissed_at IS NULL "
+               "AND (deliver_at IS NULL OR deliver_at <= ?)")
+        vals = [user_id, after_id, float(now)]
         if before_id is not None:
             sql += " AND id < ?"
             vals.append(int(before_id))
@@ -1781,7 +1845,8 @@ class Store:
     def memory_read(self, user_id, name):
         path = self._memory_path(user_id, name)
         if not path.exists():
-            path.write_text(_MEMORY_TEMPLATE.format(name=name))
+            path.write_text(_CONSENT_TEMPLATES.get(
+                name, _MEMORY_TEMPLATE.format(name=name)))
         return path.read_text()
 
     def memory_write(self, user_id, name, text):

@@ -419,9 +419,10 @@ class Engine:
             return True
 
     def feed_post(self, user_id, kind, title, body, chat_id=None,
-                  important=False, ref_id=None):
+                  important=False, ref_id=None, deliver_at=None):
         return feed_post(user_id, kind, title, body, chat_id=chat_id,
-                         important=important, ref_id=ref_id)
+                         important=important, ref_id=ref_id,
+                         deliver_at=deliver_at)
 
     def _surface_done(self, user_id: int, chat_id: int, source: str,
                       seq0: int = 0) -> None:

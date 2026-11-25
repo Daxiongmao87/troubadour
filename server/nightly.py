@@ -5,40 +5,19 @@ import threading
 import time
 
 from . import config
-from . import deps, feed_posts, interests, tidy
+from . import deps, feed_posts, interests, quiet, tidy
 
 log = logging.getLogger(__name__)
 
 
-def _parse_quiet_hours(settings):
-    raw = settings.get("quiet_hours", '{"on":false,"start":"01:00","end":"05:00"}')
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except Exception:
-            raw = {"on": False, "start": "01:00", "end": "05:00"}
-    if not isinstance(raw, dict):
-        raw = {"on": False, "start": "01:00", "end": "05:00"}
-    return raw
-
-
-def _to_minutes(hhmm):
-    try:
-        h, m = hhmm.split(":")
-        return int(h) * 60 + int(m)
-    except Exception:
-        return None
-
-
 def _quiet_ok(settings, now):
-    qh = _parse_quiet_hours(settings)
-    if not qh.get("on"):
-        return True
-    end = _to_minutes(qh.get("end", "05:00"))
-    if end is None:
-        return True
-    cur = time.localtime(now).tm_hour * 60 + time.localtime(now).tm_min
-    return cur >= end
+    """True when the delivery half of the nightly pass may run now.
+
+    gh #67: the quiet-window arithmetic has one home in
+    ``server/quiet.py`` -- wrap-aware windows included. This keeps the
+    nightly gate's name for "outside the window".
+    """
+    return not quiet.within(settings, now)
 
 
 def _open_ideas(store, user_id):
@@ -92,21 +71,35 @@ def _digest_text(evs):
     return text.strip()
 
 
-def _jobs(store, engine, user_id, settings, now):
-    """One night's pre-digest work, in order. gh #68: memory tidy
-    joined the list - MEMORY.md is only ever appended to and every
-    conversation trusts it, so the curation pass runs here."""
+def _jobs(store, engine, user_id, settings, now, deliver_at=None):
+    """One night's work, in order, each job tagged with its pass.
+
+    gh #67: ``compose`` writes durable Feed rows and may run inside
+    the quiet window -- those rows queue on ``deliver_at`` and surface
+    when the window ends, so a card composed at 23:00 is deferred,
+    not dropped. ``deliver`` writes straight into chat and waits for
+    the window. gh #68: memory tidy joined the compose side --
+    MEMORY.md is only ever appended to and every conversation trusts
+    it, so the curation pass runs here.
+    """
     return (
-        ("Interest distillation", lambda: interests.distill(store, user_id, settings, int(now))),
-        ("Public watch checks", lambda: interests.check_external(
-            store, engine, user_id, settings, int(now))),
-        ("Browser watch checks", lambda: interests.check_browser(
-            store, engine, user_id, settings, int(now))),
-        ("Open thread checks", lambda: interests.check_in(
-            store, engine, user_id, settings, int(now))),
-        ("Memory tidy", lambda: tidy.tidy(store, user_id, settings,
-                                          int(now))),
-        ("Feed generation", lambda: feed_posts.generate(store, user_id, settings)),
+        ("Interest distillation",
+         lambda: interests.distill(store, user_id, settings, int(now)),
+         "compose"),
+        ("Public watch checks",
+         lambda: interests.check_external(
+             store, engine, user_id, settings, int(now)), "deliver"),
+        ("Browser watch checks",
+         lambda: interests.check_browser(
+             store, engine, user_id, settings, int(now)), "deliver"),
+        ("Open thread checks",
+         lambda: interests.check_in(
+             store, engine, user_id, settings, int(now)), "deliver"),
+        ("Memory tidy",
+         lambda: tidy.tidy(store, user_id, settings, int(now)), "compose"),
+        ("Feed generation",
+         lambda: feed_posts.generate(store, user_id, settings,
+                                     deliver_at=deliver_at), "compose"),
     )
 
 
@@ -123,18 +116,40 @@ def _fire(user_id):
     nightly_last = settings.get("nightly_last") or 0
     if now - float(nightly_last) < 86400:
         return
-    if not _quiet_ok(settings, now):
-        return
     if engine.user_busy(user_id):
         return
-    for job in _jobs(store, engine, user_id, settings, now):
+    # gh #67: composition and delivery are separate passes of one
+    # schedule. Inside the quiet window the compose jobs still run --
+    # their Feed rows carry deliver_at and surface when the window
+    # ends -- while everything that speaks into chat (watch checks,
+    # check-ins, the nightly turn, the digest) waits for it:
+    # nightly_last does not advance, the loop retries, and a
+    # quiet-hours message is queued or retried, never silently
+    # dropped.
+    quiet_now = not _quiet_ok(settings, now)
+    deliver_at = quiet.window_end(settings, now) if quiet_now else None
+    compose_due = (now - float(settings.get("nightly_compose_last") or 0)
+                   >= 86400)
+    ran_compose = interrupted = False
+    for label, run, kind in _jobs(store, engine, user_id, settings, now,
+                                  deliver_at):
+        if (kind == "deliver" and quiet_now) or (kind == "compose"
+                                                 and not compose_due):
+            continue
         if engine.user_busy(user_id) or store.paused(user_id):
-            return
-        label, run = job
+            interrupted = True
+            break
         try:
             run()
         except Exception as exc:
-            log.warning("%s failed for account %s (%s)", label, user_id, type(exc).__name__)
+            log.warning("%s failed for account %s (%s)", label, user_id,
+                        type(exc).__name__)
+        if kind == "compose":
+            ran_compose = True
+    if ran_compose:
+        store.settings_set_nightly_compose_last(user_id, now)
+    if quiet_now or interrupted:
+        return
     if engine.user_busy(user_id) or store.paused(user_id):
         return
     chat_id = store.assistant_chat(user_id)

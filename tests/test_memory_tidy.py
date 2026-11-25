@@ -187,7 +187,7 @@ def part_b(tmp: Path, store, uid, chat) -> None:
 def part_c() -> None:
     try:
         from server import nightly
-        labels = [label for label, _ in
+        labels = [label for label, _, _ in
                   nightly._jobs(None, None, 1, {}, 0)]
         check("C1 nightly job list carries the memory tidy",
               labels == ["Interest distillation", "Public watch checks",

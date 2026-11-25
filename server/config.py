@@ -179,6 +179,12 @@ SUBAGENT_MAX = int(_env("TROUBADOUR_SUBAGENT_MAX", "4"))
 
 #: When true, the nightly pass thread starts with the app.
 NIGHTLY_ENABLED = _env("TROUBADOUR_NIGHTLY_ENABLED", "true") == "true"
+#: gh #67: the heartbeat's clock belongs to the server (HEARTBEAT.md
+#: owns only the content). A note found inside the quiet window
+#: queues for the window end instead of speaking into the silence.
+HEARTBEAT_TICK_S = int(_env("TROUBADOUR_HEARTBEAT_TICK_S", "1800"))
+#: When true, the heartbeat thread starts with the app.
+HEARTBEAT_ENABLED = _env("TROUBADOUR_HEARTBEAT_ENABLED", "true") == "true"
 #: Seconds the nightly digest waits for its own turn to finish before
 #: harvesting it (gh #53). A turn still running at the deadline posts
 #: no digest row at all; cadence advances regardless.
