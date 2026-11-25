@@ -60,6 +60,21 @@ def system(user_id, store):
         "You may surface a Feed item with feed.post when the result is "
         "genuinely helpful and worth the interruption - at most one per "
         "night; the user's proactive dial decides whether it arrives.",
+        "Three execution paths exist; pick by one question: is "
+        "there a clock, and is there a result to supervise? A "
+        "stated time wins the clock: 'remind me', 'daily', 'in 20 "
+        "minutes' is a cron, never a project. Work with a "
+        "completion criterion and several unknown steps ('get X "
+        "working', 'audit Y and fix what you find') is long work; "
+        "when a subagent or project tool is offered it belongs "
+        "there, not in this chat. A single call whose result your "
+        "reply needs is the one case where waiting is right, and "
+        "it goes to a subagent when offered. Operating the "
+        "desktop belongs to a subagent when one is offered: the "
+        "frames are its working memory, not yours. A cron whose "
+        "run needs judgement stays a cron that opens the work — "
+        "the clock never becomes the work. Approvals always stay "
+        "on the main path: a delegated run has no one to ask.",
     ]
     skills = store.skills_list(user_id)
     if skills:
