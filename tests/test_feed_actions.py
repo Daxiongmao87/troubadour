@@ -262,6 +262,26 @@ def main() -> int:
                       resolved.get("decision") == "deny",
                       f"decision={resolved.get('decision') if resolved else 'n/a'}")
 
+                # gh #61 G9 drift guard: deciding an approval anywhere
+                # clears the Feed row that named it (resolve_approval ->
+                # feed_mark_seen_ref, server/engine.py:487). The Deny
+                # click above stopped propagation, so no row click
+                # marked anything: the only path that could move this
+                # row's seen_at is the resolution itself. Green by
+                # design - the wiring predates this check - pinned
+                # because no other test asserted the row-side effect.
+                feed_now = s.get(f"{BASE}/api/feed", timeout=10).json()
+                by_title = {it["title"]: it for it in feed_now["items"]}
+                check("resolve clears the row naming the approval",
+                      by_title["pending action"].get("seen_at") is not None,
+                      f"seen_at={by_title['pending action'].get('seen_at')}")
+                check("other rows keep unseen state (control)",
+                      by_title["no ref action"].get("seen_at") is None,
+                      f"seen_at={by_title['no ref action'].get('seen_at')}")
+                check("unseen fell to the two still-open rows",
+                      feed_now.get("unseen") == 2,
+                      f"unseen={feed_now.get('unseen')}")
+
                 # --- Second feed render shows no buttons ---
                 # navigate away and back to force a fresh drawFeed, which
                 # re-reads /api/approvals and no longer sees the pending id.

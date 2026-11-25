@@ -391,6 +391,20 @@ h1, h2, h3 { margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
    flow container, so the pair gets its own line and a gap; long bodies
    never sit underneath a button. */
 .feed-row__actions { display: flex; gap: 8px; margin-top: 8px; }
+/* gh #61 G3: the kind tile every feed card leads with - a 34px
+   rounded square in the file's own subtle-surface tokens. G2-UI: the
+   heart is a bare glyph on the meta line, never a filled button. */
+.feed-tile {
+  width: 34px; height: 34px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 16px; margin-bottom: 8px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.feed-react {
+  background: none; border: none; padding: 2px 6px; margin-left: 6px;
+  font-size: 15px; line-height: 1; color: var(--muted); cursor: pointer;
+}
+.feed-react:hover { color: var(--danger); }
 
 
 .field {

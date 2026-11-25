@@ -1949,6 +1949,11 @@ function feedKindLabel(k) {
   return ({ work_done: 'Work done', found: 'Found', alert: 'Alert',
     digest: 'Digest', needs_you: 'Needs you', post: 'Post' })[k] || k;
 }
+/* gh #61 G3: the glyph a card leads with. The tile replaces the word
+   chip on every kind except needs_you - the glyph already says
+   "Found"; a decision waiting on the user says it better in a word. */
+const FEED_GLYPH = { post: '✨', work_done: '✅', found: '🔍',
+  alert: '⚠️', digest: '📋', needs_you: '🖐' };
 /* gh #43: the approvals still pending, derived from the approvals list
    the app already polls for the badge. A needs_you feed row is actionable
    inline only while its ref_id names one of these. */
@@ -1999,7 +2004,11 @@ function feedItem(i, pendingIds) {
   row.dataset.seen = String(!unseen);
   row.dataset.unseen = String(unseen);
   row.dataset.kind = i.kind;
-  const kind = el('span', 'feed-kind chip', feedKindLabel(i.kind));
+  /* gh #61 G3/G8: the card leads with a kind tile; the word chip is
+     gone except on needs_you, where actionable urgency earns a word. */
+  const tile = el('div', 'feed-tile', FEED_GLYPH[i.kind] || '✨');
+  const kind = i.kind === 'needs_you'
+    ? el('span', 'feed-kind chip', feedKindLabel(i.kind)) : null;
   const title = el('div', 'feed-title card__title', i.title);
   /* gh #61: the body is markdown-capable text - the nightly digest
      arrives as LLM prose with paragraph breaks and bullets - and it was
@@ -2011,13 +2020,37 @@ function feedItem(i, pendingIds) {
   body.appendChild(renderMarkdown(i.body || ''));
   const meta = el('div', 'feed-meta card__meta',
     new Date((i.created_at || 0) * 1000).toLocaleString());
-  row.append(kind, title, body, meta);
+  row.append(tile, ...(kind ? [kind] : []), title, body, meta);
   /* gh #61: every card can die, from a menu on its own meta line. Until
      now the only way a feed row ended was account deletion. */
   const more = el('button', 'feed__more', '⋯');
   more.title = more.ariaLabel = 'Post actions';
   more.onclick = (e) => { e.stopPropagation(); feedMenu(more, i, row); };
-  meta.appendChild(more);
+  /* gh #61 G2-UI: the heart is the reader's grade on the card and the
+     cheapest selection signal the next Feed writer can read.
+     stopPropagation keeps a grade from firing the row's mark-seen /
+     deep-link side effect. */
+  const heart = el('button', 'feed-react', i.liked ? '♥' : '♡');
+  heart.title = heart.ariaLabel = 'Like';
+  heart.onclick = async (event) => {
+    event.stopPropagation();
+    let res;
+    try {
+      res = await api(`/api/feed/${i.id}/react`,
+        { method: 'POST', body: { kind: 'like' } });
+    } catch (e) {
+      toast(String(e.message || e), { error: true });
+      return;
+    }
+    if (!res || res.ok !== true) {
+      toast(String((res && res.error) || 'reaction failed'),
+        { error: true });
+      return;
+    }
+    i.liked = res.liked === true;
+    heart.textContent = i.liked ? '♥' : '♡';
+  };
+  meta.append(heart, more);
   if (unseen) {
     const m = el('span', 'unread-marker feed__unread marker', 'unread');
     m.dataset.unread = 'true';

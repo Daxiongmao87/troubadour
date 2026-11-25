@@ -400,7 +400,11 @@ def feed_list_route(request: Request, after: int = 0,
     has_more = len(rows) > size
     if has_more:
         rows = rows[1:]
-    return {"items": list(reversed(rows)),
+    # gh #61 G2: one reaction query for the whole page, so a reader
+    # sees which hearts are already filled without a read per card.
+    liked = set(store.feed_liked_ids(user["id"]))
+    items = [dict(r, liked=r["id"] in liked) for r in reversed(rows)]
+    return {"items": items,
             "unseen": store.feed_unseen(user["id"]),
             "prompt": store.feed_prompt_get(user["id"]),
             "has_more": has_more,
@@ -442,6 +446,26 @@ def feed_restore(item_id: int, request: Request):
     """Undo a dismissal (gh #61)."""
     user = user_from_request(request)
     return {"ok": bool(store.feed_set_dismissed(user["id"], item_id, False))}
+
+
+@router.post("/feed/{item_id}/react")
+def feed_react(item_id: int, body: dict, request: Request):
+    """Heart a feed row, or clear the heart (gh #61 G2).
+
+    The heart is the reader's grade on the card and the cheapest
+    selection signal the next Feed writer can read: what was liked
+    says what to write more of. Toggle semantics on the only kind
+    the Feed offers; a row that is not the account's live row
+    reports not-ok, the same discipline as dismiss.
+    """
+    user = user_from_request(request)
+    kind = (body or {}).get("kind", "like")
+    if kind != "like":
+        return _err(400, "the Feed has one reaction: like")
+    liked = store.feed_react(user["id"], item_id, kind)
+    if liked is None:
+        return {"ok": False}
+    return {"ok": True, "liked": liked}
 
 
 @router.post("/ideas")

@@ -296,6 +296,19 @@ class Store:
             """
         )
         self._conn.execute(_FEED_SCHEMA)
+        # gh #61 G2: the heart is the reader's grade on a card; the
+        # nightly writer reads it as selection signal. One row per
+        # (account, card, reaction); account deletion takes it with
+        # the card, and the UNIQUE pair is what a toggle deletes.
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS feed_reactions ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, item_id INTEGER NOT NULL, "
+            "kind TEXT NOT NULL DEFAULT 'like', created_at REAL NOT NULL, "
+            "UNIQUE (user_id, item_id, kind), "
+            "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,"
+            "FOREIGN KEY (item_id) REFERENCES feed_items(id) "
+            "ON DELETE CASCADE)")
         self._migrate_feed_posts()
         # gh #38: first additive migration in this store (sqlite has
         # no ADD COLUMN IF NOT EXISTS): the duplicate-column try/
@@ -1174,6 +1187,39 @@ class Store:
     # alias expected by some callers
     idea_set_state = set_state
 
+    def idea_dismissals(self, user_id):
+        """Ideas the user marked "Never" (gh #69).
+
+        The suppression input for feed_posts.generate() and
+        interests.distill(): the row left the working list but keeps
+        its topic, so proactive writes can refuse it. A hard
+        idea_delete() erases it for good.
+        """
+        rows = self._conn.execute(
+            "SELECT id, title, body, source, created_at FROM ideas "
+            "WHERE user_id = ? AND state = 'dismissed' "
+            "ORDER BY created_at DESC",
+            (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    @_rolls_back
+    def idea_promote(self, user_id, idea_id, kind, obj_id):
+        """Accept an idea and link it to the object it became (gh #69).
+
+        A graduated idea stops being a suggestion: it is accepted,
+        and kind/obj_id say where its commitment now lives (cron,
+        goal, watch). Chat-only graduation links nothing — the
+        accepted state alone records that the user took it.
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE ideas SET state = 'accepted', link_kind = ?, "
+                "link_id = ? WHERE id = ? AND user_id = ?",
+                (kind, obj_id, idea_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("idea not found")
+
     # -- feed items -----------------------------------------------------------
 
     @_rolls_back
@@ -1251,6 +1297,60 @@ class Store:
                 (time.time() if dismissed else None, item_id, user_id))
             self._conn.commit()
             return cur.rowcount > 0
+
+    @_rolls_back
+    def feed_react(self, user_id, item_id, kind="like"):
+        """Toggle a heart on one live feed row (gh #61 G2).
+
+        Returns whether the row is liked after the toggle, or None
+        when the row is not this account's live row: a reaction
+        attaches to what the reader can still see. The heart is the
+        grading signal feed_posts.generate() reads next; nothing
+        else consumes it (YAGNI until a second reader exists).
+        """
+        with self._lock:
+            live = self._conn.execute(
+                "SELECT 1 FROM feed_items WHERE id = ? AND user_id = ? "
+                "AND dismissed_at IS NULL", (item_id, user_id)).fetchone()
+            if live is None:
+                return None
+            cur = self._conn.execute(
+                "DELETE FROM feed_reactions WHERE user_id = ? "
+                "AND item_id = ? AND kind = ?", (user_id, item_id, kind))
+            if cur.rowcount == 0:
+                self._conn.execute(
+                    "INSERT INTO feed_reactions (user_id, item_id, kind, "
+                    "created_at) VALUES (?, ?, ?, ?)",
+                    (user_id, item_id, kind, time.time()))
+            self._conn.commit()
+            return cur.rowcount == 0
+
+    def feed_liked_titles(self, user_id):
+        """Titles of live rows the reader hearted, newest heart first.
+
+        The grading signal for feed_posts.generate(): a heart says
+        which subjects to lean into. A dismissed row stops grading —
+        the reader killed the card; the reaction survives so a
+        restore revives the grade together with the row.
+        """
+        rows = self._conn.execute(
+            "SELECT f.title FROM feed_reactions r JOIN feed_items f "
+            "ON f.id = r.item_id WHERE r.user_id = ? AND r.kind = 'like' "
+            "AND f.dismissed_at IS NULL "
+            "ORDER BY r.created_at DESC, r.id DESC LIMIT 10",
+            (user_id,)).fetchall()
+        return [r["title"] for r in rows]
+
+    def feed_liked_ids(self, user_id):
+        """Ids of this account's hearted rows (gh #61 G2 UI state).
+
+        One query for a whole Feed page, so the route marks each row
+        without touching reactions per card.
+        """
+        rows = self._conn.execute(
+            "SELECT item_id FROM feed_reactions WHERE user_id = ? "
+            "AND kind = 'like'", (user_id,)).fetchall()
+        return [r["item_id"] for r in rows]
 
     @_rolls_back
     def feed_mark_seen_ref(self, user_id, ref_id, kind="needs_you"):
