@@ -21,6 +21,14 @@ Checks (red-first against 261635e):
   7. after Save, leaving prompts nothing (dirty flag cleared),
   8. cancelable beforeunload is prevented while dirty, not while clean.
 
+gh #68 adds the ownership surface to the same tab:
+  9. the tab row carries all six user-owned files and AGENTS loads
+     its file,
+ 10. a non-persisted preamble states the read contract ("every
+     conversation", "out of date") and never enters the file,
+ 11. the note carries an edit stamp ("edited ..."),
+ 12. SOUL's preamble frames it ACCESS WITH CARE.
+
 Script-style like tests/test_menus.py: PASS/FAIL per check, TOTAL,
 exit code. Needs the live server ($TB_BASE, default 127.0.0.1:8123).
 """
@@ -136,6 +144,48 @@ def main() -> None:
         clean_guard = pg.evaluate(bu)
         check("beforeunload_guard", dirty_guard and not clean_guard,
               f"dirty={dirty_guard} clean={clean_guard}")
+
+        # gh #68: six user-owned files, read contract, edit stamp.
+        tabs = pg.evaluate("""() => [...document.querySelectorAll(
+            '.memory-tabs button')].map(b => b.textContent)""")
+        check("six_files_tabbed",
+              tabs == ["MEMORY", "SOUL", "IDENTITY", "AGENTS", "TOOLS",
+                       "USER"], str(tabs))
+        try:
+            pg.click(".memory-tabs button:has-text('AGENTS')",
+                     timeout=4000)
+            pg.wait_for_function(
+                "() => (document.querySelector('.memory__ta').value)"
+                ".startsWith('# AGENTS')", timeout=5000)
+            ag = True
+        except Exception:
+            ag = False
+        check("agents_tab_loads_its_file", ag)
+        pre = pg.evaluate("""() => document.querySelector(
+            '.memory-note')?.textContent || ''""")
+        check("preamble_states_read_contract",
+              "every conversation" in pre and "out of date" in pre,
+              pre[:140])
+        ta_txt = pg.evaluate(
+            "() => document.querySelector('.memory__ta').value")
+        check("preamble_is_not_part_of_the_file",
+              "every conversation" not in ta_txt, ta_txt[:60])
+        stamp = pg.evaluate("""() => document.querySelector(
+            '.memory-note .mem-stamp')?.textContent || ''""")
+        check("edit_stamp_shown", stamp.startswith("edited"), stamp)
+        pg.click(".memory-tabs button:has-text('SOUL')")
+        try:
+            # The beforeunload block saved `typed` INTO SOUL.md, so
+            # the reload must settle on that text, not the template.
+            pg.wait_for_function(
+                "t => document.querySelector('.memory__ta').value === t",
+                arg=typed, timeout=5000)
+            care = pg.evaluate("""() => document.querySelector(
+                '.memory-note')?.textContent || ''""")
+        except Exception:
+            care = ""
+        check("soul_framed_with_care", "ACCESS WITH CARE" in care,
+              care[:140])
 
         pg.click("button.tab[data-tab='chat']")
         check("save_clears_dirty",

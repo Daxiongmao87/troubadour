@@ -103,8 +103,16 @@ TOOL_SCHEMAS = [
         ["title", "kind"]),
     _fn("cron.add", "Schedule a recurring prompt: seconds or HH:MM.",
         {"prompt": _P, "cron": _P}, ["prompt", "cron"]),
-    _fn("memory.write", "Append a durable note to MEMORY.md.",
-        {"text": _P}, ["text"]),
+    _fn("memory.write", "Append a durable note to a memory file. "
+        "file selects the destination: MEMORY.md durable facts "
+        "(default), TOOLS.md this machine's quirks and workarounds, "
+        "AGENTS.md how work gets done here, USER.md only what the "
+        "user told you about themselves.",
+        {"text": _P, "file": _P}, ["text"]),
+    _fn("memory.forget", "Delete every line of a memory file that "
+        "mentions a phrase - the user's 'forget X' lands here. file "
+        "defaults to MEMORY; answers how many lines went.",
+        {"text": _P, "file": _P}, ["text"]),
     _fn("persona.write", "Write the persona the user approved with "
         "you: your name and your SOUL.md (replaces it), plus an "
         "optional line appended to IDENTITY.md. Call it only after "
@@ -229,6 +237,7 @@ TOOL_CLASS = {
     "desktop.drag": "write", "desktop.focus": "write",
     "desktop.open": "write", "goal.add": "write", "idea.add": "write",
     "cron.add": "write", "memory.write": "write", "artifact.save": "write",
+    "memory.forget": "write",
     "persona.write": "sensitive-write",
     "feed.post": "write", "message.attach": "write",
     "secret.exec": "write", "subagent.spawn": "write",
@@ -359,10 +368,27 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         return True, (f"persona set: name {pname!r}; SOUL.md "
                       f"{len(soul)} chars")
     if name == "memory.write":
-        cur = store.memory_read(user_id, "MEMORY")
-        store.memory_write(user_id, "MEMORY",
+        # gh #68: notes get a destination; a machine quirk belongs
+        # in TOOLS.md, not the flat list. An unknown name raises
+        # StoreError, which execute() answers as a tool error.
+        target = str(a.get("file") or "MEMORY").strip().upper()
+        cur = store.memory_read(user_id, target)
+        store.memory_write(user_id, target,
                            (cur + "\n" if cur else "") + a["text"])
-        return True, "noted"
+        return True, f"noted in {target.lower()}.md"
+    if name == "memory.forget":
+        # gh #68: 'forget X' prunes the lines, never the whole file.
+        needle = str(a.get("text") or "").strip().lower()
+        if not needle:
+            return False, "text is required"
+        target = str(a.get("file") or "MEMORY").strip().upper()
+        cur = store.memory_read(user_id, target)
+        kept = [ln for ln in cur.splitlines()
+                if needle not in ln.lower()]
+        gone = len(cur.splitlines()) - len(kept)
+        store.memory_write(user_id, target,
+                           "\n".join(kept) + ("\n" if kept else ""))
+        return True, f"forgot {gone} line(s) from {target.lower()}.md"
     if name == "read_skill":
         body = skills_mod.load_skill(cfg["sandbox_root"], user_id,
                                       a["skill_id"])

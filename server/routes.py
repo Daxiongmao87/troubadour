@@ -687,7 +687,11 @@ def attachment_raw(attachment_id: int, request: Request, inline: int = 0):
 def memory_get(name: str, request: Request):
     user = user_from_request(request)
     try:
-        return {"text": store.memory_read(user["id"], name.upper())}
+        # gh #68: the stamp rides along so the Memory tab can date
+        # the file the user edits by hand - "which file, when".
+        nm = name.upper()
+        return {"text": store.memory_read(user["id"], nm),
+                "mtime": store.memory_mtime(user["id"], nm)}
     except Exception as exc:
         return _err(400, str(exc))
 

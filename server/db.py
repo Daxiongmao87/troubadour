@@ -20,7 +20,9 @@ from pathlib import Path
 from . import config
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-MEMORY_NAMES = ("MEMORY", "SOUL", "IDENTITY")
+# gh #68: six files the user owns. AGENTS.md is how work gets done
+# here, TOOLS.md this machine's quirks, USER.md who the user is.
+MEMORY_NAMES = ("MEMORY", "SOUL", "IDENTITY", "AGENTS", "TOOLS", "USER")
 _MEMORY_TEMPLATE = "# {name}\n"
 # gh #63: the anchored main thread's label of record. Every write site
 # and the sidebar read this one constant; the word the owner never
@@ -1730,6 +1732,11 @@ class Store:
 
     def memory_write(self, user_id, name, text):
         self._memory_path(user_id, name).write_text(text or "")
+
+    def memory_mtime(self, user_id, name):
+        """gh #68: last-edit stamp (epoch seconds) of a memory file;
+        GET /memory answers with it so the UI can date each file."""
+        return self._memory_path(user_id, name).stat().st_mtime
 
     # -- approvals + grants -------------------------------------------------------------------
 

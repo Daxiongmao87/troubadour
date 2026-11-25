@@ -2941,6 +2941,25 @@ async function drawSettings(root) {
   const g3 = el('div', 'settings-group');
   g3.appendChild(el('h3', null, 'Memory files'));
   const tabs = el('div', 'memory-tabs');
+  /* gh #68: every file tab carries a non-persisted preamble - what
+     the file is for, when the agent reads it, that it can go stale -
+     plus the last-edit stamp. UI copy; never written into the file. */
+  const MEM_NOTE = {
+    MEMORY: 'Durable facts the agent keeps between conversations. '
+      + 'A nightly pass keeps it tidy.',
+    SOUL: 'ACCESS WITH CARE: the persona you agreed to in chat. The '
+      + 'agent only rewrites it with your approval; saving here '
+      + 'replaces the whole thing.',
+    IDENTITY: 'One-line identity facts the agent leads with.',
+    AGENTS: 'How work gets done here: conventions, tool and site '
+      + 'quirks, mistakes not to repeat. Do not pad it - a short, '
+      + 'accurate file beats a long, stale one.',
+    TOOLS: 'Only what is unique to this machine: hosts, devices, '
+      + 'aliases, workarounds.',
+    USER: 'Who you are - only what you have told the agent. It '
+      + 'never assumes what you have not said.',
+  };
+  const memNote = el('p', 'memory-note');
   /* gh #26: bound label + filename-aware aria/Save; memBase holds the
      loaded/saved text so memDirty can see unsaved edits. */
   const memField = el('div', 'field');
@@ -2962,6 +2981,12 @@ async function drawSettings(root) {
     memLab.textContent = 'Text of ' + name;
     ta.setAttribute('aria-label', 'Memory file ' + name);
     saveMem.textContent = 'Save ' + name;
+    memNote.textContent = (MEM_NOTE[name] || '') + ' The agent '
+      + 're-reads this file at the start of every conversation, so '
+      + 'edits take effect next conversation; it can be out of date. ';
+    const stamp = el('span', 'mem-stamp');
+    stamp.textContent = m.mtime ? 'edited ' + ago(m.mtime) : '';
+    memNote.append(stamp);
   };
   ['MEMORY', 'SOUL', 'IDENTITY'].forEach((n2) => {
     const b = el('button', null, n2);
@@ -2980,7 +3005,7 @@ async function drawSettings(root) {
     await api('/api/persona/interview', { body: {} });
     toast('Persona interview restarted in your Main Chat');
   });
-  g3.append(tabs, memField, saveMem, redoBtn);
+  g3.append(tabs, memNote, memField, saveMem, redoBtn);
   /* gh #39: Agent group — Pause, plus the VM-admin actions as a
      destructive subsection, each behind the confirm modal. */
   const gag = el('div', 'settings-group settings-agent');

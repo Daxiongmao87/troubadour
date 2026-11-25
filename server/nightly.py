@@ -5,7 +5,7 @@ import threading
 import time
 
 from . import config
-from . import deps, feed_posts, interests
+from . import deps, feed_posts, interests, tidy
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +92,24 @@ def _digest_text(evs):
     return text.strip()
 
 
+def _jobs(store, engine, user_id, settings, now):
+    """One night's pre-digest work, in order. gh #68: memory tidy
+    joined the list - MEMORY.md is only ever appended to and every
+    conversation trusts it, so the curation pass runs here."""
+    return (
+        ("Interest distillation", lambda: interests.distill(store, user_id, settings, int(now))),
+        ("Public watch checks", lambda: interests.check_external(
+            store, engine, user_id, settings, int(now))),
+        ("Browser watch checks", lambda: interests.check_browser(
+            store, engine, user_id, settings, int(now))),
+        ("Open thread checks", lambda: interests.check_in(
+            store, engine, user_id, settings, int(now))),
+        ("Memory tidy", lambda: tidy.tidy(store, user_id, settings,
+                                          int(now))),
+        ("Feed generation", lambda: feed_posts.generate(store, user_id, settings)),
+    )
+
+
 def _fire(user_id):
     store = deps.store
     engine = deps.engine
@@ -109,16 +127,7 @@ def _fire(user_id):
         return
     if engine.user_busy(user_id):
         return
-    for job in (
-        ("Interest distillation", lambda: interests.distill(store, user_id, settings, int(now))),
-        ("Public watch checks", lambda: interests.check_external(
-            store, engine, user_id, settings, int(now))),
-        ("Browser watch checks", lambda: interests.check_browser(
-            store, engine, user_id, settings, int(now))),
-        ("Open thread checks", lambda: interests.check_in(
-            store, engine, user_id, settings, int(now))),
-        ("Feed generation", lambda: feed_posts.generate(store, user_id, settings)),
-    ):
+    for job in _jobs(store, engine, user_id, settings, now):
         if engine.user_busy(user_id) or store.paused(user_id):
             return
         label, run = job

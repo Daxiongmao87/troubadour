@@ -1037,6 +1037,8 @@ details.b__attach__text pre {
   cursor: pointer;
 }
 .memory-tabs button.is-active { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+.memory-note { margin: 0 0 10px; font-style: italic; color: var(--muted); font-size: 13px; }
+.memory-note .mem-stamp { margin-left: 6px; white-space: nowrap; }
 .memory__ta {
   width: 100%;
   min-height: 240px;

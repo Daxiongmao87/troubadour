@@ -25,6 +25,9 @@ def system(user_id, store):
     soul = store.memory_read(user_id, "SOUL")
     identity = store.memory_read(user_id, "IDENTITY")
     memory = store.memory_read(user_id, "MEMORY")
+    agents = store.memory_read(user_id, "AGENTS")
+    tools_md = store.memory_read(user_id, "TOOLS")
+    user_md = store.memory_read(user_id, "USER")
     name = (store.settings_get(user_id).get("agent_name") or "").strip()
     lines = [
         "Your purpose is to make your user's life better.",
@@ -47,7 +50,8 @@ def system(user_id, store):
         "claim the user cannot see the desktop.",
         "Use fs.write + artifact.save to persist files the user keeps. "
         "Use goal.add/idea.add/cron.add to track user intent. Use "
-        "memory.write to remember durable facts. Call read_skill when a "
+        "memory.write to remember durable facts; memory.forget is "
+        "the answer to 'forget X'. Call read_skill when a "
         "cataloged skill matches the task. Use persona.write only to "
         "save a persona the user has agreed to, part by part.",
         "To run a command that needs a stored credential, call "
@@ -63,8 +67,19 @@ def system(user_id, store):
         lines.append("Skills:")
         for s in skills:
             lines.append(f"- {s['skill_id']}: {s['description']}")
+    lines += ["",
+              "Your files SOUL.md, IDENTITY.md, MEMORY.md, AGENTS.md, "
+              "TOOLS.md and USER.md are re-read at the start of every "
+              "conversation: an edit lands in the next conversation, "
+              "not this one. AGENTS.md is how work gets done here, "
+              "not about you. TOOLS.md holds only what is unique to "
+              "this machine. USER.md is who your user is - don't "
+              "assume what they haven't told you."]
     for name, text in (("Persona (SOUL)", soul), ("Identity", identity),
-                       ("Memory", memory)):
+                       ("Memory", memory),
+                       ("How we work (AGENTS.md)", agents),
+                       ("This machine (TOOLS.md)", tools_md),
+                       ("About the user (USER.md)", user_md)):
         text = (text or "").strip()
         if text:
             lines.extend(["", f"## {name}", text])
