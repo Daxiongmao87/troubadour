@@ -157,6 +157,15 @@ def main():
         check("thread delete is a named button (gh #29)", del_n > 0,
               f"count={del_n}")
 
+        # -- 4: gh #70 row copy controls are named real buttons ---------
+        cp = pg.locator(".bubble--agent .copybtn").last
+        cp_n = cp.count()
+        cp_ok = cp_n > 0 and pg.evaluate(
+            "e => e.tagName === 'BUTTON' && "
+            "!!(e.getAttribute('aria-label') || '').trim()",
+            cp.element_handle())
+        check("assistant row carries a named copy button (gh #70)",
+              bool(cp_ok), f"n={cp_n}")
         # -- controls ----------------------------------------------------
         open_ok = pg.locator(".chat__inner").count() == 1
         check("control: chat still renders after all this", open_ok)

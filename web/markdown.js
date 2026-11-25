@@ -270,4 +270,4 @@ function renderMarkdown(text) {
   return frag;
 }
 
-if (typeof module !== 'undefined' && typeof module.exports !== 'undefined') module.exports = { renderMarkdown, mdInline };
+if (typeof module !== 'undefined' && typeof module.exports !== 'undefined') module.exports = { renderMarkdown, mdInline, copyBlock };

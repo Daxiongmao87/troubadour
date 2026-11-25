@@ -1329,6 +1329,34 @@ function markStalePictures() {
   });
 }
 
+/* gh #70: one copy control for every transcript row. The string handed
+   in is always the row's SOURCE (raw markdown, 2-space pretty-printed
+   args), never rendered DOM text. copyBlock in markdown.js stays the
+   single clipboard writer: it keeps the execCommand fallback, which is
+   the primary path on the plain-http LAN deployment where
+   navigator.clipboard does not exist. */
+function copyBtn(what, text) {
+  const b = el('button', 'btn btn--sm btn--ghost copybtn', 'Copy');
+  b.type = 'button';
+  b.setAttribute('aria-label', 'Copy ' + what);
+  b.addEventListener('click', (e) => {
+    e.preventDefault();   // hosted inside a <summary>: never toggle it
+    e.stopPropagation();
+    copyBlock(text, b);
+  });
+  return b;
+}
+
+/* gh #70 req 5: a click on a tool payload selects all of it, so Ctrl+C
+   works without dragging through a nested scroll region. */
+function selectAllIn(e) {
+  const r = document.createRange();
+  r.selectNodeContents(e.currentTarget);
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+
 function renderEvent(ev) {
   const p = ev.payload || {};
   const t = ev.type;
@@ -1370,8 +1398,15 @@ function renderEvent(ev) {
       b.appendChild(go);
     }
     if (t === 'assistant_message' || t === 'user_message') {
-      b.appendChild(el('div', 'b__meta', new Date(ev.created_at * 1000)
+      const meta = el('div', 'b__meta');
+      meta.appendChild(el('span', null, new Date(ev.created_at * 1000)
         .toLocaleTimeString()));
+      meta.appendChild(copyBtn('message', p.text || ''));
+      b.appendChild(meta);
+    } else if (t === 'error' || t === 'system') {
+      const meta = el('div', 'b__meta');
+      meta.appendChild(copyBtn('message', p.text || ''));
+      b.appendChild(meta);
     }
     return b;
   }
@@ -1384,7 +1419,11 @@ function renderEvent(ev) {
     const det = el('details', 'think');
     const label = p.ms > 0
       ? `Thought for ${Math.max(1, Math.round(p.ms / 1000))}s` : 'Thought';
-    det.appendChild(el('summary', null, `${label} · ${p.words || 0} words`));
+    const sum = el('summary');
+    sum.appendChild(el('span', null,
+      `${label} · ${p.words || 0} words`));
+    sum.appendChild(copyBtn('thinking', p.text || ''));
+    det.appendChild(sum);
     det.appendChild(el('pre', 'think__body', p.text || ''));
     if (state.showReason === 'expanded') det.open = true;
     return det;
@@ -1396,21 +1435,34 @@ function renderEvent(ev) {
     const full = t === 'tool_call'
       ? JSON.stringify(p.args === undefined ? null : p.args)
       : String(p.output || '');
+    /* gh #70: what the copy button writes matches the disclosure, not
+       the size header: pretty-printed args, full output. */
+    const copyText = t === 'tool_call'
+      ? JSON.stringify(p.args === undefined ? null : p.args, null, 2)
+      : full;
     const card = el('div', 'tool');
     const head = el('div', 'tool__head');
     head.appendChild(el('span', null, (t === 'tool_call'
       ? `⚙ ${p.name}` : `↩ ${p.ok ? 'ok' : 'failed'}`)
       + ` · ${fmtSize(full.length)}`));
+    head.appendChild(copyBtn(t === 'tool_call' ? 'arguments' : 'output',
+      copyText));
     card.appendChild(head);
     if (full.length > 600) {
-      card.appendChild(el('div', 'tool__body', full.slice(0, 600)));
+      const body = el('div', 'tool__body', full.slice(0, 600));
+      body.addEventListener('click', selectAllIn);
+      card.appendChild(body);
       const det = el('details', 'tool__more');
       det.appendChild(el('summary', null, '… show more'));
-      det.appendChild(el('pre', null, t === 'tool_call'
-        ? JSON.stringify(p.args, null, 2) : full));
+      const pre = el('pre', null, t === 'tool_call'
+        ? JSON.stringify(p.args, null, 2) : full);
+      pre.addEventListener('click', selectAllIn);
+      det.appendChild(pre);
       card.appendChild(det);
     } else {
-      card.appendChild(el('div', 'tool__body', full));
+      const body = el('div', 'tool__body', full);
+      body.addEventListener('click', selectAllIn);
+      card.appendChild(body);
     }
     return card;
   }
