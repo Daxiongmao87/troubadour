@@ -167,6 +167,40 @@ def interest_delete(interest_id: int, request: Request):
     return {"ok": True}
 
 
+@router.get("/projects")
+def projects_list(request: Request):
+    """The signed-in account's projects and their supervision ledger."""
+    user = user_from_request(request)
+    return {"projects": store.project_list(user["id"])}
+
+
+@router.post("/projects/{project_id}/stop")
+def project_stop(project_id: int, request: Request):
+    """Stop a project; cancelled wins over any late verdict."""
+    user = user_from_request(request)
+    row = store.project_get_for(user["id"], project_id)
+    if row is None:
+        return _err(404, "project not found")
+    store.project_set(project_id, {"status": "cancelled",
+                                   "next_check_at": 0,
+                                   "finished_at": time.time()})
+    engine.stop(user["id"], row["chat_id"])
+    return {"ok": True}
+
+
+@router.get("/projects/{project_id}/events")
+def project_events(project_id: int, request: Request):
+    """A project's transcript, for the Projects tab's viewer."""
+    user = user_from_request(request)
+    row = store.project_get_for(user["id"], project_id)
+    if row is None:
+        return _err(404, "project not found")
+    return {"title": row["title"], "status": row["status"],
+            "events": [{"type": e["type"], "payload": e["payload"],
+                        "ts": e["created_at"]}
+                       for e in store.events_after(row["chat_id"], 0)]}
+
+
 @router.put("/settings")
 def settings_put(body: dict, request: Request):
     user = user_from_request(request)

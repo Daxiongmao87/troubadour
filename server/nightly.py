@@ -116,7 +116,9 @@ def _fire(user_id):
     nightly_last = settings.get("nightly_last") or 0
     if now - float(nightly_last) < 86400:
         return
-    if engine.user_busy(user_id):
+    # gh #72: a running project is idle-time work, not a human
+    # conversation: it must not starve the nightly pass.
+    if engine.user_busy_human(user_id):
         return
     # gh #67: composition and delivery are separate passes of one
     # schedule. Inside the quiet window the compose jobs still run --
@@ -136,7 +138,7 @@ def _fire(user_id):
         if (kind == "deliver" and quiet_now) or (kind == "compose"
                                                  and not compose_due):
             continue
-        if engine.user_busy(user_id) or store.paused(user_id):
+        if engine.user_busy_human(user_id) or store.paused(user_id):
             interrupted = True
             break
         try:
@@ -150,7 +152,7 @@ def _fire(user_id):
         store.settings_set_nightly_compose_last(user_id, now)
     if quiet_now or interrupted:
         return
-    if engine.user_busy(user_id) or store.paused(user_id):
+    if engine.user_busy_human(user_id) or store.paused(user_id):
         return
     chat_id = store.assistant_chat(user_id)
     prompt = _build_prompt(store, user_id)

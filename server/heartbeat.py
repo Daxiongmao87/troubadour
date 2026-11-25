@@ -110,7 +110,8 @@ def heartbeat_loop(stop):
                         or settings.get("proactive") == "off"
                         or not settings.get("base_url")
                         or not settings.get("model")
-                        or deps.engine.user_busy(uid)):
+                        # gh #72: projects are idle-time work
+                        or deps.engine.user_busy_human(uid)):
                     continue
                 tick(deps.store, deps.engine, uid, settings)
             except Exception:

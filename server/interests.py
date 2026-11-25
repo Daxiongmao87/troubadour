@@ -73,7 +73,10 @@ def distill(store, user_id, settings, now):
 
 def check_in(store, engine, user_id, settings, now):
     """Consider one conversational check-in for an unresolved, aged thread."""
-    if settings.get("proactive") != "all" or engine.user_busy(user_id):
+    # gh #72: project turns are idle-time work and must not starve
+    # the proactive passes (same starvation class as a long chat).
+    if settings.get("proactive") != "all" \
+            or engine.user_busy_human(user_id):
         return
     destination = store.assistant_chat(user_id)
     recent = store.recent_user_messages(user_id)
@@ -120,7 +123,7 @@ def check_external(store, engine, user_id, settings, now):
     """Check grounded interests against their public sources."""
     if settings.get("proactive") not in ("only-important", "all"):
         return
-    if engine.user_busy(user_id):
+    if engine.user_busy_human(user_id):
         return
     destination = store.assistant_chat(user_id)
     # gh #67: never-topics drop out before any watch fetch or model call.
@@ -172,7 +175,8 @@ def check_external(store, engine, user_id, settings, now):
 
 def check_browser(store, engine, user_id, settings, now):
     """Compare Chromium observations and deliver a material, sourced update."""
-    if settings.get("proactive") != "all" or engine.user_busy(user_id):
+    if settings.get("proactive") != "all" \
+            or engine.user_busy_human(user_id):
         return
     never = suppression.never_list(store, user_id)
     watches = [row for row in store.interest_list(user_id, now)

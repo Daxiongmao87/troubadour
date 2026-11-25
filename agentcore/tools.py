@@ -149,11 +149,27 @@ TOOL_SCHEMAS = [
         {"id": _P, "cmd": _P}, ["id", "cmd"]),
     _fn("subagent.spawn", "Run a subtask in a side chat (depth 1).",
         {"task": _P}, ["task"]),
+    _fn("project.add", "Queue a long-running project the hive "
+        "supervises while nobody is talking: title (short) and spec "
+        "(what done means). It works in its own transcript; watch it "
+        "in the Projects tab or ask project.status.",
+        {"title": _P, "spec": _P}, ["title", "spec"]),
+    _fn("project.status", "Read one project (project_id) or list "
+        "yours: status, checks and max turns, output spent and "
+        "budget, last report.", {"project_id": _I}),
+    _fn("project.note", "Send an instruction into a project's "
+        "transcript; a waiting project resumes.",
+        {"project_id": _I, "note": _P}, ["project_id", "note"]),
+    _fn("project.stop", "Stop a live project for good. A late "
+        "verdict from its supervision turns cannot undo a stop.",
+        {"project_id": _I}, ["project_id"]),
 ]
 
 if not SUBAGENT_ENABLED:
+    _HIVE_TOOLS = {"subagent.spawn", "project.add", "project.status",
+                   "project.note", "project.stop"}
     TOOL_SCHEMAS = [s for s in TOOL_SCHEMAS
-                    if s["function"]["name"] != "subagent.spawn"]
+                    if s["function"]["name"] not in _HIVE_TOOLS]
 
 TOOL_SCHEMAS = TOOL_SCHEMAS + _CHAT_SCHEMAS
 _CHAT_TOOLS = {s["function"]["name"] for s in _CHAT_SCHEMAS}
@@ -434,6 +450,9 @@ TOOL_CLASS = {
     "persona.write": "sensitive-write",
     "feed.post": "write", "message.attach": "write",
     "secret.exec": "write", "subagent.spawn": "write",
+    "project.status": "read",
+    "project.add": "write", "project.note": "write",
+    "project.stop": "write",
 }
 
 
@@ -595,6 +614,10 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         if not SUBAGENT_ENABLED:
             return False, "subagents disabled"
         return _subagent(user_id, a["task"], store, sandbox, cfg)
+    if name.startswith("project."):
+        if not SUBAGENT_ENABLED:
+            return False, "projects disabled"
+        return _project_tool(name, user_id, a, store, cfg)
     if name == "message.attach":
         up = cfg.get("_uploads")
         if up is None:
@@ -649,3 +672,66 @@ def _subagent(user_id, task, store, sandbox, cfg):
         return True, (seen[-1] if seen else "(no answer)")[:4000]
     finally:
         _sem.release()
+
+
+def _project_public(row):
+    """Contract shape a project row shows the model and the UI."""
+    return {k: row.get(k) for k in
+            ("id", "title", "status", "checks", "max_turns",
+             "spent_chars", "budget_chars", "last_report", "error")}
+
+
+def _project_tool(name, user_id, a, store, cfg):
+    """The four project tools, one home (gh #72).
+
+    The engine travels by reference through ``cfg`` like the vault:
+    ``note`` and ``stop`` need its live turn machinery, ``add`` and
+    ``status`` are pure store reads and writes. The ceilings come
+    from ``cfg`` (built by the engine from config), so this module
+    never duplicates those numbers.
+    """
+    engine = cfg.get("_engine")
+    if name == "project.add":
+        row = store.project_add(
+            user_id, str(a["title"])[:120], str(a["spec"])[:4000],
+            time.time(),
+            max_turns=int(a.get("max_turns")
+                          or cfg["project_max_turns"]),
+            budget_chars=int(a.get("budget_chars")
+                             or cfg["project_budget_chars"]))
+        return True, (f"project {row['id']} queued: the hive "
+                      "supervises it between conversations; watch "
+                      "the Projects tab or ask project.status")
+    if name == "project.status":
+        if a.get("project_id") is not None:
+            row = store.project_get_for(user_id, int(a["project_id"]))
+            if row is None:
+                return False, "project not found"
+            return True, json.dumps(_project_public(row))
+        rows = [_project_public(r)
+                for r in store.project_list(user_id)][:50]
+        return True, json.dumps(rows)
+    if name == "project.note":
+        row = store.project_get_for(user_id, int(a["project_id"]))
+        if row is None:
+            return False, "project not found"
+        if engine is None:
+            return False, "engine not available"
+        engine.emit(row["chat_id"], "user_message",
+                    {"text": str(a["note"])[:4000], "source": "engine",
+                     "label": "Project note"})
+        if row["status"] == "waiting":
+            store.project_set(row["id"], {"status": "queued",
+                                          "next_check_at": time.time()})
+        return True, f"note delivered to project {row['id']}"
+    if name == "project.stop":
+        row = store.project_get_for(user_id, int(a["project_id"]))
+        if row is None:
+            return False, "project not found"
+        store.project_set(row["id"], {"status": "cancelled",
+                                      "next_check_at": 0,
+                                      "finished_at": time.time()})
+        if engine is not None:
+            engine.stop(user_id, row["chat_id"])
+        return True, f"project {row['id']} stopped"
+    return False, f"unknown project tool {name}"

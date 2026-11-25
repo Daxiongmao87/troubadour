@@ -208,6 +208,24 @@ WATCH_TTL_S = int(_env("TROUBADOUR_WATCH_TTL_S", str(365 * 86400)))
 
 #: When true, the subagent.spawn tool is available.
 SUBAGENT_ENABLED = _env("TROUBADOUR_SUBAGENT_ENABLED", "false") == "true"
+#: gh #72: how often the project supervision scheduler wakes. Each
+#: due project gets one supervision launch per wake.
+PROJECT_TICK_S = int(_env("TROUBADOUR_PROJECT_TICK_S", "15"))
+#: gh #72: backoff ladder (seconds) between supervision checks of a
+#: running project. The last rung is terminal: work that is not
+#: finished gets looked at less often, never abandoned.
+PROJECT_BACKOFF = [int(x) for x in
+                   _env("TROUBADOUR_PROJECT_BACKOFF", "60,300,1200")
+                   .split(",") if x.strip()]
+#: gh #72: per-project ceilings: how many supervision checks a
+#: project may ever receive, and how many characters of
+#: assistant/tool output it may consume in total. Default and cap.
+PROJECT_MAX_TURNS = int(_env("TROUBADOUR_PROJECT_MAX_TURNS", "40"))
+PROJECT_BUDGET_CHARS = int(_env("TROUBADOUR_PROJECT_BUDGET_CHARS",
+                                "200000"))
+#: gh #72: master switch for the project supervision loop.
+PROJECT_ENABLED = _env("TROUBADOUR_PROJECTS", "on").strip().lower() \
+    != "off"
 
 
 def ensure_paths():

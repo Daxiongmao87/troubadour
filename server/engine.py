@@ -6,7 +6,9 @@ threads because the agent loop is blocking (requests + docker). Events
 append to the Store and fan out through the hub.
 """
 import base64
+import json
 import logging
+import re
 import shlex
 import threading
 import time
@@ -19,6 +21,9 @@ log = logging.getLogger("troubadour.engine")
 
 # UI-only event frames: published live, never stored (gh #23, #24).
 _TRANSIENT = {"assistant_delta", "queued", "unqueued"}
+
+#: gh #72: the machine verdict line a project supervision turn ends on.
+_VERDICT = re.compile(r"\[project:\s*(done|needs-input|continue)\]")
 
 
 class Engine:
@@ -33,6 +38,12 @@ class Engine:
         self._queue: dict[int, list[dict]] = {}
         self._qid = 0
         self._lock = threading.Lock()
+        # gh #72: project supervision state. The semaphore is the
+        # concurrency ceiling (projects and subagents share the one
+        # subagent_max); the live set guards against double-launch.
+        self._project_sem = threading.Semaphore(int(config.SUBAGENT_MAX))
+        self._project_live: set[int] = set()
+        self._project_lock = threading.Lock()
 
     # -- events -----------------------------------------------------------------
 
@@ -163,6 +174,10 @@ class Engine:
         cfg["timeout"] = config.LLM_TIMEOUT_S
         cfg["sandbox_root"] = config.SANDBOX_ROOT
         cfg["subagent_max"] = config.SUBAGENT_MAX
+        # gh #72: the project ceilings travel on the same cfg rail;
+        # config owns the numbers, the tools read them from here.
+        cfg["project_max_turns"] = config.PROJECT_MAX_TURNS
+        cfg["project_budget_chars"] = config.PROJECT_BUDGET_CHARS
         # gh #58: token-based compaction inputs. The window resolves
         # account -> host env -> endpoint discovery -> default, and
         # the source travels so the loop can say out loud when the
@@ -181,6 +196,10 @@ class Engine:
         # the gate inside it stays the single owner of the dial.
         cfg["_feed_post"] = feed_post
         cfg["_uploads"] = uploads  # gh #45: attach stores through it
+        # gh #72: the project tools need live turn machinery (note
+        # rows, stop), so the engine travels by reference like the
+        # vault. Only the project handlers reach through it.
+        cfg["_engine"] = self
         return cfg
 
     def _resolve_window(self, user_id: int, cfg: dict) -> tuple[int, str]:
@@ -394,6 +413,26 @@ class Engine:
                 return True
         return False
 
+    def user_busy_human(self, user_id: int) -> bool:
+        """True while a human-facing chat is mid-turn (gh #72).
+
+        Project transcripts (kind="agent") are deliberately excluded:
+        an overnight project is exactly the idle-time work the
+        proactive passes are meant to run through. Counting it here
+        would let a long project starve nightly, check-ins, and the
+        heartbeat -- the same starvation class gh #67 addresses.
+        user_busy() keeps its any-chat meaning for the sandbox
+        reaper (gh #40), which must still see project turns.
+        """
+        with self._lock:
+            busy = set(self._busy)
+        if not busy:
+            return False
+        for chat in self.store.chats_list(user_id):
+            if chat["id"] in busy and chat.get("kind") != "agent":
+                return True
+        return False
+
     def deliver_check_in(self, user_id, chat_id, interest_id, text, now,
                          important=False, update_key=None, watch_url=None):
         """Publish an eligible assistant update and guard against duplicates."""
@@ -580,3 +619,236 @@ class Engine:
                 self.manager.ensure(uid)
             except Exception:  # noqa: BLE001 - per-account isolation
                 log.exception("warm start failed for user %s", uid)
+
+    # -- project supervision (gh #72) ---------------------------------------------
+
+    def project_loop(self, stop: threading.Event) -> None:
+        """Wake every PROJECT_TICK_S and launch due supervision checks.
+
+        The loop never runs a turn itself: a due project gets one
+        tick, and a tick launches and returns (blocker B1 -- one
+        long project cannot starve the scheduler or the other
+        projects).
+        """
+        while not stop.wait(config.PROJECT_TICK_S):
+            if not config.PROJECT_ENABLED:
+                continue
+            try:
+                for row in self.store.project_due(time.time()):
+                    self._project_tick(row)
+            except Exception:  # noqa: BLE001 - loop must not die
+                log.exception("project supervision pass failed")
+
+    def _project_backoff(self, checks: int) -> float:
+        """Ladder rung for the next check; checks counts the
+        supervision turns taken so far (1 = the turn that just ran).
+        The last rung is terminal."""
+        ladder = config.PROJECT_BACKOFF
+        return float(ladder[min(max(int(checks), 1) - 1,
+                                len(ladder) - 1)])
+
+    def _project_tick(self, row: dict) -> None:
+        """Launch one supervision check for a due project, return.
+
+        At the ceiling (subagent_max) the project queues instead of
+        failing: its next check simply advances by the same ladder.
+        The chat's turn slot is claimed synchronously here, so "the
+        tick submitted" is a fact the instant the tick returns, not a
+        race against the thread scheduler.
+        """
+        pid = row["id"]
+        backoff = self._project_backoff(row["checks"] or 1)
+        if self.store.paused(row["user_id"]):
+            # gh #39: a paused account's due check is deferred.
+            self.store.project_set(
+                pid, {"next_check_at": time.time() + backoff})
+            return
+        with self._project_lock:
+            if pid in self._project_live:
+                return
+            if not self._project_sem.acquire(blocking=False):
+                self.store.project_set(
+                    pid, {"next_check_at": time.time() + backoff})
+                return
+            self._project_live.add(pid)
+        chat_id = row["chat_id"]
+        with self._lock:
+            self._busy.add(chat_id)
+            self._stops[chat_id] = threading.Event()
+        seq0 = self.store.events_last_seq(chat_id)
+        threading.Thread(target=self._project_turn,
+                         args=(row, seq0, threading.Event()),
+                         daemon=True).start()
+
+    def _project_prompt(self, p: dict, checks: int) -> str:
+        """The supervision instruction for one project turn."""
+        return (
+            f"Supervision check {checks} of {p['max_turns']} for your "
+            f"project (id {p['id']}).\n"
+            f"Title: {p['title']}\nSpec: {p['spec']}\n"
+            f"Output spent: {p['spent_chars']} of {p['budget_chars']} "
+            "characters.\n"
+            "Continue the work toward the spec with your tools. If a "
+            "step needs an approval nobody can give right now, say "
+            "what you need instead of retrying it.\n"
+            "End your reply with exactly one line, chosen from:\n"
+            "[project: done] the spec is fully satisfied\n"
+            "[project: continue] keep supervising later\n"
+            "[project: needs-input] you cannot proceed without the "
+            "user")
+
+    def _project_gate(self, user_id, chat_id, tool, class_, args,
+                      purpose, blocked: threading.Event) -> str:
+        """Unattended approval: record, tell, deny (blocker B4).
+
+        Nobody watches a project transcript at 3am. The request is
+        stored as an approval and pushed to the Feed exactly like the
+        attended gate, but the turn is never parked on an event no
+        one will resolve: the model is denied, and the supervision
+        instruction has told it to ask instead of retrying.
+        """
+        blocked.set()
+        approval_id = self.store.approvals_create(
+            user_id, chat_id, tool, class_, args, purpose)
+        feed_post(user_id, "needs_you", f"Approval needed: {tool}",
+                  purpose, chat_id=chat_id, important=True,
+                  ref_id=approval_id)
+        self.emit(chat_id, "approval_request",
+                  {"approval_id": approval_id, "tool": tool,
+                   "class": class_, "args": args, "purpose": purpose})
+        return "deny"
+
+    def _project_turn(self, row: dict, seq0: int,
+                      blocked: threading.Event) -> None:
+        """Run one supervision turn for one project, then classify it.
+
+        The ceilings are checked before anything runs: a project out
+        of turns or budget never spends a model call, and a late
+        verdict cannot overwrite a failed or cancelled ledger.
+        """
+        pid, uid, chat_id = row["id"], row["user_id"], row["chat_id"]
+        p = self.store.project_get(pid)
+        checks = (p or row)["checks"]
+        try:
+            if p is None or p["status"] == "cancelled":
+                return
+            if p["checks"] >= p["max_turns"]:
+                self._project_fail(p, "max supervision turns reached")
+                return
+            if p["spent_chars"] >= p["budget_chars"]:
+                self._project_fail(p, "project output budget exhausted")
+                return
+            cfg = self._cfg(uid)
+            if not cfg["base_url"] or not cfg["model"]:
+                self._project_fail(p, "set the LLM base URL and model "
+                                      "in Settings")
+                return
+            try:
+                self.manager.ensure(uid)
+            except Exception as ensure_exc:  # noqa: BLE001
+                self._project_fail(
+                    p, f"sandbox failed: {ensure_exc!r}"[:300])
+                return
+            checks = p["checks"] + 1
+            if not self.store.project_begin_turn(
+                    pid, checks, p["started_at"] or time.time()):
+                # gh #72: the stop landed between the tick and this
+                # launch; cancelled wins and the turn never starts.
+                return
+            prompt = self._project_prompt(p, checks)
+            self.emit(chat_id, "user_message",
+                      {"text": prompt, "source": "engine",
+                       "label": "Project supervision",
+                       # gh #72: this row is the project chat's turn
+                       # boundary -- the fold cuts its supervision
+                       # arcs here, the one machine turn that owns
+                       # its chat.
+                       "turn_boundary": True})
+            from agentcore.loop import run_turn
+            run_turn(uid, chat_id, prompt, store=self.store,
+                     sandbox=self.manager, cfg=cfg,
+                     emit=lambda t, pl: self.emit(chat_id, t, pl),
+                     gate=lambda tool, cls, args, purpose:
+                     self._project_gate(uid, chat_id, tool, cls, args,
+                                        purpose, blocked))
+        except Exception as exc:  # noqa: BLE001 - report every failure
+            log.exception("project turn failed")
+            try:
+                self.emit(chat_id, "error", {"text": repr(exc)[:400]})
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            try:
+                self._finish_project(row, checks, seq0, blocked)
+            finally:
+                self._release(chat_id)
+                with self._project_lock:
+                    self._project_live.discard(pid)
+                self._project_sem.release()
+
+    def _project_fail(self, p: dict, error: str) -> None:
+        """A ceiling is a failure, never a completion (gh #72).
+
+        ``done`` belongs to the verdict channel alone: a project
+        that ran out of turns or budget has not finished its spec.
+        """
+        self.store.project_set(
+            p["id"], {"status": "failed", "error": error,
+                      "next_check_at": 0, "finished_at": time.time()})
+        feed_post(p["user_id"], "needs_you",
+                  f"Project stopped: {p['title']}", error[:200],
+                  chat_id=p["chat_id"], important=True, ref_id=None)
+        log.info("project %s failed: %s", p["id"], error)
+
+    def _finish_project(self, p0: dict, checks: int, seq0: int,
+                        blocked: threading.Event) -> None:
+        """Classify one supervision turn into the ledger.
+
+        The verdict line decides done/needs-input/continue; spent is
+        measured from what the turn stored (assistant text plus tool
+        frames), so the budget tracks work, not wall clock. A blocked
+        approval always parks the project: the user has something to
+        decide, and ticking again cannot decide it. A cancelled or
+        failed ledger outvotes any late verdict (gh #72: stop wins).
+        """
+        pid = p0["id"]
+        cur = self.store.project_get(pid)
+        if cur is None or cur["status"] in ("cancelled", "failed",
+                                            "done"):
+            return
+        uid, chat_id = p0["user_id"], p0["chat_id"]
+        spent, final = 0, ""
+        for ev in self.store.events_after(chat_id, seq0):
+            pl = ev["payload"] or {}
+            if ev["type"] == "assistant_message":
+                text = str(pl.get("text") or "")
+                spent += len(text)
+                final = text or final
+            elif ev["type"] in ("tool_call", "tool_result"):
+                spent += len(json.dumps(pl, default=str))
+        m = _VERDICT.search(final)
+        verdict = m.group(1) if m else "continue"
+        now = time.time()
+        report = final or cur["last_report"] or ""
+        fields: dict = {"spent_chars": cur["spent_chars"] + spent,
+                        "last_report": report[:500]}
+        if verdict == "done":
+            fields.update({"status": "done", "next_check_at": 0,
+                           "finished_at": now})
+            self.store.project_set(pid, fields)
+            feed_post(uid, "digest", f"Project done: {cur['title']}",
+                      report[:200], chat_id=chat_id, important=False)
+            return
+        if verdict == "needs-input" or blocked.is_set():
+            fields.update({"status": "waiting", "next_check_at": 0})
+            self.store.project_set(pid, fields)
+            if not blocked.is_set():
+                feed_post(uid, "needs_you",
+                          f"Project needs you: {cur['title']}",
+                          (final or cur["spec"])[:200],
+                          chat_id=chat_id, important=True, ref_id=None)
+            return
+        fields.update({"status": "running",
+                       "next_check_at": now
+                       + self._project_backoff(checks)})
+        self.store.project_set(pid, fields)

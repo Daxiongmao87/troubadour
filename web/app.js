@@ -409,7 +409,7 @@ async function refreshFeedBadge() {
 
 /* ---------------- shell ---------------- */
 
-const TABS = ['chat', 'feed', 'ideas', 'goals', 'library', 'approvals'];
+const TABS = ['chat', 'feed', 'ideas', 'goals', 'library', 'approvals', 'projects'];
 
 async function renderShell() {
   const app = $('#app');
@@ -781,6 +781,7 @@ function draw() {
   const done = ({
     chat: drawChat, feed: drawFeed, ideas: drawIdeas, goals: drawGoals,
     library: drawLibrary, approvals: drawApprovals, settings: drawSettings,
+    projects: drawProjects,
   }[state.view] || drawChat)(inner);
   Promise.resolve(done).finally(() => {
     sk.remove();
@@ -2591,6 +2592,140 @@ function libPreview(title, text) {
   card.appendChild(close);
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
   document.body.appendChild(ov);
+}
+
+/* ---------------- projects (background agent runs) ---------------- */
+
+const PROJECT_ORDER = ['running', 'waiting', 'queued', 'done', 'failed', 'cancelled'];
+const PROJECT_LIVE = ['queued', 'running', 'waiting'];
+const PROJECT_REPORT_MAX = 160;
+
+/* Transcript rows go through the chat's own renderEvent, one row per
+   event. The chat's grouping layer (ingestRun/actFlush) is deliberately
+   not used: it keeps module-level run buffers that belong to the open
+   chat, and a transcript must not disturb them. */
+function renderTranscriptRows(host, events) {
+  events.forEach((ev, i) => {
+    try {
+      /* the contract carries ts and no seq; renderEvent reads created_at
+         for the time stamp and seq for the row marker. */
+      const row = renderEvent({ ...ev, seq: i, created_at: ev.ts });
+      if (row) {
+        row.dataset.eventSeq = String(i);
+        host.appendChild(row);
+      }
+    } catch (e) {
+      console.error('renderEvent failed at index', i, e);
+      host.appendChild(el('div', 'bubble bubble--system',
+        'This message could not be rendered.'));
+    }
+  });
+}
+
+/* Read-only modal (libPreview precedent). Never navigates and never adds
+   the agent chat to state.chats, which would surface it in the sidebar. */
+async function openProjectTranscript(project) {
+  let data;
+  try {
+    data = await api(`/api/projects/${project.id}/events`);
+  } catch (error) {
+    /* A project removed since the list was drawn closes silently and the
+       list catches up, so the click never dead-ends (gh #36 guard). */
+    let gone = false;
+    try {
+      const rows = (await api('/api/projects')) || [];
+      gone = !rows.some((p) => p.id === project.id);
+    } catch (e) { /* list unreachable: report the original failure */ }
+    if (gone) {
+      if (state.view === 'projects') draw();
+      return;
+    }
+    toast(String(error.message || error), { error: true });
+    return;
+  }
+  const ov = el('div', 'overlay');
+  const card = el('div', 'modal__card lib-preview');
+  card.setAttribute('role', 'dialog');
+  card.appendChild(el('h3', null, data.title || project.title));
+  const body = el('div', 'lib-preview__body');
+  const events = data.events || [];
+  if (!events.length) body.appendChild(el('p', 'field__hint', 'No events yet.'));
+  renderTranscriptRows(body, events);
+  const close = el('button', 'btn btn--ghost btn--sm', 'Close');
+  close.onclick = () => ov.remove();
+  card.append(body, close);
+  ov.appendChild(card);
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  document.body.appendChild(ov);
+}
+
+function projectRow(p) {
+  const item = el('div', 'list-item');
+  item.dataset.id = String(p.id);
+  const mainEl = el('div', 'list-item__main');
+  const firstLine = String(p.last_report || '').split('\n')[0];
+  const report = firstLine.length > PROJECT_REPORT_MAX
+    ? firstLine.slice(0, PROJECT_REPORT_MAX - 1) + '…' : firstLine;
+  const reportEl = el('div', 'list-item__sub', report);
+  reportEl.title = p.last_report || '';
+  mainEl.append(el('div', 'list-item__tool', p.title),
+    reportEl,
+    el('div', 'list-item__meta', `check ${p.checks} of ${p.max_turns}`),
+    el('div', 'list-item__meta',
+      `${p.spent_chars} of ${p.budget_chars} chars`));
+  if ((p.status === 'failed' || p.status === 'cancelled') && p.error) {
+    mainEl.appendChild(el('div', 'list-item__sub', p.error));
+  }
+  const chip = el('span', 'chip', p.status);
+  chip.dataset.status = p.status;
+  item.append(mainEl, chip);
+  const acts = el('div', 'approval__actions');
+  const transcript = el('button', 'btn btn--sm btn--ghost', 'Transcript');
+  transcript.onclick = () => openProjectTranscript(p);
+  acts.appendChild(transcript);
+  if (PROJECT_LIVE.includes(p.status)) {
+    const stop = el('button', 'btn btn--sm btn--danger-ghost', 'Stop');
+    stop.onclick = async () => {
+      /* disabled before the await so a second click cannot POST again */
+      stop.disabled = true;
+      let res;
+      try {
+        res = await api(`/api/projects/${p.id}/stop`, { method: 'POST' });
+      } catch (e) {
+        stop.disabled = false;
+        toast(String(e.message || e), { error: true });
+        return;
+      }
+      if (!res || res.ok !== true) {
+        stop.disabled = false;
+        toast('stop failed', { error: true });
+        return;
+      }
+      if (state.view === 'projects') draw();
+    };
+    acts.appendChild(stop);
+  }
+  item.appendChild(acts);
+  return item;
+}
+
+async function drawProjects(root) {
+  const generation = draw.gen;
+  const rows = (await api('/api/projects')) || [];
+  if (generation !== draw.gen) return;
+  const sec = el('section', 'section');
+  sec.appendChild(el('h2', 'section__title', 'Projects'));
+  if (!rows.length) sec.appendChild(el('p', 'field__hint', 'No projects yet.'));
+  /* an unknown status still gets a group rather than vanishing */
+  const extra = [...new Set(rows.map((r) => r.status))]
+    .filter((s) => !PROJECT_ORDER.includes(s));
+  [...PROJECT_ORDER, ...extra].forEach((status) => {
+    const group = rows.filter((r) => r.status === status);
+    if (!group.length) return;
+    sec.appendChild(el('h4', null, status));
+    group.forEach((p) => sec.appendChild(projectRow(p)));
+  });
+  root.appendChild(sec);
 }
 
 async function drawLibrary(root) {

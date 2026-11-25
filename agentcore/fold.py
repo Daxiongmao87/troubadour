@@ -186,9 +186,11 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
 
     Append-only: the store keeps every row; _replay just stops reading
     below summary["covers_to"]. The cut lands on a human user_message
-    boundary and never eats the current turn or the last _KEEP_TURNS
-    human turns (tool rows follow their user row, so keeping the row
-    keeps the group). Chained summaries fold forward: the head summary
+    boundary -- and on a project chat, on the supervision row carrying
+    turn_boundary (gh #72: the one machine turn that owns its chat) --
+    never eating the current turn or the last _KEEP_TURNS human turns
+    (tool rows follow their user row, so keeping the row keeps the
+    group). Chained summaries fold forward: the head summary
     joins the summarizer input and the new covers_to supersedes the
     old, so each fold shrinks the request again and covered text is
     never re-summarized.
@@ -239,7 +241,8 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
         events = store.events_after(chat_id, covers)
         user_seqs = [ev["seq"] for ev in events
                      if ev["type"] == "user_message"
-                     and ev["payload"].get("source") != "engine"]
+                     and (ev["payload"].get("source") != "engine"
+                          or ev["payload"].get("turn_boundary"))]
         ask_head = ([{"role": "system", "content": _SUMMARIZE_SYS}]
                     + head)
         ask_tail = [{"role": "user", "content": _SUMMARIZE_ASK}]
