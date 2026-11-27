@@ -64,7 +64,8 @@ jobs:
 
   dependency-review:
     name: dependency review
-    if: github.event_name == 'pull_request'
+    # needs the dependency graph, which a private repository only has with GitHub Advanced Security
+    if: github.event_name == 'pull_request' && !github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
