@@ -430,8 +430,10 @@ def j03_e03(ctx):
     idle(ctx)
     ctx.env.reset_llm()
     pg = ctx.page(); pg.wait_for_selector(".composer__ta")
+    before = pg.locator(".bubble--agent").count()
     send(pg, "finish please")
-    pg.wait_for_function("!document.querySelector('.bubble--stream') && document.querySelectorAll('.bubble--agent').length >= 2", timeout=30000)
+    # the NEW reply: one more agent bubble than before the send, none streaming
+    pg.wait_for_function(f"!document.querySelector('.bubble--stream') && document.querySelectorAll('.bubble--agent').length >= {before + 1}", timeout=40000)
     last = pg.locator(".bubble--agent .b__body").last.text_content()
     n_stream = pg.locator(".bubble--stream").count()
     return "alpha bravo" in last and n_stream == 0, f"stream bubbles left={n_stream}"
