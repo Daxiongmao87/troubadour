@@ -262,6 +262,8 @@ def main():
                           body=json.dumps({"detail": "nope"}))
         pg.route("**/api/ideas/*", bad_all)
         card.locator("button[data-action=delete]").click()
+        # a hard delete asks first (feed.js ideaCard): confirm it
+        pg.locator(".modal__card .btn--danger-ghost").click()
         pg.wait_for_timeout(900)
         still = pg.locator(".card:has-text('OPT74 idea')").count() >= 1
         toasted2 = pg.locator(".toast--error", has_text="nope").count() >= 1
