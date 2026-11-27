@@ -141,7 +141,7 @@ def seed(store, tmp, uid):
 
 
 def open_settings(pg):
-    pg.locator("button:has-text('⚙ Settings')").first.click()
+    pg.locator(".sidebar__foot button:has-text('Settings')").first.click()
     pg.wait_for_selector("#set-proactive", timeout=8000)
 
 

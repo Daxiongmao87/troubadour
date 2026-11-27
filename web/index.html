@@ -5,7 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <title>Troubadour</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/shell.css">
+  <link rel="stylesheet" href="css/chat.css">
+  <link rel="stylesheet" href="css/views.css">
+  <link rel="stylesheet" href="css/overlays.css">
+  <link rel="stylesheet" href="css/responsive.css">
 </head>
 <body>
   <div id="app" class="app"></div>
@@ -13,6 +18,7 @@
   <!-- classic scripts, one shared global scope, order matters: each file
        may call earlier ones at load time, later ones only at run time;
        sandbox.js ends with the boot call, so it stays last. -->
+  <script src="icons.js"></script>
   <script src="markdown.js"></script>
   <script src="core.js"></script>
   <script src="shell.js"></script>

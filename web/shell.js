@@ -6,16 +6,23 @@
 /* ---------------- shell ---------------- */
 
 const TABS = ['chat', 'feed', 'ideas', 'goals', 'library', 'approvals', 'projects'];
+const TAB_ICONS = { chat: 'chat', feed: 'feed', ideas: 'bulb', goals: 'target',
+  library: 'folder', approvals: 'shield', projects: 'layers' };
 
 async function renderShell() {
   const app = $('#app');
   app.textContent = '';
-  const shell = el('div', 'app-shell');
+  const shell = el('div', 'app-shell' + (state.paneOpen ? ' has-pane' : ''));
   /* sidebar */
   const side = el('aside', 'sidebar');
+  side.setAttribute('aria-label', 'Chats');
   const sHead = el('div', 'sidebar__head');
-  sHead.appendChild(el('span', 'wordmark', 'T'));
-  const newBtn = el('button', 'sidebar__new', '＋ New chat');
+  const brand = el('div', 'brand');
+  brand.append(brandMark(30), el('span', 'brand__name', 'Troubadour'));
+  sHead.appendChild(brand);
+  side.appendChild(sHead);
+  const newBtn = el('button', 'sidebar__new');
+  newBtn.append(icon('plus', { size: 17 }), el('span', null, 'New chat'));
   newBtn.onclick = () => memGuard(async () => {
     /* gh #48: New chat is a side chat. gh #64: side threads are always
        visible now, so nothing has to be expanded for the new row to
@@ -24,32 +31,47 @@ async function renderShell() {
       { body: { title: 'New chat', kind: 'side' } });
     await loadChats(); state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
   });
-  sHead.appendChild(newBtn);
-  side.appendChild(sHead);
+  side.appendChild(newBtn);
   const list = el('nav', 'sidebar__list');
+  list.setAttribute('aria-label', 'Chat list');
   side.appendChild(list);
   const foot = el('div', 'sidebar__foot');
-  const setBtn = el('button', null, '⚙ Settings');
-  setBtn.onclick = () => nav('settings');
-  const outBtn = el('button', null, '⎋ Sign out');
-  outBtn.onclick = async () => { await api('/api/logout', { method: 'POST' }); renderAuth(); };
-  const agentBtn = el('button', null,
-    '🤖 agent chats: ' + (state.showAgent ? 'shown' : 'hidden'));
+  const agentBtn = el('button', 'sidebar__toggle');
+  const agentLabel = el('span');
+  const paintAgent = () => {
+    agentLabel.textContent = 'agent chats: ' + (state.showAgent ? 'shown' : 'hidden');
+    agentBtn.setAttribute('aria-pressed', String(!!state.showAgent));
+  };
+  agentBtn.append(icon('bot', { size: 17 }), agentLabel);
+  paintAgent();
   agentBtn.title = 'Show or hide chats created by subagents (gh #35, '
-    'gh #64: the kind is agent)';
+    + 'gh #64: the kind is agent)';
   agentBtn.onclick = () => {
     state.showAgent = !state.showAgent;
     localStorage.setItem('tb-showside', state.showAgent ? '1' : '0');
-    agentBtn.textContent = '🤖 agent chats: ' +
-      (state.showAgent ? 'shown' : 'hidden');
+    paintAgent();
     loadChats();
   };
-  foot.append(agentBtn, setBtn, outBtn);
+  const setBtn = el('button');
+  setBtn.append(icon('settings', { size: 17 }), el('span', null, 'Settings'));
+  setBtn.onclick = () => nav('settings');
+  const themeBtn = el('button', 'sidebar__icon theme-toggle');
+  themeBtn.setAttribute('aria-label', 'Dark mode');
+  themeBtn.onclick = () => setTheme(state.theme !== 'dark');
+  const outBtn = el('button');
+  outBtn.append(icon('logout', { size: 17 }), el('span', null, 'Sign out'));
+  outBtn.onclick = async () => { await api('/api/logout', { method: 'POST' }); renderAuth(); };
+  const row = el('div', 'sidebar__row');
+  row.append(setBtn, themeBtn);
+  foot.append(agentBtn, row, outBtn);
   side.appendChild(foot);
+  setTheme(state.theme === 'dark');
   /* main */
   const main = el('main', 'main');
   const header = el('header', 'header');
-  const burger = el('button', 'hamburger', '☰');
+  const burger = el('button', 'hamburger');
+  burger.appendChild(icon('menu', { size: 20 }));
+  burger.setAttribute('aria-label', 'Open the chat list');
   const closeSide = () => {
     side.classList.remove('open');
     const s = side.nextElementSibling;
@@ -63,9 +85,13 @@ async function renderShell() {
     side.after(scrim);
   };
   const tabs = el('nav', 'header__tabs');
+  tabs.setAttribute('aria-label', 'Sections');
   TABS.forEach((t) => {
-    const b = el('button', 'tab', t[0].toUpperCase() + t.slice(1));
+    const b = el('button', 'tab');
+    b.append(icon(TAB_ICONS[t], { size: 16 }),
+      el('span', 'tab__label', t[0].toUpperCase() + t.slice(1)));
     b.dataset.tab = t;
+    b.title = t[0].toUpperCase() + t.slice(1);
     b.onclick = () => nav(t);
     tabs.appendChild(b);
   });
@@ -79,16 +105,23 @@ async function renderShell() {
   st.title = 'ready';
   st.setAttribute('aria-label', 'ready');
   st.setAttribute('aria-live', 'polite');
-  av.append(circle, nm, st);
+  const txt = el('span', 'avatar__text');
+  txt.append(nm, st);
+  av.append(circle, txt);
   av.title = `${who} — today`;
+  av.setAttribute('aria-label', `${who}: what I did today`);
   av.onclick = showActivity;
-  const paneBtn = el('button', 'header__toggle', '🖥 Sandbox');
+  const paneBtn = el('button', 'header__toggle');
+  paneBtn.append(icon('monitor', { size: 17 }), el('span', 'btn__text', 'Sandbox'));
+  paneBtn.setAttribute('aria-label', 'Sandbox desktop');
+  paneBtn.title = 'Watch or take over the agent\'s desktop';
   paneBtn.setAttribute('aria-pressed', String(!!state.paneOpen));
   paneBtn.onclick = () => memGuard(() => {
     state.paneOpen = !state.paneOpen;
     localStorage.setItem('tb-pane', state.paneOpen ? '1' : '0');
     paneBtn.setAttribute('aria-pressed', String(state.paneOpen));
     pane.classList.toggle('open', state.paneOpen);
+    shell.classList.toggle('has-pane', state.paneOpen);
     draw();
   });
   /* gh #59: taking the desktop has to read from every view. The pane's
@@ -102,7 +135,10 @@ async function renderShell() {
     el('span', 'header__takeover__short', 'Your control'));
   tkChip.hidden = true;
   tkChip.title = 'You hold the desktop - the agent is paused';
-  header.append(burger, tabs, av, tkChip, paneBtn);
+  /* phones: the tab strip moves to a bottom bar, so the header names
+     where you are instead */
+  const hTitle = el('span', 'header__title', 'Chat');
+  header.append(burger, hTitle, tabs, tkChip, av, paneBtn);
   main.appendChild(header);
   const content = el('div', 'content');
   const inner = el('div', 'content__inner');
@@ -134,7 +170,8 @@ async function renderShell() {
   if (state.paneOpen) pane.classList.add('open');
   const pHead = el('div', 'pane__head');
   pHead.appendChild(el('h3', null, 'Sandbox desktop'));
-  const pClose = el('button', 'pane__close', '✕');
+  const pClose = el('button', 'pane__close');
+  pClose.appendChild(icon('x', { size: 18 }));
   pClose.title = pClose.ariaLabel = 'Close the sandbox pane';
   pClose.onclick = paneBtn.onclick;
   pHead.appendChild(pClose);
@@ -248,7 +285,8 @@ function threadRow(c, anchored) {
   row.appendChild(title);
   if (anchored) return row; /* gh #48: the anchor is fixed */
   /* gh #9: chat delete is reversible — 5 s undo toast, DELETE after */
-  const del = el('button', 'thread__del', '🗑');
+  const del = el('button', 'thread__del');
+  del.appendChild(icon('trash', { size: 15 }));
   del.title = del.ariaLabel = 'Delete chat';
   del.onclick = () => {
     memGuard(async () => {
@@ -273,7 +311,8 @@ function threadRow(c, anchored) {
       }, 5000);
     });
   };
-  const ren = el('button', 'thread__del', '✎');
+  const ren = el('button', 'thread__del');
+  ren.appendChild(icon('pencil', { size: 15 }));
   ren.title = ren.ariaLabel = 'Rename chat';
   ren.onclick = () => {
     promptModal('Chat title', c.title || 'Chat', async (t) => {
@@ -369,17 +408,38 @@ function draw() {
      double-append mounts every id in the view twice. Async views
      check draw.gen after their first await. */
   draw.gen = (draw.gen || 0) + 1;
+  const generation = draw.gen;
+  /* a reload returns to the section you were in, not always to Chat */
+  try { localStorage.setItem('tb-view', state.view); } catch (e) { /* private mode */ }
   inner.textContent = '';
   const sk = drawSkeleton();
   inner.appendChild(sk);
-  document.querySelectorAll('.tab').forEach((b) =>
-    b.classList.toggle('is-active', b.dataset.tab === state.view));
+  document.querySelectorAll('.tab').forEach((b) => {
+    const on = b.dataset.tab === state.view;
+    b.classList.toggle('is-active', on);
+    if (on) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  const ht = $('.header__title');
+  if (ht) ht.textContent = state.view[0].toUpperCase() + state.view.slice(1);
   const done = ({
     chat: drawChat, feed: drawFeed, ideas: drawIdeas, goals: drawGoals,
     library: drawLibrary, approvals: drawApprovals, settings: drawSettings,
     projects: drawProjects,
   }[state.view] || drawChat)(inner);
-  Promise.resolve(done).finally(() => {
+  /* A tab whose data cannot be loaded says so, with a way to try again:
+     the rejection used to vanish, leaving a blank page after the
+     skeleton and no clue why. */
+  const failed = Promise.resolve(done).catch((err) => {
+    if (generation !== draw.gen) return;
+    const msg = String((err && err.message) || err);
+    toast(msg, { error: true });
+    const retry = el('button', 'btn btn--primary', 'Try again');
+    retry.onclick = () => draw();
+    inner.textContent = '';
+    inner.appendChild(emptyState('alert', "Couldn't load this page", msg, retry));
+  });
+  failed.finally(() => {
     sk.remove();
     if (state.view !== 'chat') {
       const sc = $('.content');

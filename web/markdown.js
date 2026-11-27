@@ -172,6 +172,11 @@ function copyBlock(text, btn) {
 }
 
 function makeCodeBlock(code) {
+  /* wrapper > pre.codeblock + button: the Copy button is positioned on
+     the WRAPPER, so a long line scrolling inside the pre never carries it
+     off-screen or lets it sit on top of the code. */
+  const wrap = document.createElement('div');
+  wrap.className = 'codeblock-wrap';
   const pre = document.createElement('pre');
   pre.className = 'codeblock';
   const c = document.createElement('code');
@@ -182,8 +187,8 @@ function makeCodeBlock(code) {
   btn.className = 'codeblock__copy';
   btn.textContent = 'Copy';
   btn.addEventListener('click', () => copyBlock(c.textContent, btn));
-  pre.appendChild(btn);
-  return pre;
+  wrap.append(pre, btn);
+  return wrap;
 }
 
 function renderBlockquote(lines, i) {

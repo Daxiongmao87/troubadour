@@ -5,26 +5,37 @@
 
 /* ---------------- chat ---------------- */
 
+/* A fresh account has an anchor chat but no model, so the "No model
+   configured" empty state (which needs NO chat) could never show: the
+   first thing a new user met was an empty composer that answered with an
+   error. This banner sits above the chat until an endpoint is saved. */
+function setupBanner() {
+  const b = el('div', 'setup-banner');
+  b.setAttribute('role', 'status');
+  b.appendChild(icon('info', { size: 18 }));
+  b.appendChild(el('span', null, 'Connect a model to start. Troubadour works with any OpenAI-compatible endpoint.'));
+  const go = el('button', 'btn btn--sm btn--primary', 'Open Settings');
+  go.onclick = () => nav('settings');
+  b.appendChild(go);
+  return b;
+}
+
 function drawChat(root) {
   if (!state.chatId) {
     if (!state.llmSet) {
       /* gh #4: first-run dead end — offer the one action that works */
-      const c = el('div', 'empty');
-      c.append(el('div', 'empty__title', 'No model configured'),
-        el('p', null, 'Point Troubadour at an OpenAI-compatible endpoint to start.'));
-      const b = el('button', 'btn btn--primary btn--sm', 'Configure model');
+      const b = el('button', 'btn btn--primary', 'Configure model');
       b.onclick = () => nav('settings');
-      c.appendChild(b);
-      root.appendChild(c);
+      root.appendChild(emptyState('settings', 'No model configured',
+        'Point Troubadour at an OpenAI-compatible endpoint to start.', b));
       return;
     }
-    const e = el('div', 'empty');
-    e.append(el('div', 'empty__title', 'Start a chat'),
-      el('p', null, 'New chat in the sidebar — your agent answers through it.'));
-    root.appendChild(e);
+    root.appendChild(emptyState('chat', 'Start a chat',
+      'New chat in the sidebar — your agent answers through it.'));
     return;
   }
   const chat = el('section', 'chat');
+  if (!state.llmSet) chat.appendChild(setupBanner());
   chat.appendChild(chatbar());
   const scroll = el('div', 'chat__scroll');
   const inner = el('div', 'chat__inner');
@@ -32,7 +43,8 @@ function drawChat(root) {
   /* gh #18: off-screen replies surface the pill. gh #41: the pill is
      the general jump-to-latest control - position-driven, not event-
      only (see pillSync); clicking pins and hides. */
-  const pill = el('button', 'newmsg', '↓ Jump to latest');
+  const pill = el('button', 'newmsg');
+  pill.append(icon('arrowDown', { size: 15 }), el('span', null, 'Jump to latest'));
   pill.hidden = true;
   pill.onclick = () => {
     const sc = $('.content');
@@ -55,7 +67,8 @@ function drawChat(root) {
   /* gh #45: paperclip picks files; each one uploads immediately to
      POST /api/uploads (extension allow-list + size cap are server-side)
      and waits as a removable chip until the send carries its id. */
-  const clip = el('button', 'composer__clip', '📎');
+  const clip = el('button', 'composer__clip');
+  clip.appendChild(icon('paperclip', { size: 19 }));
   clip.title = 'Attach files';
   clip.setAttribute('aria-label', 'Attach files');
   const fileIn = el('input', 'composer__file');

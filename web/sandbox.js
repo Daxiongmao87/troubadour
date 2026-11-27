@@ -143,7 +143,9 @@ function ago(epoch) {
   const s = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
   if (s < 45) return 'just now';
   if (s < 3600) return Math.round(s / 60) + 'm ago';
-  return Math.round(s / 3600) + 'h ago';
+  if (s < 2 * 86400) return Math.round(s / 3600) + 'h ago';
+  if (s < 45 * 86400) return Math.round(s / 86400) + 'd ago';
+  return new Date(epoch * 1000).toLocaleDateString();
 }
 
 async function showActivity() {
@@ -152,7 +154,8 @@ async function showActivity() {
   const head = el('div', 'panel__head');
   const who = state.user?.agent_name || 'Assistant';
   head.appendChild(el('h3', null, `${who} — today`));
-  const close = el('button', 'pane__close', '✕');
+  const close = el('button', 'pane__close');
+  close.appendChild(icon('x', { size: 18 }));
   close.title = close.ariaLabel = 'Close activity panel';
   close.onclick = () => overlay.remove();
   head.appendChild(close);
@@ -160,7 +163,7 @@ async function showActivity() {
   panel.append(head, body);
   overlay.appendChild(panel);
   overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
-  document.body.appendChild(overlay);
+  mountModal(overlay, panel, `${who} - today`, close);
   const today = new Date().toDateString();
   for (const c of state.chats) {
     const evs = await api(`/api/chats/${c.id}/events?after=0`);
@@ -223,6 +226,8 @@ async function showActivity() {
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   try {
     state.user = await api('/api/me');
+    const saved = localStorage.getItem('tb-view');
+    if (saved && (TABS.includes(saved) || saved === 'settings')) state.view = saved;
     renderShell();
     refreshApprovalBadge();
     /* gh #59: the control flag rides the poll that already exists; a
