@@ -37,7 +37,7 @@ class PlanningMixin:
     def goal_list(self, user_id):
         rows = self._conn.execute(
             "SELECT id, title, subtitle, section, done, created_at "
-            "FROM goals WHERE user_id = ? ORDER BY created_at DESC",
+            "FROM goals WHERE user_id = ? ORDER BY created_at DESC, id DESC",
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
@@ -100,7 +100,7 @@ class PlanningMixin:
             "SELECT id, title, body, source, state, created_at, "
             "link_kind, link_id "
             "FROM ideas WHERE user_id = ? AND state != 'dismissed' "
-            "ORDER BY created_at DESC",
+            "ORDER BY created_at DESC, id DESC",
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
@@ -167,7 +167,7 @@ class PlanningMixin:
         rows = self._conn.execute(
             "SELECT id, title, body, source, created_at FROM ideas "
             "WHERE user_id = ? AND state = 'dismissed' "
-            "ORDER BY created_at DESC",
+            "ORDER BY created_at DESC, id DESC",
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 

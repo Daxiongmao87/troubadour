@@ -36,7 +36,7 @@ class FilesMixin:
     def artifacts_list(self, user_id):
         rows = self._conn.execute(
             "SELECT id, chat_id, title, kind, path, created_at "
-            "FROM artifacts WHERE user_id = ? ORDER BY created_at DESC",
+            "FROM artifacts WHERE user_id = ? ORDER BY created_at DESC, id DESC",
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 

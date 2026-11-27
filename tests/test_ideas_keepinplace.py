@@ -100,6 +100,9 @@ def main():
             check("scroll position settable (control)", tab_top(pg) >= 550,
                   f"top={tab_top(pg)}")
 
+            # The list is newest first, so the first card is the newest idea, whichever that is.
+            first_idea = (pg.locator(".card:has(button:has-text(\"Let's do it\")) .card__title")
+                          .first.text_content() or "").split()[0]
             pg.locator(".card button:has-text(\"Let's do it\")").first.click()
             time.sleep(1.5)
             check("'Let's do it' keeps you on Ideas",
@@ -117,10 +120,18 @@ def main():
 
             landed = wait_for(lambda: any(
                 e.get("type") == "user_message"
-                and "idea00" in str(e.get("payload", {}).get("text", ""))
+                and first_idea in str(e.get("payload", {}).get("text", ""))
                 for e in s.get(f"{BASE}/api/chats/{cid}/events",
                                timeout=5).json()), 40)   # 12 s was too tight at load 40
-            check("message still delivered to chat", landed)
+            diag = ""
+            if not landed:      # say where the message went, for whoever reads the failure
+                for c in s.get(f"{BASE}/api/chats", timeout=5).json():
+                    evs = s.get(f"{BASE}/api/chats/{c['id']}/events", timeout=5).json()
+                    diag += f" chat {c['id']} ({c.get('title')!r}): {[e['type'] for e in evs][-4:]};"
+                diag += f" UI chat={pg.evaluate('state.chatId')} ws={pg.evaluate('state.ws && state.ws.readyState')}"
+            if diag:
+                print("DIAG", diag, flush=True)
+            check("message still delivered to chat", landed, diag)
 
             if act:
                 pg.locator(".toast__action:has-text('Open chat')").first.click()

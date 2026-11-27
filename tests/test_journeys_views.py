@@ -641,7 +641,7 @@ def j10_e04(ctx):
     pressed = pg.evaluate("""async () => {
       const row = [...document.querySelectorAll('.thread')].find(r => r.textContent.includes('Renamed chat'));
       row.querySelector("[aria-label='Delete chat']").click();
-      for (let i = 0; i < 300; i++) {
+      for (let i = 0; i < 4000; i++) {          // up to 20 s for the toast on a loaded host
         const undo = document.querySelector('.toast__action');
         if (undo) { undo.click(); return true; }
         await new Promise(r => setTimeout(r, 5));

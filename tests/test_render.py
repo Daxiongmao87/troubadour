@@ -46,7 +46,14 @@ def main() -> None:
             "c => document.cookie = 'tb_session=' + c + '; path=/'", cookie)
         page.goto(BASE, wait_until="networkidle")
         page.wait_for_selector(".sidebar__new", timeout=30000)
+        # The boot view already has a composer hint, so waiting for the hint after the click
+        # proves nothing: the new chat is only current once state.chatId has moved. Reading
+        # the id earlier (loaded host, slow /api/chats) seeded events into the OLD chat, and
+        # every later check measured an empty chat.
+        before = page.evaluate("state.chatId")
         page.click(".sidebar__new")
+        page.wait_for_function("(b) => state.chatId && state.chatId !== b", arg=before,
+                               timeout=30000)
         page.wait_for_selector(".composer__hint", timeout=30000)
         chat_id = page.evaluate("state.chatId")
 

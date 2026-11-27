@@ -465,7 +465,7 @@ def j03_e05(ctx):
     send(pg, "first")
     pg.wait_for_selector(".bubble--stream", timeout=8000)
     send(pg, "second")
-    pg.wait_for_selector(".queued-row", timeout=4000)
+    pg.wait_for_selector(".queued-row button >> nth=1", timeout=8000)   # the row, with both its buttons
     btns = pg.locator(".queued-row button").all_text_contents()
     ctx.shot(pg)
     return len(btns) >= 2, str(btns)
