@@ -86,7 +86,8 @@ function openLightbox(src, name, raw) {
   b.onclick = (e) => e.stopPropagation();
   box.appendChild(b);
   box.onclick = () => box.remove();
-  document.body.appendChild(box);
+  /* Esc closes it and focus returns to the thumbnail (audit U-2) */
+  mountModal(box, box, name || 'Image', b);
 }
 
 /* gh #76: a picture the model can no longer see says so in the
