@@ -77,7 +77,9 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       # The pixel suites measure text, so they need the font the layouts were drawn with.
       - name: Install Noto Sans
-        run: sudo apt-get install -y --no-install-recommends fonts-noto-core
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-core
       - name: Run the browser suites (pixel and journey checks)
         env:
           J: "4"

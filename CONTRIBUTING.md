@@ -57,8 +57,16 @@ Ubuntu); with another default font a few line-count assertions will differ.
 Dependabot opens weekly pull requests for Python pins and for the pinned GitHub Actions.
 Actions are pinned to commit SHAs on purpose; let Dependabot move them.
 
-Maintainers: `scripts/protect_main.sh` applies `.github/rulesets/main.json` (pull request
-required, the checks above required, no force pushes, linear history) to the default branch.
+Maintainers:
+
+- `scripts/harden_repo.sh` (once, after the repository is public) turns on Dependabot alerts and
+  security updates, private vulnerability reporting, secret scanning with push protection, and
+  squash-only merges titled by the PR title. `DESCRIPTION=... TOPICS=a,b,c` set those too.
+- `scripts/protect_main.sh` applies `.github/rulesets/main.json` (pull request required, the
+  checks above required, no force pushes, linear history) to the default branch.
+- A release: bump `version` in `pyproject.toml`, move *Unreleased* in `CHANGELOG.md` under the new
+  version and date, merge, then `git tag -a vX.Y.Z -m "Troubadour vX.Y.Z"` and
+  `gh release create vX.Y.Z --notes-from-tag` (or paste the changelog section).
 
 ## Security
 
