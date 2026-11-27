@@ -495,16 +495,45 @@ function renderEvent(ev) {
   }
   if (t === 'approval_request') return renderApproval(ev, p);
   if (t === 'approval_resolved') {
-    const chip = el('div', 'list-item');
-    chip.appendChild(el('span', `chip chip--${p.decision === 'deny' ? 'deny'
-      : p.decision === 'always' ? 'always' : 'allow'}`, String(p.decision)));
-    return chip;
+    /* the card it belongs to settles in place; only an orphan (its
+       request row is not in this transcript) earns a row of its own */
+    const card = document.querySelector(
+      `.approval[data-approval-id="${p.approval_id}"]`);
+    if (card) { settleApproval(card, p.decision); return null; }
+    const row = el('div', 'bubble bubble--system');
+    row.appendChild(decisionChip(p.decision));
+    return row;
   }
   return el('div', 'bubble bubble--system', t);
 }
 
+/* The words a decision wears. The wire value ("allow_once") is a token,
+   not something a person should read. */
+const DECISION_LABEL = { allow_once: 'allowed', always: 'always allowed',
+  deny: 'denied', expired: 'expired' };
+function decisionChip(decision) {
+  const kind = decision === 'deny' ? 'deny' : decision === 'always' ? 'always'
+    : decision === 'expired' ? 'expired' : 'allow';
+  return el('span', `chip chip--${kind}`, DECISION_LABEL[decision] || decision);
+}
+
+/* Settle an approval card in place: the buttons go, the decision stays.
+   One owner for the three ways a card gets decided - its own buttons, the
+   Approvals tab, or a restart - and for history replay, where the stored
+   approval_resolved row used to render as a SECOND row under a card that
+   still showed live Allow/Deny buttons. */
+function settleApproval(card, decision) {
+  card.classList.add('approval--resolved');
+  const actions = card.querySelector('.approval__actions');
+  if (actions) {
+    actions.textContent = '';
+    actions.appendChild(decisionChip(decision));
+  }
+}
+
 function renderApproval(ev, p) {
   const card = el('div', 'approval');
+  card.dataset.approvalId = String(p.approval_id);
   card.appendChild(el('div', 'approval__tool', `Approve ${p.tool}?`));
   card.appendChild(el('div', 'approval__purpose', p.purpose || JSON.stringify(p.args).slice(0, 200)));
   const actions = el('div', 'approval__actions');
@@ -512,11 +541,9 @@ function renderApproval(ev, p) {
     /* gh #74: the chip lands on click; a refused request puts the
        buttons back with a toast (the shared rollback idiom). */
     const prev = Array.from(actions.childNodes);
-    const chip = `chip chip--${decision === 'deny'
-      ? 'deny' : decision === 'always' ? 'always' : 'allow'}`;
     const paint = (on) => {
       actions.textContent = '';
-      if (on) actions.appendChild(el('span', chip, decision));
+      if (on) actions.appendChild(decisionChip(decision));
       else prev.forEach((n) => actions.appendChild(n));
     };
     optimistic(() => { paint(true); refreshApprovalBadge(); },

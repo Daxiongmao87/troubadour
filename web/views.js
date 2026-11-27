@@ -101,10 +101,8 @@ function menuDismiss(m) {
 async function drawGoals(root) {
   const goals = await api('/api/goals');
   const sec = el('section', 'section');
-  const title = el('h2', 'section__title', 'Goals');
-  sec.appendChild(title);
-  const create = el('div', 'create-row');
-  const add = el('button', 'btn btn--sm btn--primary', 'Add');
+  const add = el('button', 'btn btn--primary');
+  add.append(icon('plus', { size: 16 }), el('span', null, 'Add'));
   add.onclick = () => {
     modalForm('New goal', [
       { key: 'title', label: 'Title', value: '' },
@@ -120,8 +118,8 @@ async function drawGoals(root) {
       draw();
     });
   };
-  create.append(add);
-  sec.appendChild(create);
+  sec.appendChild(pageHead('Goals',
+    'What you are working toward, and what your agent is keeping an eye on.', add));
 
   [['tracking', 'Tracking', 'dot dot--ok'], ['goal', 'Goals', 'dot']].forEach(
     ([key, label, dotCls]) => {
@@ -302,15 +300,21 @@ async function drawProjects(root) {
   const rows = (await api('/api/projects')) || [];
   if (generation !== draw.gen) return;
   const sec = el('section', 'section');
-  sec.appendChild(el('h2', 'section__title', 'Projects'));
-  if (!rows.length) sec.appendChild(el('p', 'field__hint', 'No projects yet.'));
+  sec.appendChild(pageHead('Projects',
+    'Long-running work your agent supervises on its own.'));
+  if (!rows.length) {
+    sec.appendChild(emptyState('layers', 'No projects yet',
+      'Ask your agent to take on something big and it will run as a project you can follow here.'));
+  }
   /* an unknown status still gets a group rather than vanishing */
   const extra = [...new Set(rows.map((r) => r.status))]
     .filter((s) => !PROJECT_ORDER.includes(s));
   [...PROJECT_ORDER, ...extra].forEach((status) => {
     const group = rows.filter((r) => r.status === status);
     if (!group.length) return;
-    sec.appendChild(el('h4', null, status));
+    const gt = el('div', 'group-title', status[0].toUpperCase() + status.slice(1));
+    gt.appendChild(el('span', 'group-title__count', String(group.length)));
+    sec.appendChild(gt);
     group.forEach((p) => sec.appendChild(projectRow(p)));
   });
   root.appendChild(sec);
@@ -319,11 +323,11 @@ async function drawProjects(root) {
 async function drawLibrary(root) {
   const arts = await api('/api/artifacts');
   const sec = el('section', 'section');
-  sec.appendChild(el('h2', 'section__title', 'Library'));
+  sec.appendChild(pageHead('Library',
+    'Files your agent has kept for you.'));
   const grid = el('div', 'lib-grid');
   if (!(arts || []).length) {
-    grid.appendChild(el('div', 'empty__title', 'Nothing created yet'));
-    grid.appendChild(el('div', 'empty--section',
+    sec.appendChild(emptyState('folder', 'Nothing created yet',
       'Files your agent produces land here automatically.'));
   }
   (arts || []).forEach((a) => {
@@ -351,18 +355,26 @@ async function drawLibrary(root) {
 
 async function drawApprovals(root) {
   const sec = el('section', 'section');
-  sec.appendChild(el('h2', 'section__title', 'Approvals'));
+  sec.appendChild(pageHead('Approvals',
+    'Your agent asks here before it changes anything.'));
   let approvals = [];
   try { approvals = await api('/api/approvals'); } catch (e) { approvals = []; }
-  (approvals || []).slice().reverse().forEach((a) => {
+  /* pending first (these are waiting on you), then history, each newest
+     first; the list used to be oldest-first, burying a pending request
+     under every decision ever made */
+  const order = (approvals || []).slice().sort((x, y) =>
+    (y.status === 'pending') - (x.status === 'pending') || y.id - x.id);
+  order.forEach((a) => {
     const item = el('div', 'list-item');
     const mainEl = el('div', 'list-item__main');
     mainEl.append(el('div', 'list-item__tool', a.tool),
       el('div', 'list-item__sub', a.purpose || ''));
     const chipCls = (pend, dec) => `chip chip--${pend ? 'pending'
-      : dec === 'deny' ? 'deny' : dec === 'always' ? 'always' : 'allow'}`;
+      : dec === 'deny' ? 'deny' : dec === 'always' ? 'always'
+        : dec === 'expired' ? 'expired' : 'allow'}`;
     const pend = a.status === 'pending';
-    const chip = el('span', chipCls(pend, a.decision), pend ? 'pending' : a.decision);
+    const chip = el('span', chipCls(pend, a.decision),
+      pend ? 'pending' : (DECISION_LABEL[a.decision] || a.decision));
     item.append(mainEl, chip);
     if (pend) {
       /* gh #32: act from the list itself — a blocked turn must be
@@ -374,7 +386,7 @@ async function drawApprovals(root) {
           await api(`/api/approvals/${a.id}`, { body: { decision } });
           acts.remove();
           chip.className = chipCls(false, decision);
-          chip.textContent = decision;
+          chip.textContent = DECISION_LABEL[decision] || decision;
           refreshApprovalBadge();
         } catch (e) { toast(String(e.message || e), { error: true }); }
       };
@@ -392,8 +404,10 @@ async function drawApprovals(root) {
     }
     sec.appendChild(item);
   });
-  if (!(approvals || []).length) sec.appendChild(el('div', 'empty--section',
-    'Nothing yet — your agent asks here before it acts.'));
+  if (!(approvals || []).length) {
+    sec.appendChild(emptyState('shield', 'Nothing to approve',
+      'Your agent asks here before it acts. Decisions you make stay listed.'));
+  }
   root.appendChild(sec);
 }
 

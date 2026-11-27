@@ -14,11 +14,13 @@ async function drawFeed(root) {
   const pendingIds = await pendingApprovalIds();
   if (generation !== draw.gen) return;
   const sec = el('section', 'section');
-  sec.appendChild(el('h2', 'section__title', 'Feed'));
+  sec.appendChild(pageHead('Feed',
+    'What your agent found, finished, or needs from you.'));
   sec.appendChild(feedPromptForm(data.prompt || ''));
   const list = el('div', 'feed-list');
   if (!items.length) {
-    list.appendChild(el('div', 'empty--section', 'Posts will appear here as your agent gets to know your interests.'));
+    list.appendChild(emptyState('feed', 'Your Feed is empty',
+      'Posts will appear here as your agent gets to know your interests.'));
   }
   items.forEach((i) => list.appendChild(feedItem(i, pendingIds)));
   /* gh #61: the table is append-only and its read was uncapped, so the
@@ -100,8 +102,8 @@ function feedKindLabel(k) {
 /* gh #61 G3: the glyph a card leads with. The tile replaces the word
    chip on every kind except needs_you - the glyph already says
    "Found"; a decision waiting on the user says it better in a word. */
-const FEED_GLYPH = { post: '✨', work_done: '✅', found: '🔍',
-  alert: '⚠️', digest: '📋', needs_you: '🖐' };
+const FEED_ICON = { post: 'sparkle', work_done: 'check', found: 'search',
+  alert: 'alert', digest: 'file', needs_you: 'hand' };
 /* gh #43: the approvals still pending, derived from the approvals list
    the app already polls for the badge. A needs_you feed row is actionable
    inline only while its ref_id names one of these. */
@@ -123,11 +125,9 @@ function feedApprovalActions(refId) {
   const resolve = (decision) => {
     /* gh #74: same rollback idiom as the inline approval card. */
     const prev = Array.from(actions.childNodes);
-    const chip = `chip chip--${decision === 'deny'
-      ? 'deny' : decision === 'always' ? 'always' : 'allow'}`;
     const paint = (on) => {
       actions.textContent = '';
-      if (on) actions.appendChild(el('span', chip, decision));
+      if (on) actions.appendChild(decisionChip(decision));
       else prev.forEach((n) => actions.appendChild(n));
     };
     optimistic(() => { paint(true); refreshApprovalBadge(); },
@@ -154,7 +154,9 @@ function feedItem(i, pendingIds) {
   row.dataset.kind = i.kind;
   /* gh #61 G3/G8: the card leads with a kind tile; the word chip is
      gone except on needs_you, where actionable urgency earns a word. */
-  const tile = el('div', 'feed-tile', FEED_GLYPH[i.kind] || '✨');
+  const tile = el('div', 'feed-tile');
+  tile.dataset.icon = FEED_ICON[i.kind] || 'sparkle';
+  tile.appendChild(icon(tile.dataset.icon, { size: 18 }));
   const kind = i.kind === 'needs_you'
     ? el('span', 'feed-kind chip', feedKindLabel(i.kind)) : null;
   const title = el('div', 'feed-title card__title', i.title);
@@ -166,8 +168,8 @@ function feedItem(i, pendingIds) {
      already trusts renderMarkdown; the Feed now uses the same renderer. */
   const body = el('div', 'feed-body card__body');
   body.appendChild(renderMarkdown(i.body || ''));
-  const meta = el('div', 'feed-meta card__meta',
-    new Date((i.created_at || 0) * 1000).toLocaleString());
+  const meta = el('div', 'feed-meta card__meta', ago(i.created_at || 0));
+  meta.title = new Date((i.created_at || 0) * 1000).toLocaleString();
   row.append(tile, ...(kind ? [kind] : []), title, body, meta);
   /* gh #61: every card can die, from a menu on its own meta line. Until
      now the only way a feed row ended was account deletion. */
@@ -202,6 +204,7 @@ function feedItem(i, pendingIds) {
   if (unseen) {
     const m = el('span', 'unread-marker feed__unread marker', 'unread');
     m.dataset.unread = 'true';
+    m.title = 'Unread';
     row.appendChild(m);
   }
   row.onclick = async () => {
@@ -424,7 +427,9 @@ function ideaCard(i) {
         card.querySelector('.card__body').textContent = i.body || '';
       });
     };
-    const del = el('button', 'btn btn--sm btn--ghost', '🗑');
+    const del = el('button', 'btn btn--sm btn--ghost btn--icon');
+    del.appendChild(icon('trash', { size: 15 }));
+    del.setAttribute('aria-label', 'Delete idea');
     del.title = 'Delete idea';
     del.dataset.action = 'delete';
     del.onclick = () => {
@@ -484,10 +489,13 @@ async function drawIdeas(root) {
     && i.state !== 'accepted');
 
   const sec = el('section', 'section');
+  sec.appendChild(pageHead('Ideas',
+    'Suggestions your agent noticed, and the ideas you want to keep.'));
   sec.appendChild(el('h2', 'section__title', 'Suggestions'));
   const agentGrid = el('div', 'idea-grid');
   if (!agentOpen.length) {
-    agentGrid.appendChild(el('div', 'empty--section', 'No suggestions right now.'));
+    agentGrid.appendChild(el('div', 'empty--section',
+      'No suggestions right now. Your agent adds one when it spots something worth doing.'));
   }
   agentOpen.forEach((i) => agentGrid.appendChild(ideaCard(i)));
   sec.appendChild(agentGrid);
@@ -510,7 +518,8 @@ async function drawIdeas(root) {
   create.append(t, details, add, row.hint);
   const userGrid = el('div', 'idea-grid');
   if (!userIdeas.length) {
-    userGrid.appendChild(el('div', 'empty--section', 'No ideas yet — add one above.'));
+    userGrid.appendChild(el('div', 'empty--section',
+      'No ideas yet — add one above and your agent can help you act on it.'));
   }
   userIdeas.forEach((i) => userGrid.appendChild(ideaCard(i)));
   userSec.append(create, userGrid);

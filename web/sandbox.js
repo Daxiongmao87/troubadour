@@ -143,7 +143,9 @@ function ago(epoch) {
   const s = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
   if (s < 45) return 'just now';
   if (s < 3600) return Math.round(s / 60) + 'm ago';
-  return Math.round(s / 3600) + 'h ago';
+  if (s < 2 * 86400) return Math.round(s / 3600) + 'h ago';
+  if (s < 45 * 86400) return Math.round(s / 86400) + 'd ago';
+  return new Date(epoch * 1000).toLocaleDateString();
 }
 
 async function showActivity() {

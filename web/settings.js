@@ -148,11 +148,7 @@ async function drawSettings(root) {
   g2.appendChild(el('h3', null, 'Appearance'));
   const sw = el('label', 'switch');
   const cb = el('input'); cb.type = 'checkbox'; cb.checked = state.theme === 'dark';
-  cb.onchange = () => {
-    state.theme = cb.checked ? 'dark' : 'light';
-    localStorage.setItem('tb-theme', state.theme);
-    document.documentElement.classList.toggle('dark', cb.checked);
-  };
+  cb.onchange = () => setTheme(cb.checked);
   sw.append(cb, el('span', 'toggle'));
   g2.appendChild(sw);
   g2.appendChild(document.createTextNode(' Dark mode'));
@@ -697,6 +693,38 @@ async function drawSettings(root) {
   qhStart.onchange = () => applyProactive({ quiet_hours: { on: qhOn.checked, start: qhStart.value, end: qhEnd.value } });
   qhEnd.onchange = () => applyProactive({ quiet_hours: { on: qhOn.checked, start: qhStart.value, end: qhEnd.value } });
 
-  root.append(g1, gag, g2, gsec, g3, gpro);
+  /* a section rail: the form is long, so each group is one click away and
+     the rail follows the scroll (a sticky column on desktop, a scrolling
+     chip row on a phone). */
+  const groups = [g1, gag, g2, gsec, g3, gpro];
+  const layout = el('div', 'settings-layout');
+  const rail = el('nav', 'settings-nav');
+  rail.setAttribute('aria-label', 'Settings sections');
+  const body = el('div', 'settings-body');
+  const railBtns = new Map();
+  groups.forEach((g) => {
+    const label = g.querySelector('h3').textContent;
+    g.id = 'settings-' + label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const b = el('button', null, label);
+    b.type = 'button';
+    b.onclick = () => g.scrollIntoView({ block: 'start' });
+    rail.appendChild(b);
+    railBtns.set(g, b);
+    body.appendChild(g);
+  });
+  layout.append(rail, body);
+  root.append(pageHead('Settings',
+    'Connect a model, shape your agent, and decide what it may do.'), layout);
+  if (draw._io) draw._io.disconnect();
+  draw._io = new IntersectionObserver((entries) => {
+    entries.forEach((en) => {
+      if (en.isIntersecting) {
+        railBtns.forEach((btn) => btn.classList.remove('is-active'));
+        railBtns.get(en.target).classList.add('is-active');
+      }
+    });
+  }, { root: $('.content'), rootMargin: '-8% 0px -75% 0px' });
+  groups.forEach((g) => draw._io.observe(g));
+  railBtns.get(g1).classList.add('is-active');
   load('MEMORY');
 }
