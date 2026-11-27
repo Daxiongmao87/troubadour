@@ -111,6 +111,10 @@ SANDBOX_MANAGER_IDLE_S = 0 if SANDBOX_MODE == "always-on" else SANDBOX_IDLE_S
 #: every account (audit H-1). A dormant account's sandbox still starts
 #: lazily on its first turn.
 WARM_ACTIVE_DAYS = int(_env("TROUBADOUR_WARM_ACTIVE_DAYS", "14"))
+#: ...and never more than this many, most recently seen first (0 = no
+#: cap). A bound on what a restart may start however many accounts look
+#: recent: the live host had 761 "recent" accounts, all test runs.
+WARM_MAX = int(_env("TROUBADOUR_WARM_MAX", "25"))
 #: Minimum free disk (GB) the sandbox volume must retain.
 DISK_FLOOR_GB = int(_env("TROUBADOUR_DISK_FLOOR_GB", "30"))
 

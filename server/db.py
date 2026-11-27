@@ -782,12 +782,16 @@ class Store:
                 (int(now or self._now()), user_id))
             self._conn.commit()
 
-    def user_ids_seen_since(self, since):
-        """Ids of accounts seen at or after epoch ``since``, ascending."""
-        rows = self._conn.execute(
-            "SELECT id FROM users WHERE last_seen >= ? ORDER BY id",
-            (int(since),)).fetchall()
-        return [r["id"] for r in rows]
+    def user_ids_seen_since(self, since, limit=None):
+        """Ids of accounts seen at or after epoch ``since``, most
+        recently seen first; at most ``limit`` of them when given."""
+        sql = ("SELECT id FROM users WHERE last_seen >= ? "
+               "ORDER BY last_seen DESC, id")
+        args = [int(since)]
+        if limit:
+            sql += " LIMIT ?"
+            args.append(int(limit))
+        return [r["id"] for r in self._conn.execute(sql, args).fetchall()]
 
     @_rolls_back
     def drop_session(self, token):

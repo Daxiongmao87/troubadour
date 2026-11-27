@@ -89,6 +89,19 @@ eng.warm_start()
 check("H-1 WARM_ACTIVE_DAYS=0 restores warm-everyone (not paused)",
       sorted(box.ensured) == [a, b], str(box.ensured))
 
+# the cap bounds a restart however many accounts look recent
+many = Store(TMP + "/many.db")
+ids = [many.create_user(f"m{i}@t.co", "secret1") for i in range(12)]
+for rank, uid_ in enumerate(ids):          # later ids were seen more recently
+    sql(many, "UPDATE users SET last_seen = ? WHERE id = ?",
+        int(time.time()) - 3600 * (len(ids) - rank), uid_)
+box2 = Box()
+config.WARM_ACTIVE_DAYS, config.WARM_MAX = 14, 5
+Engine(store=many, manager=box2, hub=Hub()).warm_start()
+check("H-1 WARM_MAX warms only the N most recently seen accounts",
+      sorted(box2.ensured) == sorted(ids[-5:]), str(box2.ensured))
+config.WARM_MAX = 25
+
 # a request from the dormant account counts as being seen
 sql(store, "UPDATE users SET last_seen = ? WHERE id = ?",
     int(time.time()) - 60 * day, b)

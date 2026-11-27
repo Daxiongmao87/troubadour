@@ -670,7 +670,8 @@ class Engine:
         users are left stopped.
         """
         days = config.WARM_ACTIVE_DAYS
-        ids = (self.store.user_ids_seen_since(time.time() - days * 86400)
+        ids = (self.store.user_ids_seen_since(time.time() - days * 86400,
+                                              limit=config.WARM_MAX)
                if days > 0 else self.store.user_ids())
         for uid in ids:
             if self.store.paused(uid):
