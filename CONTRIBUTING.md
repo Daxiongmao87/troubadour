@@ -68,9 +68,11 @@ Maintainers:
   squash-only merges titled by the PR title. `DESCRIPTION=... TOPICS=a,b,c` set those too.
 - `scripts/protect_main.sh` applies `.github/rulesets/main.json` (pull request required, the
   checks above required, no force pushes, linear history) to the default branch.
-- A release: bump `version` in `pyproject.toml`, move *Unreleased* in `CHANGELOG.md` under the new
-  version and date, merge, then `git tag -a vX.Y.Z -m "Troubadour vX.Y.Z"` and
-  `gh release create vX.Y.Z --notes-from-tag` (or paste the changelog section).
+- A release: bump `version` in `pyproject.toml`, rename *Unreleased* in `CHANGELOG.md` to the new
+  version and date (and start a fresh *Unreleased*), merge, then push an annotated tag:
+  `git tag -a vX.Y.Z -m "Troubadour vX.Y.Z" && git push origin vX.Y.Z`. The *Release* workflow
+  refuses a tag that disagrees with the manifest or has no changelog section, and otherwise
+  publishes the GitHub release with that section as its notes.
 
 ## Security
 
