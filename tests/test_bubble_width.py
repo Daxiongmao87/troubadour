@@ -26,6 +26,7 @@ import sys
 import time
 
 import requests
+from _ui import new_chat
 from playwright.sync_api import sync_playwright
 
 from _tbbase import base  # noqa: E402
@@ -63,7 +64,7 @@ def login_case(browser, viewport: int):
     page.goto(BASE, wait_until="networkidle")
     page.wait_for_selector(".sidebar__new", timeout=5000)
     before = page.evaluate("state.chatId")
-    page.click(".sidebar__new")
+    new_chat(page)
     # The new-chat handler is async (POST /api/chats, await loadChats,
     # draw); .composer__hint can be satisfied by the PREVIOUS draw, so
     # wait on the app's own switch signal instead (fixture-race fix

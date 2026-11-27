@@ -43,6 +43,7 @@ from pathlib import Path
 
 import requests
 from _boot import wait_up
+from _ui import new_chat
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -191,7 +192,7 @@ def run_ui(pg, s, tmp: Path):
     pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",
                 s.cookies.get("tb_session"))
     pg.goto(BASE, wait_until="networkidle")
-    pg.locator("button:has-text('New chat')").first.click()
+    new_chat(pg)
     pg.wait_for_selector(".composer__ta", timeout=10000)
 
     # -- window floor: one and two picture turns are both inside it ------

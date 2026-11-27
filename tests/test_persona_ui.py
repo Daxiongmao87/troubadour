@@ -32,6 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests
+from _ui import new_chat
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -247,7 +248,7 @@ def main() -> int:
             pg.locator(".panel__head .pane__close").click()
 
             # 5. New chat -> side section, anchor stays first
-            pg.locator(".sidebar__new").click()
+            new_chat(pg)
             pg.wait_for_timeout(600)
             def c_side_section():
                 head = pg.locator(".thread-group:has-text('Side chats')") \

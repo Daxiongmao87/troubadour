@@ -28,6 +28,7 @@ from pathlib import Path
 
 import requests
 from _boot import wait_up
+from _ui import new_chat
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -97,7 +98,7 @@ def run_ui(pg, s):
     pg.goto(BASE, wait_until="networkidle")
 
     # --- stream turn, default (collapsed) policy ----------------------
-    pg.locator("button:has-text('New chat'), .newchat").first.click()
+    new_chat(pg)
     time.sleep(0.4)
     drive_turn(pg, "pixel?")
     st = dom_state(pg)
@@ -165,7 +166,7 @@ def run_ui(pg, s):
     pg.keyboard.press("Escape")
     pg.reload(wait_until="networkidle")
 
-    pg.locator("button:has-text('New chat'), .newchat").first.click()
+    new_chat(pg)
     time.sleep(0.4)
     drive_turn(pg, "expanded?")
     st = dom_state(pg)
@@ -182,7 +183,7 @@ def run_ui(pg, s):
     time.sleep(0.4)
     pg.keyboard.press("Escape")
     pg.reload(wait_until="networkidle")
-    pg.locator("button:has-text('New chat'), .newchat").first.click()
+    new_chat(pg)
     time.sleep(0.4)
     drive_turn(pg, "off?")
     st = dom_state(pg)
@@ -198,7 +199,7 @@ def run_ui(pg, s):
         "policy": "standard", "show_reasoning": "expanded"}, timeout=10)
     assert r.status_code == 200, r.text
     pg.reload(wait_until="networkidle")
-    pg.locator("button:has-text('New chat'), .newchat").first.click()
+    new_chat(pg)
     time.sleep(0.4)
     drive_turn(pg, "plain?")
     st = dom_state(pg)

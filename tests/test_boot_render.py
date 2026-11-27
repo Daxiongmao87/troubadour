@@ -21,6 +21,7 @@ import sys
 import time
 
 import requests
+from _ui import new_chat
 from playwright.sync_api import sync_playwright
 
 from _tbbase import base  # noqa: E402
@@ -75,7 +76,7 @@ def main() -> None:
         page.goto(BASE, wait_until="networkidle")
         page.wait_for_selector(".sidebar__new", timeout=5000)
         boot_id = page.evaluate("state.chatId")
-        page.click(".sidebar__new")
+        new_chat(page)
         # The click handler awaits POST /api/chats and commits
         # state.chatId only after that round trip (app.js:284-285).
         # Reading chat_id before the commit races the draw: seeded

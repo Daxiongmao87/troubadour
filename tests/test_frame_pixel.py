@@ -43,6 +43,7 @@ from pathlib import Path
 
 import requests
 from _boot import wait_up
+from _ui import new_chat
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
@@ -291,7 +292,7 @@ def run_ui(pg, s, tmp: Path) -> None:
     use_model(s, "fake-shot")
     pg.reload(wait_until="networkidle")
     anchor = pg.evaluate("() => state.chatId")
-    pg.locator("button:has-text('New chat'), .newchat").first.click()
+    new_chat(pg)
     time.sleep(0.4)
     send(pg, THREAD)
     landed = wait_for(lambda: any("blue window" in b["text"]

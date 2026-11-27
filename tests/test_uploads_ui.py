@@ -33,6 +33,7 @@ from pathlib import Path
 
 import requests
 from _boot import wait_up
+from _ui import new_chat
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -146,7 +147,7 @@ def register(email: str) -> requests.Session:
 
 def open_new_chat(pg):
     """Create and open a fresh chat: sidebar New chat button."""
-    pg.locator("button:has-text('New chat')").first.click()
+    new_chat(pg)
     pg.wait_for_selector(".composer__ta", timeout=10000)
 
 
