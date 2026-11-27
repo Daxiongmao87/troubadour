@@ -10,6 +10,7 @@ import functools
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -71,6 +72,40 @@ TERMINAL_EVENT_TYPES = ("assistant_message", "error", "interrupted")
 
 class StoreError(RuntimeError):
     """Raised for store-level failures (auth, not-found, persistence)."""
+
+
+#: How stale ``users.last_seen`` may get before a request refreshes it.
+_SEEN_EVERY_S = 3600
+
+#: Ceilings for user-authored text (audit R-3). An unbounded title or
+#: prompt reaches every list render and, for the Feed prompt, the model
+#: request, so the store refuses what no screen could show anyway.
+MAX_TITLE = 200
+MAX_TEXT = 8000
+MAX_PROMPT = 4000
+MAX_SETTING = 2000
+
+
+#: Settings columns that hold free text (never numbers or objects).
+_TEXT_SETTINGS = ("base_url", "api_key", "model", "subagent_base_url",
+                  "subagent_api_key", "subagent_model")
+
+
+def _text(value, label, limit, required=False):
+    """Validate one user-authored string and return it unchanged.
+
+    Raises StoreError (a 400 at the HTTP edge) when ``value`` is not
+    text, is empty while ``required``, or exceeds ``limit``. Never
+    coerces: a number passed as a title is a client bug to report, not
+    a value to store as "5".
+    """
+    if not isinstance(value, str):
+        raise StoreError(f"{label} must be text")
+    if required and not value.strip():
+        raise StoreError(f"{label} required")
+    if len(value) > limit:
+        raise StoreError(f"{label} must be at most {limit} characters")
+    return value
 
 
 def _hash_password(password):
@@ -158,6 +193,20 @@ class Store:
         self._db_path = str(path)
         self._local = threading.local()
         self._create_schema()
+        self._restrict_files()
+
+    def _restrict_files(self):
+        """Keep the database files owner-only (audit H-3).
+
+        They hold API keys in the clear and password hashes; SQLite
+        creates them 0644. The -wal/-shm files are created from the main
+        file's mode, and are narrowed here too when they already exist.
+        """
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.chmod(self._db_path + suffix, 0o600)
+            except FileNotFoundError:
+                pass
 
     @property
     def _conn(self):
@@ -386,6 +435,19 @@ class Store:
             self._conn.commit()
         except sqlite3.OperationalError:
             pass  # fresh CREATE already added it
+        # audit H-1: when the account was last seen. Backfilled once from
+        # its newest session so an existing account is not "dormant".
+        try:
+            self._conn.execute("ALTER TABLE users ADD COLUMN last_seen "
+                               "INTEGER NOT NULL DEFAULT 0")
+            self._conn.commit()
+        except sqlite3.OperationalError:
+            pass  # already migrated
+        self._conn.execute(
+            "UPDATE users SET last_seen = MAX(created_at, COALESCE("
+            "(SELECT MAX(created_at) FROM sessions s WHERE s.user_id = "
+            "users.id), 0)) WHERE last_seen = 0")
+        self._conn.commit()
         for stmt in (
             "ALTER TABLE settings ADD COLUMN proactive TEXT NOT NULL DEFAULT 'only-important'",
             "ALTER TABLE settings ADD COLUMN quiet_hours TEXT NOT NULL DEFAULT '{\"on\":false,\"start\":\"01:00\",\"end\":\"05:00\"}'",
@@ -480,6 +542,7 @@ class Store:
             (ANCHOR_TITLE, now, now))
         self._conn.commit()
         self._migrate_chat_kinds()
+        self._expire_orphan_approvals()
         self._heal_interrupted_turns()
 
     @_rolls_back
@@ -513,6 +576,43 @@ class Store:
             " AND COALESCE(json_extract(e.payload, '$.source'), 'user')"
             " = 'user')")
         self._conn.commit()
+
+    @_rolls_back
+    def _expire_orphan_approvals(self):
+        """Close the approvals a dead process left waiting (audit E-3).
+
+        An attended approval is a thread parked in ``Engine.gate``; a
+        restart kills the thread, and nothing will ever read the answer.
+        The row stayed ``pending`` for ever: the Approvals tab and the
+        page title counted it, and Allow did nothing. At boot this
+        process owns no gate, so every pending row of a human chat is
+        an orphan: it is closed as ``expired`` (never "denied" -- no
+        person said that), its transcript card resolves, and the Feed
+        row that pointed at it stops counting as unread. Project chats
+        are excluded: the unattended project gate records an approval
+        and moves on by design, and that row is still the user's to
+        answer. Idempotent: a closed row is not pending again.
+        """
+        rows = self._conn.execute(
+            "SELECT id, user_id, chat_id FROM approvals "
+            "WHERE status = 'pending' AND (chat_id IS NULL OR chat_id "
+            "NOT IN (SELECT chat_id FROM projects))").fetchall()
+        for r in rows:
+            with self._lock:
+                self._conn.execute(
+                    "UPDATE approvals SET status = 'resolved', "
+                    "decision = 'expired', resolved_at = ? "
+                    "WHERE id = ? AND status = 'pending'",
+                    (self._now(), r["id"]))
+                self._conn.commit()
+            self.feed_mark_seen_ref(r["user_id"], r["id"])
+            alive = r["chat_id"] and self._conn.execute(
+                "SELECT 1 FROM chats WHERE id = ?",
+                (r["chat_id"],)).fetchone()
+            if alive:
+                self.events_append(r["chat_id"], "approval_resolved",
+                                   {"approval_id": r["id"],
+                                    "decision": "expired"})
 
     @_rolls_back
     def _heal_interrupted_turns(self):
@@ -582,7 +682,9 @@ class Store:
 
     @_rolls_back
     def create_user(self, email, password):
-        email = (email or "").strip().lower()
+        if not isinstance(email, str) or not isinstance(password, str):
+            raise StoreError("email and password must be text")
+        email = email.strip().lower()
         if not _EMAIL_RE.match(email):
             raise StoreError("invalid email")
         if not password or len(password) < 6:
@@ -590,9 +692,10 @@ class Store:
         with self._lock:
             try:
                 cur = self._conn.execute(
-                    "INSERT INTO users (email, pass_hash, created_at) "
-                    "VALUES (?, ?, ?)",
-                    (email, _hash_password(password), self._now()))
+                    "INSERT INTO users (email, pass_hash, created_at, "
+                    "last_seen) VALUES (?, ?, ?, ?)",
+                    (email, _hash_password(password), self._now(),
+                     self._now()))
             except sqlite3.IntegrityError:
                 raise StoreError("email already registered")
             user_id = cur.lastrowid
@@ -621,12 +724,25 @@ class Store:
 
     @_rolls_back
     def new_session(self, user_id):
+        """Sign ``user_id`` in: reap expired sessions, mint a token.
+
+        Expired rows used to be deleted only when their own token came
+        back, so the table only ever grew (audit H-2). Signing in is
+        also being seen (audit H-1).
+        """
         token = secrets.token_urlsafe(32)
+        now = self._now()
         with self._lock:
+            self._conn.execute(
+                "DELETE FROM sessions WHERE created_at < ?",
+                (now - config.SESSION_TTL_S,))
             self._conn.execute(
                 "INSERT INTO sessions (token_hash, user_id, created_at) "
                 "VALUES (?, ?, ?)",
-                (self._token_hash(token), user_id, self._now()))
+                (self._token_hash(token), user_id, now))
+            self._conn.execute(
+                "UPDATE users SET last_seen = ? WHERE id = ?",
+                (now, user_id))
             self._conn.commit()
         return token
 
@@ -635,16 +751,40 @@ class Store:
             return None
         with self._lock:
             row = self._conn.execute(
-                "SELECT u.id, u.email, u.created_at, "
+                "SELECT u.id, u.email, u.created_at, u.last_seen, "
                 "s.created_at AS session_created FROM sessions s "
                 "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
                 (self._token_hash(token),)).fetchone()
             if row is None:
                 return None
-            if self._now() - row["session_created"] > config.SESSION_TTL_S:
+            now = self._now()
+            if now - row["session_created"] > config.SESSION_TTL_S:
                 self.drop_session(token)
                 return None
+            if now - row["last_seen"] >= _SEEN_EVERY_S:
+                self.touch_user(row["id"], now)
         return dict(row)
+
+    @_rolls_back
+    def touch_user(self, user_id, now=None):
+        """Record that the account was just seen (audit H-1).
+
+        Callers throttle: session_user only calls this once the stored
+        stamp is an hour old, so a poll every few seconds is not a
+        write every few seconds.
+        """
+        with self._lock:
+            self._conn.execute(
+                "UPDATE users SET last_seen = ? WHERE id = ?",
+                (int(now or self._now()), user_id))
+            self._conn.commit()
+
+    def user_ids_seen_since(self, since):
+        """Ids of accounts seen at or after epoch ``since``, ascending."""
+        rows = self._conn.execute(
+            "SELECT id FROM users WHERE last_seen >= ? ORDER BY id",
+            (int(since),)).fetchall()
+        return [r["id"] for r in rows]
 
     @_rolls_back
     def drop_session(self, token):
@@ -689,8 +829,7 @@ class Store:
     @_rolls_back
     def feed_prompt_put(self, user_id, prompt):
         """Save or clear the account's Feed prompt."""
-        if not isinstance(prompt, str):
-            raise StoreError("Feed prompt must be text")
+        _text(prompt, "Feed prompt", MAX_PROMPT)
         with self._lock:
             self._conn.execute(
                 "UPDATE settings SET feed_prompt = ? WHERE user_id = ?",
@@ -742,6 +881,8 @@ class Store:
             if k in ("paused", "cross_chat_reads"):
                 vals[k] = bool(v)
             elif k in vals:
+                if k in _TEXT_SETTINGS:
+                    _text(v, k, MAX_SETTING)
                 vals[k] = v
         if vals["policy"] not in ("standard", "cautious"):
             raise StoreError("policy must be standard or cautious")
@@ -1255,8 +1396,8 @@ class Store:
 
     @_rolls_back
     def goal_add(self, user_id, title, subtitle="", section="goal"):
-        if not title:
-            raise StoreError("goal title required")
+        _text(title, "goal title", MAX_TITLE, required=True)
+        _text(subtitle or "", "goal subtitle", MAX_TEXT)
         if section not in ("goal", "tracking"):
             section = "goal"
         with self._lock:
@@ -1283,10 +1424,11 @@ class Store:
             vals.append(1 if done else 0)
         if subtitle is not None:
             sets.append("subtitle = ?")
-            vals.append(subtitle)
+            vals.append(_text(subtitle, "goal subtitle", MAX_TEXT))
         if title is not None:
             sets.append("title = ?")
-            vals.append(title)
+            vals.append(_text(title, "goal title", MAX_TITLE,
+                              required=True))
         if not sets:
             return
         with self._lock:
@@ -1309,8 +1451,8 @@ class Store:
 
     @_rolls_back
     def idea_add(self, user_id, title, body="", source="user"):
-        if not title:
-            raise StoreError("idea title required")
+        _text(title, "idea title", MAX_TITLE, required=True)
+        _text(body or "", "idea body", MAX_TEXT)
         if source not in ("user", "agent"):
             source = "user"
         with self._lock:
@@ -1351,10 +1493,11 @@ class Store:
         sets, vals = [], []
         if title is not None:
             sets.append("title = ?")
-            vals.append(title)
+            vals.append(_text(title, "idea title", MAX_TITLE,
+                              required=True))
         if body is not None:
             sets.append("body = ?")
-            vals.append(body)
+            vals.append(_text(body, "idea body", MAX_TEXT))
         if not sets:
             return
         with self._lock:
@@ -1633,8 +1776,7 @@ class Store:
 
     @_rolls_back
     def cron_add(self, user_id, prompt, cron, expires=None, active=True):
-        if not prompt:
-            raise StoreError("cron prompt required")
+        _text(prompt, "cron prompt", MAX_TEXT, required=True)
         cron = str(cron)
         with self._lock:
             cur = self._conn.execute(

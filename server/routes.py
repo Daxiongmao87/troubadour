@@ -237,6 +237,7 @@ def settings_put(body: dict, request: Request):
 
 # --- Secret vault (gh #1) ----------------------------------------------------
 # Names and metadata only: no response here ever carries a secret value.
+# Per account (audit S-1): every call is keyed by the signed-in user id.
 
 
 _VAULT_NAME = re.compile(r"^[a-z0-9_-]{1,40}$")
@@ -255,39 +256,39 @@ def _vault_body(body):
 
 @router.get("/vault")
 def vault_list(request: Request):
-    user_from_request(request)
-    return {"names": vault.list_meta()}
+    user = user_from_request(request)
+    return {"names": vault.list_meta(user["id"])}
 
 
 @router.post("/vault", status_code=201)
 def vault_add(body: dict, request: Request):
-    user_from_request(request)
+    user = user_from_request(request)
     pair, err = _vault_body(body)
     if err:
         return err
     name, value = pair
-    if vault.has(name):
+    if vault.has(user["id"], name):
         return _err(409, "secret exists; rotate it instead")
-    vault.add(name, value)
+    vault.add(user["id"], name, value)
     return {"name": name, "created_at": int(time.time())}
 
 
 @router.put("/vault/{name}")
 def vault_rotate(name: str, body: dict, request: Request):
-    user_from_request(request)
+    user = user_from_request(request)
     value = body.get("value")
     if not isinstance(value, str) or value == "":
         return _err(400, "value must be a non-empty string")
-    if not vault.has(name):
+    if not vault.has(user["id"], name):
         return _err(404, "unknown secret")
-    vault.add(name, value)
+    vault.add(user["id"], name, value)
     return {"ok": True}
 
 
 @router.delete("/vault/{name}")
 def vault_delete(name: str, request: Request):
-    user_from_request(request)
-    if not vault.delete(name):
+    user = user_from_request(request)
+    if not vault.delete(user["id"], name):
         return _err(404, "unknown secret")
     return {"ok": True}
 
@@ -447,7 +448,8 @@ def feed_list_route(request: Request, after: int = 0,
     client already holds; ``limit`` 0 means the configured page size.
     """
     user = user_from_request(request)
-    size = limit if limit > 0 else config.FEED_PAGE
+    size = min(limit if limit > 0 else config.FEED_PAGE,
+               config.FEED_MAX_PAGE)
     # One row more than the page: the extra is what proves there is an
     # older page, without a second query to ask the question.
     rows = store.feed_list(user["id"], after_id=after, limit=size + 1,
@@ -677,7 +679,8 @@ def cron_run(cron_id: int, request: Request):
 def cron_runs_route(cron_id: int, request: Request, limit: int = 20):
     """Run history for one cron, newest first (gh #69)."""
     user = user_from_request(request)
-    return {"items": store.cron_runs(user["id"], cron_id, limit=limit)}
+    return {"items": store.cron_runs(user["id"], cron_id,
+                                    limit=max(1, min(limit, 200)))}
 
 
 @router.get("/artifacts")

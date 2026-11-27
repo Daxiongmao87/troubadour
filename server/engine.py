@@ -15,12 +15,18 @@ import time
 
 from . import config
 from . import uploads
+from .db import StoreError
 from .feed import feed_post
 
 log = logging.getLogger("troubadour.engine")
 
 # UI-only event frames: published live, never stored (gh #23, #24).
 _TRANSIENT = {"assistant_delta", "queued", "unqueued"}
+
+#: Seconds between the approval gate's looks at the turn's Stop signal
+#: (audit E-2). Short enough that Stop feels immediate, long enough that
+#: a parked gate costs nothing; the decision itself wakes the wait at once.
+_GATE_POLL_S = 0.25
 
 #: gh #72: the machine verdict line a project supervision turn ends on.
 _VERDICT = re.compile(r"\[project:\s*(done|needs-input|continue)\]")
@@ -127,8 +133,32 @@ class Engine:
                 payload["attachments"] = atts
             self.emit(chat_id, "queued", payload)
             return
-        self._start_turn(user_id, chat_id, text, chat, source=source,
-                         label=label, attachments=atts, qid=qid)
+        self._start_turn_guarded(user_id, chat_id, text, chat,
+                                 source=source, label=label,
+                                 attachments=atts, qid=qid)
+
+    def _start_turn_guarded(self, user_id: int, chat_id: int, text: str,
+                            chat: dict, **kw) -> None:
+        """:meth:`_start_turn` for a chat already claimed busy; a start
+        that raises releases the claim (audit E-1).
+
+        The claim is taken before the echo row is written and the turn
+        thread spawned. Either can fail (a locked database, no threads
+        left); an unreleased claim parked every later message in the
+        queue behind a turn that never existed. Failure is logged,
+        released, and told to the user -- never raised into the caller.
+        """
+        try:
+            self._start_turn(user_id, chat_id, text, chat, **kw)
+        except Exception:  # noqa: BLE001 - any start failure must unclaim
+            log.exception("turn failed to start")
+            try:
+                self.emit(chat_id, "error",
+                          {"text": "That message could not be started. "
+                                   "Nothing ran; send it again."})
+            except Exception:  # noqa: BLE001 - the store is what failed
+                pass
+            self._release(chat_id)
 
     def _start_turn(self, user_id: int, chat_id: int, text: str,
                     chat: dict, qid: int | None = None,
@@ -269,8 +299,16 @@ class Engine:
                          user_id, chat_id, tool, cls, args, purpose))
             self._surface_done(user_id, chat_id, source, seq0)
         except Exception as exc:  # noqa: BLE001 - report every failure
-            log.exception("turn failed")
-            self.emit(chat_id, "error", {"text": repr(exc)[:400]})
+            from agentcore import errtext
+            from agentcore.client import LLMError
+            if isinstance(exc, LLMError):
+                # expected and actionable (endpoint down, bad key): one
+                # line, no traceback (audit U-1)
+                log.warning("turn failed: %s", exc)
+            else:
+                log.exception("turn failed")
+            self.emit(chat_id, "error",
+                      {"text": errtext.explain(exc, cfg.get("base_url"))})
         finally:
             self._release(chat_id)
 
@@ -332,10 +370,11 @@ class Engine:
             self.emit(chat_id, "error", {"text": "agent paused"})
             self._release(chat_id)
             return
-        self._start_turn(nxt["user_id"], chat_id, nxt["text"], chat,
-                         qid=nxt["qid"], source=nxt.get("source", "user"),
-                         label=nxt.get("label"),
-                         attachments=nxt.get("attachments"))
+        self._start_turn_guarded(nxt["user_id"], chat_id, nxt["text"],
+                                 chat, qid=nxt["qid"],
+                                 source=nxt.get("source", "user"),
+                                 label=nxt.get("label"),
+                                 attachments=nxt.get("attachments"))
 
     def stop(self, user_id: int, chat_id: int) -> bool:
         """Signal the running turn to halt; True if one was running.
@@ -495,22 +534,39 @@ class Engine:
 
     def gate(self, user_id: int, chat_id: int, tool: str, class_: str,
              args: dict, purpose: str) -> str:
-        """Blocking approval request; returns allow_once|always|deny."""
+        """Blocking approval request; returns allow_once|always|deny.
+
+        Two audit fixes live here. E-4: the gate keeps a reference to
+        its own slot and reads the answer from it -- it used to pop the
+        slot from ``_pending`` after the wait, but resolve_approval had
+        already popped it, so every decision came back as "deny". E-2:
+        the wait watches the chat's Stop signal; Stop denies the card
+        and frees the turn instead of leaving it parked until a restart.
+        """
         approval_id = self.store.approvals_create(
             user_id, chat_id, tool, class_, args, purpose)
-        ev = threading.Event()
+        slot = {"event": threading.Event(), "decision": None}
         with self._lock:
-            self._pending[approval_id] = {"event": ev, "decision": None}
+            self._pending[approval_id] = slot
+            stop_ev = self._stops.get(chat_id)
         feed_post(user_id, "needs_you",
                   f"Approval needed: {tool}", purpose, chat_id=chat_id,
                   important=True, ref_id=approval_id)
         self.emit(chat_id, "approval_request",
                   {"approval_id": approval_id, "tool": tool,
                    "class": class_, "args": args, "purpose": purpose})
-        ev.wait()
-        with self._lock:
-            return self._pending.pop(approval_id, {}).get(
-                "decision") or "deny"
+        try:
+            while not slot["event"].wait(_GATE_POLL_S):
+                if stop_ev is not None and stop_ev.is_set():
+                    try:
+                        self.resolve_approval(user_id, approval_id, "deny")
+                    except (LookupError, StoreError):
+                        pass  # a person decided in the same instant
+                    break
+        finally:
+            with self._lock:
+                self._pending.pop(approval_id, None)
+        return slot["decision"] or "deny"
 
     def resolve_approval(self, user_id: int, approval_id,
                          decision: str) -> None:
@@ -606,13 +662,17 @@ class Engine:
     # -- sandbox lifecycle (gh #39) -----------------------------------------------------
 
     def warm_start(self) -> None:
-        """Always-on startup pass: ensure() every account's sandbox.
+        """Always-on startup pass: ensure() each active account's sandbox.
 
-        Sequential, one account at a time. A failure is logged and
-        skipped so one broken account cannot stop the pass; paused
+        "Active" is seen within WARM_ACTIVE_DAYS (audit H-1; 0 = every
+        account). Sequential, one account at a time. A failure is logged
+        and skipped so one broken account cannot stop the pass; paused
         users are left stopped.
         """
-        for uid in self.store.user_ids():
+        days = config.WARM_ACTIVE_DAYS
+        ids = (self.store.user_ids_seen_since(time.time() - days * 86400)
+               if days > 0 else self.store.user_ids())
+        for uid in ids:
             if self.store.paused(uid):
                 continue
             try:

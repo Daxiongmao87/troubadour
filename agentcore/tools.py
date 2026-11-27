@@ -25,6 +25,17 @@ except Exception:
 WS = "/home/guest/workspace"
 _READONLY_FIRST = {"ls", "cat", "grep", "head", "tail", "wc", "find",
                    "pwd", "whoami", "git", "du", "df", "file"}
+#: shell.readonly is class ``read`` -- no approval card -- so its guard
+#: must hold on its own (audit S-2). Characters that chain, substitute,
+#: redirect or break the line are refused outright; a quoted argument may
+#: still carry them in ``shell``, which asks first.
+_READONLY_META = re.compile(r"[;|&`$()<>\n\r]")
+#: find primaries that act on what they match, not just report it.
+_FIND_MUTATORS = {"-delete", "-exec", "-execdir", "-ok", "-okdir",
+                  "-fprint", "-fprint0", "-fprintf", "-fls"}
+#: The only git subcommands that never write a ref, the index or a file.
+_GIT_READ = {"status", "log", "diff", "show", "rev-parse", "ls-files",
+             "blame", "describe", "shortlog"}
 _sem: threading.Semaphore | None = None
 _sem_lock = threading.Lock()
 
@@ -472,10 +483,47 @@ def approval_purpose(user_id, name, args, store):
 
 
 def _path(p):
+    """Map a tool path to an absolute sandbox path.
+
+    Absolute paths pass through. A relative one lands under the
+    workspace; only leading ``./`` segments are dropped -- ``lstrip``
+    of the characters ``./`` also ate the dot of ``.gitignore`` and
+    ``.config`` and silently wrote a different file (audit T-1).
+    """
     p = p or "."
-    if not p.startswith("/"):
-        p = f"{WS}/{p.lstrip('./')}"
-    return p
+    if p.startswith("/"):
+        return p
+    while p.startswith("./"):
+        p = p[2:]
+    return WS if p in ("", ".") else f"{WS}/{p}"
+
+
+def _readonly_refusal(cmd):
+    """Why ``cmd`` may not run as shell.readonly, or None when it may.
+
+    The refusal text names the first word only (never echoes the whole
+    command back into the transcript).
+    """
+    try:
+        toks = shlex.split(cmd)
+    except ValueError:
+        return "unparseable command"
+    first = toks[0] if toks else ""
+    if first not in _READONLY_FIRST:
+        return f"not allowlisted: {first}"
+    if _READONLY_META.search(cmd):
+        return f"not allowlisted: {first} (no chaining, redirects or line breaks)"
+    if first == "find" and _FIND_MUTATORS.intersection(toks):
+        return "not allowlisted: find with an action primary"
+    if first == "file" and {"-C", "--compile"}.intersection(toks):
+        return "not allowlisted: file -C"
+    if first == "git":
+        sub = toks[1] if len(toks) > 1 else ""
+        if sub not in _GIT_READ:
+            return f"not allowlisted: git {sub or '(no subcommand)'}"
+        if any(t.startswith(("--output", "--exec")) for t in toks[2:]):
+            return "not allowlisted: git option writes or executes"
+    return None
 
 
 def _out(res):
@@ -520,15 +568,15 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         return _out(sandbox.run(user_id, a["cmd"]))
     if name == "shell.readonly":
         cmd = a["cmd"].strip()
-        first = cmd.split()[0] if cmd.split() else ""
-        if first not in _READONLY_FIRST or re.search(r"[;|&`$(]", cmd):
-            return False, f"not allowlisted: {first}"
+        why = _readonly_refusal(cmd)
+        if why:
+            return False, why
         return _out(sandbox.run(user_id, cmd))
     if name == "secret.exec":
         vault = cfg.get("_vault")
         if vault is None:
             return False, "secret vault not configured"
-        value = vault.get_value(a["id"])
+        value = vault.get_value(user_id, a["id"])
         if value is None:
             return False, f"unknown secret {a['id']!r}"
         return _out(sandbox.run(user_id, a["cmd"], stdin=value,

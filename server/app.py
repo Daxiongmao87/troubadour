@@ -6,13 +6,13 @@ from pathlib import Path
 
 from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 
-from . import config
+from . import config, errors
 from .bus import Hub
 from .deps import engine, hub
 from .desktop import proxy_ws, router as desktop_router
 from .routes import router
+from .static import CACHE_CONTROL, web_app
 from .ws import ws_chat
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -53,6 +53,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Troubadour", lifespan=lifespan)
+    errors.install(app)
     app.include_router(router)
     app.include_router(desktop_router)
 
@@ -66,9 +67,10 @@ def create_app() -> FastAPI:
 
     @app.get("/")
     def index():
-        return FileResponse(WEB_DIR / "index.html")
+        return FileResponse(WEB_DIR / "index.html",
+                            headers={"Cache-Control": CACHE_CONTROL})
 
-    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    app.mount("/", web_app(WEB_DIR), name="web")
     return app
 
 

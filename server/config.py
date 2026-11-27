@@ -45,6 +45,9 @@ LOG_LEVEL = _env("TROUBADOUR_LOG_LEVEL", "INFO").upper()
 #: Feed rows one page carries (gh #61). The table is append-only and had
 #: no read cap at all, and the poll timer asked it for everything twice.
 FEED_PAGE = int(_env("TROUBADOUR_FEED_PAGE", "100"))
+#: Ceiling on a caller-chosen ``?limit=`` (audit R-3): the default page
+#: is a politeness, this is the bound on what one request may demand.
+FEED_MAX_PAGE = int(_env("TROUBADOUR_FEED_MAX_PAGE", "500"))
 
 # --- Vision -----------------------------------------------------------------
 #: The newest N human turns whose image attachments ride the request as
@@ -70,6 +73,10 @@ DB_PATH = _env("TROUBADOUR_DB_PATH", "./data/troubadour.db")
 #: next to the database: a test-private DB dir gets a test-private vault.
 VAULT_PATH = _env("TROUBADOUR_VAULT_PATH",
                   str(Path(DB_PATH).with_name("vault.json")))
+#: Account id that adopts a vault file written before secrets were
+#: namespaced per account (audit S-1). Unset: such a file is kept but
+#: served to nobody.
+VAULT_LEGACY_OWNER = (int(_env("TROUBADOUR_VAULT_LEGACY_OWNER", "0")) or None)
 
 #: Root of per-account sandbox state (persistent Linux-desktop sandboxes).
 SANDBOX_ROOT = _env("TROUBADOUR_SANDBOX_ROOT", "/srv/troubadour/sandboxes")
@@ -100,14 +107,20 @@ if SANDBOX_MODE not in ("always-on", "elastic"):
                      f" got {SANDBOX_MODE!r}")
 #: idle_s handed to SandboxManager: 0 (reaper off) in always-on mode.
 SANDBOX_MANAGER_IDLE_S = 0 if SANDBOX_MODE == "always-on" else SANDBOX_IDLE_S
+#: Warm only accounts seen within this many days at startup; 0 warms
+#: every account (audit H-1). A dormant account's sandbox still starts
+#: lazily on its first turn.
+WARM_ACTIVE_DAYS = int(_env("TROUBADOUR_WARM_ACTIVE_DAYS", "14"))
 #: Minimum free disk (GB) the sandbox volume must retain.
 DISK_FLOOR_GB = int(_env("TROUBADOUR_DISK_FLOOR_GB", "30"))
 
 # --- Session / auth ---------------------------------------------------------
 #: Name of the session cookie.
 COOKIE_NAME = _env("TROUBADOUR_COOKIE_NAME", "tb_session")
-#: Seconds an unrefreshed session lasts before the cookie must be re-logged.
-SESSION_TTL_S = int(_env("TROUBADOUR_SESSION_TTL_S", "86400"))
+#: Seconds a session lasts before the cookie must be re-logged. Seven
+#: days: at 24 h the owner was signed out mid-use every day, and the
+#: dead tab's socket hammered the server until someone noticed.
+SESSION_TTL_S = int(_env("TROUBADOUR_SESSION_TTL_S", "604800"))
 
 # --- Sandbox manager environment -------------------------------------------
 # Any SandboxManager argument left as ``None`` falls back to its environment

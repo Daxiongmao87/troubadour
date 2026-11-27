@@ -29,5 +29,5 @@ manager = SandboxManager(
 from .bus import Hub          # noqa: E402  (after store/manager exist)
 from .engine import Engine    # noqa: E402
 hub = Hub()
-vault = Vault(config.VAULT_PATH)
+vault = Vault(config.VAULT_PATH, legacy_owner=config.VAULT_LEGACY_OWNER)
 engine = Engine(store=store, manager=manager, hub=hub, vault=vault)
