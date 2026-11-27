@@ -765,8 +765,11 @@ def j04_e09(ctx):
         return sum(1 for a in rows if a["status"] == "pending")
     before = pending()
     pg.click(".feed-row[data-kind='needs_you'] .feed-row__actions .btn--primary")
-    pg.wait_for_timeout(1500)
+    end = time.time() + 12          # the POST can queue behind a busy host
     after = pending()
+    while after != before - 1 and time.time() < end:
+        time.sleep(0.5)
+        after = pending()
     return before >= 1 and after == before - 1, f"pending approvals {before} -> {after}"
 
 
