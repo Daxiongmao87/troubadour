@@ -51,6 +51,10 @@ to merge:
 | `Analyze (...)` | CodeQL for Python and JavaScript | |
 | `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) | |
 
+CI reruns a failed suite once, alone (`RETRIES=1`), and says so loudly if it then passes:
+timing-sensitive suites on a shared runner are the reason, and a suite listed under
+"passed only on retry" is a bug to fix, not a pass to ignore.
+
 The browser suites measure text, so they expect Noto Sans (`fonts-noto-core` on Debian and
 Ubuntu); with another default font a few line-count assertions will differ.
 

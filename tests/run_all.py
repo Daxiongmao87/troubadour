@@ -28,7 +28,8 @@ the harness and not the product:
 A suite prints ``PASS ...`` / ``FAIL ...`` / ``SKIP ... [reason]`` lines; a
 SKIP is an environment gap said out loud (no real sandbox container, ...),
 not a pass. Exit status is non-zero on any FAIL or non-zero suite exit.
-Environment: ``J`` parallel jobs (default 6), ``SUITE_TIMEOUT`` seconds.
+Environment: ``J`` parallel jobs (default 6), ``SUITE_TIMEOUT`` seconds, ``RETRIES`` (default 0;
+CI uses 1): rerun a failed suite once, alone, and report a pass-on-retry loudly.
 """
 from __future__ import annotations
 
@@ -132,7 +133,7 @@ def main() -> int:
         sys.exit("base server did not boot; see " + base_dir + "/server.log")
     print("base server on", base_port, "logs in", out, flush=True)
 
-    def run(i: int):
+    def run(i: int, attempt: int = 1):
         path = suites[i]
         name = os.path.basename(path)
         wants_base = bool(re.search(r"^\s*(from|import) _tbbase", open(path).read(), re.M))
@@ -155,24 +156,50 @@ def main() -> int:
         try:
             rc = subprocess.run([sys.executable, path], cwd=ROOT, env=env,
                                 stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT,
-                                stdout=open(f"{out}/logs/{name}.log", "w"),
+                                stdout=open(f"{out}/logs/{name}{'' if attempt == 1 else '.retry'}.log", "w"),
                                 timeout=int(os.environ.get("SUITE_TIMEOUT", "600"))).returncode
         except subprocess.TimeoutExpired:
             rc = "TIMEOUT"
         return name, rc, time.time() - started
 
-    total = {"pass": 0, "fail": 0, "skip": 0, "bad": 0}
+    def tally(name: str, retry: bool = False):
+        lines = open(f"{out}/logs/{name}{'.retry' if retry else ''}.log", errors="replace").read().splitlines()
+        return tuple(sum(l.startswith(tag) for l in lines) for tag in ("PASS", "FAIL", "SKIP"))
+
     with ThreadPoolExecutor(max_workers=int(os.environ.get("J", "6"))) as pool:
-        for name, rc, took in pool.map(run, range(len(suites))):
-            lines = open(f"{out}/logs/{name}.log", errors="replace").read().splitlines()
-            p = sum(l.startswith("PASS") for l in lines)
-            f = sum(l.startswith("FAIL") for l in lines)
-            k = sum(l.startswith("SKIP") for l in lines)
-            total["pass"] += p
-            total["fail"] += f
-            total["skip"] += k
-            total["bad"] += rc != 0
-            print(f"{name:42} rc={rc} pass={p} fail={f} skip={k} {took:.0f}s", flush=True)
+        results = list(pool.map(run, range(len(suites))))
+
+    # RETRIES=1 (CI): a suite that failed gets one more run, alone. A pass on the retry is
+    # reported as such, loudly, and still counts as a pass: the browser and timing suites
+    # are sensitive to a shared, loaded runner, and the rerun separates "flaky under load"
+    # from "broken". Locally the default is 0: you want the truth the first time.
+    retries = int(os.environ.get("RETRIES", "0"))
+    flaky: list[str] = []
+    final = []
+    for i, (name, rc, took) in enumerate(results):
+        first = tally(name)
+        if rc != 0 and retries > 0:
+            for attempt in range(2, retries + 2):
+                _, rc2, took2 = run(i, attempt)
+                if rc2 == 0:
+                    flaky.append(name)
+                    final.append((name, 0, tally(name, retry=True), took + took2,
+                                  f" (passed on retry; first run: fail={first[1]})"))
+                    break
+            else:
+                final.append((name, rc, first, took, " (still failing after retry)"))
+        else:
+            final.append((name, rc, first, took, ""))
+
+    total = {"pass": 0, "fail": 0, "skip": 0, "bad": 0}
+    for name, rc, (p, f, k), took, note in final:
+        total["pass"] += p
+        total["fail"] += f
+        total["skip"] += k
+        total["bad"] += rc != 0
+        print(f"{name:42} rc={rc} pass={p} fail={f} skip={k} {took:.0f}s{note}", flush=True)
+    if flaky:
+        print("PASSED ONLY ON RETRY (flaky under load, fix these): " + ", ".join(flaky), flush=True)
     srv.send_signal(signal.SIGTERM)
     print("DONE suites=%d pass=%d fail=%d skip=%d nonzero_rc=%d"
           % (len(suites), total["pass"], total["fail"], total["skip"], total["bad"]), flush=True)

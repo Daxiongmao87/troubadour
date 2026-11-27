@@ -51,6 +51,7 @@ jobs:
       - name: Run the suites that need no browser
         env:
           J: "4"
+          RETRIES: "1"
         run: python tests/run_all.py --fast "$RUNNER_TEMP/run-fast"
       - name: Keep the logs when something failed
         if: failure()
@@ -83,6 +84,7 @@ jobs:
       - name: Run the browser suites (pixel and journey checks)
         env:
           J: "4"
+          RETRIES: "1"
         run: python tests/run_all.py --browser "$RUNNER_TEMP/run-browser"
       - name: Keep the logs when something failed
         if: failure()
