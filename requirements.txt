@@ -3,6 +3,8 @@
 # requests: docker SDK-free daemon API calls (sandboxctl/manager.py).
 # Pillow: vision payload downscale to <=1024px JPEG q85 before base64
 # (agentcore/vision.py, gh #45 Phase 3) - stdlib has no image codec.
+# python-multipart: FastAPI form/upload parsing (the /api/uploads route); without
+# it the server refuses to start.
 # starlette: pinned because FastAPI accepts a wide range and releases before 1.1
 # carry published advisories (pip-audit); the suites run on this version.
 starlette==1.10.0
@@ -11,3 +13,4 @@ uvicorn==0.41.0
 websockets==17.0.1
 requests==2.34.2
 Pillow==13.0.0
+python-multipart==0.0.34
