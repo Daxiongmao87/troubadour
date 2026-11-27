@@ -35,7 +35,7 @@
    "id": "J01-V05",
    "name": "chat-no-endpoint",
    "desc": "Chat, no model configured",
-   "invariant": "empty state names the problem and offers Configure model"
+   "invariant": "a setup banner names the problem and offers Open Settings"
   },
   {
    "id": "J01-V06",
@@ -156,7 +156,7 @@
    "from": "J01-V04",
    "to": "J01-V05",
    "trigger": "open Chat before saving an endpoint",
-   "expected_before_capture": "empty state 'No model configured' + Configure model button",
+   "expected_before_capture": "a setup banner above the chat says a model is needed and offers Open Settings; the composer stays usable",
    "oracle": [
     "structural",
     "pixel"
