@@ -39,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests
+from _boot import wait_up
 import websockets
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -198,13 +199,8 @@ def boot(env: dict) -> subprocess.Popen:
     srv = subprocess.Popen([sys.executable, "-m", "server.main"], env=env,
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
-    for _ in range(80):
-        try:
-            if requests.get(f"{BASE}/", timeout=1).status_code < 500:
-                return srv
-        except requests.ConnectionError:
-            time.sleep(0.25)
-    raise RuntimeError("server did not boot")
+    wait_up(BASE)
+    return srv
 
 
 def halt(srv: subprocess.Popen) -> None:

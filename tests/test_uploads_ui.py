@@ -32,6 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests
+from _boot import wait_up
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -131,13 +132,8 @@ def boot_server(tmp: Path) -> subprocess.Popen:
     novnc = ThreadingHTTPServer(("127.0.0.1", NOVNC_PORT), OkHandler)
     for h in (fake, novnc):
         threading.Thread(target=h.serve_forever, daemon=True).start()
-    for _ in range(80):
-        try:
-            if requests.get(f"{BASE}/", timeout=1).status_code < 500:
-                return srv
-        except requests.ConnectionError:
-            time.sleep(0.25)
-    raise RuntimeError("server did not boot")
+    wait_up(BASE)
+    return srv
 
 
 def register(email: str) -> requests.Session:

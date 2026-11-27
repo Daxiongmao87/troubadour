@@ -51,6 +51,7 @@ import time
 from pathlib import Path
 
 import requests
+from _boot import wait_up
 from _feedkit import drop_onboarding
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -102,14 +103,8 @@ def boot_server(tmp: Path) -> subprocess.Popen:
     srv = subprocess.Popen([sys.executable, "-m", "server.main"], env=env,
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
-    for _ in range(60):
-        time.sleep(0.25)
-        try:
-            if requests.get(f"{BASE}/", timeout=1).status_code == 200:
-                return srv
-        except requests.RequestException:
-            pass
-    raise RuntimeError("server did not boot")
+    wait_up(BASE)
+    return srv
 
 
 def feed(s: requests.Session) -> tuple[list[dict], int]:

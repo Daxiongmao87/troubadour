@@ -58,6 +58,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests
+from _boot import wait_up
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -347,14 +348,8 @@ def boot_server(tmp):
     for handler in (ThreadingHTTPServer(("127.0.0.1", FAKE_PORT), FakeLLM),
                     ThreadingHTTPServer(("127.0.0.1", NOVNC_PORT), OkHandler)):
         threading.Thread(target=handler.serve_forever, daemon=True).start()
-    for _ in range(60):
-        time.sleep(0.25)
-        try:
-            if requests.get(f"{BASE}/", timeout=1).status_code == 200:
-                return srv
-        except requests.RequestException:
-            pass
-    raise RuntimeError("server did not boot")
+    wait_up(BASE)
+    return srv
 
 
 def titles(page):

@@ -9,6 +9,8 @@ Chromium. Neither flag: everything.
 What it guarantees, because each of these once produced a "failure" that was
 the harness and not the product:
 
+* **Docker is a stub, always.** ``inspect`` says running, ``port`` answers, ``version``
+  says ``troubadour-test-stub``; a suite that needs a real one skips itself.
 * **A private base server.** Suites that drive a running server (the ones
   importing ``_tbbase``) get ``TB_BASE`` pointing at a throwaway server with
   its own DB, sandbox root and a docker stub that answers ``inspect`` and
@@ -33,7 +35,6 @@ from __future__ import annotations
 import glob
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -44,7 +45,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCKER_STUB = ('#!/usr/bin/env bash\ncase "$1" in inspect) echo running;; '
-               'port) echo "6080/tcp -> 127.0.0.1:1";; *) exit 0;; esac\n')
+               'port) echo "6080/tcp -> 127.0.0.1:1";; '
+               'version) echo troubadour-test-stub;; *) exit 0;; esac\n')
 BLOCK, FIRST_BLOCK = 10, 21000
 
 
@@ -110,17 +112,6 @@ def main() -> int:
     blocks = free_blocks(len(suites) + 1)
     base_port, blocks = blocks[0], blocks[1:]
 
-    # A machine with no docker at all (a laptop, a bare CI image) would turn every sandbox
-    # call into "docker CLI not found". Give suites the world they were written for: a
-    # docker that is installed but has no daemon, so no container exists.
-    shim = None
-    if shutil.which("docker") is None:
-        shim = base_dir + "/shim"
-        os.makedirs(shim, exist_ok=True)
-        with open(shim + "/docker", "w") as fh:
-            fh.write('#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 1\n')
-        os.chmod(shim + "/docker", 0o755)
-
     srv_env = dict(os.environ, PATH=base_dir + "/bin:" + os.environ["PATH"],
                    TROUBADOUR_ENV_FILE="", TROUBADOUR_DISK_FLOOR_GB="1",
                    TROUBADOUR_PORT=str(base_port), TROUBADOUR_DB_PATH=base_dir + "/d.db",
@@ -155,8 +146,9 @@ def main() -> int:
                    TROUBADOUR_UPLOAD_ROOT=stem + "-up")
         env.update(TB_PORT=str(blocks[i]), TB_UI_PORT=str(blocks[i]),
                    TB_FAKE_PORT=str(blocks[i] + 5), TB_NOVNC_PORT=str(blocks[i] + 6), TB_DB=base_dir + "/d.db", TMPDIR=tmp)
-        if shim:
-            env["PATH"] = shim + ":" + env.get("PATH", "")
+        # No suite touches a real Docker daemon: a turn that ensures a sandbox would create
+        # real containers for throwaway accounts (the live host once ended up with 912).
+        env["PATH"] = base_dir + "/bin:" + env.get("PATH", "")
         if wants_base:
             env["TB_BASE"] = f"http://127.0.0.1:{base_port}"
         started = time.time()

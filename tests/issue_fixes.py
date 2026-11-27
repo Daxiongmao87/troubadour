@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import subprocess
 import os
 import sqlite3
 import sys
@@ -128,7 +129,9 @@ def test_vnc_auth() -> None:
     uid = int(os.environ.get("TB_VNC_UID", "20"))
     mgr = SandboxManager()
     try:
-        state = mgr.status(uid)
+        stub = "troubadour-test-stub" in subprocess.run(
+            ["docker", "version"], capture_output=True, text=True).stdout
+        state = "stub" if stub else mgr.status(uid)
     except Exception as exc:  # noqa: BLE001 - no docker CLI/daemon on this machine
         state = f"unavailable: {exc}"
     if state != "running":

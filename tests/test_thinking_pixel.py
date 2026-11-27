@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 import requests
+from _boot import wait_up
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,13 +86,8 @@ def boot_server(tmp):
     srv = subprocess.Popen([sys.executable, "-m", "server.main"], env=env,
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
-    for _ in range(80):
-        try:
-            if requests.get(f"{BASE}/", timeout=1).status_code < 500:
-                return srv
-        except requests.ConnectionError:
-            time.sleep(0.25)
-    raise RuntimeError("server did not boot")
+    wait_up(BASE)
+    return srv
 
 
 def run_ui(pg, s):
