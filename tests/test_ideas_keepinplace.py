@@ -21,6 +21,7 @@ import sys
 import time
 
 import requests
+from _boot import wait_up
 import websockets
 from playwright.sync_api import sync_playwright
 
@@ -61,7 +62,7 @@ def main():
         [sys.executable, "-m", "uvicorn", "scripts.fake_llm:app",
          "--port", str(FAKE_PORT), "--log-level", "warning"],
         cwd=ROOT, env=env)
-    time.sleep(1.5)
+    wait_up(FAKE_PORT)
     try:
         s = requests.Session()
         r = s.post(f"{BASE}/api/register",
@@ -120,7 +121,7 @@ def main():
                 e.get("type") == "user_message"
                 and "idea00" in str(e.get("payload", {}).get("text", ""))
                 for e in s.get(f"{BASE}/api/chats/{cid}/events",
-                               timeout=5).json()), 12)
+                               timeout=5).json()), 40)   # 12 s was too tight at load 40
             check("message still delivered to chat", landed)
 
             if act:

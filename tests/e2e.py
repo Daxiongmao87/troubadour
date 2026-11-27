@@ -27,6 +27,7 @@ import threading
 import time
 
 import requests
+from _boot import wait_up
 import websockets
 
 _TB = os.environ.get("TB_BASE")
@@ -168,7 +169,7 @@ def main() -> int:
         [sys.executable, "-m", "uvicorn", "scripts.fake_llm:app",
          "--port", str(FAKE_PORT), "--log-level", "warning"],
         env=env, cwd=root)
-    time.sleep(1.5)
+    wait_up(FAKE_PORT)
     srv = tmp = None
     if not _TB:
         srv, tmp = start_server()

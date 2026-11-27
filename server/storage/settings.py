@@ -1,0 +1,271 @@
+"""Per-account settings: endpoint, policy, proactive dial, token ratio.
+
+One mixin of :class:`server.db.Store` (see server/db.py): it holds no state
+of its own and reaches the connection, the lock and the other mixins' methods
+through ``self``.
+"""
+
+import json
+
+from .base import (
+    MAX_PROMPT,
+    MAX_SETTING,
+    StoreError,
+    _TEXT_SETTINGS,
+    _rolls_back,
+    _text,
+    _valid_hhmm,
+)
+
+
+class SettingsMixin:
+    """One row of settings per account (plus the Feed prompt that lives beside them)."""
+
+    def settings_get(self, user_id):
+        row = self._conn.execute(
+            "SELECT base_url, api_key, model, policy, show_reasoning, "
+            "vision, "
+            "proactive, quiet_hours, nightly_last, "
+            "nightly_compose_last, paused, "
+            "compact_chars, cross_chat_reads, agent_name, greeted_at, "
+            "context_window, context_window_detected, token_ratio, "
+            "subagent_base_url, subagent_api_key, subagent_model "
+            "FROM settings "
+            "WHERE user_id = ?",
+            (user_id,)).fetchone()
+        if row is None:
+            raise StoreError("user not found")
+        out = dict(row)
+        out["paused"] = bool(out["paused"])
+        out["cross_chat_reads"] = bool(out["cross_chat_reads"])
+        return out
+
+    def feed_prompt_get(self, user_id):
+        """Return the account's saved Feed prompt."""
+        row = self._conn.execute(
+            "SELECT feed_prompt FROM settings WHERE user_id = ?",
+            (user_id,)).fetchone()
+        if row is None:
+            raise StoreError("user not found")
+        return row["feed_prompt"]
+
+    @_rolls_back
+    def feed_prompt_put(self, user_id, prompt):
+        """Save or clear the account's Feed prompt."""
+        _text(prompt, "Feed prompt", MAX_PROMPT)
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET feed_prompt = ? WHERE user_id = ?",
+                (prompt, user_id))
+            self._conn.commit()
+
+    def paused(self, user_id):
+        """True when the user has paused their agent (gh #39)."""
+        row = self._conn.execute(
+            "SELECT paused FROM settings WHERE user_id = ?",
+            (user_id,)).fetchone()
+        return bool(row and row["paused"])
+
+    @_rolls_back
+    def settings_put(self, user_id, fields):
+        """Update only keys present in ``fields``; "" clears a value.
+
+        An api_key that looks like the GET display mask (leading ****,
+        what the Settings UI round-trips back) keeps the stored key
+        instead of being written (gh #3). Absent keys keep their value
+        (gh #6: presence, not emptiness, means "change").
+        """
+        cur = self.settings_get(user_id)
+        fields = dict(fields)
+        # gh #75: both API keys reach the form already masked; the
+        # **** round-trip means "keep the stored secret", never
+        # "store this".
+        for masked in ("api_key", "subagent_api_key"):
+            if str(fields.get(masked, "")).startswith("****"):
+                fields.pop(masked)
+        # gh #58: the calibration map and the discovery cache have
+        # dedicated writers; the generic settings form can never
+        # round-trip them (same posture as nightly_last).
+        fields.pop("token_ratio", None)
+        fields.pop("context_window_detected", None)
+        vals = dict(cur)
+        if "paused" in fields and not isinstance(fields["paused"], bool):
+            raise StoreError("paused must be true or false")
+        if ("cross_chat_reads" in fields
+                and not isinstance(fields["cross_chat_reads"], bool)):
+            raise StoreError("cross_chat_reads must be true or false")
+        for k, v in fields.items():
+            if k in ("paused", "cross_chat_reads"):
+                vals[k] = bool(v)
+            elif k in vals:
+                if k in _TEXT_SETTINGS:
+                    _text(v, k, MAX_SETTING)
+                vals[k] = v
+        if vals["policy"] not in ("standard", "cautious"):
+            raise StoreError("policy must be standard or cautious")
+        if vals["show_reasoning"] not in ("off", "collapsed", "expanded"):
+            raise StoreError(
+                "show_reasoning must be off, collapsed or expanded")
+        if vals["vision"] not in ("off", "auto", "on"):
+            raise StoreError("vision must be off, auto or on")
+        if "proactive" in vals and vals["proactive"] is not None:
+            if vals["proactive"] not in ("off", "only-important", "all"):
+                raise StoreError(
+                    "proactive must be off, only-important or all")
+        # quiet_hours shape validation
+        if "quiet_hours" in vals and vals["quiet_hours"] is not None:
+            qh = vals["quiet_hours"]
+            if isinstance(qh, str):
+                try:
+                    qh = json.loads(qh)
+                except Exception:
+                    raise StoreError("quiet_hours must be an object")
+            if not isinstance(qh, dict):
+                raise StoreError("quiet_hours must be an object")
+            if "on" not in qh or not isinstance(qh["on"], bool):
+                raise StoreError("quiet_hours.on must be bool")
+            for key in ("start", "end"):
+                v = qh.get(key)
+                if not isinstance(v, str) or not _valid_hhmm(v):
+                    raise StoreError(
+                        "quiet_hours.start/end must be HH:MM")
+            vals["quiet_hours"] = json.dumps(qh)
+        if "proactive" in vals and vals["proactive"] is not None:
+            vals["proactive"] = str(vals["proactive"])
+        vals.setdefault("proactive", "only-important")
+        if vals.get("quiet_hours") is None:
+            vals["quiet_hours"] = '{"on":false,"start":"01:00","end":"05:00"}'
+        if "compact_chars" in vals:
+            cc = vals["compact_chars"]
+            # gh #49: 0 means "no local budget" (host default or off);
+            # anything else is a positive char count, never a bool.
+            if isinstance(cc, bool) or not isinstance(cc, int) or cc < 0:
+                raise StoreError("compact_chars must be an "
+                                 "integer >= 0")
+        vals.setdefault("compact_chars", 0)
+        if "context_window" in vals:
+            cw = vals["context_window"]
+            # gh #58: 0 / "" means auto (resolve per chain); any
+            # other value is an explicit window in tokens.
+            if cw == "" or cw is None:
+                cw = 0
+            elif isinstance(cw, str) and cw.strip().isdigit():
+                cw = int(cw.strip())
+            if isinstance(cw, bool) or not isinstance(cw, int) or cw < 0:
+                raise StoreError("context_window must be an "
+                                 "integer >= 0")
+            vals["context_window"] = cw
+        vals.setdefault("context_window", 0)
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
+                "policy = ?, show_reasoning = ?, vision = ?, proactive = ?, "
+                "quiet_hours = ?, nightly_last = ?, paused = ?, "
+                "compact_chars = ?, cross_chat_reads = ?, "
+                "context_window = ?, subagent_base_url = ?, "
+                "subagent_api_key = ?, subagent_model = ? "
+                "WHERE user_id = ?",
+                (vals["base_url"], vals["api_key"], vals["model"],
+                 vals["policy"], vals["show_reasoning"], vals["vision"],
+                 vals["proactive"], vals["quiet_hours"],
+                 vals.get("nightly_last", 0),
+                 1 if vals.get("paused") else 0,
+                 int(vals["compact_chars"]),
+                 1 if vals.get("cross_chat_reads") else 0,
+                 int(vals["context_window"]),
+                 vals.get("subagent_base_url", ""),
+                 vals.get("subagent_api_key", ""),
+                 vals.get("subagent_model", ""),
+                 user_id))
+            self._conn.commit()
+
+    @_rolls_back
+    def settings_set_nightly_last(self, user_id, value):
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET nightly_last = ? WHERE user_id = ?",
+                (float(value), user_id))
+            self._conn.commit()
+
+    @_rolls_back
+    def settings_set_nightly_compose_last(self, user_id, value):
+        """gh #67: the compose half of the nightly pass keeps its own
+        cadence: a quiet-hours night composes, queues, and retries
+        delivery without re-running composition."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET nightly_compose_last = ? "
+                "WHERE user_id = ?", (float(value), user_id))
+            self._conn.commit()
+
+    # -- gh #58: calibration + discovery write-through --------------------------
+
+    _RATIO_MIN, _RATIO_MAX = 1.5, 8.0
+
+    def settings_token_ratio(self, user_id):
+        """The account's measured chars-per-token map, {model: float}.
+
+        Parse-equals-{} on junk: a corrupt map degrades to "no
+        samples yet", which the loop reads as the pessimistic
+        default, never as an error."""
+        row = self._conn.execute(
+            "SELECT token_ratio FROM settings WHERE user_id = ?",
+            (user_id,)).fetchone()
+        if row is None:
+            raise StoreError("user not found")
+        try:
+            data = json.loads(row["token_ratio"] or "{}")
+        except (ValueError, TypeError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): float(v) for k, v in data.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+    @_rolls_back
+    def settings_record_ratio(self, user_id, model, sample):
+        """Fold one measured chars/token sample into the model's EMA.
+
+        gh #58: the endpoint's own prompt_tokens against a request
+        whose char count we computed is the only honest size signal;
+        each turn contributes one sample. The EMA is the 0.8/0.2 mix
+        (~5-sample smoothing) so one atypical request cannot flip the
+        trigger, and the clamp stops a junk sample (a usage frame
+        with the wrong scope) from poisoning it. Returns the new
+        value."""
+        sample = float(sample)
+        sample = max(self._RATIO_MIN, min(self._RATIO_MAX, sample))
+        cur = self.settings_token_ratio(user_id)
+        prev = cur.get(model)
+        new = sample if prev is None else prev * 0.8 + sample * 0.2
+        new = max(self._RATIO_MIN, min(self._RATIO_MAX, new))
+        cur[model] = new
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET token_ratio = ? WHERE user_id = ?",
+                (json.dumps(cur), user_id))
+            self._conn.commit()
+        return new
+
+    @_rolls_back
+    def settings_set_window_detected(self, user_id, window):
+        """Remember what /models discovery last said (gh #58).
+
+        The Settings UI shows it as the auto value; 0 means "never
+        discovered or undiscoverable"."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET context_window_detected = ? "
+                "WHERE user_id = ?",
+                (int(window), user_id))
+            self._conn.commit()
+
+    @_rolls_back
+    def set_agent_name(self, user_id, name):
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE settings SET agent_name = ? WHERE user_id = ?",
+                (name, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("user not found")

@@ -62,9 +62,11 @@ SHOTS = ROOT / "shots"
 TS = int(time.time())
 RESULTS: list[tuple[str, bool, str]] = []
 
-# A streamed reply long enough that the turn is unmistakably live for
-# several seconds: 150 chunks x 0.05 s. The kill in part D lands inside
-# that window, which is the whole point.
+# A streamed reply long enough that the turn is unmistakably live for a
+# long while: 150 chunks x 0.2 s = 30 s. The kill in part D lands inside
+# that window, which is the whole point. (0.05 s, a 7.5 s window, was
+# outlasted by Playwright's own round trips on a loaded host: the turn
+# finished normally before the kill and D1/D4/D5 judged a clean exit.)
 LONG_REPLY = "The quick brown fox jumps over the lazy dog. " * 20
 FAKE_STEPS = json.dumps([{"content": LONG_REPLY}])
 
@@ -88,7 +90,7 @@ def boot(tmp: Path, db: Path) -> list[subprocess.Popen]:
                TROUBADOUR_DISK_FLOOR_GB="1",
                FAKE_STEPS=FAKE_STEPS,
                FAKE_STREAM_CHUNK="6",
-               FAKE_STREAM_DELAY_S="0.05")
+               FAKE_STREAM_DELAY_S="0.2")
     procs = [subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "scripts.fake_llm:app",
          "--port", FAKE_PORT, "--log-level", "warning"],

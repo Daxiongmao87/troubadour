@@ -46,9 +46,9 @@ def main() -> None:
         page.evaluate(
             "c => document.cookie = 'tb_session=' + c + '; path=/'", cookie)
         page.goto(BASE, wait_until="networkidle")
-        page.wait_for_selector(".sidebar__new", timeout=5000)
+        page.wait_for_selector(".sidebar__new", timeout=30000)
         page.click(".sidebar__new")
-        page.wait_for_selector(".composer__hint", timeout=5000)
+        page.wait_for_selector(".composer__hint", timeout=30000)
         chat_id = page.evaluate("state.chatId")
 
         # gh #21: a fresh chat (no overflow yet) must still seat the
@@ -77,7 +77,7 @@ def main() -> None:
                   created_at: Date.now() / 1000 });
               }
             }""", chat_id)
-        page.wait_for_selector(".chat__inner > *", timeout=5000)
+        page.wait_for_selector(".chat__inner > *", timeout=30000)
         n0 = page.evaluate("document.querySelectorAll('.chat__inner > *').length")
 
         # 1. Append-one-node without rebuilding existing nodes.
@@ -185,7 +185,7 @@ def main() -> None:
         skel = page.evaluate("!!document.querySelector('.skeleton')")
         check("skeleton_painted_before_data", skel)
         page.unroute("**/api/feed")
-        page.wait_for_selector(".skeleton", state="detached", timeout=5000)
+        page.wait_for_selector(".skeleton", state="detached", timeout=30000)
 
         browser.close()
 

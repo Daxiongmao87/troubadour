@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import requests
+from _boot import wait_up
 from _feedkit import drop_onboarding
 from playwright.sync_api import sync_playwright
 
@@ -75,7 +76,7 @@ def main():
                             "--port", str(FAKE_PORT), "--log-level", "warning"],
                            cwd=str(ROOT), env=fake_env, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
-    time.sleep(1.5)
+    wait_up(FAKE_PORT)
     try:
         s = requests.Session()
         r = s.post(f"{BASE}/api/register", json={"email": EMAIL, "password": PASSWORD}, timeout=10)

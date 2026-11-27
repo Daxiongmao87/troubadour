@@ -45,6 +45,7 @@ import tempfile
 import time
 
 import requests
+from _boot import wait_up  # noqa: E402
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -164,7 +165,7 @@ def main():
                            TROUBADOUR_NIGHTLY_ENABLED="false"))
     pr = None
     try:
-        time.sleep(2.5)
+        wait_up(BASE)
         s = requests.Session()
         r = s.post(f"{BASE}/api/register",
                    json={"email": f"g{int(time.time())}@x.io",

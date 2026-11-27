@@ -634,11 +634,22 @@ def j10_e03(ctx):
 @edge("J10-E04", vps=("d",))
 def j10_e04(ctx):
     pg = ctx.page(); pg.wait_for_selector(".sidebar")
-    row = pg.locator(".thread:has-text('Renamed chat')")
-    row.hover(); row.locator("[aria-label='Delete chat']").click()
-    pg.wait_for_selector(".toast__action"); pg.click(".toast__action"); pg.wait_for_timeout(6500)
+    # The chat is really deleted 5 s after the click unless Undo lands first.
+    # Driving delete -> Undo from outside the page costs several round trips,
+    # which on a loaded host can exceed that window and turn the check into a
+    # race with the product's own timer; do both inside the page, back to back.
+    pressed = pg.evaluate("""async () => {
+      const row = [...document.querySelectorAll('.thread')].find(r => r.textContent.includes('Renamed chat'));
+      row.querySelector("[aria-label='Delete chat']").click();
+      for (let i = 0; i < 300; i++) {
+        const undo = document.querySelector('.toast__action');
+        if (undo) { undo.click(); return true; }
+        await new Promise(r => setTimeout(r, 5));
+      }
+      return false; }""")
+    pg.wait_for_timeout(6500)
     pg.reload(); pg.wait_for_selector(".sidebar")
-    return pg.locator(".thread__title:text-is('Renamed chat')").count() == 1, "undo kept the chat"
+    return pressed and pg.locator(".thread__title:text-is('Renamed chat')").count() == 1, "undo kept the chat"
 
 
 @edge("J10-E05", vps=("m",))

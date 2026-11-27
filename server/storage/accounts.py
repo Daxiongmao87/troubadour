@@ -1,0 +1,160 @@
+"""Accounts and sessions: users, password check, session tokens.
+
+One mixin of :class:`server.db.Store` (see server/db.py): it holds no state
+of its own and reaches the connection, the lock and the other mixins' methods
+through ``self``.
+"""
+
+import hashlib
+import secrets
+import sqlite3
+
+from .. import config
+
+from .base import (
+    ANCHOR_TITLE,
+    StoreError,
+    _EMAIL_RE,
+    _SEEN_EVERY_S,
+    _hash_password,
+    _rolls_back,
+    _verify_password,
+)
+
+
+class AccountsMixin:
+    """Users and their login sessions."""
+
+    # -- users / sessions / settings ---------------------------------------------
+
+    @_rolls_back
+    def create_user(self, email, password):
+        if not isinstance(email, str) or not isinstance(password, str):
+            raise StoreError("email and password must be text")
+        email = email.strip().lower()
+        if not _EMAIL_RE.match(email):
+            raise StoreError("invalid email")
+        if not password or len(password) < 6:
+            raise StoreError("password must be at least 6 characters")
+        with self._lock:
+            try:
+                cur = self._conn.execute(
+                    "INSERT INTO users (email, pass_hash, created_at, "
+                    "last_seen) VALUES (?, ?, ?, ?)",
+                    (email, _hash_password(password), self._now(),
+                     self._now()))
+            except sqlite3.IntegrityError:
+                raise StoreError("email already registered")
+            user_id = cur.lastrowid
+            self._conn.execute(
+                "INSERT INTO settings (user_id) VALUES (?)", (user_id,))
+            self._conn.commit()
+        self._insert_chat(user_id, ANCHOR_TITLE, "assistant")
+        return user_id
+
+    def get_user_by_email(self, email):
+        row = self._conn.execute(
+            "SELECT id, email, pass_hash, created_at FROM users "
+            "WHERE email = ?", ((email or "").strip().lower(),)).fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def check_password(user_row, password):
+        return bool(user_row) and _verify_password(
+            password or "", user_row["pass_hash"])
+
+    def get_user(self, user_id):
+        row = self._conn.execute(
+            "SELECT id, email, created_at FROM users WHERE id = ?",
+            (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    @_rolls_back
+    def new_session(self, user_id):
+        """Sign ``user_id`` in: reap expired sessions, mint a token.
+
+        Expired rows used to be deleted only when their own token came
+        back, so the table only ever grew (audit H-2). Signing in is
+        also being seen (audit H-1).
+        """
+        token = secrets.token_urlsafe(32)
+        now = self._now()
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM sessions WHERE created_at < ?",
+                (now - config.SESSION_TTL_S,))
+            self._conn.execute(
+                "INSERT INTO sessions (token_hash, user_id, created_at) "
+                "VALUES (?, ?, ?)",
+                (self._token_hash(token), user_id, now))
+            self._conn.execute(
+                "UPDATE users SET last_seen = ? WHERE id = ?",
+                (now, user_id))
+            self._conn.commit()
+        return token
+
+    def session_user(self, token):
+        if not token:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT u.id, u.email, u.created_at, u.last_seen, "
+                "s.created_at AS session_created FROM sessions s "
+                "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+                (self._token_hash(token),)).fetchone()
+            if row is None:
+                return None
+            now = self._now()
+            if now - row["session_created"] > config.SESSION_TTL_S:
+                self.drop_session(token)
+                return None
+            if now - row["last_seen"] >= _SEEN_EVERY_S:
+                self.touch_user(row["id"], now)
+        return dict(row)
+
+    @_rolls_back
+    def touch_user(self, user_id, now=None):
+        """Record that the account was just seen (audit H-1).
+
+        Callers throttle: session_user only calls this once the stored
+        stamp is an hour old, so a poll every few seconds is not a
+        write every few seconds.
+        """
+        with self._lock:
+            self._conn.execute(
+                "UPDATE users SET last_seen = ? WHERE id = ?",
+                (int(now or self._now()), user_id))
+            self._conn.commit()
+
+    def user_ids_seen_since(self, since, limit=None):
+        """Ids of accounts seen at or after epoch ``since``, most
+        recently seen first; at most ``limit`` of them when given."""
+        sql = ("SELECT id FROM users WHERE last_seen >= ? "
+               "ORDER BY last_seen DESC, id")
+        args = [int(since)]
+        if limit:
+            sql += " LIMIT ?"
+            args.append(int(limit))
+        return [r["id"] for r in self._conn.execute(sql, args).fetchall()]
+
+    @_rolls_back
+    def drop_session(self, token):
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM sessions WHERE token_hash = ?",
+                (self._token_hash(token),))
+            self._conn.commit()
+
+    @staticmethod
+    def _token_hash(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def user_ids(self):
+        """Every account id, ascending (gh #39 warm-start pass)."""
+        rows = self._conn.execute(
+            "SELECT id FROM users ORDER BY id").fetchall()
+        return [r["id"] for r in rows]
+
+    def users_list(self):
+        rows = self._conn.execute("SELECT id FROM users").fetchall()
+        return [r["id"] for r in rows]

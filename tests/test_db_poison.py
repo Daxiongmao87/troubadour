@@ -22,7 +22,8 @@ no server, no ports):
    silent half of the incident).
 4. A's connection still works afterwards, and A's next commit does
    not resurrect the half-created rows.
-5. Source-level pin: every method in server/db.py carrying a write
+5. Source-level pin: every method of the Store (server/db.py and the
+   mixins in server/storage/*.py) carrying a write
    keyword carries @_rolls_back (decorator loss or a new undecorated
    write method reopens the incident; negative control proves the
    scanner bites).
@@ -183,7 +184,13 @@ def main() -> int:
           half2 is None and err_open2 is None,
           str(err_open2 if err_open2 else half2)[:100])
 
-    src = (ROOT / "server" / "db.py").read_text()
+    # the Store is assembled from mixins (server/storage/): scan them all
+    parts = [ROOT / "server" / "db.py",
+             *sorted((ROOT / "server" / "storage").glob("*.py"))]
+    src = "\n".join(p.read_text() for p in parts)
+    check("the scan covers every mixin module",
+          len(parts) >= 12 and "def grant_add" in src
+          and "def create_user" in src, f"{len(parts)} files")
     check("every write method carries @_rolls_back",
           _undecorated_writes(src) == [],
           str(_undecorated_writes(src))[:140])

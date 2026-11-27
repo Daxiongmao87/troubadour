@@ -26,6 +26,7 @@ import threading
 import time
 
 import requests
+from _boot import wait_up  # noqa: E402
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -100,7 +101,7 @@ def main():
                            TROUBADOUR_CRON_ENABLED="false",
                            TROUBADOUR_NIGHTLY_ENABLED="false"))
     try:
-        time.sleep(2.5)
+        wait_up(BASE)
         s = requests.Session()
         r = s.post(f"{BASE}/api/register",
                    json={"email": f"q{int(time.time())}@x.io",

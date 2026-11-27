@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 import requests
+from _boot import wait_up
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -119,7 +120,7 @@ def boot_fake(tmp):
                             cwd=str(ROOT), env=fake_env,
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
-    time.sleep(1.5)
+    wait_up(FAKE_PORT)
     return fake
 
 

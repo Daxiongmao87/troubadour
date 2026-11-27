@@ -51,22 +51,31 @@ secrets or host paths are committed.
 ## Tests
 
 ```sh
-python3 tests/test_desktop.py   # desktop driver (needs Docker + image)
-python3 tests/e2e.py            # HTTP+WS end-to-end against a fake LLM
-python3 tests/chat_mgmt.py
-python3 tests/chat_stop.py
-python3 tests/test_journeys_core.py    # user journeys, real Chromium (docs/journeys/)
+python3 tests/run_all.py                # every suite, isolated, in parallel (see below)
+python3 tests/run_all.py /dev/shm/out test_feed   # only suites matching a name
+python3 tests/e2e.py                    # HTTP+WS end-to-end against a fake LLM
+python3 tests/test_journeys_core.py     # user journeys, real Chromium (docs/journeys/)
+python3 tests/test_desktop.py           # desktop driver (needs Docker + image)
 ```
 
-Most suites boot a private server on `TB_PORT`. A few (`e2e.py`,
-`chat_stop.py`, `chat_mgmt.py`, and the older pixel suites) drive whatever
-`TB_BASE` points at and **default to the live :8123 server**, where they create
-accounts and real sandbox containers: point `TB_BASE` at a throwaway server.
+`tests/run_all.py` is the one way to run everything: it starts a private base
+server (own database, a docker stub), gives each suite its own block of ten
+free ports and a clean environment, and prints a PASS/FAIL/SKIP summary. A
+SKIP is an environment gap said out loud (for example "no real sandbox
+container"), never a pass.
+
+Run one suite by hand and it either boots its own server on `TB_PORT`, or, for
+the ones that drive an already-running server (`chat_stop.py`, `chat_mgmt.py`,
+`issue_fixes.py` and the older pixel suites), **refuses to start without
+`TB_BASE`** pointing at a throwaway server (`tests/_tbbase.py` explains how to
+make one). Pointing them at the live :8123 service takes an explicit
+`TB_ALLOW_LIVE=1`.
 
 ## Layout
 
 ```
-server/     HTTP, auth, sessions, chat/WS bus, sandbox streaming
+server/     HTTP, auth, sessions, chat/WS bus, sandbox streaming;
+            db.py + storage/ is the SQLite store, one mixin per domain
 agentcore/  agent loop, OpenAI-compatible client, tools, prompts
 sandboxctl/ per-account Docker sandbox lifecycle
 web/        frontend: classic scripts + css/ (vanilla, no build step)

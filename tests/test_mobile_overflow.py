@@ -38,6 +38,7 @@ import sys
 import time
 
 import requests
+from _boot import wait_up
 import websockets
 from playwright.sync_api import sync_playwright
 
@@ -82,7 +83,7 @@ def main():
         [sys.executable, "-m", "uvicorn", "scripts.fake_llm:app",
          "--port", str(FAKE_PORT), "--log-level", "warning"],
         cwd=ROOT, env=env)
-    time.sleep(1.5)
+    wait_up(FAKE_PORT)
     try:
         s = requests.Session()
         r = s.post(f"{BASE}/api/register",

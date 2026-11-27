@@ -237,6 +237,7 @@ def ui_part():
     import time
 
     import requests
+    from _boot import wait_up
     from playwright.sync_api import sync_playwright
 
     from server.db import Store
@@ -260,7 +261,7 @@ def ui_part():
                            TROUBADOUR_NIGHTLY_ENABLED="false"))
     pr = None
     try:
-        time.sleep(2.5)
+        wait_up(base)
         s = requests.Session()
         r = s.post(f"{base}/api/register",
                    json={"email": email, "password": "pass-123"},

@@ -22,6 +22,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["TROUBADOUR_CRON_TICK_S"] = "1"   # in-process loop ticks fast
 
+from _boot import wait_up  # noqa: E402
+
 results = []
 
 
@@ -300,7 +302,7 @@ def routes_part():
     srv = start_server(port, f"/tmp/tb_cronaudit_r_{os.getpid()}.db",
                        False)
     try:
-        time.sleep(2.5)
+        wait_up(base)
         s = requests.Session()
         login(s, base, f"cr_{int(time.time())}@x.io")
 
@@ -388,7 +390,7 @@ def scheduler_part():
     srv = start_server(port, f"/tmp/tb_cronaudit_s_{os.getpid()}.db",
                        True)
     try:
-        time.sleep(2.5)
+        wait_up(base)
         s = requests.Session()
         login(s, base, f"cs_{int(time.time())}@x.io")
         cid = s.post(f"{base}/api/crons",
@@ -450,7 +452,7 @@ def ui_part():
     srv = start_server(port, db, False)
     pr = None
     try:
-        time.sleep(2.5)
+        wait_up(base)
         s = requests.Session()
         r = s.post(f"{base}/api/register",
                    json={"email": f"c69ui{int(time.time())}@x.io",

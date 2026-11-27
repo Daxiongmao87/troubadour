@@ -137,6 +137,13 @@ for _ in range(40):
         break
     time.sleep(0.25)
 check("terminal assistant_message 'Stopped.'", stopped_ev is not None)
+# The "Stopped." event is stored before the engine releases its busy claim
+# (the claim is dropped in the turn's finally), so on a loaded host the flag
+# clears a beat AFTER the event: poll it instead of sampling once.
+for _ in range(40):
+    if busy_of(s, chat_id) is False:
+        break
+    time.sleep(0.25)
 check("busy cleared after stop", busy_of(s, chat_id) is False,
       str(busy_of(s, chat_id)))
 

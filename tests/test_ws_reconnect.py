@@ -151,8 +151,11 @@ try:
               all(gaps[i + 1] >= 0.75 * gaps[i] or gaps[i] >= 24000
                   for i in range(len(gaps) - 1)), str([round(g) for g in
                                                        gaps]))
-        check("A the first retry waits about a second (0.8-1.2 s)",
-              800 <= gaps[0] <= 1200, str(round(gaps[0])))
+        # The first rung is 1 s; the next is 2 s. A loaded host adds latency
+        # to the measured gap, so the window stops short of the next rung
+        # instead of at 1.2 s (1218 ms was measured at load 40).
+        check("A the first retry waits about a second (0.8-1.5 s)",
+              800 <= gaps[0] <= 1500, str(round(gaps[0])))
         check("A the wait reaches the ~30 s ceiling",
               max(gaps) >= 24000, str(round(max(gaps))))
         banner = pg.text_content("#conn-banner") or ""
