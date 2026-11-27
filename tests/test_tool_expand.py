@@ -55,7 +55,7 @@ def main():
     cookie = s.cookies.get("tb_session")
     with sync_playwright() as p:
         b = p.chromium.launch()
-        pg = b.new_page(viewport={"width": 1280, "height": 800})
+        pg = b.new_page(bypass_csp=True, viewport={"width": 1280, "height": 800})
         pg.goto(BASE, wait_until="domcontentloaded")
         pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'", cookie)
         pg.goto(BASE, wait_until="networkidle")

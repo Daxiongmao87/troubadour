@@ -239,7 +239,7 @@ def main():
         assert r.status_code == 200, r.text
         with sync_playwright() as p:
             b = p.chromium.launch()
-            pg = b.new_page(viewport={"width": 1280, "height": 800})
+            pg = b.new_page(bypass_csp=True, viewport={"width": 1280, "height": 800})
             try:
                 run_ui(pg, s)
             finally:

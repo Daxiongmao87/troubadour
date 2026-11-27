@@ -739,7 +739,7 @@ def j11_e03(ctx):
 
 @edge("J11-E04", vps=("d",))
 def j11_e04(ctx):
-    br = ctx.browser.new_context(viewport=ctx.size, forced_colors="active")
+    br = ctx.browser.new_context(bypass_csp=True, viewport=ctx.size, forced_colors="active")
     br.add_cookies([{"name": "tb_session", "value": ctx.env.new_cookie(), "url": ctx.env.base}])
     pg = br.new_page(); pg.goto(ctx.env.base); pg.wait_for_selector(".composer__ta")
     m = pg.evaluate("""() => { const s = getComputedStyle(document.querySelector('.composer__box'));

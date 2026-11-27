@@ -1,9 +1,9 @@
 """Runtime configuration for the Troubadour server.
 
 All values are environment-driven so the same binary runs in dev, on the
-LAN, and under the e2e harness. Defaults match the host (port 8123, since
-8090 is taken here) and are overridable entirely through the environment;
-nothing here varies by deployment except the env vars below.
+LAN, and under the test harness. Every default is overridable through the
+environment; nothing here varies by deployment except the env vars below
+(see .env.example for the documented list).
 """
 import logging
 import os
@@ -58,10 +58,11 @@ FEED_MAX_PAGE = int(_env("TROUBADOUR_FEED_MAX_PAGE", "500"))
 IMAGE_TURNS = int(_env("TROUBADOUR_IMAGE_TURNS", "2"))
 
 # --- HTTP surface -----------------------------------------------------------
-#: Host address the server binds. Loopback keeps the app private; the owner
-#: exposes the LAN explicitly with TROUBADOUR_BIND.
+#: Host address the server binds. 0.0.0.0 serves the LAN (the design target);
+#: set TROUBADOUR_BIND=127.0.0.1 to keep the app on this machine, e.g. behind
+#: a reverse proxy.
 BIND = _env("TROUBADOUR_BIND", "0.0.0.0")
-#: Port the HTTP+WS server listens on. 8090 is taken on this host.
+#: Port the HTTP+WS server listens on.
 PORT = int(_env("TROUBADOUR_PORT", "8123"))
 
 # --- State ------------------------------------------------------------------
@@ -79,7 +80,8 @@ VAULT_PATH = _env("TROUBADOUR_VAULT_PATH",
 VAULT_LEGACY_OWNER = (int(_env("TROUBADOUR_VAULT_LEGACY_OWNER", "0")) or None)
 
 #: Root of per-account sandbox state (persistent Linux-desktop sandboxes).
-SANDBOX_ROOT = _env("TROUBADOUR_SANDBOX_ROOT", "/srv/troubadour/sandboxes")
+SANDBOX_ROOT = str(Path(_env("TROUBADOUR_SANDBOX_ROOT",
+                             "./data/sandboxes")).resolve())
 # --- Uploads ----------------------------------------------------------------
 #: Where uploaded message attachments are written: a per-user directory
 #: beneath UPLOAD_ROOT. The default sits under the sandbox parent so the
@@ -122,9 +124,38 @@ DISK_FLOOR_GB = int(_env("TROUBADOUR_DISK_FLOOR_GB", "30"))
 #: Name of the session cookie.
 COOKIE_NAME = _env("TROUBADOUR_COOKIE_NAME", "tb_session")
 #: Seconds a session lasts before the cookie must be re-logged. Seven
-#: days: at 24 h the owner was signed out mid-use every day, and the
+#: days: at 24 h users were signed out mid-use every day, and the
 #: dead tab's socket hammered the server until someone noticed.
 SESSION_TTL_S = int(_env("TROUBADOUR_SESSION_TTL_S", "604800"))
+
+# --- Exposure hardening -----------------------------------------------------
+#: Who may create accounts: ``open`` (default) or ``closed``. A closed
+#: server answers 403 to /api/register; create accounts with
+#: ``python -m server.adduser EMAIL``.
+REGISTRATION = _env("TROUBADOUR_REGISTRATION", "open").strip().lower()
+if REGISTRATION not in ("open", "closed"):
+    raise ValueError("TROUBADOUR_REGISTRATION must be open or closed,"
+                     f" got {REGISTRATION!r}")
+#: Wrong passwords one (client, email) may submit within LOGIN_WINDOW_S
+#: before further attempts - even with the right password - answer 429.
+LOGIN_MAX_FAILURES = int(_env("TROUBADOUR_LOGIN_MAX_FAILURES", "8"))
+LOGIN_WINDOW_S = int(_env("TROUBADOUR_LOGIN_WINDOW_S", "600"))
+#: Sign-ups one client may make per hour; 0 (default) is unlimited, which
+#: suits a trusted LAN. Set it, or close registration, on anything wider.
+REGISTER_PER_HOUR = int(_env("TROUBADOUR_REGISTER_PER_HOUR", "0"))
+#: ``Secure`` flag of the session cookie: ``auto`` (default) sets it when the
+#: request arrived over https or through a proxy saying so
+#: (``X-Forwarded-Proto: https``); ``true``/``false`` force it.
+COOKIE_SECURE = _env("TROUBADOUR_COOKIE_SECURE", "auto").strip().lower()
+if COOKIE_SECURE not in ("auto", "true", "false"):
+    raise ValueError("TROUBADOUR_COOKIE_SECURE must be auto, true or false,"
+                     f" got {COOKIE_SECURE!r}")
+#: Extra Origins (comma-separated, e.g. ``https://tb.example.com``) allowed
+#: to make state-changing requests and open WebSockets, for a reverse proxy
+#: that rewrites the Host header. The request's own Host is always allowed.
+TRUSTED_ORIGINS = tuple(o.strip().rstrip("/").lower() for o in
+                        _env("TROUBADOUR_TRUSTED_ORIGINS", "").split(",")
+                        if o.strip())
 
 # --- Sandbox manager environment -------------------------------------------
 # Any SandboxManager argument left as ``None`` falls back to its environment

@@ -137,7 +137,7 @@ def main():
             # Thread picking happens at desktop width: at 320px the
             # sidebar is off-viewport. The mobile geometry phase begins
             # with the resize after the non-vacuity controls.
-            pg = b.new_context(viewport={"width": 1280,
+            pg = b.new_context(bypass_csp=True, viewport={"width": 1280,
                                          "height": 800}).new_page()
             pg.goto(BASE, wait_until="domcontentloaded")
             pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",

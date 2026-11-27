@@ -190,7 +190,7 @@ def main():
 
         pr = sync_playwright().start()
         b = pr.chromium.launch()
-        ctx = b.new_context(viewport={"width": 1280, "height": 900})
+        ctx = b.new_context(bypass_csp=True, viewport={"width": 1280, "height": 900})
         ctx.grant_permissions(["clipboard-read", "clipboard-write"],
                               origin=BASE)
         pg = ctx.new_page()

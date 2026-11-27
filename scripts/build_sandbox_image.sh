@@ -4,8 +4,8 @@
 #   ./build_sandbox_image.sh
 #   IMAGE=ghcr.io/me/troubadour-sandbox:v1 ./build_sandbox_image.sh
 #
-# Uses --network=host for RUN steps: this host's default docker bridge
-# (docker0) does not exist, so the default build network cannot attach.
+# Uses --network=host for RUN steps so the build works on hosts whose default
+# docker bridge (docker0) is missing or restricted.
 
 set -euo pipefail
 

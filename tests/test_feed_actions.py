@@ -203,7 +203,7 @@ def main() -> int:
 
             with sync_playwright() as p:
                 browser = p.chromium.launch()
-                pg = browser.new_page(viewport={"width": 1280, "height": 900})
+                pg = browser.new_page(bypass_csp=True, viewport={"width": 1280, "height": 900})
                 pg.goto(BASE, wait_until="domcontentloaded")
                 pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",
                             cookie)

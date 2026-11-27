@@ -475,7 +475,7 @@ def ui_part():
 
         pr = sync_playwright().start()
         b = pr.chromium.launch()
-        pg = b.new_context(viewport={"width": 1280,
+        pg = b.new_context(bypass_csp=True, viewport={"width": 1280,
                                      "height": 900}).new_page()
         pg.goto(base, wait_until="domcontentloaded")
         pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",
@@ -493,7 +493,7 @@ def ui_part():
               text.startswith(want), f"text={text!r} want={want!r}")
         pg.screenshot(path="/tmp/tb69_runs_desktop.png")
 
-        pg2 = b.new_context(viewport={"width": 390,
+        pg2 = b.new_context(bypass_csp=True, viewport={"width": 390,
                                       "height": 844}).new_page()
         pg2.goto(base, wait_until="domcontentloaded")
         pg2.evaluate("c => document.cookie='tb_session='+c+'; path=/'",

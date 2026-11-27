@@ -126,7 +126,7 @@ try:
         b = pw.chromium.launch()
 
         def page(mode, code=1006):
-            ctx = b.new_context(viewport={"width": 1280, "height": 800})
+            ctx = b.new_context(bypass_csp=True, viewport={"width": 1280, "height": 800})
             ctx.add_cookies([{"name": "tb_session", "value": cookie,
                               "url": BASE}])
             pg = ctx.new_page()

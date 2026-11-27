@@ -282,7 +282,7 @@ def ui_part():
 
         pr = sync_playwright().start()
         b = pr.chromium.launch()
-        pg = b.new_context(viewport={"width": 1280,
+        pg = b.new_context(bypass_csp=True, viewport={"width": 1280,
                                      "height": 900}).new_page()
         pg.goto(base, wait_until="domcontentloaded")
         pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",

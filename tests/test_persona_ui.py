@@ -152,7 +152,7 @@ def main() -> int:
 
         with sync_playwright() as p:
             br = p.chromium.launch()
-            pg = br.new_page(viewport={"width": 1280, "height": 900})
+            pg = br.new_page(bypass_csp=True, viewport={"width": 1280, "height": 900})
             pg.goto(BASE, wait_until="domcontentloaded")
             pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",
                         cookie)
@@ -262,7 +262,7 @@ def main() -> int:
             pg.screenshot(path="/tmp/tb48-desktop.png")
             pg.close()
 
-            mob = br.new_page(viewport={"width": 375, "height": 720})
+            mob = br.new_page(bypass_csp=True, viewport={"width": 375, "height": 720})
             mob.goto(BASE, wait_until="domcontentloaded")
             mob.evaluate(
                 "c => document.cookie='tb_session='+c+'; path=/'", cookie)

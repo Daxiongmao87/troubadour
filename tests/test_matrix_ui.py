@@ -457,7 +457,7 @@ def main() -> int:
             timeout=10)
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page = browser.new_page(bypass_csp=True, viewport={"width": 1280, "height": 800})
             try:
                 login(page, s)
                 run_matrix(page)

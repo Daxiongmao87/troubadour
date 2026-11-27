@@ -183,7 +183,7 @@ def main() -> int:
 
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            pg = browser.new_page(viewport={"width": 1280, "height": 900})
+            pg = browser.new_page(bypass_csp=True, viewport={"width": 1280, "height": 900})
             pg.goto(BASE, wait_until="domcontentloaded")
             cookie = s.cookies.get("tb_session")
             pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",
@@ -294,7 +294,7 @@ def main() -> int:
             check("desktop capture written",
                   Path("/tmp/tb61_feed_desktop.png").stat().st_size > 0)
 
-            mob = browser.new_page(viewport={"width": 390, "height": 844})
+            mob = browser.new_page(bypass_csp=True, viewport={"width": 390, "height": 844})
             mob.goto(BASE, wait_until="domcontentloaded")
             mob.evaluate("c => document.cookie='tb_session='+c+'; path=/'",
                          cookie)

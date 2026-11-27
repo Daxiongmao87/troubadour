@@ -249,7 +249,7 @@ def main() -> int:
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            pg = browser.new_page(viewport={"width": 1280, "height": 900})
+            pg = browser.new_page(bypass_csp=True, viewport={"width": 1280, "height": 900})
             run_ui(pg, s)
             browser.close()
     finally:

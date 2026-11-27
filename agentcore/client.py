@@ -24,7 +24,7 @@ _WINDOW_LOCK = threading.Lock()
 _windows: dict = {}
 _WINDOW_TTL, _MISS_TTL = 3600.0, 300.0
 #: Window fields sniffed, in priority order, first in "meta" then
-# top level: gateways (gateway) nest n_ctx, vLLM answers
+# top level: gateways (LiteLLM-style routers) nest n_ctx, vLLM answers
 # max_model_len, llama.cpp historically carries no metadata at all.
 _WINDOW_FIELDS = ("n_ctx", "max_model_len", "max_context_length")
 

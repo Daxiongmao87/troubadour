@@ -15,8 +15,8 @@ Container identity and flags follow the binding contract:
 * limits ``--shm-size=1g --memory=4g --cpus=4 --pids-limit=1024``
 * ``--restart unless-stopped`` on the custom ``troubadour`` bridge
 
-The default bridge network is intentionally *not* used: on this host
-``docker0`` is absent, so containers are attached to the custom
+The default bridge network is intentionally *not* used: ``docker0`` may be
+absent or restricted, so containers are attached to the custom
 ``troubadour`` bridge, created idempotently on first use.
 
 Runtime configuration comes from the constructor arguments (or the
@@ -47,7 +47,7 @@ _VNCPATH = "/vnc.html?autoconnect=true"
 # Documented environment fallbacks. The server's config.py supplies these
 # explicitly; these exist so the manager is usable and testable standalone.
 _DEFAULT_IMAGE = "troubadour-sandbox:latest"
-_DEFAULT_ROOT = "/srv/troubadour/sandboxes"
+_DEFAULT_ROOT = "./data/sandboxes"
 _DEFAULT_IDLE_S = 1800
 _DEFAULT_DISK_FLOOR_GB = 30
 _REAPER_MIN_S = 5.0
@@ -105,7 +105,8 @@ class SandboxManager:
         up so the next fire does not pay a stop/start cycle.
         """
         self.image = image or os.getenv("SANDBOX_IMAGE", _DEFAULT_IMAGE)
-        self.root = Path(root or os.getenv("SANDBOX_ROOT", _DEFAULT_ROOT))
+        # absolute: docker bind mounts reject a relative host path
+        self.root = Path(root or os.getenv("SANDBOX_ROOT", _DEFAULT_ROOT)).resolve()
         # gh #39: idle_s <= 0 means the reaper is OFF. An explicit 0 must
         # not fall through to the env/default (``0 or env`` would).
         self.idle_s = int(idle_s if idle_s is not None

@@ -10,8 +10,10 @@ from fastapi.responses import FileResponse
 from . import config, errors
 from .bus import Hub
 from .deps import engine, hub
+from .account_routes import router as account_router
 from .desktop import proxy_ws, router as desktop_router
 from .routes import router
+from .security import SecurityMiddleware
 from .static import CACHE_CONTROL, web_app
 from .ws import ws_chat
 
@@ -54,6 +56,8 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(title="Troubadour", lifespan=lifespan)
     errors.install(app)
+    app.add_middleware(SecurityMiddleware)
+    app.include_router(account_router)
     app.include_router(router)
     app.include_router(desktop_router)
 

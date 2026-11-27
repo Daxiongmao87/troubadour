@@ -163,6 +163,7 @@ class Ctx:
              init: str = "", clock: bool = False, reduced: bool = False,
              size=None, scale: float = 1.0):
         ctx = self.browser.new_context(
+            bypass_csp=True,
             viewport=size or self.size, has_touch=(self.vp == "m"),
             color_scheme="dark" if dark else "light",
             reduced_motion="reduce" if reduced else "no-preference",

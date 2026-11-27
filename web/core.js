@@ -1,5 +1,5 @@
 /* Troubadour SPA — vanilla JS, no build step, no CDN deps.
-   Talks to the REST + WS contract (see SPEC.md). Data is rendered with
+   Talks to the REST + WS contract (see docs/architecture.md). Data is rendered with
    textContent only; never innerHTML with server data. */
 'use strict';
 

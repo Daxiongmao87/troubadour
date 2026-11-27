@@ -50,8 +50,8 @@ _CONSENT_TEMPLATES = {
     ),
 }
 # gh #63: the anchored main thread's label of record. Every write site
-# and the sidebar read this one constant; the word the owner never
-# chose no longer ships from a literal.
+# and the sidebar read this one constant; a title nobody chose
+# no longer ships from a literal.
 ANCHOR_TITLE = "Main Chat"
 # gh #64: the whole taxonomy. ``assistant`` is the anchor, ``side`` the
 # user's own threads, ``agent`` a machine transcript. ``main`` was never

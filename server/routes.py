@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from agentcore import prompts, skills as skills_mod
-from . import config, onboarding, uploads
+from . import config, security, uploads
 from .auth import user_from_request
 from .deps import engine, manager, store, vault
 from .db import StoreError
@@ -26,53 +26,6 @@ KIND_TYPES = {"md": "text/markdown", "txt": "text/plain",
 
 def _err(status: int, detail: str):
     return JSONResponse({"detail": detail}, status_code=status)
-
-
-def _set_cookie(resp, token):
-    resp.set_cookie(config.COOKIE_NAME, token, httponly=True,
-                    samesite="lax", path="/",
-                    max_age=config.SESSION_TTL_S)
-
-
-@router.post("/register", status_code=201)
-def register(body: dict, request: Request):
-    try:
-        uid = store.create_user(body.get("email", ""),
-                                body.get("password", ""))
-    except Exception as exc:  # StoreError
-        return _err(400, str(exc))
-    onboarding.seed(store, uid)
-    resp = JSONResponse({"email": body.get("email", "").lower().strip()},
-                        status_code=201)
-    _set_cookie(resp, store.new_session(uid))
-    return resp
-
-
-@router.post("/login")
-def login(body: dict):
-    row = store.get_user_by_email(body.get("email", ""))
-    if not store.check_password(row, body.get("password", "")):
-        return _err(401, "invalid email or password")
-    resp = JSONResponse({"email": row["email"]})
-    _set_cookie(resp, store.new_session(row["id"]))
-    return resp
-
-
-@router.post("/logout")
-def logout(request: Request):
-    store.drop_session(request.cookies.get(config.COOKIE_NAME, ""))
-    resp = JSONResponse({"ok": True})
-    resp.delete_cookie(config.COOKIE_NAME, path="/")
-    return resp
-
-
-@router.get("/me")
-def me(request: Request):
-    user = user_from_request(request)
-    s = store.settings_get(user["id"])
-    return {"email": user["email"],
-            "agent_name": s["agent_name"],
-            "fresh": store.is_fresh(user["id"])}
 
 
 @router.post("/greeting")
@@ -727,7 +680,9 @@ def artifact_raw(artifact_id: int, request: Request):
         return _err(404, "file missing")
     kind = (row["kind"] or "").lstrip(".").lower()
     return FileResponse(path, media_type=KIND_TYPES.get(
-        kind, "application/octet-stream"), filename=row["title"])
+        kind, "application/octet-stream"), filename=row["title"],
+        headers={"X-Content-Type-Options": "nosniff",
+                 "Content-Security-Policy": security.RAW_CSP})
 
 
 
@@ -766,7 +721,9 @@ def attachment_raw(attachment_id: int, request: Request, inline: int = 0):
     return FileResponse(
         str(path), media_type=row["mime"], filename=row["name"],
         content_disposition_type="inline" if inline else "attachment",
-        headers={"X-Content-Type-Options": "nosniff"})
+        headers={"X-Content-Type-Options": "nosniff",
+                 "Content-Security-Policy": security.RAW_CSP})
+
 
 @router.get("/memory/{name}")
 def memory_get(name: str, request: Request):

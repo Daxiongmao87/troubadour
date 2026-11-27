@@ -347,7 +347,7 @@ def main() -> int:
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(
                     args=["--no-sandbox", "--disable-dev-shm-usage"])
-                ctx = browser.new_context(viewport={"width": 1280,
+                ctx = browser.new_context(bypass_csp=True, viewport={"width": 1280,
                                                     "height": 800})
                 pg = ctx.new_page()
                 try:

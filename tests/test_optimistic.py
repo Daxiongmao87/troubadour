@@ -124,7 +124,7 @@ def main():
 
         pr = sync_playwright().start()
         b = pr.chromium.launch()
-        ctx = b.new_context(viewport={"width": 1280, "height": 900})
+        ctx = b.new_context(bypass_csp=True, viewport={"width": 1280, "height": 900})
         pg = ctx.new_page()
         pg.add_init_script(INIT)
         reqs = []
@@ -323,7 +323,7 @@ def main():
               f"sendnow={sendnow} cls={qcls!r} i=({i1},{i2})")
 
         # -- 9: mobile width: the pending row fits 390 ------------------------
-        m = b.new_context(viewport={"width": 390, "height": 780})
+        m = b.new_context(bypass_csp=True, viewport={"width": 390, "height": 780})
         mpg = m.new_page()
         mpg.add_init_script(INIT)
         mpg.goto(BASE, wait_until="domcontentloaded")

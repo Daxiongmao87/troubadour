@@ -57,7 +57,7 @@ def inject(page, chat_id: int, seq: int, text: str) -> None:
 
 def login_case(browser, viewport: int):
     """Fresh page, signed in, new chat, at the target viewport."""
-    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    page = browser.new_page(bypass_csp=True, viewport={"width": 1280, "height": 800})
     page.goto(BASE, wait_until="domcontentloaded")
     page.evaluate(
         "c => document.cookie = 'tb_session=' + c + '; path=/'", COOKIE)

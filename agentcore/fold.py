@@ -51,7 +51,7 @@ def _img_window(turns):
     ``TROUBADOUR_IMAGE_TURNS`` bounds what rides: image tokens are paid on
     every call, so the window is the honest cost knob (gh #76). What falls
     outside it is written into its own turn text rather than dropped in
-    silence -- that silence made the owner re-upload one screenshot eight
+    silence -- that silence made a user re-upload one screenshot eight
     times, and the marker is what lets the agent answer "I saw it then, I
     cannot see it now" instead of inventing or denying.
     """
@@ -67,7 +67,7 @@ def _project(events):
     attachment_rows)]`` pairs of the human turns whose images go out as
     content parts this call -- the newest ``TROUBADOUR_IMAGE_TURNS``, not
     merely the last turn (gh #76; gh #45 Phase 3 shipped one turn, which
-    is what the owner hit). A human turn with pictures outside the window
+    is what a user hit). A human turn with pictures outside the window
     keeps a written trace in its own text, because replaying it as bare
     text -- or, for an image-only turn, as an empty string -- tells the
     model nothing about what it used to have. Engine rows are not human

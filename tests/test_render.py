@@ -41,7 +41,7 @@ def main() -> None:
 
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page = browser.new_page(bypass_csp=True, viewport={"width": 1280, "height": 900})
         page.goto(BASE, wait_until="domcontentloaded")
         page.evaluate(
             "c => document.cookie = 'tb_session=' + c + '; path=/'", cookie)

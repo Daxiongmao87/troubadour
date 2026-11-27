@@ -224,7 +224,7 @@ function feedItem(i, pendingIds) {
   /* gh #61: the body is markdown-capable text - the nightly digest
      arrives as LLM prose with paragraph breaks and bullets - and it was
      set through textContent into a div with no white-space rule, so
-     every newline collapsed and the row the owner actually reads each
+     every newline collapsed and the row people actually read each
      morning rendered as one run-on wall with literal asterisks. Chat
      already trusts renderMarkdown; the Feed now uses the same renderer. */
   const body = el('div', 'feed-body card__body');

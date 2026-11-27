@@ -127,7 +127,7 @@ def main() -> None:
         for name, text in SHAPES.items():
             browser = p.chromium.launch()
             try:
-                page = browser.new_page()
+                page = browser.new_page(bypass_csp=True)
                 page.route("**/*", lambda r: r.fulfill(
                     status=200, content_type="text/html",
                     body="<title>md</title>"))

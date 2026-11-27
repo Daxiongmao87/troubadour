@@ -284,7 +284,7 @@ def main() -> int:
         s = register()
         with sync_playwright() as p:
             b = p.chromium.launch()
-            pg = b.new_page(viewport={"width": 1280, "height": 900})
+            pg = b.new_page(bypass_csp=True, viewport={"width": 1280, "height": 900})
             try:
                 run_ui(pg, s, tmp)
             except Exception as exc:            # guard: never die silent

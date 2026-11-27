@@ -386,7 +386,7 @@ def part_e(tmp) -> None:
 
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            page = browser.new_context(viewport={"width": 1280,
+            page = browser.new_context(bypass_csp=True, viewport={"width": 1280,
                                                  "height": 800}).new_page()
             errors: list[str] = []
             page.on("pageerror", lambda e: errors.append(str(e)[:120]))

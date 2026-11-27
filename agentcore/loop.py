@@ -38,7 +38,7 @@ def _capture_path(out) -> str | None:
     """The frame a capture tool just saved, else ``None``.
 
     Only a line that is nothing but a capture path counts, so the two
-    false triggers from the owner's chat 1246 -- a Python traceback
+    false triggers from a real chat -- a Python traceback
     quoting ``desktop-1795530215.png`` and the agent's own ``\\S+\\.png``
     grep pattern -- stop attaching anything (gh #77, bug 2)."""
     for line in str(out).strip().splitlines():
@@ -279,8 +279,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         _attach_turn_images(messages, len(head), t_turns, store, emit)
     # gh #77: no frame before the model has asked for one. The only path
     # that attaches a desktop frame is the tool round below, so a turn
-    # with no desktop call sends no frame -- which is the owner's test:
-    # "did you invoke a desktop tool call? if not, that's a defect."
+    # with no desktop call sends no frame -- which is the invariant:
+    # a turn that never called a desktop tool never carries a frame.
     shot_idx = None
     takeover_notified = False
     img_stripped = False

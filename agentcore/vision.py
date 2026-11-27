@@ -21,7 +21,7 @@ def data_url(path: str) -> str:
     with Image.open(path) as im:
         im = im.convert("RGB")
         if max(im.size) > _MAX_SIDE:
-            im.thumbnail((_MAX_SIDE, _MAX_SIDE), Image.LANCZOS)
+            im.thumbnail((_MAX_SIDE, _MAX_SIDE), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
         im.save(buf, format="JPEG", quality=_QUALITY)
     return ("data:image/jpeg;base64,"

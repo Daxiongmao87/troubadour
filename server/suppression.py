@@ -54,7 +54,7 @@ def similar(a, b, threshold=0.5):
     Jaccard overlap of their subject words. A one-word topic must match
     exactly: with so few words overlap proves nothing. Exact (topic, kind)
     uniqueness already caught identical strings; this catches the
-    paraphrases the model produces night after night (the owner's account
+    paraphrases the model produces night after night (one real account
     held three pairs of them).
     """
     ta, tb = topic_tokens(a), topic_tokens(b)

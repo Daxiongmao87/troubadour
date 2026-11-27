@@ -240,7 +240,7 @@ class Engine:
         the client; its answer is written through to Settings so the
         UI can show it), and finally the deliberately small built-in
         default. Discovery failing is a normal outcome, not an
-        error: 22 of the owner's gateway's 24 models carry no window
+        error: most models behind a routing gateway carry no window
         metadata at all.
         """
         win = int(cfg.get("context_window") or 0)

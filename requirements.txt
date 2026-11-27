@@ -1,10 +1,13 @@
 # fastapi/uvicorn/starlette: HTTP + WS surface (server/).
-# websockets: sandbox noVNC ticket relay (server/desktop.py).
+# websockets: the sandbox desktop WebSocket proxy (server/desktop.py).
 # requests: docker SDK-free daemon API calls (sandboxctl/manager.py).
 # Pillow: vision payload downscale to <=1024px JPEG q85 before base64
 # (agentcore/vision.py, gh #45 Phase 3) - stdlib has no image codec.
+# starlette: pinned because FastAPI accepts a wide range and releases before 1.1
+# carry published advisories (pip-audit); the suites run on this version.
+starlette==1.10.0
 fastapi==0.133.1
 uvicorn==0.41.0
 websockets==17.0.1
 requests==2.34.2
-Pillow==10.2.0
+Pillow==13.0.0

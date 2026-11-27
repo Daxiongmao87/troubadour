@@ -424,7 +424,7 @@ def main() -> int:
         (tmp / "fix" / "frame.png").write_bytes(PNG)
         with sync_playwright() as p:
             b = p.chromium.launch()
-            pg = b.new_page()
+            pg = b.new_page(bypass_csp=True)
             try:
                 run_ui(pg, s, tmp)
             finally:
