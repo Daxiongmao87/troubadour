@@ -1,5 +1,8 @@
 # Troubadour
 
+[![CI](https://github.com/Daxiongmao87/troubadour/actions/workflows/ci.yml/badge.svg)](https://github.com/Daxiongmao87/troubadour/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A self-hostable personal AI assistant. You chat with an agent in your browser;
 the agent works inside a **persistent Linux desktop that belongs to your
 account**, which you can watch live and take over at any time. It talks to any
@@ -68,7 +71,7 @@ sends tool calls into the container. See [docs/architecture.md](docs/architectur
 ## Quick start
 
 ```sh
-git clone <this repository> && cd troubadour
+git clone https://github.com/Daxiongmao87/troubadour.git && cd troubadour
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 ./scripts/build_sandbox_image.sh      # builds troubadour-sandbox:latest (a few minutes)
