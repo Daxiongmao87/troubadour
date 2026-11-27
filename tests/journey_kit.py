@@ -257,6 +257,7 @@ def run(env_factory, prefix: str, groups: dict | None = None) -> int:
                                       "pass" if ok else "fail",
                                       "detail": "; ".join(details)[:400],
                                       "viewports": list(vps)}) + "\n")
+                cov.flush()   # a killed run keeps the verdicts it earned
         finally:
             browser.close()
             for e in envs.values():
