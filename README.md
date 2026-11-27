@@ -11,9 +11,6 @@ network except the calls you configure.
 > expose it to anyone you do not trust, and do not put it on the open internet
 > as it ships.
 >
-> Troubadour is an independent project. It is **not affiliated with, endorsed
-> by or sponsored by the vendor**; product names mentioned in the docs belong to
-> their owners.
 
 ## What you get
 

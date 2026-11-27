@@ -195,7 +195,7 @@ async function showActivity() {
     });
   }
   /* gh #48: the panel doubles as the agent's profile - what the user
-     already said yes to (the reference app's approved-permissions list). */
+     already said yes to (its approved-permissions list). */
   try {
     const apps = await api('/api/approvals');
     const okBy = {};

@@ -1,9 +1,9 @@
-"""Feed onboarding cards and Report post (gh #57/#61 alignment with the reference app).
+"""Feed onboarding cards and Report post (gh #57/#61).
 
 Expected values, written before measuring anything. The reference is the
-the reference app Feed the owner screenshotted (gh #57) and inspected live (gh #61):
-a new account opens the Feed and finds a short set of agent-authored
-cards that explain the product, and every card's ``⋯`` menu offers
+reader's expectation (gh #57/#61): a new account opens the Feed and finds
+a short set of agent-authored cards that explain the product, and every
+card's ``⋯`` menu offers
 exactly Report post and Delete.
 
 1. register - a brand-new account's Feed already holds the onboarding

@@ -3,8 +3,8 @@
 memory.write reads then appends, so MEMORY.md only ever grows - the
 issue's own author is the counterexample: 19KB of flat prose mixing
 four categories with inline corrections, until stale lines became
-false claims the agent trusted every conversation. the reference app's answer is
-a nightly curation pass; this is ours.
+false claims the agent trusted every conversation. The answer is a
+nightly curation pass.
 
 The file is load-bearing, so the pass may only shrink it inside a
 safe band: a file under MEMORY_TIDY_FLOOR chars is left alone (no

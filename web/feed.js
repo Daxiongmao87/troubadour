@@ -25,8 +25,8 @@ async function drawFeed(root) {
   items.forEach((i) => list.appendChild(feedItem(i, pendingIds)));
   /* gh #61: the table is append-only and its read was uncapped, so the
      tab now takes one page at a time. The list simply ends where the
-     oldest post is: the reference app's Feed has no "you're all caught up" line
-     (gh #61), and the Load-older button disappearing is the signal. */
+     oldest post is: there is no "you're all caught up" line (gh #61),
+     and the Load-older button disappearing is the signal. */
   let before = data.next_before_id || null;
   let busy = false;
   const ctl = el('div', 'feed-older');

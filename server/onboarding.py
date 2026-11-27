@@ -1,11 +1,10 @@
 """The first Feed: the cards a new account opens onto.
 
-the reference app's Feed does not start empty. A new account finds a short set of
+A Feed should not start empty. A new account finds a short set of
 agent-authored cards that explain the product's own surfaces (the Feed
 prompt, Ideas, Goals, the agent's computer, the main chat) before any
 tailored post exists, and they stay at the bottom as the feed fills
-(gh #57/#61). Troubadour writes the same kind of set, in its own words
-and about its own tabs.
+(gh #57/#61).
 
 The cards are filed already SEEN: they are a welcome, not news, so the
 Feed tab's badge stays for what the agent writes later. They are

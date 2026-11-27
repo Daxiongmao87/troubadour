@@ -96,8 +96,8 @@ async function renderShell() {
     tabs.appendChild(b);
   });
   const av = el('button', 'avatar');
-  /* gh #48: the header slot is the agent's, not the user's (the reference app's
-     under-avatar identity); tapping it opens the agent's day. */
+  /* gh #48: the header slot is the agent's, not the user's
+     (the under-avatar identity); tapping it opens the agent's day. */
   const who = state.user?.agent_name || 'Assistant';
   const circle = el('span', 'avatar__circle', who[0].toUpperCase());
   const nm = el('span', 'avatar__name', who);

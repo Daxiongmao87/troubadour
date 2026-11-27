@@ -1,6 +1,6 @@
 """Regression suite for gh #61 G2: the heart is a grading signal.
 
-the reference app cards carry a heart (issue #61 G2, observed on screen); our Feed
+Feed cards in comparable products carry a heart (issue #61 G2); our Feed
 had no reaction affordance at all, so the cheapest possible grade of
 its own topic selection was thrown away. This suite pins the landed
 contract:
