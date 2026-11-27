@@ -31,6 +31,12 @@
    "name": "invalid",
    "desc": "Field rejected",
    "invariant": "message next to the field"
+  },
+  {
+   "id": "J09-V05",
+   "name": "interests",
+   "desc": "what the agent has inferred from chats, listed in Settings",
+   "invariant": "topic, kind, state, last mentioned; evidence quoted and folded; Remove sticks"
   }
  ],
  "edges": [
@@ -182,6 +188,36 @@
    ],
    "personas": [
     "P2"
+   ]
+  },
+  {
+   "id": "J09-E12",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "open Settings and read it top to bottom",
+   "expected_before_capture": "seven groups in the order LLM endpoint, Agent, Proactive, Interests, Memory files, Secrets, Appearance; the rail lists the same order; each group says in one line what it is for; a Save button never touches the next sub-section (>= 24 px clear); the API key and its Show share one row",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J09-E13",
+   "from": "J09-V01",
+   "to": "J09-V05",
+   "trigger": "read Interests: open the evidence, follow a quote, Show all, Remove one",
+   "expected_before_capture": "rows read topic / kind / state / last mentioned; 'From N messages' opens quoted excerpts with the chat and date; a quote opens that chat; Show all reveals the rest; Remove drops the row and it does not return on reload",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
    ]
   }
  ]

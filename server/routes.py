@@ -154,9 +154,21 @@ def settings_get(request: Request):
 
 @router.get("/interests")
 def interests_list(request: Request):
-    """Return the signed-in account's inferred interests and evidence."""
+    """Return the signed-in account's inferred interests and evidence.
+
+    Each evidence item names the message it came from: a short ``excerpt``
+    of what the person wrote and the ``chat_title``, both null when that
+    chat has since been deleted (the item stays, so the count is honest).
+    """
     user = user_from_request(request)
-    return store.interest_list(user["id"], int(time.time()))
+    rows = store.interest_list(user["id"], int(time.time()))
+    found = store.evidence_excerpts(user["id"], {
+        (e["chat_id"], e["seq"]) for row in rows for e in row["evidence"]})
+    blank = {"excerpt": None, "chat_title": None}
+    for row in rows:
+        row["evidence"] = [dict(e, **found.get((e["chat_id"], e["seq"]), blank))
+                           for e in row["evidence"]]
+    return rows
 
 
 @router.delete("/interests/{interest_id}")

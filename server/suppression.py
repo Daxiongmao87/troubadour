@@ -8,6 +8,7 @@ dismissed with "Never" suppresses any text that mentions its title
 a second copy would drift the moment one consumer needs different
 matching.
 """
+import re
 
 
 def titles(store, user_id, limit=20):
@@ -18,6 +19,50 @@ def titles(store, user_id, limit=20):
     """
     return [row["title"] for row in store.idea_dismissals(user_id)[:limit]
             if row["title"].strip()]
+
+
+#: Words that carry no subject. Dropped before two topics are compared.
+_STOP = frozenset(
+    "a an the of and or to in on for with by from at as is are be how why "
+    "what whether that this it its their about versus vs including include "
+    "into over under after before should".split())
+_ALIASES = {"troubador": "troubadour", "tröbadour": "troubadour"}
+
+
+def topic_tokens(text):
+    """The subject words of a topic: casefolded, de-pluralised, no stopwords.
+
+    "atlas.app UX sweep, missing user journeys" and "UX sweep of the atlas.app
+    user journeys" reduce to nearly the same set; that is the whole idea.
+    """
+    out = set()
+    for word in re.findall(r"[^\W_]+", (text or "").casefold()):
+        word = _ALIASES.get(word, word)
+        if word in _STOP:
+            continue
+        for suffix in ("ing", "ed", "es", "s"):
+            if len(word) > len(suffix) + 3 and word.endswith(suffix):
+                word = word[:-len(suffix)]
+                break
+        out.add(word)
+    return out
+
+
+def similar(a, b, threshold=0.5):
+    """True when two topics name the same subject in different words.
+
+    Jaccard overlap of their subject words. A one-word topic must match
+    exactly: with so few words overlap proves nothing. Exact (topic, kind)
+    uniqueness already caught identical strings; this catches the
+    paraphrases the model produces night after night (the owner's account
+    held three pairs of them).
+    """
+    ta, tb = topic_tokens(a), topic_tokens(b)
+    if not ta or not tb:
+        return False
+    if len(ta) < 2 or len(tb) < 2:
+        return ta == tb
+    return len(ta & tb) / len(ta | tb) >= threshold
 
 
 def hits(text, never):

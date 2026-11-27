@@ -244,7 +244,7 @@ def run(env_factory, prefix: str, groups: dict | None = None) -> int:
                     try:
                         ok, detail = fn(ctx)
                     except Exception as exc:  # noqa: BLE001
-                        ok, detail = False, f"exception {exc!r}"[:300]
+                        ok, detail = False, f"exception {exc!r}"[:900]
                     finally:
                         ctx.close()
                     oks.append(bool(ok))

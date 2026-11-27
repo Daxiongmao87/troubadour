@@ -325,6 +325,14 @@ div.section__title, .section__title--sub {
   background: var(--bg); color: var(--text); width: 100%;
 }
 .field textarea { line-height: 1.5; }
+/* a select is drawn, not the platform's: same box as the inputs, our chevron */
+.field select { appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 38px;
+  background: var(--bg) var(--chev) no-repeat right 12px center / 16px; }
+/* an input with a button beside it (the API key and its Show) */
+.field__row { display: flex; gap: var(--s2); align-items: stretch; }
+.field__row input { flex: 1 1 auto; min-width: 0; }
+.field .field__row .btn { flex: 0 0 auto; align-self: stretch; height: auto; padding: 0 var(--s4); font-size: var(--fs-md); }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s4); }
 .field input:focus, .field select:focus, .field textarea:focus,
 .create-row input[type="text"]:focus, .modal__card input:focus {
   outline: var(--focus); outline-offset: 0; border-color: var(--primary);

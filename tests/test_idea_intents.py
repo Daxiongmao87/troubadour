@@ -150,6 +150,10 @@ class FakeStore:
     def feed_has_post(self, user_id):
         return True
 
+    # distill now shows the model what was removed (interests.distill)
+    def interest_retired_topics(self, user_id, limit=20):
+        return []
+
     def interest_list(self, user_id, now):
         return []
 

@@ -3,12 +3,19 @@
    global scope (no bundler, no modules). */
 'use strict';
 
+/* one line under a group's title saying what the group is for */
+function groupLede(text) {
+  return el('p', 'settings-group__lede', text);
+}
+
 async function drawSettings(root) {
   const gen = draw.gen;
   const s = await api('/api/settings');
   if (gen !== draw.gen) return;  // gh #47: newer draw owns the surface
   const g1 = el('div', 'settings-group');
   g1.appendChild(el('h3', null, 'LLM endpoint'));
+  g1.appendChild(groupLede('The model your agent runs on: any '
+    + 'OpenAI-compatible endpoint.'));
   /* gh #11: labels bound by for/id; key masked with show/hide;
      gh #3: the key field is empty unless you type — the display mask
      never round-trips through Save again. */
@@ -24,7 +31,9 @@ async function drawSettings(root) {
     if (opts.type) i.type = opts.type;
     if (opts.placeholder) i.placeholder = opts.placeholder;
     if (opts.autocomplete) i.autocomplete = opts.autocomplete;
-    f.appendChild(i);
+    const line = el('div', 'field__row');
+    line.appendChild(i);
+    f.appendChild(line);
     if (opts.toggle) {
       const b = el('button', 'btn btn--sm btn--ghost field__toggle', 'Show');
       b.type = 'button';
@@ -33,7 +42,7 @@ async function drawSettings(root) {
         i.type = p ? 'text' : 'password';
         b.textContent = p ? 'Hide' : 'Show';
       };
-      f.appendChild(b);
+      line.appendChild(b);
     }
     if (hint) f.appendChild(el('div', 'field__hint', hint));
     g1.appendChild(f);
@@ -61,6 +70,8 @@ async function drawSettings(root) {
     : 'blank = auto-detect from the endpoint';
   const win = mk('Context window', s.context_window ? s.context_window : '',
     winHint, { type: 'number', autocomplete: 'off', placeholder: winPh });
+  /* the four short choices sit two to a row on a wide screen */
+  const selGrid = el('div', 'field-grid');
   const f = el('div', 'field');
   const plab = el('label', null, 'Policy');
   plab.htmlFor = 'set-policy';
@@ -73,7 +84,7 @@ async function drawSettings(root) {
     pol.appendChild(o);
   });
   f.appendChild(pol);
-  g1.appendChild(f);
+  selGrid.appendChild(f);
   /* gh #38: where the model's thinking should show at all. */
   const rf = el('div', 'field');
   const rlab = el('label', null, 'Show reasoning');
@@ -87,7 +98,7 @@ async function drawSettings(root) {
     rea.appendChild(o);
   });
   rf.appendChild(rea);
-  g1.appendChild(rf);
+  selGrid.appendChild(rf);
   /* gh #45: whether image attachments ride the model call. */
   const vf = el('div', 'field');
   const vlab = el('label', null, 'Vision (image attachments)');
@@ -101,7 +112,7 @@ async function drawSettings(root) {
     vis.appendChild(o);
   });
   vf.appendChild(vis);
-  g1.appendChild(vf);
+  selGrid.appendChild(vf);
   /* gh #47: the cross-chat read tools (chat.list/chat.read). Off
      removes them from the model's tool list entirely. */
   const cf = el('div', 'field');
@@ -117,8 +128,9 @@ async function drawSettings(root) {
     cch.appendChild(o);
   });
   cf.appendChild(cch);
-  g1.appendChild(cf);
-  const save = el('button', 'btn btn--primary btn--sm', 'Save');
+  selGrid.appendChild(cf);
+  g1.appendChild(selGrid);
+  const save = el('button', 'btn btn--primary btn--sm settings-save', 'Save');
   save.onclick = async () => {
     /* gh #58: blank saves 0 (auto); a typed value must be a positive
        whole number before it costs the user a round trip. */
@@ -148,6 +160,7 @@ async function drawSettings(root) {
   g1.appendChild(save);
   const g2 = el('div', 'settings-group');
   g2.appendChild(el('h3', null, 'Appearance'));
+  g2.appendChild(groupLede('How Troubador looks in this browser.'));
   const sw = el('label', 'switch');
   const cb = el('input'); cb.type = 'checkbox'; cb.checked = state.theme === 'dark';
   cb.onchange = () => setTheme(cb.checked);
@@ -158,6 +171,9 @@ async function drawSettings(root) {
      and never re-rendered. Rotate replaces the value; delete revokes. */
   const gsec = el('div', 'settings-group settings-secrets');
   gsec.appendChild(el('h3', null, 'Secrets'));
+  gsec.appendChild(groupLede('Credentials your agent can use through '
+    + 'secret.exec. Values are write-only: this page lists names, never '
+    + 'values.'));
   const vlist = el('div', 'vault-list');
   const vdraw = async () => {
     vlist.textContent = '';
@@ -216,6 +232,8 @@ async function drawSettings(root) {
   vdraw();
   const g3 = el('div', 'settings-group');
   g3.appendChild(el('h3', null, 'Memory files'));
+  g3.appendChild(groupLede('Plain-text files your agent reads at the start '
+    + 'of every conversation.'));
   const tabs = el('div', 'memory-tabs');
   /* gh #68: every file tab carries a non-persisted preamble - what
      the file is for, when the agent reads it, that it can go stale -
@@ -251,7 +269,7 @@ async function drawSettings(root) {
   ta.id = 'memory-ta';
   ta.setAttribute('aria-label', 'Memory file MEMORY');
   memField.append(memLab, ta);
-  const saveMem = el('button', 'btn btn--sm btn--primary', 'Save MEMORY');
+  const saveMem = el('button', 'btn btn--sm btn--primary settings-save', 'Save MEMORY');
   const load = async (name) => {
     state.memName = name;
     tabs.querySelectorAll('button').forEach((b) =>
@@ -282,17 +300,21 @@ async function drawSettings(root) {
     state.memBase = ta.value;
     toast('memory saved');
   };
-  const redoBtn = el('button', 'btn btn--sm', 'Regenerate persona…');
+  const redoBtn = el('button', 'btn btn--sm btn--ghost', 'Regenerate persona…');
   redoBtn.title = 'Re-run the persona interview in your Main Chat';
   redoBtn.onclick = () => memGuard(async () => {
     await api('/api/persona/interview', { body: {} });
     toast('Persona interview restarted in your Main Chat');
   });
-  g3.append(tabs, memNote, memField, saveMem, redoBtn);
+  const memActions = el('div', 'settings-actions');
+  memActions.append(saveMem, redoBtn);
+  g3.append(tabs, memNote, memField, memActions);
   /* gh #39: Agent group — Pause, plus the VM-admin actions as a
      destructive subsection, each behind the confirm modal. */
   const gag = el('div', 'settings-group settings-agent');
   gag.appendChild(el('h3', null, 'Agent'));
+  gag.appendChild(groupLede('Pause your agent, give its subagents their own '
+    + 'model, and manage its skills, schedule and desktop.'));
   const psw = el('label', 'switch');
   const pcb = el('input'); pcb.type = 'checkbox'; pcb.id = 'set-paused';
   pcb.checked = !!s.paused;
@@ -330,7 +352,9 @@ async function drawSettings(root) {
     if (opts.type) i.type = opts.type;
     if (opts.placeholder) i.placeholder = opts.placeholder;
     if (opts.autocomplete) i.autocomplete = opts.autocomplete;
-    f.appendChild(i);
+    const line = el('div', 'field__row');
+    line.appendChild(i);
+    f.appendChild(line);
     if (opts.toggle) {
       const b = el('button', 'btn btn--sm btn--ghost field__toggle',
         'Show');
@@ -340,7 +364,7 @@ async function drawSettings(root) {
         i.type = p ? 'text' : 'password';
         b.textContent = p ? 'Hide' : 'Show';
       };
-      f.appendChild(b);
+      line.appendChild(b);
     }
     if (hint) f.appendChild(el('div', 'field__hint', hint));
     sub.appendChild(f);
@@ -359,7 +383,7 @@ async function drawSettings(root) {
       placeholder: s.subagent_api_key_set ? '•••• (saved)' : 'sk-…' });
   const sm = mkSub('Model', s.subagent_model, '',
     { placeholder: INHERIT, autocomplete: 'off' });
-  const ssave = el('button', 'btn btn--primary btn--sm', 'Save');
+  const ssave = el('button', 'btn btn--primary btn--sm settings-save', 'Save');
   ssave.onclick = async () => {
     const sbody = { subagent_base_url: su.value,
                     subagent_model: sm.value };
@@ -371,7 +395,6 @@ async function drawSettings(root) {
   };
   sub.appendChild(ssave);
   gag.appendChild(sub);
-  drawInterests(gag);
   /* gh #46: Skills — the desktop directory is the source of truth
      (GET syncs the DB view first), so a SKILL.md the agent authored
      with fs.write appears here and in its prompt unprompted. The
@@ -594,6 +617,8 @@ async function drawSettings(root) {
   /* Proactive sub-section */
   const gpro = el('div', 'settings-group settings-proactive');
   gpro.appendChild(el('h3', null, 'Proactive'));
+  gpro.appendChild(groupLede('How much your agent may reach out unasked, '
+    + 'and when it should stay quiet.'));
   const dialField = el('div', 'field');
   const dialLabel = el('label', null, 'Proactive');
   dialLabel.htmlFor = 'set-proactive';
@@ -610,19 +635,25 @@ async function drawSettings(root) {
 
   const qh = (typeof s.quiet_hours === 'object' && s.quiet_hours) ? s.quiet_hours
     : { on: false, start: '01:00', end: '05:00' };
-  const qhWrap = el('div', 'field');
-  const qhLab = el('label', null, 'Quiet hours');
-  qhWrap.appendChild(qhLab);
+  /* a switch with its window beside it: "Quiet hours  from 01:00 to
+     05:00". ids kept: the suites and the label bindings address them. */
+  const qhWrap = el('div', 'field settings-quiet');
+  const qhSw = el('label', 'switch');
   const qhOn = el('input'); qhOn.type = 'checkbox'; qhOn.checked = !!qh.on;
   qhOn.id = 'set-qh-on';
-  const qhOnLab = el('label', null, 'On'); qhOnLab.htmlFor = 'set-qh-on';
+  qhSw.append(qhOn, el('span', 'toggle'), el('span', 'switch__label', 'Quiet hours'));
   const qhStart = el('input'); qhStart.type = 'time'; qhStart.value = qh.start || '01:00';
   qhStart.id = 'set-qh-start';
   qhStart.setAttribute('aria-label', 'Quiet hours start');
   const qhEnd = el('input'); qhEnd.type = 'time'; qhEnd.value = qh.end || '05:00';
   qhEnd.id = 'set-qh-end';
   qhEnd.setAttribute('aria-label', 'Quiet hours end');
-  qhWrap.append(qhOn, qhOnLab, qhStart, qhEnd);
+  const qhTimes = el('div', 'settings-quiet__times');
+  qhTimes.append(document.createTextNode('from'), qhStart,
+    document.createTextNode('to'), qhEnd);
+  qhWrap.append(qhSw, qhTimes);
+  qhWrap.appendChild(el('div', 'field__hint',
+    'Messages composed in this window wait until it ends; nothing is lost.'));
   gpro.appendChild(qhWrap);
 
   const hint = el('div', 'field__hint', '');
@@ -654,7 +685,7 @@ async function drawSettings(root) {
   const hbRow = el('div', 'field settings-heartbeat');
   const hbText = el('span', 'settings-heartbeat__status',
                    'Heartbeat: loading…');
-  const hbEdit = el('button', 'btn btn--sm', 'Edit checks…');
+  const hbEdit = el('button', 'btn btn--sm btn--ghost', 'Edit checks…');
   hbEdit.onclick = () => memGuard(() => load('HEARTBEAT'));
   hbRow.append(hbText, hbEdit);
   gpro.appendChild(hbRow);
@@ -697,10 +728,19 @@ async function drawSettings(root) {
   qhStart.onchange = () => applyProactive({ quiet_hours: { on: qhOn.checked, start: qhStart.value, end: qhEnd.value } });
   qhEnd.onchange = () => applyProactive({ quiet_hours: { on: qhOn.checked, start: qhStart.value, end: qhEnd.value } });
 
+  /* Interests: what the agent has picked up from your chats. Its own
+     group (it used to sit between the subagent model and Skills). */
+  const gint = el('div', 'settings-group settings-interests');
+  gint.appendChild(el('h3', null, 'Interests'));
+  gint.appendChild(groupLede('Topics your agent has picked up from your '
+    + 'chats. It uses them to write Feed posts and, when Proactive allows, '
+    + 'to check in. Remove one and it stays removed, even reworded.'));
+  drawInterests(gint);
+
   /* a section rail: the form is long, so each group is one click away and
      the rail follows the scroll (a sticky column on desktop, a scrolling
      chip row on a phone). */
-  const groups = [g1, gag, g2, gsec, g3, gpro];
+  const groups = [g1, gag, gpro, gint, g3, gsec, g2];
   const layout = el('div', 'settings-layout');
   const rail = el('nav', 'settings-nav');
   rail.setAttribute('aria-label', 'Settings sections');

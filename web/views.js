@@ -432,36 +432,69 @@ async function drawApprovals(root) {
 }
 
 // Show inferred interests with links to the conversations that support them.
-async function drawInterests(root) {
-  const section = el('section', 'settings-interests');
-  section.appendChild(el('h4', null, 'Interests'));
-  const list = el('div');
-  section.appendChild(list);
-  root.appendChild(section);
+/* How an interest reads in the list: the kind in words, and what makes a
+   dormant one dormant. */
+const INTEREST_KIND = { interest: 'Interest', open_question: 'Open question',
+  watch: 'Watching' };
+const INTEREST_SHOWN = 6;
+
+/* The Interests group of Settings. One row per topic: the topic as the
+   row's text, a meta line (kind, state, when it last came up), the
+   evidence folded away under "From N messages" as quoted lines you can
+   click through to, and Remove. A long list shows the newest few first. */
+async function drawInterests(group) {
+  const list = el('div', 'interest-list');
+  group.appendChild(list);
+  const empty = () => el('p', 'field__hint',
+    'No interests yet. They appear after your agent has read a few of your chats overnight.');
   try {
     const rows = await api('/api/interests');
-    if (!rows.length) {
-      list.appendChild(el('p', 'field__hint', 'No interests recorded yet.'));
-    }
-    for (const row of rows) {
-      const item = el('div', 'interest-row');
-      item.appendChild(el('strong', null, row.topic));
-      const status = row.state === 'active' ? 'Active' : 'Dormant';
-      item.appendChild(el('span', 'chip', status));
-      row.evidence.forEach((source) => {
-        const chat = state.chats.find((c) => c.id === source.chat_id);
-        if (!chat) return;
-        const evidence = el('button', 'btn btn--sm btn--ghost',
-          `${chat.title} · message ${source.seq}`);
-        evidence.onclick = () => memGuard(() => {
-          state.chatId = chat.id;
-          state.evidenceSeq = source.seq;
-          connectWs();
-          state.view = 'chat';
-          draw();
+    if (!rows.length) list.appendChild(empty());
+    rows.forEach((row, index) => {
+      const item = el('article', 'interest-row');
+      if (index >= INTEREST_SHOWN) item.hidden = true;
+      const main = el('div', 'interest-row__main');
+      main.appendChild(el('div', 'interest-row__topic', row.topic));
+      const meta = el('div', 'interest-row__meta');
+      const dormant = row.state !== 'active';
+      const status = el('span', 'chip' + (dormant ? '' : ' chip--allow'),
+        dormant ? 'Dormant' : 'Active');
+      if (dormant) {
+        status.title = 'Seen once so far. It becomes active when it comes up on another day.';
+      }
+      meta.append(el('span', 'chip', INTEREST_KIND[row.kind] || row.kind), status);
+      const last = Math.max(0, ...row.evidence.map((e) => e.created_at));
+      if (last) {
+        meta.appendChild(el('span', 'interest-row__when', `last mentioned ${ago(last)}`));
+      }
+      main.appendChild(meta);
+      if (row.evidence.length) {
+        const more = el('details', 'interest-row__evidence');
+        more.appendChild(el('summary', null,
+          `From ${row.evidence.length} message${row.evidence.length === 1 ? '' : 's'}`));
+        row.evidence.forEach((source) => {
+          const chat = state.chats.find((c) => c.id === source.chat_id);
+          const text = source.excerpt
+            ? `“${source.excerpt}”` : '(this message is gone)';
+          const line = el(chat ? 'button' : 'div', 'interest-quote' + (chat ? ' linkbtn' : ''));
+          line.appendChild(el('span', 'interest-quote__text', text));
+          line.appendChild(el('span', 'interest-quote__src',
+            `${source.chat_title || 'a deleted chat'} · ${ago(source.created_at)}`));
+          if (chat) {
+            line.type = 'button';
+            line.onclick = () => memGuard(() => {
+              state.chatId = chat.id;
+              state.evidenceSeq = source.seq;
+              connectWs();
+              state.view = 'chat';
+              draw();
+            });
+          }
+          more.appendChild(line);
         });
-        item.appendChild(evidence);
-      });
+        main.appendChild(more);
+      }
+      item.appendChild(main);
       const remove = el('button', 'btn btn--sm btn--danger-ghost', 'Remove');
       remove.setAttribute('aria-label', `Remove interest ${row.topic}`);
       remove.onclick = async () => {
@@ -469,9 +502,7 @@ async function drawInterests(root) {
         try {
           await api(`/api/interests/${row.id}`, { method: 'DELETE' });
           item.remove();
-          if (!list.childElementCount) {
-            list.appendChild(el('p', 'field__hint', 'No interests recorded yet.'));
-          }
+          if (!list.querySelector('.interest-row')) list.prepend(empty());
         } catch (error) {
           remove.disabled = false;
           toast(error.message, { error: true });
@@ -479,6 +510,15 @@ async function drawInterests(root) {
       };
       item.appendChild(remove);
       list.appendChild(item);
+    });
+    if (rows.length > INTEREST_SHOWN) {
+      const all = el('button', 'btn btn--sm btn--ghost interest-list__all',
+        `Show all ${rows.length}`);
+      all.onclick = () => {
+        list.querySelectorAll('.interest-row[hidden]').forEach((r) => { r.hidden = false; });
+        all.remove();
+      };
+      group.appendChild(all);
     }
   } catch (error) {
     list.appendChild(el('p', 'field__hint', error.message));

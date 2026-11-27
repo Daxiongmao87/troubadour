@@ -46,6 +46,11 @@ def seed_rich(store, uid, anchor):
         p = store.project_add(uid, title, "spec", time.time(), 40, 100000)
         store.project_set(p["id"], {"status": status, "checks": 2, "last_report": f"{title} report"})
     store.memory_write(uid, "MEMORY", "# MEMORY\n- fact\n")
+    now = int(time.time())
+    for k in range(9):   # the d and m runs each Remove one, so >= 7 must remain
+        store.interest_record(uid, f"Interest topic {k}", ("interest", "open_question")[k % 2],
+                              "active" if k % 3 else "dormant",
+                              [{"chat_id": side, "seq": 1, "created_at": now - 86400 * (k + 1)}], now)
 
 
 def seed_extremes(store, uid, anchor):
@@ -529,6 +534,64 @@ def j09_e11(ctx):
     pg.wait_for_selector(".sidebar", timeout=10000); go(ctx, pg, "settings")
     body = pg.text_content(".settings-body")
     return pg.input_value("#set-1") == "" and "api_token" not in body and "fake" not in pg.input_value("#set-3"), "its own empty settings only"
+
+
+@edge("J09-E12", vps=("d", "m"))
+def j09_e12(ctx):
+    pg = ctx.page(); go(ctx, pg, "settings")
+    m = pg.evaluate("""() => {
+      const groups = [...document.querySelectorAll('.settings-body > .settings-group')];
+      const rail = [...document.querySelectorAll('.settings-nav button')].map(b => b.textContent);
+      const save = document.querySelector('.settings-subagent .settings-save').getBoundingClientRect();
+      const next = document.querySelector('.settings-skills').getBoundingClientRect();
+      const key = document.querySelector('.field__toggle');
+      const row = key.closest('.field__row');
+      return { order: groups.map(g => g.querySelector('h3').textContent), rail,
+               ledes: groups.every(g => (g.querySelector('.settings-group__lede') || {}).textContent),
+               gap: next.top - save.bottom,
+               sameRow: Math.abs(key.getBoundingClientRect().top - row.querySelector('input').getBoundingClientRect().top) < 4,
+               over: document.documentElement.scrollWidth - innerWidth }; }""")
+    want = ["LLM endpoint", "Agent", "Proactive", "Interests", "Memory files", "Secrets", "Appearance"]
+    ctx.shot(pg)
+    ok = m["order"] == want and m["rail"] == want and m["ledes"] and m["gap"] >= 24 and m["sameRow"] and m["over"] <= 0
+    return ok, json.dumps({k: v for k, v in m.items() if k != "rail"})
+
+
+@edge("J09-E13", vps=("d", "m"))
+def j09_e13(ctx):
+    pg = ctx.page(); go(ctx, pg, "settings")
+    pg.locator(".settings-interests").scroll_into_view_if_needed()
+    rows = pg.locator(".settings-interests .interest-row")
+    visible = rows.locator("visible=true").count()
+    first = rows.first
+    meta = first.locator(".interest-row__meta").text_content()
+    first.locator("summary").click(); pg.wait_for_timeout(200)
+    quote = first.locator(".interest-quote").first
+    qtext = quote.text_content()
+    ctx.shot(pg, "open")
+    quote.click(); pg.wait_for_timeout(1200)
+    jumped = (pg.text_content(".thread.is-active .thread__title") or "").strip() == "Deep target" \
+        if ctx.vp == "d" else pg.locator(".composer__ta").count() == 1
+    go(ctx, pg, "settings")
+    pg.locator(".settings-interests").scroll_into_view_if_needed()
+    try:
+        pg.wait_for_selector(".interest-list__all", timeout=8000)
+    except Exception:  # noqa: BLE001
+        return False, "no Show all button: " + pg.evaluate(
+            "(document.querySelector('.settings-interests')||{innerText:'no group; view='+state.view}).innerText.slice(0,160)")
+    total = int(pg.text_content(".interest-list__all").split()[-1])
+    pg.click(".interest-list__all"); pg.wait_for_timeout(200)
+    all_rows = pg.locator(".settings-interests .interest-row").locator("visible=true").count()
+    title = pg.locator(".settings-interests .interest-row__topic").nth(2).text_content()
+    pg.locator(".settings-interests .interest-row").nth(2).locator("text=Remove").click(); pg.wait_for_timeout(800)
+    left = pg.locator(".settings-interests .interest-row").count()
+    api = ctx.env.session().get(f"{ctx.env.base}/api/interests", timeout=10).json()
+    gone = title not in [r["topic"] for r in api]
+    ok = (visible == 6 and ("Active" in meta or "Dormant" in meta) and ("Interest" in meta or "Open question" in meta)
+          and "last mentioned" in meta and "\u201cq\u201d" in qtext and jumped
+          and all_rows == total and left == total - 1 and gone)
+    return ok, (f"shown {visible} of {total}, meta={meta.strip()!r}, quote={qtext[:40]!r}, jumped={jumped}, "
+                f"all={all_rows}, left={left}, server-gone={gone}")
 
 
 not_run({"J09-E04": "memory save + mtime stamp pinned by tests/test_memory_dirty.py, test_persona_files.py",

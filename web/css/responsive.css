@@ -17,6 +17,9 @@
   .sidebar__scrim { position: fixed; inset: 0; background: var(--overlay); z-index: 29; }
   .hamburger { display: flex; }
   .settings-layout { grid-template-columns: 1fr; gap: var(--s3); }
+  .field-grid { grid-template-columns: 1fr; }
+  .settings-quiet__times { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s2) var(--s3); }
+  .settings-quiet__times input { min-width: 0; }
   .settings-nav { position: static; flex-direction: row; overflow-x: auto; scrollbar-width: none;
     padding-bottom: var(--s1); }
   .settings-nav::-webkit-scrollbar { display: none; }

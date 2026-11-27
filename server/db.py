@@ -1301,20 +1301,127 @@ class Store:
             for row in rows
         ]
 
+    #: Evidence kept per interest (newest first); an older message adds
+    #: nothing the newer ones do not already show.
+    INTEREST_EVIDENCE_MAX = 8
+    INTEREST_TTL_S = 30 * 86400
+
+    @staticmethod
+    def _merge_evidence(old, new):
+        """Union two evidence lists by (chat, seq), newest first, capped."""
+        seen, out = set(), []
+        for item in sorted(list(new) + list(old),
+                           key=lambda e: (e["created_at"], e["seq"]),
+                           reverse=True):
+            key = (item["chat_id"], item["seq"])
+            if key not in seen:
+                seen.add(key)
+                out.append(item)
+        return out[:Store.INTEREST_EVIDENCE_MAX]
+
+    @staticmethod
+    def _evidence_days(evidence):
+        return len({int(e["created_at"]) // 86400 for e in evidence})
+
     @_rolls_back
     def interest_record(self, user_id, topic, kind, state, evidence, now, source=""):
-        """Record a grounded interest while preserving explicit retirements."""
+        """Record a grounded interest, merging with what the row already holds.
+
+        A row seen again keeps its history: evidence is unioned (newest
+        first, capped), expiry follows the newest message, a "tentative"
+        re-derivation never demotes an active row, and a dormant topic
+        whose evidence spans two distinct days is promoted -- repetition
+        over time is what separates an interest from a passing mention.
+        A watch with no page to read stays dormant (nothing to watch).
+        An explicit retirement is preserved.
+        """
         with self._lock:
-            self._conn.execute(
-                "INSERT INTO interests (user_id, topic, kind, state, evidence, "
-                "created_at, expires_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (user_id, topic, kind) DO UPDATE SET "
-                "state = excluded.state, evidence = excluded.evidence, source = excluded.source, "
-                "expires_at = excluded.expires_at WHERE interests.state != 'retired' "
-                "AND (interests.evidence != excluded.evidence OR interests.source != excluded.source)",
-                (user_id, topic, kind, state, json.dumps(evidence), now,
-                 max(item["created_at"] for item in evidence) + 30 * 86400, source))
+            row = self._conn.execute(
+                "SELECT id, state, evidence, source FROM interests "
+                "WHERE user_id = ? AND topic = ? AND kind = ?",
+                (user_id, topic, kind)).fetchone()
+            if row is None:
+                self._conn.execute(
+                    "INSERT INTO interests (user_id, topic, kind, state, "
+                    "evidence, created_at, expires_at, source) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (user_id, topic, kind, state,
+                     json.dumps(self._merge_evidence([], evidence)), now,
+                     max(e["created_at"] for e in evidence) + self.INTEREST_TTL_S,
+                     source))
+            elif row["state"] != "retired":
+                merged = self._merge_evidence(json.loads(row["evidence"]), evidence)
+                new_source = source or row["source"]
+                promotable = kind != "watch" and self._evidence_days(merged) >= 2
+                new_state = ("active" if "active" in (row["state"], state)
+                             or promotable else "dormant")
+                if kind == "watch" and not new_source:
+                    new_state = "dormant"
+                self._conn.execute(
+                    "UPDATE interests SET state = ?, evidence = ?, source = ?, "
+                    "expires_at = ? WHERE id = ?",
+                    (new_state, json.dumps(merged), new_source,
+                     max(e["created_at"] for e in merged) + self.INTEREST_TTL_S,
+                     row["id"]))
             self._conn.commit()
+
+    @_rolls_back
+    def interest_merge(self, user_id, keep_id, drop_id):
+        """Fold one interest into another and delete it (a paraphrase pair).
+
+        The kept row (the older one) holds both evidence lists and the
+        stronger state; the dropped row goes away outright -- it was a
+        duplicate, not something the person removed, so it must not
+        linger as a "removed" topic.
+        """
+        with self._lock:
+            rows = {r["id"]: r for r in self._conn.execute(
+                "SELECT id, state, evidence FROM interests WHERE user_id = ? "
+                "AND id IN (?, ?) AND state != 'retired'",
+                (user_id, keep_id, drop_id)).fetchall()}
+            if len(rows) != 2:
+                return False
+            merged = self._merge_evidence(json.loads(rows[keep_id]["evidence"]),
+                                          json.loads(rows[drop_id]["evidence"]))
+            state = ("active" if "active" in (rows[keep_id]["state"],
+                                              rows[drop_id]["state"])
+                     else "dormant")
+            self._conn.execute(
+                "UPDATE interests SET state = ?, evidence = ?, expires_at = ? "
+                "WHERE id = ?",
+                (state, json.dumps(merged),
+                 max((e["created_at"] for e in merged), default=0)
+                 + self.INTEREST_TTL_S, keep_id))
+            self._conn.execute("DELETE FROM interests WHERE id = ?", (drop_id,))
+            self._conn.commit()
+            return True
+
+    def interest_retired_topics(self, user_id, limit=20):
+        """Topics the person removed, newest first (they must not return)."""
+        rows = self._conn.execute(
+            "SELECT topic FROM interests WHERE user_id = ? "
+            "AND state = 'retired' ORDER BY id DESC LIMIT ?",
+            (user_id, limit)).fetchall()
+        return [r["topic"] for r in rows]
+
+    def evidence_excerpts(self, user_id, refs):
+        """Message text and chat title for (chat_id, seq) evidence refs.
+
+        Account-scoped through the chat's owner. A ref whose chat or
+        message is gone is simply absent from the result.
+        """
+        out = {}
+        for chat_id, seq in refs:
+            row = self._conn.execute(
+                "SELECT e.payload, c.title FROM events e JOIN chats c "
+                "ON c.id = e.chat_id WHERE c.user_id = ? AND e.chat_id = ? "
+                "AND e.seq = ? AND e.type = 'user_message'",
+                (user_id, chat_id, seq)).fetchone()
+            if row:
+                text = (json.loads(row["payload"]).get("text") or "").strip()
+                out[(chat_id, seq)] = {"excerpt": " ".join(text.split())[:140],
+                                       "chat_title": row["title"]}
+        return out
 
     @_rolls_back
     def interest_watch(self, user_id, topic, url, now, ttl_s):
@@ -1352,9 +1459,13 @@ class Store:
         rows = self._conn.execute(
             "SELECT id, topic, kind, state, evidence, created_at, expires_at, source "
             "FROM interests WHERE user_id = ? AND state != 'retired' "
-            "AND expires_at > ? ORDER BY created_at DESC, id DESC",
-            (user_id, now)).fetchall()
-        return [dict(row, evidence=json.loads(row["evidence"])) for row in rows]
+            "AND expires_at > ?", (user_id, now)).fetchall()
+        out = [dict(row, evidence=json.loads(row["evidence"])) for row in rows]
+        # newest activity first: what the person talked about last leads
+        out.sort(key=lambda r: (max((e["created_at"] for e in r["evidence"]),
+                                    default=r["created_at"]), r["id"]),
+                 reverse=True)
+        return out
 
     @_rolls_back
     def interest_retire(self, user_id, interest_id):
