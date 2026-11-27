@@ -42,7 +42,7 @@ fix bumps the patch.
   fixed header with a bottom tab bar on phones, empty states that say what to do,
   focus-managed modals, and twelve enumerated user journeys run as browser tests
   at 1280 and 375 px.
-- Projects (long-running background work), a separate model endpoint for
+- Projects (long-running background work, opt in with `TROUBADOUR_SUBAGENT_ENABLED=true`), a separate model endpoint for
   sub-agents, consent and heartbeat files you own, persona files with a nightly
   memory tidy, recall tools over past chats, image attachments that ride the newest
   turns, copy buttons on every transcript row, grouped activity rows, optimistic

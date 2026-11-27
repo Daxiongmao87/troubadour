@@ -32,7 +32,9 @@ network except the calls you configure.
   attachments (downscaled before they reach the model), replay-exact resume
   after a reload or a dropped connection.
 - **Your agent works while you are away.** A *Feed* of posts written for you, an
-  *Ideas* tab, a *Goals* tab, scheduled tasks, long-running *Projects*, a
+  *Ideas* tab, a *Goals* tab, scheduled tasks, long-running *Projects* (opt in with
+  `TROUBADOUR_SUBAGENT_ENABLED=true`; each is supervised on a timer and bounded to 40 checks and
+  200,000 characters of output by default), a
   nightly review, and a *Proactive* dial (off, important only, all) with quiet
   hours. Topics it infers from your chats are listed in Settings, and removing
   one sticks.
@@ -101,6 +103,7 @@ win). Copy `.env.example` to `.env` and edit. Every variable is documented in
 | `TROUBADOUR_DB_PATH` | `./data/troubadour.db` | The SQLite database (kept `0600`). |
 | `TROUBADOUR_SANDBOX_ROOT` | `./data/sandboxes` | Where each account's desktop files live. |
 | `TROUBADOUR_SANDBOX_MODE` | `always-on` | `elastic` starts sandboxes lazily and stops idle ones. |
+| `TROUBADOUR_SUBAGENT_ENABLED` | `false` | Offers the agent `subagent.spawn` and the `project.*` tools; Projects are off without it. |
 
 ### Running it as a service behind HTTPS
 

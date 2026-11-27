@@ -286,7 +286,9 @@ CRON_WAIT_S = int(_env("TROUBADOUR_CRON_WAIT_S", "60"))
 #: a manual watch has none, so it carries its own fixed horizon.
 WATCH_TTL_S = int(_env("TROUBADOUR_WATCH_TTL_S", str(365 * 86400)))
 
-#: When true, the subagent.spawn tool is available.
+#: When true, the agent is offered subagent.spawn AND the project.* tools (agentcore/tools.py
+#: removes the whole "hive" set otherwise). A project can only be started by the agent, so
+#: with this false the Projects tab has nothing to show.
 SUBAGENT_ENABLED = _env("TROUBADOUR_SUBAGENT_ENABLED", "false") == "true"
 #: gh #72: how often the project supervision scheduler wakes. Each
 #: due project gets one supervision launch per wake.
