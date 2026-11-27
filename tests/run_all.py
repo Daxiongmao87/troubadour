@@ -47,6 +47,28 @@ DOCKER_STUB = ('#!/usr/bin/env bash\ncase "$1" in inspect) echo running;; '
 BLOCK, FIRST_BLOCK = 10, 21000
 
 
+def scratch_dir() -> str:
+    """Where suites keep temp data: tmpfs when it can run scripts, else the system temp.
+
+    RAM-backed storage avoids the slow-disk SQLite stalls, but suites write
+    executable docker stubs there, and a tmpfs mounted ``noexec`` (the default
+    in containers) answers "Permission denied" to every one of them.
+    """
+    for base in ("/dev/shm", tempfile.gettempdir()):
+        path = os.path.join(base, "tbrun")
+        try:
+            os.makedirs(path, exist_ok=True)
+            probe = os.path.join(path, ".exec-probe")
+            with open(probe, "w") as fh:
+                fh.write("#!/bin/sh\nexit 0\n")
+            os.chmod(probe, 0o755)
+            if subprocess.run([probe]).returncode == 0:
+                return path
+        except OSError:
+            continue
+    return tempfile.gettempdir()
+
+
 def listening() -> set[int]:
     out = subprocess.run(["ss", "-tln"], capture_output=True, text=True).stdout
     return {int(m) for m in re.findall(r":(\d+)\s", out)}
@@ -75,10 +97,10 @@ def main() -> int:
         suites = [s for s in suites if any(o in s for o in only)]
     if kind:
         def uses_browser(path):
-            return "playwright" in open(path, errors="replace").read()
+            src = open(path, errors="replace").read()
+            return "playwright" in src or "journey_kit" in src
         suites = [s for s in suites if uses_browser(s) == (kind == "browser")]
-    tmp = "/dev/shm/tbrun" if os.path.isdir("/dev/shm") else tempfile.gettempdir()
-    os.makedirs(tmp, exist_ok=True)
+    tmp = scratch_dir()
     base_dir = out + "/base"
     os.makedirs(base_dir + "/bin", exist_ok=True)
     with open(base_dir + "/bin/docker", "w") as f:
@@ -88,7 +110,7 @@ def main() -> int:
     base_port, blocks = blocks[0], blocks[1:]
 
     srv_env = dict(os.environ, PATH=base_dir + "/bin:" + os.environ["PATH"],
-                   TROUBADOUR_ENV_FILE="",
+                   TROUBADOUR_ENV_FILE="", TROUBADOUR_DISK_FLOOR_GB="1",
                    TROUBADOUR_PORT=str(base_port), TROUBADOUR_DB_PATH=base_dir + "/d.db",
                    TROUBADOUR_SANDBOX_ROOT=base_dir + "/sand", TROUBADOUR_CRON_ENABLED="false",
                    TROUBADOUR_NIGHTLY_ENABLED="false", TROUBADOUR_SANDBOX_MODE="elastic",
@@ -113,6 +135,7 @@ def main() -> int:
         wants_base = bool(re.search(r"^\s*(from|import) _tbbase", open(path).read(), re.M))
         env = {k: v for k, v in os.environ.items() if not k.startswith("TROUBADOUR_")}
         env["TROUBADOUR_ENV_FILE"] = ""      # a developer's .env must not leak into a suite
+        env["TROUBADOUR_DISK_FLOOR_GB"] = "1"   # the default 30 GB floor refuses a small CI disk
         # Private state by default: a suite that forgets to set its own paths
         # must never fall back to ./data (the real database) or the real roots.
         stem = f"{tmp}/{name[:-3]}"

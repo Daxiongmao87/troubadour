@@ -100,6 +100,30 @@ check("desktop proxy: nosniff + frame policy, no CSP",
       and "content-security-policy" not in desk.headers,
       str(dict(desk.headers)))
 
+# an unhandled exception is answered by ServerErrorMiddleware, outside every user
+# middleware: its response must carry the headers too (found when a docker-less CI
+# container turned /desktop into a 500 with none)
+from server import routes as _routes  # noqa: E402
+
+_orig_goal_list = _routes.store.goal_list
+
+
+def _boom(*_a, **_k):
+    raise RuntimeError("synthetic failure")
+
+
+_routes.store.goal_list = _boom
+try:
+    err500 = c.get("/api/goals")
+finally:
+    _routes.store.goal_list = _orig_goal_list
+check("an unhandled 500 still carries nosniff, the frame policy and the CSP",
+      err500.status_code == 500
+      and err500.headers.get("x-content-type-options") == "nosniff"
+      and err500.headers.get("x-frame-options") == "SAMEORIGIN"
+      and "script-src 'self'" in err500.headers.get("content-security-policy", ""),
+      str(dict(err500.headers)))
+
 # --- 2. raw uploads are sandboxed -------------------------------------------
 svg = b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>'
 up = c.post("/api/uploads", files={"file": ("x.svg", svg, "image/svg+xml")})

@@ -19,6 +19,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from . import security
 from .db import StoreError
 
 #: Location prefixes that name the transport, not the field.
@@ -56,5 +57,6 @@ def install(app: FastAPI) -> None:
                             status_code=422)
 
     @app.exception_handler(Exception)
-    async def _unhandled(_request: Request, _exc: Exception):
-        return JSONResponse({"detail": "internal error"}, status_code=500)
+    async def _unhandled(request: Request, _exc: Exception):
+        return JSONResponse({"detail": "internal error"}, status_code=500,
+                            headers=security.default_headers(request.url.path))

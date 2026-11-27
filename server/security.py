@@ -51,6 +51,20 @@ APP_CSP = ("default-src 'self'; script-src 'self'; "
 RAW_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 
 
+def default_headers(path: str) -> dict:
+    """The security headers every response carries, as a plain dict.
+
+    Used by :class:`SecurityMiddleware` and by the 500 handler: Starlette
+    answers an unhandled exception from ServerErrorMiddleware, which sits
+    outside every user middleware, so those responses need them added by hand.
+    """
+    headers = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN",
+               "Referrer-Policy": "same-origin"}
+    if not (path == "/desktop" or path.startswith("/desktop/")):
+        headers["Content-Security-Policy"] = APP_CSP
+    return headers
+
+
 def _header(scope, name: bytes) -> str:
     for key, value in scope.get("headers", ()):
         if key == name:
@@ -105,17 +119,13 @@ class SecurityMiddleware:
                     await send({"type": "http.response.body", "body": body})
                     return
             path = scope.get("path", "")
-            desktop = path == "/desktop" or path.startswith("/desktop/")
 
             async def with_headers(message):
                 if message["type"] == "http.response.start":
                     headers = message.setdefault("headers", [])
                     have = {k.lower() for k, _ in headers}
-                    extra = [(b"x-content-type-options", b"nosniff"),
-                             (b"x-frame-options", b"SAMEORIGIN"),
-                             (b"referrer-policy", b"same-origin")]
-                    if not desktop:
-                        extra.append((b"content-security-policy", APP_CSP.encode()))
+                    extra = [(k.lower().encode(), v.encode())
+                             for k, v in default_headers(path).items()]
                     headers.extend(h for h in extra if h[0] not in have)
                 await send(message)
 
