@@ -762,17 +762,26 @@ def j04_e09(ctx):
     pg = ctx.page(); ask(ctx, pg, "feed route")
     pg.click(".tab[data-tab='feed']")
     pg.wait_for_selector(".feed-row[data-kind='needs_you'] .feed-row__actions .btn--primary", timeout=10000)
-    def pending():
+
+    def status(aid):
         rows = ctx.env.session().get(f"{ctx.env.base}/api/approvals", timeout=10).json()
-        return sum(1 for a in rows if a["status"] == "pending")
-    before = pending()
+        return next((a["status"] for a in rows if a["id"] == aid), None)
+    posts = []
+    pg.on("request", lambda r: posts.append(r.url.split("/api/")[-1]) if r.method == "POST" else None)
     pg.click(".feed-row[data-kind='needs_you'] .feed-row__actions .btn--primary")
+    # The decision is judged on the approval the click named, not on the
+    # pending COUNT: after an Allow the scripted turn may go on to ask for
+    # another approval, which keeps the count at 1 and says nothing about
+    # whether the Feed button worked.
     end = time.time() + 12          # the POST can queue behind a busy host
-    after = pending()
-    while after != before - 1 and time.time() < end:
+    while not posts and time.time() < end:
+        time.sleep(0.2)
+    aid = int(posts[0].rsplit("/", 1)[-1]) if posts and posts[0].startswith("approvals/") else None
+    now = status(aid)
+    while now == "pending" and time.time() < end:
         time.sleep(0.5)
-        after = pending()
-    return before >= 1 and after == before - 1, f"pending approvals {before} -> {after}"
+        now = status(aid)
+    return aid is not None and now not in (None, "pending"), f"approval {aid} is now {now!r} posts={posts}"
 
 
 if __name__ == "__main__":
