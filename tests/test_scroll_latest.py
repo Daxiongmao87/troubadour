@@ -4,7 +4,13 @@ position survives teardown (pane toggle, tab switches, reload).
 Pins:
   1. idle chat scrolled >1 viewport up shows the pill (no events sent);
   2. pane open/close keeps scrollTop (teardown must not persist 0);
-  3. tab switches x3 restore the position;
+  3. tab switches x3 restore the position, with a Feed TALLER than the
+     viewport (draw() once wrote the Feed's scrollTop 0 over the chat's
+     saved position when the Feed overflowed; short feeds hid it);
+  3b. opening ANOTHER chat lands at that chat's bottom, not at the
+     offset the previous chat was scrolled to (draw() wrote the old
+     chat's scrollTop into the new chat's slot), and coming back
+     restores the first chat's position;
   4. full reload restores it via sessionStorage;
   5. control: a live turn at the bottom stays pinned, no pill;
   6. control: scrolled less than a viewport (idle) shows no pill.
@@ -154,6 +160,15 @@ def main():
         uid = store.get_user_by_email(EMAIL)["id"]
         store.claim_greeting(uid)
         chat_id = store.assistant_chat(uid)
+        side = store.chat_create(uid, "Side chat", "side")["id"]
+        for i in range(60):
+            store.events_append(side, "user_message",
+                                {"text": f"side line {i} " + "y" * 40})
+            store.events_append(side, "assistant_message",
+                                {"text": f"side reply {i}"})
+        for i in range(12):   # a Feed that overflows the 900 px viewport
+            store.feed_add(uid, "post", f"scroll feed {i}",
+                           "a body long enough to be a real card " * 3)
         for i in range(60):
             store.events_append(chat_id, "user_message",
                                 {"text": f"backlog line {i} " + "x" * 40})
@@ -208,8 +223,23 @@ def main():
                 pg.locator(".tab[data-tab='chat']").click()
                 pg.wait_for_timeout(500)
             st = pg.evaluate(ST)
-            check("tab switches x3 restore position", abs(st - 3000) <= 80,
+            check("tab switches x3 restore position (tall Feed)",
+                  abs(st - 3000) <= 80,
                   f"st={st}")
+
+            # 3b. another chat opens at ITS bottom; returning restores 3000
+            pg.locator(".thread", has_text="Side chat").first.click()
+            pg.wait_for_timeout(1500)
+            gap = pg.evaluate("() => { const c = document.querySelector("
+                              "'.content'); return c.scrollHeight - "
+                              "c.clientHeight - c.scrollTop; }")
+            check("opening another chat lands at its bottom",
+                  gap <= 5, f"distance from bottom={gap}")
+            pg.locator(".thread", has_text="Main Chat").first.click()
+            pg.wait_for_timeout(1500)
+            st = pg.evaluate(ST)
+            check("returning to the first chat restores its position",
+                  abs(st - 3000) <= 80, f"st={st}")
 
             # 4. full reload restores (sessionStorage)
             pg.reload(wait_until="networkidle")

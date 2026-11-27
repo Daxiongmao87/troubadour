@@ -395,13 +395,21 @@ function draw() {
      shrink-to-zero scroll of the clear fires the listener under the
      NEW view; only capture while the scroller actually scrolls so an
      already-collapsed frame can never write 0 over the truth. */
-  if (cont && state.view === 'chat' && state.chatId
+  /* ...and only when the page holds that chat. state.view already names
+     the NEW view when draw() runs, so on a Feed -> Chat switch the
+     scroller still holds the Feed: a Feed taller than the viewport used
+     to write its own scrollTop (0) over the chat's saved position, and
+     a chat -> chat switch wrote the old chat's offset into the new
+     chat's slot. draw.shown is what the scroller actually holds. */
+  const shown = draw.shown;
+  if (cont && shown && shown.view === 'chat' && shown.chatId
       && cont.scrollHeight > cont.clientHeight) {
-    state.chatScroll[state.chatId] = cont.scrollTop;
+    state.chatScroll[shown.chatId] = cont.scrollTop;
     try {
-      sessionStorage.setItem('tb-cs-' + state.chatId, String(cont.scrollTop));
+      sessionStorage.setItem('tb-cs-' + shown.chatId, String(cont.scrollTop));
     } catch (e) { /* storage full/private: in-memory copy stands */ }
   }
+  draw.shown = { view: state.view, chatId: state.chatId };
   /* gh #47: render generation. Every async view fetches before it
      appends; if a newer draw() starts while an older view's fetch is
      in flight, the older call must NOT append beside the new one --
