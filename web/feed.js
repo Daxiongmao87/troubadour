@@ -110,9 +110,9 @@ const FEED_ICON = { post: 'sparkle', work_done: 'check', found: 'search',
 async function pendingApprovalIds() {
   try {
     const rows = await api('/api/approvals');
-    return new Set((rows || []).filter((a) => a.status === 'pending')
-      .map((a) => a.id));
-  } catch (e) { return new Set(); }
+    return new Map((rows || []).filter((a) => a.status === 'pending')
+      .map((a) => [a.id, a]));
+  } catch (e) { return new Map(); }
 }
 
 /* gh #43: inline Allow/Deny for a needs_you feed row. Uses the same
@@ -120,7 +120,7 @@ async function pendingApprovalIds() {
    On resolve the buttons are swapped for the resolved decision chip,
    the approvals badge is refreshed, and propagation is stopped so the
    inline action does not also fire the row's mark-seen / deep-link. */
-function feedApprovalActions(refId) {
+function feedApprovalActions(refId, approval) {
   const actions = el('div', 'feed-row__actions');
   const resolve = (decision) => {
     /* gh #74: same rollback idiom as the inline approval card. */
@@ -136,8 +136,15 @@ function feedApprovalActions(refId) {
   };
   const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
   deny.addEventListener('click', (ev) => { ev.stopPropagation(); resolve('deny'); });
-  const allow = el('button', 'btn btn--sm btn--primary', 'Allow');
-  allow.addEventListener('click', (ev) => { ev.stopPropagation(); resolve('allow_once'); });
+  /* a project runs unattended: only a standing permission can be honoured
+     (server/engine.py resolve_approval), so "Allow once" is not offered */
+  const unattended = !!(approval && approval.unattended);
+  const allow = el('button', 'btn btn--sm btn--primary',
+    unattended ? 'Allow always' : 'Allow');
+  allow.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    resolve(unattended ? 'always' : 'allow_once');
+  });
   actions.append(deny, allow);
   return actions;
 }
@@ -241,7 +248,7 @@ function feedItem(i, pendingIds) {
      deep-link; the row click itself is untouched. */
   if (i.kind === 'needs_you' && i.ref_id != null && pendingIds
       && pendingIds.has(i.ref_id)) {
-    row.appendChild(feedApprovalActions(i.ref_id));
+    row.appendChild(feedApprovalActions(i.ref_id, pendingIds.get(i.ref_id)));
   }
   if (i.kind === 'post') {
     const actions = el('div', 'feed-row__actions');

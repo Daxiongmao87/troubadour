@@ -401,13 +401,24 @@ async function drawApprovals(root) {
       };
       const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
       deny.onclick = () => decide('deny');
-      const allow = el('button', 'btn btn--sm btn--primary', 'Allow');
-      allow.onclick = () => decide('allow_once');
-      acts.append(deny, allow);
-      if (a.class !== 'sensitive-write') {
-        const always = el('button', 'btn btn--sm btn--ghost', 'Allow always');
-        always.onclick = () => decide('always');
-        acts.appendChild(always);
+      acts.append(deny);
+      if (a.unattended) {
+        /* a project runs unattended: only a standing permission can be
+           honoured, so that is the one way to say yes */
+        const standing = el('button', 'btn btn--sm btn--primary', 'Allow always');
+        standing.onclick = () => decide('always');
+        acts.appendChild(standing);
+        mainEl.appendChild(el('div', 'list-item__meta',
+          'From a project, which runs unattended: allowing means always.'));
+      } else {
+        const allow = el('button', 'btn btn--sm btn--primary', 'Allow');
+        allow.onclick = () => decide('allow_once');
+        acts.appendChild(allow);
+        if (a.class !== 'sensitive-write') {
+          const always = el('button', 'btn btn--sm btn--ghost', 'Allow always');
+          always.onclick = () => decide('always');
+          acts.appendChild(always);
+        }
       }
       item.appendChild(acts);
     }

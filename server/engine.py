@@ -574,6 +574,19 @@ class Engine:
         row = self.store.approvals_get(approval_id)
         if row is None or row["user_id"] != user_id:
             raise LookupError("approval not found")
+        proj = None
+        if row["chat_id"]:
+            with self._lock:
+                waiting = approval_id in self._pending
+            if not waiting:
+                proj = self.store.project_for_chat(row["chat_id"])
+        if proj is not None and decision == "allow_once":
+            # an unattended project never waits on a person: the retry
+            # can only honour a standing grant, so "once" is a promise
+            # nothing could keep (audit E-5)
+            raise StoreError("a project runs unattended, so an approval "
+                             "is a standing permission: choose Allow "
+                             "always, or Deny")
         self.store.approvals_set(approval_id, decision)
         # gh #61: a needs_you Feed row names this approval. Decided
         # anywhere -- the Approvals tab or the chat's own card -- the row
@@ -589,6 +602,32 @@ class Engine:
         if slot:
             slot["decision"] = decision
             slot["event"].set()
+        if proj is not None:
+            self._tell_project(proj, row, decision)
+
+    def _tell_project(self, proj: dict, row: dict, decision: str) -> None:
+        """Put a person's answer where the parked project will read it.
+
+        The unattended gate denied the call and parked the project; the
+        decision arrives later with nobody waiting. It lands in the
+        project's own transcript as an engine note (the project.note
+        shape) and a waiting project is queued to check again.
+        """
+        tool = row["tool"]
+        if decision == "deny":
+            text = (f"The user denied {tool} (approval #{row['id']}). Do "
+                    "not retry it: choose another approach, or report "
+                    "[project: needs-input].")
+        else:
+            text = (f"The user approved {tool} (approval #{row['id']}) as "
+                    "a standing permission. Retry it now.")
+        self.emit(proj["chat_id"], "user_message",
+                  {"text": text, "source": "engine",
+                   "label": "Approval decision"})
+        if proj["status"] == "waiting":
+            self.store.project_set(proj["id"], {"status": "queued",
+                                                "next_check_at":
+                                                time.time()})
 
     # -- cron loop ---------------------------------------------------------------------
 

@@ -2169,15 +2169,25 @@ class Store:
     def approvals_list(self, user_id):
         rows = self._conn.execute(
             "SELECT id, chat_id, tool, class, args, purpose, status, "
-            "decision, created_at, resolved_at FROM approvals "
+            "decision, created_at, resolved_at, EXISTS(SELECT 1 FROM "
+            "projects p WHERE p.chat_id = approvals.chat_id) AS "
+            "unattended FROM approvals "
             "WHERE user_id = ? ORDER BY created_at DESC LIMIT 200",
             (user_id,)).fetchall()
         out = []
         for r in rows:
             d = dict(r)
             d["args"] = json.loads(d["args"])
+            d["unattended"] = bool(d["unattended"])
             out.append(d)
         return out
+
+    def project_for_chat(self, chat_id):
+        """The project whose transcript this chat is, or None (audit E-5)."""
+        row = self._conn.execute(
+            "SELECT * FROM projects WHERE chat_id = ?",
+            (chat_id,)).fetchone()
+        return dict(row) if row else None
 
     @_rolls_back
     def approvals_set(self, approval_id, decision):
