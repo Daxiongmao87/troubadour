@@ -745,10 +745,14 @@ def j04_e09(ctx):
     pg = ctx.page(); ask(ctx, pg, "feed route")
     pg.click(".tab[data-tab='feed']")
     pg.wait_for_selector(".feed-row[data-kind='needs_you'] .feed-row__actions .btn--primary", timeout=10000)
+    def pending():
+        rows = ctx.env.session().get(f"{ctx.env.base}/api/approvals", timeout=10).json()
+        return sum(1 for a in rows if a["status"] == "pending")
+    before = pending()
     pg.click(".feed-row[data-kind='needs_you'] .feed-row__actions .btn--primary")
-    pg.wait_for_timeout(1200)
-    st = [a["status"] for a in ctx.env.session().get(f"{ctx.env.base}/api/approvals", timeout=10).json()]
-    return "pending" not in st[:1], str(st[:3])
+    pg.wait_for_timeout(1500)
+    after = pending()
+    return before >= 1 and after == before - 1, f"pending approvals {before} -> {after}"
 
 
 if __name__ == "__main__":
