@@ -1,7 +1,6 @@
 """Distill account chat evidence into interests for scheduled work."""
 import hashlib
 import json
-import re
 
 from agentcore import client
 

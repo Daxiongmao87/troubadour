@@ -49,7 +49,7 @@ class FeedMixin:
                  float(deliver_at) if deliver_at is not None else None))
             self._conn.commit()
             row = self._conn.execute(
-                f"SELECT {_FEED_COLS} FROM feed_items WHERE id = ?",
+                f"SELECT {_FEED_COLS} FROM feed_items WHERE id = ?",  # _FEED_COLS is a module constant  # nosec B608
                 (cur.lastrowid,)).fetchone()
             return dict(row) if row else {"id": cur.lastrowid}
 
@@ -67,7 +67,7 @@ class FeedMixin:
         """
         if now is None:
             now = time.time()
-        sql = (f"SELECT {_FEED_COLS} FROM feed_items WHERE user_id = ? "
+        sql = (f"SELECT {_FEED_COLS} FROM feed_items WHERE user_id = ? "  # _FEED_COLS is a module constant  # nosec B608
                "AND id > ? AND dismissed_at IS NULL "
                "AND (deliver_at IS NULL OR deliver_at <= ?)")
         vals = [user_id, after_id, float(now)]

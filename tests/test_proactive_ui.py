@@ -348,7 +348,7 @@ def main():
             # set an invalid start via JS
             pg.evaluate("() => { const e = document.querySelector('#set-qh-start'); e.value = '99:99'; e.dispatchEvent(new Event('change')); }")
             time.sleep(0.8)
-            err_visible = pg.locator(".settings-proactive .field__hint").count() > 0
+            pg.locator(".settings-proactive .field__hint").count() > 0
             # check any hint with color danger text
             inline_err = pg.evaluate("() => { const els = document.querySelectorAll('.settings-proactive .field__hint'); return Array.from(els).some(e => e.getAttribute('style') && e.textContent.trim().length > 0); }")
             check("proactive: invalid quiet hours inline error", bool(inline_err), "err shown")
@@ -362,7 +362,7 @@ def main():
                   qh_stored.get("start") != "99:99", str(qh_stored))
 
             # Next-digest hint
-            hint_txt = pg.locator(".settings-proactive .field__hint").first.inner_text() if pg.locator(".settings-proactive .field__hint").count() else ""
+            pg.locator(".settings-proactive .field__hint").first.inner_text() if pg.locator(".settings-proactive .field__hint").count() else ""
             # check at least one hint contains 'within 24 hours' or 'Next digest'
             all_hints = pg.locator(".settings-proactive .field__hint").all_inner_texts()
             check("proactive: next-digest hint present",

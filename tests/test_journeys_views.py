@@ -849,7 +849,7 @@ def j12_e05(ctx):
     pg = ctx.page(); pg.wait_for_selector(".sidebar", state="attached")
     n = 0
     for v in ("feed", "ideas", "goals"):
-        go(ctx, pg, v); n += pg.locator(f"img[src='x']").count()
+        go(ctx, pg, v); n += pg.locator("img[src='x']").count()
     ran = pg.evaluate("window.__xss === 1")
     return n == 0 and not ran, f"injected imgs={n} ran={ran}"
 

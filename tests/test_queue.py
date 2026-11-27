@@ -22,7 +22,6 @@ import os
 import socket
 import subprocess
 import sys
-import threading
 import time
 
 import requests
@@ -273,7 +272,7 @@ def main():
               not any(busy), f"busy={busy}")
 
         # -- 5: UI pending row with working cancel ---------------------
-        cidu = s.post(f"{BASE}/api/chats", json={"title": "UQ"},
+        s.post(f"{BASE}/api/chats", json={"title": "UQ"},
                       timeout=10).json()["id"]
         with sync_playwright() as p:
             b = p.chromium.launch()
@@ -282,7 +281,7 @@ def main():
             pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",
                         cookie)
             pg.goto(BASE, wait_until="networkidle")
-            pg.locator(f".thread__title:has-text('UQ')").first.click()
+            pg.locator(".thread__title:has-text('UQ')").first.click()
             time.sleep(0.8)
             pg.fill(".composer__ta", "ui one")
             pg.keyboard.press("Enter")

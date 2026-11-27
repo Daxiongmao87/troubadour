@@ -29,7 +29,6 @@ Expected values, declared before measuring:
 Screenshots land in /tmp (ephemeral, never committed). Private ports
 8291/8292/8293 so a live server is never touched.
 """
-import base64
 import io
 import json
 import os

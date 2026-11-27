@@ -55,7 +55,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PIL import Image  # noqa: E402
 
-from agentcore import client, loop, context, fold  # noqa: E402
+from agentcore import client, loop, fold  # noqa: E402
 from server import config  # noqa: E402
 from server.db import Store  # noqa: E402
 

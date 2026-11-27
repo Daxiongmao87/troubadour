@@ -1,5 +1,4 @@
 """Feed gate: single writer helper for proactive feed items."""
-import json
 
 def _deps():
     from . import deps

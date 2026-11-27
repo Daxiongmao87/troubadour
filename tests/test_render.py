@@ -13,7 +13,6 @@ any FAIL. Needs the live server ($TB_BASE, default 127.0.0.1:8123).
 """
 from __future__ import annotations
 
-import os
 import sys
 import time
 
@@ -78,7 +77,7 @@ def main() -> None:
               }
             }""", chat_id)
         page.wait_for_selector(".chat__inner > *", timeout=30000)
-        n0 = page.evaluate("document.querySelectorAll('.chat__inner > *').length")
+        page.evaluate("document.querySelectorAll('.chat__inner > *').length")
 
         # 1. Append-one-node without rebuilding existing nodes.
         page.evaluate(

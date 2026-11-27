@@ -57,7 +57,7 @@ def screenshot(sandbox, user_id):
 
 def _zoom(sandbox, user_id, a):
     x, y, w, h = (_i(a, k) for k in ("x", "y", "w", "h"))
-    path = f"/tmp/z-{int(time.time() * 1000)}.png"
+    path = f"/tmp/z-{int(time.time() * 1000)}.png"  # a path inside the sandbox container, not on the host  # nosec B108
     res = sandbox.run(
         user_id, f"{_D}scrot -a {x},{y},{w},{h} {_q(path)} && "
         f"base64 -w0 {_q(path)}; rc=$?; rm -f {_q(path)}; exit $rc")
@@ -72,7 +72,7 @@ def _type(sandbox, user_id, text):
         return _xdo(sandbox, user_id,
                     f"type --clearmodifiers --delay 12 {_q(text)}")
     b64 = base64.b64encode(text.encode()).decode()
-    path = f"/tmp/t-{int(time.time() * 1000)}.txt"
+    path = f"/tmp/t-{int(time.time() * 1000)}.txt"  # a path inside the sandbox container, not on the host  # nosec B108
     return sandbox.run(
         user_id, f"printf %s {_q(b64)} | base64 -d > {_q(path)} && "
         f"{_D}xclip -selection clipboard -i {_q(path)} && "

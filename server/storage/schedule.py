@@ -46,7 +46,7 @@ class ScheduleMixin:
             return
         with self._lock:
             cur = self._conn.execute(
-                f"UPDATE crons SET {', '.join(sets)} "
+                f"UPDATE crons SET {', '.join(sets)} "  # SET fragments are literals built above; values are bound  # nosec B608
                 "WHERE id = ? AND user_id = ?", (*vals, cron_id, user_id))
             self._conn.commit()
             if cur.rowcount == 0:

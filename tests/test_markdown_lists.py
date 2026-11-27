@@ -31,7 +31,6 @@ on any FAIL. No server needed - markdown.js is loaded from disk.
 """
 from __future__ import annotations
 
-import sys
 import time
 from pathlib import Path
 

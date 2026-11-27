@@ -427,7 +427,7 @@ class SchemaMixin:
         """
         marks = ",".join("?" * len(TERMINAL_EVENT_TYPES))
         rows = self._conn.execute(
-            "SELECT e.chat_id FROM events e JOIN"
+            "SELECT e.chat_id FROM events e JOIN"  # only "?" placeholders are interpolated  # nosec B608
             " (SELECT chat_id, MAX(seq) AS m FROM events"
             "  GROUP BY chat_id) t ON t.chat_id = e.chat_id AND t.m = e.seq"
             f" WHERE e.type NOT IN ({marks})",
@@ -453,7 +453,7 @@ class SchemaMixin:
             self._conn.execute("ALTER TABLE feed_items RENAME TO old_feed_items")
             self._conn.execute(_FEED_SCHEMA)
             self._conn.execute(
-                f"INSERT INTO feed_items ({columns}) SELECT {columns} FROM old_feed_items")
+                f"INSERT INTO feed_items ({columns}) SELECT {columns} FROM old_feed_items")  # column names come from the table definition, not input  # nosec B608
             self._conn.execute(
                 "UPDATE sqlite_sequence SET seq = MAX(seq, (SELECT seq FROM "
                 "sqlite_sequence WHERE name = 'old_feed_items')) WHERE "

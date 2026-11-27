@@ -134,7 +134,7 @@ class FilesMixin:
                      r["path"]))
             if ids:
                 self._conn.execute(
-                    "DELETE FROM skills WHERE user_id = ? "
+                    "DELETE FROM skills WHERE user_id = ? "  # only "?" placeholders are interpolated  # nosec B608
                     "AND skill_id NOT IN ("
                     + ",".join("?" * len(ids)) + ")",
                     (user_id, *ids))

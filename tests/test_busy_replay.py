@@ -210,7 +210,6 @@ def plant_legacy_rows(db: Path, chat_id: int) -> None:
 def part_bcde(tmp: Path) -> None:
     db = tmp / "e.db"
     procs = boot(tmp, db)
-    srv = procs[1]
     try:
         s = requests.Session()
         r = s.post(f"{BASE}/api/register",

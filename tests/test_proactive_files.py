@@ -233,7 +233,7 @@ def main() -> int:
     # D. deliver_at queues rows; the window end releases them.
     try:
         uid_e = user(store, "e@t.test")
-        now = time.time()
+        time.time()
         store.feed_add(uid_e, "post", "Queued", "composed at 23:00",
                        deliver_at=lm(7) + 86400)
         store.feed_add(uid_e, "post", "Live", "composed at noon")

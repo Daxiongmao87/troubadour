@@ -34,7 +34,6 @@ exit code. Needs the live server ($TB_BASE, default 127.0.0.1:8123).
 """
 from __future__ import annotations
 
-import os
 import sys
 import time
 

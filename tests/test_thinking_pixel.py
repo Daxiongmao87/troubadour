@@ -19,13 +19,11 @@ inspects the rendered page:
 
 Screenshots land in /tmp (ephemeral, never committed).
 """
-import json
 import os
 import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests

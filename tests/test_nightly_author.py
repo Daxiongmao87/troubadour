@@ -173,7 +173,7 @@ def main():
             "api_key": "sk-na", "model": "fake", "policy": "standard",
             "vision": "off"}, timeout=10)
         chat = s.post(f"{BASE}/api/chats", json={}, timeout=10).json()
-        chat_id = chat["id"]
+        chat["id"]
         anchor_id = next(c["id"] for c in s.get(f"{BASE}/api/chats",
                                                 timeout=10).json()
                          if c.get("kind") == "assistant")

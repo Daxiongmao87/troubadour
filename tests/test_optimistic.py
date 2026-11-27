@@ -119,7 +119,7 @@ def main():
             "api_key": "sk-a", "model": "fake", "policy": "standard"},
             timeout=10)
         cookie = s.cookies.get("tb_session")
-        chat = s.post(f"{BASE}/api/chats", json={"title": "Opt74"},
+        s.post(f"{BASE}/api/chats", json={"title": "Opt74"},
                       timeout=10).json()["id"]
 
         pr = sync_playwright().start()

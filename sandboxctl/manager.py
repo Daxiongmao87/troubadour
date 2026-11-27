@@ -533,7 +533,7 @@ class SandboxManager:
     def _novnc_ready(port: str) -> bool:
         """GET the published noVNC port; 200 only once websockify serves."""
         try:
-            with urllib.request.urlopen(
+            with urllib.request.urlopen(  # fixed http://127.0.0.1 URL; the port comes from docker  # nosec B310
                     f"http://127.0.0.1:{port}/vnc.html", timeout=1.0) as r:
                 return r.status == 200
         except (OSError, ValueError):

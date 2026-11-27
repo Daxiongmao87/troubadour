@@ -10,7 +10,6 @@ Every assertion is read off current source, not intent:
   digest rules   cron_loop _wait_and_post (#53 deadline, #43 blank)
   routes         server/routes.py /crons (+ gh #74 PUT-answers-row)
 """
-import json
 import os
 import socket
 import subprocess
@@ -509,7 +508,7 @@ def ui_part():
         check("mobile: the disclosure fits inside 390 px",
               box is not None and box["x"] >= 0
               and box["x"] + box["width"] <= 390, f"box={box}")
-        cid2 = s.post(f"{base}/api/crons", timeout=10,
+        s.post(f"{base}/api/crons", timeout=10,
                       json={"prompt": "69UI never", "cron": "7200",
                             "active": True}).json()["id"]
         pg2.reload(wait_until="networkidle")

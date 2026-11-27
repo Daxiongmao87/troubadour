@@ -1,7 +1,5 @@
 """Nightly proactive pass: per-user batch turn + digest feed row."""
-import json
 import logging
-import threading
 import time
 
 from . import config

@@ -13,7 +13,6 @@ Mechanism pinned (web/app.js ideaCard go.onclick + tab scroll memory):
 Negative controls: Ideas renders the cards; the pre-fix path also
 delivered the message — checks 1/2/4 are what distinguish.
 """
-import asyncio
 import json
 import os
 import subprocess
@@ -22,7 +21,6 @@ import time
 
 import requests
 from _boot import wait_up
-import websockets
 from playwright.sync_api import sync_playwright
 
 from _tbbase import base  # noqa: E402

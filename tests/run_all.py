@@ -1,6 +1,10 @@
 """Run every suite in tests/ in isolation, in parallel, and summarise.
 
-    python3 tests/run_all.py [OUTDIR] [name-substring ...]
+    python3 tests/run_all.py [--fast | --browser] [OUTDIR] [name-substring ...]
+
+``--fast`` runs only the suites that need no browser (what a laptop without
+Playwright can run, and CI's quick job); ``--browser`` only the ones that drive
+Chromium. Neither flag: everything.
 
 What it guarantees, because each of these once produced a "failure" that was
 the harness and not the product:
@@ -59,6 +63,8 @@ def free_blocks(n: int) -> list[int]:
 
 def main() -> int:
     args = sys.argv[1:]
+    kind = "fast" if "--fast" in args else "browser" if "--browser" in args else ""
+    args = [a for a in args if a not in ("--fast", "--browser")]
     out = args.pop(0) if args and "/" in args[0] else tempfile.mkdtemp(prefix="tbrun-")
     only = args
     os.makedirs(out + "/logs", exist_ok=True)
@@ -67,6 +73,10 @@ def main() -> int:
               and os.path.basename(s) not in ("run_all.py", "journey_kit.py", "journey_report.py")]
     if only:
         suites = [s for s in suites if any(o in s for o in only)]
+    if kind:
+        def uses_browser(path):
+            return "playwright" in open(path, errors="replace").read()
+        suites = [s for s in suites if uses_browser(s) == (kind == "browser")]
     tmp = "/dev/shm/tbrun" if os.path.isdir("/dev/shm") else tempfile.gettempdir()
     os.makedirs(tmp, exist_ok=True)
     base_dir = out + "/base"

@@ -33,6 +33,30 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
   SemVer class (pre-1.0: a new capability or contract is a minor bump, a fix a
   patch).
 
+## Continuous integration
+
+Every pull request runs these checks (see `.github/workflows/`); all of them must be green
+to merge:
+
+| Check | What it does | Run it locally |
+|---|---|---|
+| `lint` | ruff for syntax errors and undefined names, `compileall`, `node --check` on `web/*.js` | `ruff check --select E9,F server agentcore sandboxctl scripts tests` |
+| `tests (no browser)` | every suite that needs no Chromium | `python3 tests/run_all.py --fast` |
+| `tests (browser)` | the pixel and journey suites in headless Chromium | `python3 tests/run_all.py --browser` |
+| `CI ok` | one status that is green only when the three above are | |
+| `secrets` | gitleaks over the whole history (allowlist: `.gitleaks.toml`) | `gitleaks git .` |
+| `dependencies` | `pip-audit` on the pinned `requirements.txt`; also runs weekly | `pip-audit -r requirements.txt --no-deps` |
+| `static analysis` | bandit at medium and above | `bandit -r server agentcore sandboxctl scripts -ll` |
+| `dependency review` | a PR that adds a vulnerable dependency fails | |
+| `Analyze (...)` | CodeQL for Python and JavaScript | |
+| `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) | |
+
+Dependabot opens weekly pull requests for Python pins and for the pinned GitHub Actions.
+Actions are pinned to commit SHAs on purpose; let Dependabot move them.
+
+Maintainers: `scripts/protect_main.sh` applies `.github/rulesets/main.json` (pull request
+required, the checks above required, no force pushes, linear history) to the default branch.
+
 ## Security
 
 Please do not open public issues for vulnerabilities; see [SECURITY.md](SECURITY.md).

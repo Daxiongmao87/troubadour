@@ -12,7 +12,6 @@ Mechanism pinned (web/app.js renderEvent tool branch):
      it must not appear vacuously.
 Runs renderEvent directly in the live page (throwaway account).
 """
-import os
 import time
 
 import requests

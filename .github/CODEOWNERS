@@ -1,0 +1,8 @@
+# Every change is reviewed by the maintainer; security-sensitive paths are named so
+# they stay visible if the list grows.
+*                          @Daxiongmao87
+/server/security.py        @Daxiongmao87
+/server/account_routes.py  @Daxiongmao87
+/sandboxctl/               @Daxiongmao87
+/.github/                  @Daxiongmao87
+/SECURITY.md               @Daxiongmao87

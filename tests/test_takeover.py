@@ -21,7 +21,6 @@ endpoints with Playwright routes so the client cache provably
 disagrees with the stubbed truth (negative control asserts the
 disagreement).
 """
-import os
 import time
 
 import requests

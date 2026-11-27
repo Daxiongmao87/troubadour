@@ -1,11 +1,9 @@
 """Regression suite for gh #36+#33 proactive layer (server side), port 8910."""
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -46,7 +44,7 @@ class OkHandler(BaseHTTPRequestHandler):
 
 class FakeLLM(BaseHTTPRequestHandler):
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
+        self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
         out = {"choices": [{"message": {"role": "assistant",
                                         "content": "digest text"}}]}
         payload = json.dumps(out).encode()
@@ -112,7 +110,6 @@ def main():
         os.environ["TROUBADOUR_DB_PATH"] = str(db_path)
         from server import db as dbmod
         from server import feed as feedmod
-        from server import config as cfgmod
         import agentcore.tools as toolsmod
 
         store = dbmod.Store(str(db_path))

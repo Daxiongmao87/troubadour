@@ -8,7 +8,6 @@ from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse
 
 from . import config, errors
-from .bus import Hub
 from .deps import engine, hub
 from .account_routes import router as account_router
 from .desktop import proxy_ws, router as desktop_router

@@ -93,7 +93,7 @@ IMAGE_TURNS = int(_env("TROUBADOUR_IMAGE_TURNS", "2"))
 #: Host address the server binds. 0.0.0.0 serves the LAN (the design target);
 #: set TROUBADOUR_BIND=127.0.0.1 to keep the app on this machine, e.g. behind
 #: a reverse proxy.
-BIND = _env("TROUBADOUR_BIND", "0.0.0.0")
+BIND = _env("TROUBADOUR_BIND", "0.0.0.0")  # the LAN by default; TROUBADOUR_BIND narrows it  # nosec B104
 #: Port the HTTP+WS server listens on.
 PORT = int(_env("TROUBADOUR_PORT", "8123"))
 

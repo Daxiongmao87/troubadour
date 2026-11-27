@@ -89,7 +89,7 @@ class ProjectsMixin:
         sets = ", ".join(f"{k} = ?" for k in fields)
         with self._lock:
             self._conn.execute(
-                f"UPDATE projects SET {sets} WHERE id = ?",
+                f"UPDATE projects SET {sets} WHERE id = ?",  # keys are checked against the allow-list `cols` above  # nosec B608
                 (*fields.values(), int(pid)))
             self._conn.commit()
         return self.project_get(pid)

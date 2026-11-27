@@ -135,6 +135,7 @@ and is not protected, and a hardening checklist.
 
 ```sh
 python3 tests/run_all.py              # every suite, isolated and in parallel
+python3 tests/run_all.py --fast       # only the suites that need no browser
 python3 tests/run_all.py /tmp/out feed   # only suites whose name contains "feed"
 python3 tests/test_journeys_core.py   # one suite on its own
 ```

@@ -1,6 +1,5 @@
 """Singleton app dependencies: store, sandbox manager, hub, engine."""
 import time
-import sandboxctl.manager as _manager_mod
 from sandboxctl.manager import SandboxManager
 
 from . import config

@@ -59,7 +59,7 @@ class PlanningMixin:
             return
         with self._lock:
             cur = self._conn.execute(
-                f"UPDATE goals SET {', '.join(sets)} "
+                f"UPDATE goals SET {', '.join(sets)} "  # SET fragments are literals built above; values are bound  # nosec B608
                 "WHERE id = ? AND user_id = ?", (*vals, goal_id, user_id))
             self._conn.commit()
             if cur.rowcount == 0:
@@ -128,7 +128,7 @@ class PlanningMixin:
             return
         with self._lock:
             cur = self._conn.execute(
-                f"UPDATE ideas SET {', '.join(sets)} "
+                f"UPDATE ideas SET {', '.join(sets)} "  # SET fragments are literals built above; values are bound  # nosec B608
                 "WHERE id = ? AND user_id = ?", (*vals, idea_id, user_id))
             self._conn.commit()
             if cur.rowcount == 0:

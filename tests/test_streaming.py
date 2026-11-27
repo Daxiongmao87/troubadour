@@ -21,7 +21,6 @@ import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
 
 import requests
@@ -193,7 +192,7 @@ def main():
         check("control: three user_messages stored exactly once", n_user == 3,
               f"n={n_user}")
 
-        uicid = s.post(f"{BASE}/api/chats", json={"title": "UICHAT"},
+        s.post(f"{BASE}/api/chats", json={"title": "UICHAT"},
                        timeout=10).json()["id"]
         with sync_playwright() as p:
             b = p.chromium.launch()

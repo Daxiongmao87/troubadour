@@ -234,7 +234,6 @@ def ui_part():
     import socket
     import sqlite3
     import subprocess
-    import time
 
     import requests
     from _boot import wait_up
