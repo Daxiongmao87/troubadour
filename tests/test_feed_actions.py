@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests
+from _feedkit import drop_onboarding
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -192,6 +193,7 @@ def main() -> int:
                        json={"email": EMAIL, "password": PASSWORD}, timeout=10)
             check("register", r.status_code == 201, r.text[:80])
             uid = store.get_user_by_email(EMAIL)["id"]
+            drop_onboarding(store, uid)
             info = seed(store, uid)
             s.put(f"{BASE}/api/settings", json={
                 "base_url": f"http://127.0.0.1:{FAKE_PORT}/v1",

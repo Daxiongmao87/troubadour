@@ -1575,7 +1575,7 @@ class Store:
     @_rolls_back
     def feed_add(self, user_id, kind, title, body, chat_id=None,
                  important=False, ref_id=None, actionable=False,
-                 deliver_at=None):
+                 deliver_at=None, seen=False):
         """Add a feed event or authored post to an account.
 
         gh #61: ``actionable`` is its own flag. It used to be written as
@@ -1583,18 +1583,21 @@ class Store:
         rows; one column must not carry two unrelated meanings.
         gh #67: ``deliver_at`` composes a row now and reveals it when
         the stamp passes -- a card written inside the quiet window is
-        deferred, never dropped.
+        deferred, never dropped. ``seen`` files the row already read:
+        the onboarding set is a welcome, not news, so it must not
+        raise the tab badge.
         """
         if kind not in ("work_done", "found", "alert", "digest",
                         "needs_you", "post"):
             raise StoreError("invalid feed kind")
+        now = time.time()
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO feed_items (user_id, chat_id, title, body, "
-                "kind, important, created_at, ref_id, actionable, "
-                "deliver_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "kind, important, created_at, seen_at, ref_id, actionable, "
+                "deliver_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, chat_id, title, body or "", kind,
-                 1 if important else 0, time.time(), ref_id,
+                 1 if important else 0, now, now if seen else None, ref_id,
                  1 if actionable else 0,
                  float(deliver_at) if deliver_at is not None else None))
             self._conn.commit()
@@ -1650,15 +1653,79 @@ class Store:
 
         Soft on purpose: the toast's Undo can revive the exact row
         without a trash-recovery flow, and every read path (list and
-        unseen count) drops it the moment it is dismissed.
+        unseen count) drops it the moment it is dismissed. Reviving a
+        row also withdraws a report filed against it: Undo must leave
+        no trace in what the writer avoids.
         """
         with self._lock:
             cur = self._conn.execute(
                 "UPDATE feed_items SET dismissed_at = ? "
                 "WHERE id = ? AND user_id = ?",
                 (time.time() if dismissed else None, item_id, user_id))
+            if not dismissed and cur.rowcount > 0:
+                self._conn.execute(
+                    "DELETE FROM feed_reactions WHERE user_id = ? "
+                    "AND item_id = ? AND kind = 'report'",
+                    (user_id, item_id))
             self._conn.commit()
             return cur.rowcount > 0
+
+    @_rolls_back
+    def feed_report(self, user_id, item_id):
+        """Report one live card: kill it and remember it was refused.
+
+        The card's ``⋯`` menu offers Report post next to Delete. On a
+        single-owner install there is no moderator to send it to, so a
+        report means "this was wrong for me": the row is dismissed
+        (softly, so Undo works) and a 'report' reaction records the
+        title for the writer to avoid (suppression.never_list). Returns
+        False for a row that is not this account's live row.
+        """
+        with self._lock:
+            # Check first: a no-op UPDATE still opens a transaction on
+            # this thread's connection, and an open write transaction
+            # blocks every other connection until it is closed.
+            live = self._conn.execute(
+                "SELECT 1 FROM feed_items WHERE id = ? AND user_id = ? "
+                "AND dismissed_at IS NULL", (item_id, user_id)).fetchone()
+            if live is None:
+                return False
+            now = time.time()
+            self._conn.execute(
+                "UPDATE feed_items SET dismissed_at = ? WHERE id = ? "
+                "AND user_id = ?", (now, item_id, user_id))
+            self._conn.execute(
+                "INSERT OR IGNORE INTO feed_reactions (user_id, item_id, "
+                "kind, created_at) VALUES (?, ?, 'report', ?)",
+                (user_id, item_id, now))
+            self._conn.commit()
+            return True
+
+    def feed_reported_titles(self, user_id, limit=20):
+        """Titles of the cards this account reported, newest first.
+
+        Dismissed by construction, so unlike the liked titles these are
+        read without the live-row filter.
+        """
+        rows = self._conn.execute(
+            "SELECT f.title FROM feed_reactions r JOIN feed_items f "
+            "ON f.id = r.item_id WHERE r.user_id = ? AND r.kind = 'report' "
+            "ORDER BY r.created_at DESC, r.id DESC LIMIT ?",
+            (user_id, limit)).fetchall()
+        return [r["title"] for r in rows]
+
+    def feed_has_post(self, user_id):
+        """True when the account has ever been given a ``post`` card,
+        dismissed or not.
+
+        What decides whether the onboarding set is owed: an account that
+        deleted every card has had its welcome and must not be given it
+        back, while one whose feed holds only event rows (approvals,
+        digests) has not had one yet.
+        """
+        return self._conn.execute(
+            "SELECT 1 FROM feed_items WHERE user_id = ? AND kind = 'post' "
+            "LIMIT 1", (user_id,)).fetchone() is not None
 
     @_rolls_back
     def feed_react(self, user_id, item_id, kind="like"):

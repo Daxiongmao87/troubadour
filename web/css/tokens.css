@@ -32,6 +32,8 @@
   --danger-soft: rgba(196, 40, 28, 0.10);
   --warn: #a85a00;
   --warn-soft: rgba(168, 90, 0, 0.13);
+  --violet: #6a4fd6;
+  --violet-soft: rgba(106, 79, 214, 0.12);
 
   /* shape */
   --radius: 14px;
@@ -91,6 +93,8 @@ html.dark {
   --danger-soft: rgba(255, 123, 114, 0.14);
   --warn: #f2b24c;
   --warn-soft: rgba(242, 178, 76, 0.15);
+  --violet: #b8a4ff;
+  --violet-soft: rgba(184, 164, 255, 0.16);
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);
   --shadow-2: 0 8px 22px rgba(0, 0, 0, 0.5);
   --shadow-3: 0 20px 56px rgba(0, 0, 0, 0.65);

@@ -16,55 +16,75 @@ html.dark .chip--agent { color: #9db8ff; }
 
 /* ---------------- Feed ---------------- */
 
-.feed-prompt { margin: 0 0 var(--s5); padding: var(--s4); border: 1px solid var(--border);
-  border-radius: var(--radius); background: var(--surface); }
-.feed-prompt label { display: block; margin-bottom: 6px; font-size: var(--fs-sm); font-weight: 650; }
-.feed-prompt textarea { display: block; width: 100%; margin-bottom: var(--s2); padding: 9px var(--s3);
-  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg);
-  color: inherit; font: inherit; resize: vertical; min-height: 64px; }
-.feed-prompt textarea:focus { outline: var(--focus); outline-offset: 0; border-color: var(--primary); }
-.feed-prompt__status { margin-inline-start: var(--s2); font-size: var(--fs-sm); color: var(--muted); }
+/* the prompt: one quiet line with a tune glyph that grows as you type;
+   Save appears only while the draft differs from what is stored */
+.feed-prompt { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--s2);
+  margin: 0 0 var(--s5); padding: 7px 10px 7px 12px; border: 1px solid var(--border);
+  border-radius: 14px; background: var(--surface); }
+.feed-prompt:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.feed-prompt__icon { flex: 0 0 auto; display: flex; align-items: center; height: 30px; color: var(--muted); }
+.feed-prompt textarea { flex: 1 1 200px; min-width: 0; display: block; margin: 0; padding: 5px 0;
+  border: none; outline: none; background: transparent; color: inherit; font: inherit;
+  line-height: 20px; resize: none; max-height: 160px; }
+.feed-prompt textarea::placeholder { color: var(--muted-2); }
+.feed-prompt .btn { flex: 0 0 auto; align-self: center; }
+.feed-prompt__status { align-self: center; font-size: var(--fs-sm); color: var(--muted); }
+.feed-prompt__status:empty { display: none; }
 
 .feed-list { display: flex; flex-direction: column; gap: var(--s3); }
 .feed-row {
-  position: relative; display: grid; grid-template-columns: 40px 1fr; column-gap: var(--s3);
-  row-gap: 2px; padding: var(--s4); background: var(--card); border: 1px solid var(--border);
-  border-radius: var(--radius); box-shadow: var(--shadow-1); cursor: default;
+  position: relative; display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: var(--s4);
+  align-items: start; padding: var(--s4); background: var(--card); border: 1px solid var(--border);
+  border-radius: 16px; box-shadow: var(--shadow-1); cursor: default;
 }
-.feed-row--unseen { border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
-  background: linear-gradient(0deg, var(--card), var(--card)) padding-box; }
-.feed-row--unseen::before { content: ""; position: absolute; left: -1px; top: 14px; bottom: 14px;
-  width: 4px; border-radius: 0 4px 4px 0; background: var(--primary); }
-.feed-tile { grid-row: 1 / span 3; width: 40px; height: 40px; border-radius: 12px; display: flex;
-  align-items: center; justify-content: center; font-size: 17px; background: var(--surface-2);
-  border: 1px solid var(--border); }
-.feed-row[data-kind="alert"] .feed-tile { background: var(--danger-soft); border-color: transparent; }
-.feed-row[data-kind="needs_you"] .feed-tile { background: var(--warn-soft); border-color: transparent; }
-.feed-row[data-kind="work_done"] .feed-tile { background: var(--success-soft); border-color: transparent; }
-.feed-row[data-kind="post"] .feed-tile, .feed-row[data-kind="found"] .feed-tile {
-  background: var(--primary-soft); border-color: transparent; }
-.feed-kind { grid-column: 2; justify-self: start; }
-.feed-title { grid-column: 2; font-weight: 650; font-size: var(--fs-base); line-height: 1.35; padding-right: 64px; }
-.feed-body { grid-column: 2; color: var(--muted); font-size: var(--fs-md); }
+/* the tile: a soft, tinted square holding the card's glyph, in the hue
+   the card's data-tone names (light and dark share the same recipe) */
+.feed-tile { --tone: var(--primary); width: 48px; height: 48px; border-radius: 14px; display: flex;
+  align-items: center; justify-content: center; color: var(--tone);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--tone) 20%, transparent),
+    color-mix(in srgb, var(--tone) 7%, transparent));
+  border: 1px solid color-mix(in srgb, var(--tone) 18%, transparent); }
+.feed-tile[data-tone="violet"] { --tone: var(--violet); }
+.feed-tile[data-tone="success"] { --tone: var(--success); }
+.feed-tile[data-tone="danger"] { --tone: var(--danger); }
+.feed-tile[data-tone="warn"] { --tone: var(--warn); }
+.feed-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.feed-kind { align-self: flex-start; }
+.feed-head { display: flex; align-items: baseline; gap: var(--s3); }
+.feed-title { flex: 1 1 auto; min-width: 0; font-weight: 650; font-size: var(--fs-base); line-height: 1.35; }
+.feed-meta { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  font-size: var(--fs-xs); color: var(--muted-2); }
+.feed-body { color: var(--muted); font-size: var(--fs-md); line-height: 1.5; }
 .feed-body .md__p { margin: 0; }
 .feed-body .md__list { margin: 4px 0; padding-left: 20px; }
-.feed-meta { grid-column: 2; display: flex; align-items: center; gap: var(--s1); margin-top: var(--s1);
-  font-size: var(--fs-xs); color: var(--muted-2); }
-.feed-meta .feed-react { margin-left: auto; }
-.feed-react { background: none; border: none; padding: 2px 8px; font-size: 16px; line-height: 1;
-  color: var(--muted); cursor: pointer; border-radius: var(--radius-xs); min-height: 28px; }
+.feed-foot { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s2); min-height: 32px; }
+.feed-row__actions { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.feed-row__actions:empty { display: none; }
+/* a card's own actions are text with a glyph, not boxed buttons (the
+   Feed it copies draws them that quietly) */
+.feed-act { color: var(--muted); background: transparent; border-color: transparent; padding-inline: 10px; margin-left: -10px; }
+.feed-act + .feed-act { margin-left: 0; }
+.feed-act:hover { color: var(--text); }
+.feed-act .icon { margin-right: 6px; vertical-align: -0.22em; }
+.feed-tools { position: relative; display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.feed-react { background: none; border: none; padding: 2px 8px; font-size: 18px; line-height: 1;
+  color: var(--muted); cursor: pointer; border-radius: var(--radius-xs); min-height: 30px; }
 .feed-react:hover { color: var(--danger); background: var(--danger-soft); }
-.feed__more { border: none; background: transparent; color: var(--muted); cursor: pointer;
-  width: 30px; height: 28px; border-radius: var(--radius-xs); font-size: 16px; line-height: 1; }
+.feed-react--on { color: var(--danger); }
+.feed__more { display: flex; align-items: center; justify-content: center; border: none;
+  background: transparent; color: var(--muted); cursor: pointer; width: 32px; height: 30px;
+  border-radius: var(--radius-xs); }
 .feed__more:hover { background: var(--surface-2); color: var(--text); }
-/* the unread flag is a dot, not a word under the card (the text stays in
-   the DOM for the suites and for assistive technology) */
-.unread-marker { position: absolute; top: 14px; right: 14px; width: 9px; height: 9px; border-radius: 50%;
-  background: var(--primary); font-size: 0; color: transparent; overflow: hidden;
-  box-shadow: 0 0 0 3px var(--primary-soft); }
-.feed-row__actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s2); }
+.feed-tools .menu { top: calc(100% + 4px); right: 0; }
+.menu button .icon { margin-right: 10px; vertical-align: -0.2em; color: var(--muted); }
+.menu button.danger .icon { color: inherit; }
+/* an unread card is told by a small dot beside its date, nothing else:
+   no bar, no tinted border (the text stays in the DOM for the suites and
+   for assistive technology) */
+.unread-marker { width: 8px; height: 8px; border-radius: 50%; background: var(--primary);
+  font-size: 0; color: transparent; overflow: hidden; flex: 0 0 auto; }
 .feed-older { text-align: center; padding: var(--s2) 0 var(--s4); }
-.feed-older__end { color: var(--muted-2); font-size: var(--fs-sm); }
+.feed-older:empty { display: none; }
 
 /* ---------------- Ideas ---------------- */
 

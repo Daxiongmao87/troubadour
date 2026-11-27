@@ -51,6 +51,7 @@ import time
 from pathlib import Path
 
 import requests
+from _feedkit import drop_onboarding
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -147,6 +148,7 @@ def main() -> int:
                           timeout=10)
             check("register peer", r.status_code == 201, r.text[:80])
             uid = store.get_user_by_email(EMAIL)["id"]
+            drop_onboarding(store, uid)
             store.get_user_by_email(PEER)["id"]
 
             rows = {}

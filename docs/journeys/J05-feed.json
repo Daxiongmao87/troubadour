@@ -9,20 +9,26 @@
   {
    "id": "J05-V01",
    "name": "empty",
-   "desc": "Feed with no posts",
+   "desc": "Feed with no posts (an account that deleted its welcome cards)",
    "invariant": "empty state explains where posts come from"
   },
   {
    "id": "J05-V02",
    "name": "list",
    "desc": "Feed with posts",
-   "invariant": "cards, unread marked, kind visible"
+   "invariant": "cards, unread marked quietly, no kind words except Needs you"
   },
   {
    "id": "J05-V03",
    "name": "older",
    "desc": "Older posts loaded",
-   "invariant": "end-of-feed note"
+   "invariant": "older cards append; the list just ends (no end-of-feed sentence, the Load button leaves)"
+  },
+  {
+   "id": "J05-V04",
+   "name": "welcome",
+   "desc": "a new account's Feed before the agent has written anything",
+   "invariant": "six welcome cards, already read, no badge"
   }
  ],
  "edges": [
@@ -47,7 +53,7 @@
    "from": "J05-V02",
    "to": "J05-V02",
    "trigger": "open a feed with unread posts",
-   "expected_before_capture": "unread cards visibly distinct (not a word under the card)",
+   "expected_before_capture": "an unread card is told by a small dot beside its date; no accent bar, no tinted border, no word under the card",
    "oracle": [
     "pixel"
    ],
@@ -89,7 +95,7 @@
    "id": "J05-E05",
    "from": "J05-V02",
    "to": "J05-V02",
-   "trigger": "dismiss from the menu",
+   "trigger": "open the card menu: exactly Report post and Delete; Delete",
    "expected_before_capture": "card leaves; toast offers Undo; Undo restores it",
    "oracle": [
     "structural"
@@ -118,7 +124,7 @@
    "from": "J05-V02",
    "to": "J05-V03",
    "trigger": "Load older posts",
-   "expected_before_capture": "older cards append; end note shows when exhausted",
+   "expected_before_capture": "older cards append; the Load button leaves; no end-of-feed sentence",
    "oracle": [
     "structural"
    ],
@@ -132,7 +138,7 @@
    "from": "J05-V02",
    "to": "J05-V02",
    "trigger": "edit the Feed prompt and save",
-   "expected_before_capture": "'Prompt saved'; error keeps the draft",
+   "expected_before_capture": "Save prompt appears only once the draft differs from what is stored; 'Prompt saved'; error keeps the draft",
    "oracle": [
     "structural"
    ],
@@ -163,6 +169,35 @@
     "pixel"
    ],
    "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J05-E11",
+   "from": "J05-V04",
+   "to": "J05-V04",
+   "trigger": "register, then open the Feed",
+   "expected_before_capture": "six welcome cards ordered Getting started first, none unread, the Feed tab carries no badge",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J05-E12",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "Report post from a card menu, then Undo",
+   "expected_before_capture": "the card leaves; the toast says the agent will not write about it again; Undo brings it back and withdraws the report",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
     "P3"
    ]
   }

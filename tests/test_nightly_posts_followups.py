@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from server.db import Store, _FEED_SCHEMA
-from server import feed_posts, interests, pypi_watch, steam_watch
+from server import feed_posts, interests, onboarding, pypi_watch, steam_watch
 from server.bus import Hub
 from server.engine import Engine
 
@@ -59,10 +59,15 @@ def test_nightly_posts_followups():
         # 'post' AND ref_id = 1`), so a fresh seed must not re-create what the
         # migration deletes: one state for one logical row, not one per
         # install path.
-        assert len(posts) == 3
-        assert [row['ref_id'] for row in posts] == [None, None, None], posts
-        assert [bool(row['actionable']) for row in posts] == [False, True,
-                                                              True], posts
+        # The account had no feed, so the nightly pass filed the onboarding
+        # set (server/onboarding.py, oldest-first here) once, then the one
+        # generated card; the repeated 'Plan the hike' was refused.
+        seeded = [bool(a) for _t, _b, a in reversed(onboarding.CARDS)]
+        assert len(posts) == len(seeded) + 1, posts
+        assert [row['ref_id'] for row in posts] == [None] * len(posts), posts
+        assert [bool(row['actionable']) for row in posts] == seeded + [True], posts
+        assert posts[-1]['title'] == 'Plan the hike', posts
+        rows_expected = len(posts) + 1   # the posts plus the old approval row
         engine = Engine(store, manager=None, hub=Hub())
         with patch.object(interests.client, 'chat', return_value={'content': json.dumps({
             'id': record['id'], 'text': 'You mentioned your Tuesday hike. How did it go?'
@@ -75,7 +80,7 @@ def test_nightly_posts_followups():
             interests.check_in(store, engine, uid, settings, now)
             assert complete.call_count == 1
         assert store.follow_up_sent(chat, record['id'])
-        assert len(store.feed_list(uid)) == 4
+        assert len(store.feed_list(uid)) == rows_expected
         assert not store.interest_retire(other, record['id'])
         assert store.interest_retire(uid, record['id'])
         assert not Store(path).interest_list(uid, now)
@@ -99,7 +104,7 @@ def test_nightly_posts_followups():
             assert fetch.call_count == 2
         last = store.events_after(chat)[-1]
         assert last["type"] == "assistant_message" and "50% off" in last["payload"]["text"]
-        assert len(store.feed_list(uid)) == 4
+        assert len(store.feed_list(uid)) == rows_expected
         print("PASS migration, scoping, authored posts, ledger, gated check-in and Steam sale")
 
 

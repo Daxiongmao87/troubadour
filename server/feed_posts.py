@@ -4,28 +4,7 @@ import time
 
 from agentcore import client
 
-from . import config, suppression
-
-
-def seed_onboarding(store, user_id, posts, deliver_at=None):
-    """Add first-visit cards during the first eligible nightly review.
-
-    gh #67: cards composed inside the quiet window carry ``deliver_at``
-    and surface when the window ends; nothing composed is lost with a
-    deferred pass.
-    """
-    if posts:
-        return posts
-    guidance = store.feed_add(
-        user_id, "post", "Help me shape your Feed",
-        "Tell me what you care about in chat, or edit your Feed prompt above. "
-        "I'll use our conversations and your goals to decide what to share.",
-        deliver_at=deliver_at)
-    capabilities = store.feed_add(
-        user_id, "post", "Bring me something you want to do",
-        "I can help plan work in chat, save ideas for later, and keep track "
-        "of goals we set together.", actionable=True, deliver_at=deliver_at)
-    return [guidance, capabilities]
+from . import config, onboarding, suppression
 
 
 def generate(store, user_id, settings, deliver_at=None):
@@ -39,8 +18,10 @@ def generate(store, user_id, settings, deliver_at=None):
     cards composed inside the quiet window are queued on
     ``deliver_at`` instead of vanishing with the pass.
     """
-    posts = [item for item in store.feed_list(user_id) if item["kind"] == "post"]
-    existing = seed_onboarding(store, user_id, posts, deliver_at=deliver_at)
+    if not store.feed_has_post(user_id):
+        onboarding.seed(store, user_id, deliver_at=deliver_at)
+    existing = [item for item in store.feed_list(user_id)
+                if item["kind"] == "post"]
     never = suppression.never_list(store, user_id)
     context = {
         "guidance": store.feed_prompt_get(user_id),

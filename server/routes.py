@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from agentcore import prompts, skills as skills_mod
-from . import config, uploads
+from . import config, onboarding, uploads
 from .auth import user_from_request
 from .deps import engine, manager, store, vault
 from .db import StoreError
@@ -41,6 +41,7 @@ def register(body: dict, request: Request):
                                 body.get("password", ""))
     except Exception as exc:  # StoreError
         return _err(400, str(exc))
+    onboarding.seed(store, uid)
     resp = JSONResponse({"email": body.get("email", "").lower().strip()},
                         status_code=201)
     _set_cookie(resp, store.new_session(uid))
@@ -496,6 +497,20 @@ def feed_dismiss(item_id: int, request: Request):
     """
     user = user_from_request(request)
     return {"ok": bool(store.feed_set_dismissed(user["id"], item_id, True))}
+
+
+@router.post("/feed/{item_id}/report")
+def feed_report(item_id: int, request: Request):
+    """Report one card: it leaves the Feed and the writer avoids it.
+
+    The ``⋯`` menu pairs Report post with Delete, as the Feed it copies
+    does. Here the report has no moderator to reach, so it is the
+    reader's strongest "not this": the row is dismissed (Undo goes
+    through /restore, which withdraws the report) and its title joins
+    the topics the nightly writer refuses (server/suppression.py).
+    """
+    user = user_from_request(request)
+    return {"ok": bool(store.feed_report(user["id"], item_id))}
 
 
 @router.post("/feed/{item_id}/restore")

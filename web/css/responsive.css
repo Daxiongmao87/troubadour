@@ -55,8 +55,8 @@
   .bubble { max-width: 92%; }
   .chat__scroll { padding-top: var(--s3); }
   .auth__card { padding: var(--s6) var(--s5) var(--s5); }
-  .feed-row { grid-template-columns: 34px 1fr; column-gap: 10px; padding: var(--s3); }
-  .feed-tile { width: 34px; height: 34px; border-radius: 10px; font-size: 15px; }
+  .feed-row { grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px; padding: var(--s3); }
+  .feed-tile { width: 40px; height: 40px; border-radius: 12px; }
   .list-item { padding: var(--s3); }
   .btn, .tab { min-height: 40px; }
   .btn--sm { min-height: 36px; }

@@ -15,7 +15,7 @@ async function drawFeed(root) {
   if (generation !== draw.gen) return;
   const sec = el('section', 'section');
   sec.appendChild(pageHead('Feed',
-    'What your agent found, finished, or needs from you.'));
+    'Posts your agent writes for you, shaped by what you care about.'));
   sec.appendChild(feedPromptForm(data.prompt || ''));
   const list = el('div', 'feed-list');
   if (!items.length) {
@@ -24,18 +24,15 @@ async function drawFeed(root) {
   }
   items.forEach((i) => list.appendChild(feedItem(i, pendingIds)));
   /* gh #61: the table is append-only and its read was uncapped, so the
-     tab now takes one page at a time. The end of the feed says so out
-     loud -- a silently shortened list is the thing this app refuses to
-     do to a reader elsewhere. */
+     tab now takes one page at a time. The list simply ends where the
+     oldest post is: the reference app's Feed has no "you're all caught up" line
+     (gh #61), and the Load-older button disappearing is the signal. */
   let before = data.next_before_id || null;
   let busy = false;
   const ctl = el('div', 'feed-older');
   const renderCtl = () => {
     ctl.textContent = '';
-    if (!before) {
-      ctl.appendChild(el('div', 'feed-older__end', 'That is the whole feed.'));
-      return;
-    }
+    if (!before) return;
     const b = el('button', 'btn btn--sm btn--ghost feed-older__btn',
       'Load older posts');
     b.onclick = async () => {
@@ -63,20 +60,33 @@ async function drawFeed(root) {
   root.appendChild(sec);
 }
 
-// Save the prompt in place and keep the draft visible if the request fails.
+/* The Feed prompt: one quiet line at the top of the page, like a
+   search box with a tune glyph, that grows as the reader types. Save
+   appears only while the draft differs from what is stored, so an
+   untouched field is not a form with a button waiting to be pressed.
+   A failed save keeps the draft and says why. */
 function feedPromptForm(initialPrompt) {
   const form = el('form', 'feed-prompt');
-  const label = el('label', null, 'Feed prompt');
+  const label = el('label', 'sr-only', 'Feed prompt');
   label.htmlFor = 'feed-prompt';
+  const glyph = el('span', 'feed-prompt__icon');
+  glyph.appendChild(icon('settings', { size: 18 }));
   const field = el('textarea');
   field.id = label.htmlFor;
-  field.rows = 3;
+  field.rows = 1;
   field.placeholder = 'Make me a feed about my interests. Keep the tone clear and direct.';
   field.value = initialPrompt;
   const save = el('button', 'btn btn--sm btn--primary', 'Save prompt');
+  save.hidden = true;
   const status = el('span', 'feed-prompt__status');
   status.setAttribute('role', 'status');
-  form.append(label, field, save, status);
+  form.append(label, glyph, field, save, status);
+  let saved = initialPrompt;
+  const grow = () => {
+    field.style.height = 'auto';
+    field.style.height = Math.min(field.scrollHeight, 160) + 'px';
+  };
+  requestAnimationFrame(grow);
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (save.disabled) return;
@@ -84,6 +94,8 @@ function feedPromptForm(initialPrompt) {
     status.textContent = 'Saving…';
     try {
       await api('/api/feed/prompt', { method: 'PUT', body: { prompt: field.value } });
+      saved = field.value;
+      save.hidden = true;
       status.textContent = 'Prompt saved';
     } catch (error) {
       status.textContent = error.message;
@@ -91,7 +103,11 @@ function feedPromptForm(initialPrompt) {
       save.disabled = field.readOnly = false;
     }
   };
-  field.oninput = () => { status.textContent = ''; };
+  field.oninput = () => {
+    status.textContent = '';
+    save.hidden = field.value === saved;
+    grow();
+  };
   return form;
 }
 
@@ -149,6 +165,43 @@ function feedApprovalActions(refId, approval) {
   return actions;
 }
 
+/* The soft tile each card leads with. A post takes a glyph from its own
+   subject when the title names one (the onboarding cards do) and from a
+   stable hash of the title otherwise, so a column of posts reads as a
+   column of different things instead of one repeated sparkle. The hue
+   is part of the same choice; amber and red stay reserved for the two
+   kinds that mean "needs you" and "something is wrong". */
+const POST_GLYPHS = ['sparkle', 'bulb', 'target', 'folder', 'chat', 'layers',
+  'feed', 'monitor'];
+const POST_TOPICS = [[/getting started|what's new/i, 'sparkle'], [/idea/i, 'bulb'], [/goal|track|watch/i, 'target'],
+  [/\b(library|files?)\b|\bmake\b|\bmade\b/i, 'folder'],
+  [/computer|desktop|background/i, 'monitor'], [/chat|talk|discuss/i, 'chat'],
+  [/prompt|shape|tone/i, 'settings']];
+const POST_TONES = ['primary', 'violet', 'success'];
+const KIND_TONE = { work_done: 'success', found: 'primary', alert: 'danger',
+  digest: 'violet', needs_you: 'warn' };
+function titleHash(text) {
+  let h = 0;
+  for (const ch of String(text)) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return h;
+}
+function feedGlyph(i) {
+  if (i.kind !== 'post') return FEED_ICON[i.kind] || 'sparkle';
+  const topic = POST_TOPICS.find(([re]) => re.test(i.title || ''));
+  return topic ? topic[1] : POST_GLYPHS[titleHash(i.title) % POST_GLYPHS.length];
+}
+function feedTone(i) {
+  return KIND_TONE[i.kind] || POST_TONES[titleHash(i.title) % POST_TONES.length];
+}
+/* "Nov 7", the way the Feed it copies dates a card; the year only when
+   it is not this one. The full timestamp stays on hover. */
+function feedDate(ts) {
+  const d = new Date((ts || 0) * 1000);
+  const opts = { month: 'short', day: 'numeric' };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  return d.toLocaleDateString(undefined, opts);
+}
+
 function feedItem(i, pendingIds) {
   const unseen = i.seen_at == null || i.seen_at === undefined;
   const cls = 'feed-row feed-item feed-entry ' +
@@ -159,11 +212,12 @@ function feedItem(i, pendingIds) {
   row.dataset.seen = String(!unseen);
   row.dataset.unseen = String(unseen);
   row.dataset.kind = i.kind;
-  /* gh #61 G3/G8: the card leads with a kind tile; the word chip is
-     gone except on needs_you, where actionable urgency earns a word. */
+  /* gh #61 G3/G8: the card leads with a tile; the word chip is gone
+     except on needs_you, where actionable urgency earns a word. */
   const tile = el('div', 'feed-tile');
-  tile.dataset.icon = FEED_ICON[i.kind] || 'sparkle';
-  tile.appendChild(icon(tile.dataset.icon, { size: 18 }));
+  tile.dataset.icon = feedGlyph(i);
+  tile.dataset.tone = feedTone(i);
+  tile.appendChild(icon(tile.dataset.icon, { size: 22 }));
   const kind = i.kind === 'needs_you'
     ? el('span', 'feed-kind chip', feedKindLabel(i.kind)) : null;
   const title = el('div', 'feed-title card__title', i.title);
@@ -175,12 +229,31 @@ function feedItem(i, pendingIds) {
      already trusts renderMarkdown; the Feed now uses the same renderer. */
   const body = el('div', 'feed-body card__body');
   body.appendChild(renderMarkdown(i.body || ''));
-  const meta = el('div', 'feed-meta card__meta', ago(i.created_at || 0));
+  const meta = el('div', 'feed-meta card__meta');
+  if (unseen) {
+    /* a quiet dot beside the date, not a bar down the card; the text
+       stays in the DOM for assistive technology */
+    const m = el('span', 'unread-marker feed__unread marker', 'unread');
+    m.dataset.unread = 'true';
+    m.title = 'Unread';
+    meta.appendChild(m);
+  }
+  meta.appendChild(el('span', 'feed-date', feedDate(i.created_at)));
   meta.title = new Date((i.created_at || 0) * 1000).toLocaleString();
-  row.append(tile, ...(kind ? [kind] : []), title, body, meta);
-  /* gh #61: every card can die, from a menu on its own meta line. Until
+  const head = el('div', 'feed-head', null);
+  head.append(title, meta);
+  const main = el('div', 'feed-main');
+  main.append(...(kind ? [kind] : []), head, body);
+  const foot = el('div', 'feed-foot');
+  const actions = el('div', 'feed-row__actions');
+  const tools = el('div', 'feed-tools');
+  foot.append(actions, tools);
+  main.appendChild(foot);
+  row.append(tile, main);
+  /* gh #61: every card can die, from a menu on its own line. Until
      now the only way a feed row ended was account deletion. */
-  const more = el('button', 'feed__more', '⋯');
+  const more = el('button', 'feed__more');
+  more.appendChild(icon('more', { size: 18 }));
   more.title = more.ariaLabel = 'Post actions';
   more.onclick = (e) => { e.stopPropagation(); feedMenu(more, i, row); };
   /* gh #61 G2-UI: the heart is the reader's grade on the card and the
@@ -189,6 +262,7 @@ function feedItem(i, pendingIds) {
      deep-link side effect. */
   const heart = el('button', 'feed-react', i.liked ? '♥' : '♡');
   heart.title = heart.ariaLabel = 'Like';
+  heart.classList.toggle('feed-react--on', !!i.liked);
   heart.onclick = async (event) => {
     event.stopPropagation();
     let res;
@@ -206,14 +280,9 @@ function feedItem(i, pendingIds) {
     }
     i.liked = res.liked === true;
     heart.textContent = i.liked ? '♥' : '♡';
+    heart.classList.toggle('feed-react--on', i.liked);
   };
-  meta.append(heart, more);
-  if (unseen) {
-    const m = el('span', 'unread-marker feed__unread marker', 'unread');
-    m.dataset.unread = 'true';
-    m.title = 'Unread';
-    row.appendChild(m);
-  }
+  tools.append(heart, more);
   row.onclick = async () => {
     if (unseen) {
       try {
@@ -248,17 +317,18 @@ function feedItem(i, pendingIds) {
      deep-link; the row click itself is untouched. */
   if (i.kind === 'needs_you' && i.ref_id != null && pendingIds
       && pendingIds.has(i.ref_id)) {
-    row.appendChild(feedApprovalActions(i.ref_id, pendingIds.get(i.ref_id)));
+    actions.replaceWith(feedApprovalActions(i.ref_id, pendingIds.get(i.ref_id)));
   }
   if (i.kind === 'post') {
-    const actions = el('div', 'feed-row__actions');
     /* gh #61: the card's own flag, not ref_id === 1. That column is the
        approval-id namespace on needs_you rows. */
     for (const label of ['Discuss', ...(i.actionable ? ["Let's do it"] : [])]) {
       /* gh #61: two filled blue buttons under every post competed with
          the composer's primary action; a card's own actions are quiet.
-         Same labels, same behaviour, ghost face. */
-      const button = el('button', 'btn btn--sm btn--ghost', label);
+         Same labels, same behaviour, ghost face with a small glyph. */
+      const button = el('button', 'btn btn--sm btn--ghost feed-act');
+      button.append(icon(label === 'Discuss' ? 'chat' : 'sparkle', { size: 15 }),
+        document.createTextNode(label));
       button.onclick = (event) => {
         event.stopPropagation();
         row.onclick();
@@ -278,30 +348,29 @@ function feedItem(i, pendingIds) {
       };
       actions.appendChild(button);
     }
-    row.appendChild(actions);
   }
   return row;
 }
 
-/* gh #61: the card menu. One item today -- Delete -- because the row had
-   no death path at all: the store only ever dropped feed rows when the
-   account did. Dismissal is soft server-side, so the toast carries Undo
-   for as long as it lives, which is why no inline confirm is needed the
-   way an unrecoverable goal delete needs one. */
+/* The card menu: exactly the two items the Feed it copies offers.
+   Delete kills the row; Report post kills it AND tells the writer to
+   stay away from that subject (server/suppression.py). Both are soft
+   server-side, so the toast carries Undo for as long as it lives, which
+   is why neither needs an inline confirm the way an unrecoverable goal
+   delete does. */
 function feedMenu(anchor, i, row) {
   document.querySelectorAll('.menu').forEach((m) => m.remove());
   const m = el('div', 'menu');
-  const del = el('button', 'danger', 'Delete');
-  del.onclick = async () => {
+  const retire = async (path, message) => {
     try {
-      await api(`/api/feed/${i.id}/dismiss`, { method: 'POST' });
+      await api(`/api/feed/${i.id}/${path}`, { method: 'POST' });
     } catch (e) {
       toast(String(e.message || e), { error: true });
       return;
     }
     m.remove();
     row.remove();
-    toast('Post deleted', {
+    toast(message, {
       action: {
         label: 'Undo',
         fn: async () => {
@@ -314,7 +383,13 @@ function feedMenu(anchor, i, row) {
     });
     refreshFeedBadge();
   };
-  m.append(del);
+  const report = el('button', null);
+  report.append(icon('flag', { size: 15 }), document.createTextNode('Report post'));
+  report.onclick = () => retire('report', "Reported. I won't write about this again.");
+  const del = el('button', 'danger');
+  del.append(icon('trash', { size: 15 }), document.createTextNode('Delete'));
+  del.onclick = () => retire('dismiss', 'Post deleted');
+  m.append(report, del);
   anchor.parentElement.appendChild(m);
   menuDismiss(m, anchor);
 }

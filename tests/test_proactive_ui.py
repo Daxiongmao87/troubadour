@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import requests
+from _feedkit import drop_onboarding
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -93,6 +94,7 @@ def main():
         # claim the greeting through the product's one-shot so the
         # greeting turn neither hangs nor consumes that step.
         store.claim_greeting(uid)
+        drop_onboarding(store, uid)
         for kind in ["work_done", "found", "alert", "digest", "needs_you"]:
             store.feed_add(uid, kind, f"Feed {kind}", f"body {kind}", important=True)
         store.idea_add(uid, "agent idea one", "agent body one", source="agent")

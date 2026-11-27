@@ -146,11 +146,13 @@ def j05_e05(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
     title = pg.locator(".feed-title").nth(2).text_content()
     pg.locator(".feed__more").nth(2).click()
+    items = [t.strip() for t in pg.locator(".menu button").all_text_contents()]
     pg.click(".menu .danger"); pg.wait_for_selector(".toast__action", timeout=4000)
     gone = pg.locator(f".feed-title:text-is('{title}')").count() == 0
     pg.click(".toast__action"); pg.wait_for_timeout(1200)
     back = pg.locator(f".feed-title:text-is('{title}')").count() == 1
-    return gone and back, f"removed={gone} restored={back}"
+    return items == ["Report post", "Delete"] and gone and back, \
+        f"menu={items} removed={gone} restored={back}"
 
 
 @edge("J05-E06", vps=("d",))
@@ -169,13 +171,16 @@ def j05_e07(ctx):
     n0 = pg.locator(".feed-row").count()
     pg.click(".feed-older__btn"); pg.wait_for_timeout(1200)
     n1 = pg.locator(".feed-row").count()
-    end = pg.locator(".feed-older__end").count()
-    return n1 > n0 and end == 1, f"{n0} -> {n1} end note={end}"
+    btn = pg.locator(".feed-older__btn").count()
+    sentence = "whole feed" in pg.locator(".feed-list").inner_text().lower()
+    return n1 > n0 and btn == 0 and not sentence, \
+        f"{n0} -> {n1} button left={btn} sentence={sentence}"
 
 
 @edge("J05-E08", vps=("d",))
 def j05_e08(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
+    idle_hidden = pg.locator(".feed-prompt .btn--primary").is_hidden()
     pg.fill(".feed-prompt textarea", "only news about rockets")
     pg.click(".feed-prompt .btn--primary"); pg.wait_for_timeout(800)
     ok = "Prompt saved" in pg.text_content(".feed-prompt__status")
@@ -184,7 +189,8 @@ def j05_e08(ctx):
     pg.fill(".feed-prompt textarea", "draft kept")
     pg.click(".feed-prompt .btn--primary"); pg.wait_for_timeout(800)
     kept = pg.input_value(".feed-prompt textarea")
-    return ok and kept == "draft kept", f"saved={ok} kept={kept!r}"
+    return idle_hidden and ok and kept == "draft kept", \
+        f"idle save hidden={idle_hidden} saved={ok} kept={kept!r}"
 
 
 @edge("J05-E09", vps=("d",))
@@ -200,6 +206,43 @@ def j05_e10(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
     ov = overflow(pg); ctx.shot(pg)
     return ov <= 0, f"overflow {ov}px"
+
+
+@edge("J05-E11", vps=("d", "m"))
+@g("empty")
+def j05_e11(ctx):
+    import requests
+    email = f"fresh{time.time_ns()}@e.dev"
+    r = requests.post(f"{ctx.env.base}/api/register",
+                      json={"email": email, "password": "journey-pass-1"}, timeout=10)
+    pg = ctx.page(signed_in=False)
+    pg.context.add_cookies([{"name": "tb_session", "value": r.cookies["tb_session"],
+                             "url": ctx.env.base}])
+    pg.reload()
+    go(ctx, pg, "feed")
+    titles = [t.strip() for t in pg.locator(".feed-title").all_text_contents()]
+    unread = pg.locator(".unread-marker").count()
+    badge = pg.locator("[data-tab=feed] .tab__badge:visible").count()
+    ctx.shot(pg)
+    ok = (len(titles) == 6 and titles[0] == "Your Feed is just getting started"
+          and titles[-1] == "Come back soon to see what's new" and unread == 0 and badge == 0)
+    return ok, f"{len(titles)} cards first={titles[:1]} unread={unread} badge={badge}"
+
+
+@edge("J05-E12", vps=("d",))
+def j05_e12(ctx):
+    pg = ctx.page(); go(ctx, pg, "feed")
+    title = pg.locator(".feed-title").nth(1).text_content()
+    pg.locator(".feed__more").nth(1).click()
+    pg.click(".menu button:has-text('Report post')")
+    pg.wait_for_selector(".toast__action", timeout=4000)
+    said = "write about this again" in pg.text_content(".toasts")
+    gone = pg.locator(f".feed-title:text-is('{title}')").count() == 0
+    never = title in ctx.env.session().get(f"{ctx.env.base}/api/feed").text
+    pg.click(".toast__action"); pg.wait_for_timeout(1200)
+    back = pg.locator(f".feed-title:text-is('{title}')").count() == 1
+    return said and gone and back and not never, \
+        f"toast={said} removed={gone} server-dropped={not never} restored={back}"
 
 
 # --------------------------------------------------------------------- J06

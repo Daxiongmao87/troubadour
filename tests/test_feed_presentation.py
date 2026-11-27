@@ -4,10 +4,12 @@ Expected values, written before measuring anything (cite: gh #61):
 
 1. G3 tile - every feed card leads with a ``div.feed-tile`` carrying a
    per-kind icon (an inline SVG; emoji rendered differently on every
-   platform): post sparkle, work_done check, found search, alert alert,
-   digest file, needs_you hand. Six seeded rows -> six tiles, each
-   carrying exactly one <svg> and its own kind's ``data-icon`` (measured
-   per row, not counted in aggregate).
+   platform): work_done check, found search, alert alert, digest file,
+   needs_you hand; a post takes a glyph from its subject / a stable hash
+   of its title (web/feed.js feedGlyph), so its ``data-icon`` must be one
+   of the post glyphs, not one fixed icon. Six seeded rows -> six tiles,
+   each carrying exactly one <svg> and its own ``data-icon`` (measured
+   per row, not counted in aggregate). Every tile also names a hue.
 2. G8 chips - the word chip is gone from post/work_done/found/digest/
    alert: the glyph says it already. Exactly ONE ``.feed-kind`` element
    may exist and it must be the needs_you card's ``Needs you`` -
@@ -47,6 +49,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests
+from _feedkit import drop_onboarding
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,7 +63,9 @@ EMAIL = f"feedpres{int(time.time())}@x.io"
 PASSWORD = "feed-pres-pass-1"
 RESULTS: list[tuple[str, bool, str]] = []
 
-GLYPH = {"post": "sparkle", "work_done": "check", "found": "search",
+POST_GLYPHS = {"sparkle", "bulb", "target", "folder", "chat", "layers",
+               "feed", "monitor", "settings"}
+GLYPH = {"post": POST_GLYPHS, "work_done": "check", "found": "search",
          "alert": "alert", "digest": "file", "needs_you": "hand"}
 SEED = [("post", "pres post", GLYPH["post"]),
         ("work_done", "pres work", GLYPH["work_done"]),
@@ -166,6 +171,7 @@ def main() -> int:
                    json={"email": EMAIL, "password": PASSWORD}, timeout=10)
         check("register", r.status_code == 201, r.text[:80])
         uid = store.get_user_by_email(EMAIL)["id"]
+        drop_onboarding(store, uid)
         ids = {}
         for kind, title, _g in SEED:
             body = ("**bold claim**\n\n- first bullet\n- second bullet"
@@ -193,7 +199,9 @@ def main() -> int:
                 for kind, title, _g in SEED}
             bad = [kind for kind, title, g in SEED
                    if glyphs[kind].count() != 1
-                   or glyphs[kind].get_attribute("data-icon") != g
+                   or glyphs[kind].get_attribute("data-icon") not in
+                   (g if isinstance(g, set) else {g})
+                   or glyphs[kind].get_attribute("data-tone") is None
                    or glyphs[kind].locator("svg").count() != 1]
             check("G3 each card's tile carries its kind icon", not bad,
                   f"wrong={bad}")

@@ -141,6 +141,15 @@ class FakeStore:
     def feed_liked_titles(self, user_id):
         return []
 
+    # Feed reports join the never list (server/suppression.py) and the
+    # nightly writer seeds the onboarding set once per account; the fake
+    # grows with those production seams, not the assertions.
+    def feed_reported_titles(self, user_id, limit=20):
+        return []
+
+    def feed_has_post(self, user_id):
+        return True
+
     def interest_list(self, user_id, now):
         return []
 

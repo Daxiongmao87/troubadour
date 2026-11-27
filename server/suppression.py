@@ -50,11 +50,13 @@ def prefs_never(text):
 
 
 def never_list(store, user_id):
-    """Everything the account refuses: ideas dismissed with "Never"
-    plus the consent file's Never section (gh #69 + gh #67). Proactive
-    writers consult this one list, never the two sources apart."""
-    topics = titles(store, user_id) + prefs_never(
-        store.memory_read(user_id, "PROACTIVE_PREFERENCES"))
+    """Everything the account refuses: ideas dismissed with "Never",
+    Feed cards it reported, plus the consent file's Never section
+    (gh #69 + gh #67). Proactive writers consult this one list, never
+    the sources apart."""
+    topics = (titles(store, user_id) + store.feed_reported_titles(user_id)
+              + prefs_never(
+                  store.memory_read(user_id, "PROACTIVE_PREFERENCES")))
     seen = []
     for topic in topics:
         topic = (topic or "").strip()
