@@ -14,7 +14,7 @@ Expected values, declared before measuring:
   taken            header chip visible with the exact text
                    "You have control"; pane button "You have control",
                    aria-pressed=true, class is-on, background exactly
-                   rgb(180, 83, 9) (--warn)
+                   rgb(168, 90, 0) (--warn)
   with the drawer    the header chip still paints: .pane has no .open
   closed
   pressed toggle   with the drawer open the button carries the taken
@@ -52,7 +52,7 @@ POLL_WAIT_S = 14          # APPROVAL_POLL_MS is 8000; one cycle plus slack
 EXP_TAKEN = "You have control"
 EXP_TAKEN_SHORT = "Your control"
 EXP_FREE = "Take control"
-EXP_WARN_RGB = "rgb(180, 83, 9)"
+EXP_WARN_RGB = "rgb(168, 90, 0)"  # --warn (tokens.css, light)
 EXP_MOBILE_CHIP_W = 100    # the long label measured 118px and squeezed
                           # the tab strip to one letter at 375px
 RESULTS = []
@@ -241,6 +241,10 @@ def run_ui(pg):
     check("3b the server agrees the flag is off",
           s.get(f"{BASE}/api/sandbox", timeout=10).json()["takeover"]
           is False)
+    # buttons ease their background over 120 ms (shell.css .btn), so the
+    # computed colour is read after the transition has had time to finish
+    pg.wait_for_timeout(300)
+    p = wait_probe(pg, free)
     check("3c the free background returns",
           p["btnBg"] != EXP_WARN_RGB, f"bg={p['btnBg']}")
 

@@ -74,7 +74,7 @@ def main() -> None:
         pg.goto(BASE, wait_until="domcontentloaded")
         pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'", cookie)
         pg.goto(BASE, wait_until="networkidle")
-        pg.click("text=⚙ Settings")
+        pg.click(".sidebar__foot >> text=Settings")
         pg.wait_for_selector(".memory__ta", timeout=5000)
         pg.wait_for_function("() => typeof state.memBase === 'string'",
                              timeout=5000)

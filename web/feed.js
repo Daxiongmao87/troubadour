@@ -309,7 +309,7 @@ function feedMenu(anchor, i, row) {
   };
   m.append(del);
   anchor.parentElement.appendChild(m);
-  menuDismiss(m);
+  menuDismiss(m, anchor);
 }
 
 /* gh #69: "Do" graduates an idea into an object the user can edit
@@ -432,12 +432,13 @@ function ideaCard(i) {
     del.setAttribute('aria-label', 'Delete idea');
     del.title = 'Delete idea';
     del.dataset.action = 'delete';
-    del.onclick = () => {
+    /* a hard delete: it asks first (goals and chats already do) */
+    del.onclick = () => confirmModal(`Delete "${i.title}"?`, 'Delete', () => {
       const holder = card.parentElement; const next = card.nextElementSibling;
       optimistic(() => card.remove(),
         () => api(`/api/ideas/${i.id}`, { method: 'DELETE' }),
         () => holder.insertBefore(card, next));
-    };
+    }, 'Cancel');
     act.append(go, edit, del);
   }
   card.appendChild(act);
@@ -461,6 +462,7 @@ function relFuture(ts) {
    nothing, instead of silence. */
 function bindAddRow(t, addFn) {
   const hint = el('div', 'field__hint create-row__hint', 'type something first');
+  hint.setAttribute('role', 'alert');
   hint.hidden = true;
   const run = async () => {
     if (!t.value.trim()) {

@@ -3,9 +3,11 @@
 Expected values, written before measuring anything (cite: gh #61):
 
 1. G3 tile - every feed card leads with a ``div.feed-tile`` carrying a
-   per-kind glyph: post ✨, work_done ✅, found 🔍, alert ⚠️, digest 📋,
-   needs_you 🖐. Six seeded rows -> six tiles, each carrying its own
-   kind's glyph (measured per row, not counted in aggregate).
+   per-kind icon (an inline SVG; emoji rendered differently on every
+   platform): post sparkle, work_done check, found search, alert alert,
+   digest file, needs_you hand. Six seeded rows -> six tiles, each
+   carrying exactly one <svg> and its own kind's ``data-icon`` (measured
+   per row, not counted in aggregate).
 2. G8 chips - the word chip is gone from post/work_done/found/digest/
    alert: the glyph says it already. Exactly ONE ``.feed-kind`` element
    may exist and it must be the needs_you card's ``Needs you`` -
@@ -58,8 +60,8 @@ EMAIL = f"feedpres{int(time.time())}@x.io"
 PASSWORD = "feed-pres-pass-1"
 RESULTS: list[tuple[str, bool, str]] = []
 
-GLYPH = {"post": "✨", "work_done": "✅", "found": "🔍",
-         "alert": "⚠️", "digest": "📋", "needs_you": "🖐"}
+GLYPH = {"post": "sparkle", "work_done": "check", "found": "search",
+         "alert": "alert", "digest": "file", "needs_you": "hand"}
 SEED = [("post", "pres post", GLYPH["post"]),
         ("work_done", "pres work", GLYPH["work_done"]),
         ("found", "pres found", GLYPH["found"]),
@@ -191,8 +193,9 @@ def main() -> int:
                 for kind, title, _g in SEED}
             bad = [kind for kind, title, g in SEED
                    if glyphs[kind].count() != 1
-                   or (glyphs[kind].text_content() or "").strip() != g]
-            check("G3 each card's tile carries its kind glyph", not bad,
+                   or glyphs[kind].get_attribute("data-icon") != g
+                   or glyphs[kind].locator("svg").count() != 1]
+            check("G3 each card's tile carries its kind icon", not bad,
                   f"wrong={bad}")
 
             chips = pg.locator(".feed-kind")

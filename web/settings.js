@@ -140,6 +140,8 @@ async function drawSettings(root) {
     try {
       await api('/api/settings', { method: 'PUT', body });
       state.showReason = body.show_reasoning;
+      /* the chat's setup banner answers to this, not to a stale boot read */
+      state.llmSet = !!(body.base_url && body.model);
       toast('saved');
     } catch (e) { toast(String(e.message || e), { error: true }); }
   };
@@ -149,9 +151,8 @@ async function drawSettings(root) {
   const sw = el('label', 'switch');
   const cb = el('input'); cb.type = 'checkbox'; cb.checked = state.theme === 'dark';
   cb.onchange = () => setTheme(cb.checked);
-  sw.append(cb, el('span', 'toggle'));
+  sw.append(cb, el('span', 'toggle'), el('span', 'switch__label', 'Dark mode'));
   g2.appendChild(sw);
-  g2.appendChild(document.createTextNode(' Dark mode'));
   /* gh #1: host-side secret vault. The API exposes names only, and
      this UI follows: values are typed into password fields, sent once,
      and never re-rendered. Rotate replaces the value; delete revokes. */
@@ -494,6 +495,7 @@ async function drawSettings(root) {
       const titleEl = el('div', 'g__title', c.prompt);
       mainEl.append(titleEl, sub);
       const toggle = el('input'); toggle.type = 'checkbox';
+      toggle.setAttribute('aria-label', `Run this task: ${c.prompt}`.slice(0, 120));
       toggle.checked = (c.active !== 0);
       toggle.onchange = () => {
         const want = toggle.checked;
@@ -616,8 +618,10 @@ async function drawSettings(root) {
   const qhOnLab = el('label', null, 'On'); qhOnLab.htmlFor = 'set-qh-on';
   const qhStart = el('input'); qhStart.type = 'time'; qhStart.value = qh.start || '01:00';
   qhStart.id = 'set-qh-start';
+  qhStart.setAttribute('aria-label', 'Quiet hours start');
   const qhEnd = el('input'); qhEnd.type = 'time'; qhEnd.value = qh.end || '05:00';
   qhEnd.id = 'set-qh-end';
+  qhEnd.setAttribute('aria-label', 'Quiet hours end');
   qhWrap.append(qhOn, qhOnLab, qhStart, qhEnd);
   gpro.appendChild(qhWrap);
 

@@ -275,7 +275,7 @@ def main():
                                                "cron": "1800",
                                                "active": True}, timeout=10)
         assert cr.ok, cr.text
-        pg.locator("button:has-text('⚙ Settings')").first.click()
+        pg.locator(".sidebar__foot button:has-text('Settings')").first.click()
         pg.wait_for_selector(".cron-row:has-text('OPT74 cron')",
                              timeout=8000)
         mark = len(reqs)

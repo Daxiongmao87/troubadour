@@ -291,3 +291,11 @@ details.b__attach__text summary a.b__attach__dlbtn { margin-left: var(--s2); }
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong);
   background: var(--card); color: var(--text); border-radius: var(--pill); padding: 7px 14px;
   font-size: var(--fs-sm); font-weight: 600; cursor: pointer; box-shadow: var(--shadow-2); }
+
+/* first-run: no model yet */
+.setup-banner { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap;
+  margin: var(--s3) 0 0; padding: var(--s3) var(--s4); border-radius: var(--radius-sm);
+  background: var(--primary-soft); border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
+  color: var(--text); font-size: var(--fs-md); }
+.setup-banner .icon { color: var(--primary); }
+.setup-banner span { flex: 1 1 240px; }

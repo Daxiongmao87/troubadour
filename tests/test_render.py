@@ -165,7 +165,12 @@ def main() -> None:
             """() => { const r = document.querySelector('.composer')
                            .getBoundingClientRect();
                        return Math.round(innerHeight - r.bottom); }""")
-        check("composer_flush_bottom_mobile", abs(mgap) <= 4, f"gap={mgap}")
+        # at phone width the tab strip is a 58 px bottom bar (responsive.css),
+        # so "flush" means: seated directly on top of that bar
+        bar = page.evaluate("Math.round(document.querySelector('.header__tabs')"
+                            ".getBoundingClientRect().height)")
+        check("composer_flush_bottom_mobile", abs(mgap - bar) <= 4,
+              f"gap={mgap} bar={bar}")
         page.set_viewport_size({"width": 1280, "height": 900})
         page.wait_for_timeout(200)
 

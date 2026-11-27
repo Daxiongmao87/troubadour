@@ -408,6 +408,9 @@ function draw() {
      double-append mounts every id in the view twice. Async views
      check draw.gen after their first await. */
   draw.gen = (draw.gen || 0) + 1;
+  const generation = draw.gen;
+  /* a reload returns to the section you were in, not always to Chat */
+  try { localStorage.setItem('tb-view', state.view); } catch (e) { /* private mode */ }
   inner.textContent = '';
   const sk = drawSkeleton();
   inner.appendChild(sk);
@@ -424,7 +427,19 @@ function draw() {
     library: drawLibrary, approvals: drawApprovals, settings: drawSettings,
     projects: drawProjects,
   }[state.view] || drawChat)(inner);
-  Promise.resolve(done).finally(() => {
+  /* A tab whose data cannot be loaded says so, with a way to try again:
+     the rejection used to vanish, leaving a blank page after the
+     skeleton and no clue why. */
+  const failed = Promise.resolve(done).catch((err) => {
+    if (generation !== draw.gen) return;
+    const msg = String((err && err.message) || err);
+    toast(msg, { error: true });
+    const retry = el('button', 'btn btn--primary', 'Try again');
+    retry.onclick = () => draw();
+    inner.textContent = '';
+    inner.appendChild(emptyState('alert', "Couldn't load this page", msg, retry));
+  });
+  failed.finally(() => {
     sk.remove();
     if (state.view !== 'chat') {
       const sc = $('.content');

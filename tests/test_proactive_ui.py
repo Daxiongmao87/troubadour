@@ -315,7 +315,7 @@ def main():
             pg.locator(".tab[data-tab='settings']").click() if False else None
             # navigate settings via nav? use tab? settings not in TABS? Actually TABS includes? TABS = chat,feed,ideas,goals,library,approvals. Settings via sidebar button.
             # open settings via avatar? Use sidebar button text Settings
-            pg.locator("button:has-text('⚙ Settings')").first.click()
+            pg.locator(".sidebar__foot button:has-text('Settings')").first.click()
             pg.wait_for_selector("#set-proactive", timeout=8000)
             time.sleep(0.5)
 
@@ -425,7 +425,7 @@ def main():
                 row3 = [c for c in crons_api3 if c.get("prompt") == "cron prompt one"]
                 if row3 and row3[0].get("active") == 0:
                     pg.reload(wait_until="networkidle")
-                    pg.locator("button:has-text('⚙ Settings')").first.click()
+                    pg.locator(".sidebar__foot button:has-text('Settings')").first.click()
                     pg.wait_for_selector("#set-proactive", timeout=8000)
                     cb2 = pg.locator(
                         ".cron-row:has-text('cron prompt one') input[type='checkbox']").first

@@ -374,14 +374,7 @@ function shortcutsOverlay() {
   card.appendChild(rowB);
   ov.appendChild(card);
   ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
-  const esc = (e) => {
-    if (e.key === 'Escape') {
-      ov.remove();
-      window.removeEventListener('keydown', esc);
-    }
-  };
-  window.addEventListener('keydown', esc);
-  document.body.appendChild(ov);
+  mountModal(ov, card, 'Keyboard shortcuts', close);
 }
 
 function renderEvent(ev) {

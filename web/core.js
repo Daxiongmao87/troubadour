@@ -110,9 +110,13 @@ async function api(path, opts = {}) {
     let d = '';
     try { d = errorDetail(await res.json()); } catch (e) { /* keep */ }
     if (res.status === 401) {
-      const had = !!state.user;
-      state.user = null;
-      renderAuth(had ? 'Your session ended. Sign in again to continue.' : '');
+      /* Only a session that ENDED re-draws the sign-in card. A wrong
+         password is also a 401, and redrawing then wiped the card's own
+         error message and the email the user had just typed. */
+      if (state.user) {
+        state.user = null;
+        renderAuth('Your session ended. Sign in again to continue.');
+      }
       throw new Error(d || 'not signed in');
     }
     throw new Error(d || res.statusText || String(res.status));

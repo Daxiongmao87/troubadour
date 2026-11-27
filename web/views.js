@@ -71,7 +71,7 @@ function goalMenu(anchor, x) {
   };
   m.append(done, rename, detail, mv, del);
   anchor.parentElement.appendChild(m);
-  menuDismiss(m);
+  menuDismiss(m, anchor);
 }
 
 /* Shared menu dismissal, factored out of goalMenu for the Feed menu in
@@ -82,7 +82,7 @@ function goalMenu(anchor, x) {
    opening click is stopped at the "⋯" button, and a deferred register
    raced real keypresses (live probe — Escape landed before the next
    macrotask and hit no listener). */
-function menuDismiss(m) {
+function menuDismiss(m, anchor) {
   const dismiss = () => {
     m.remove();
     document.removeEventListener('click', off);
@@ -92,10 +92,18 @@ function menuDismiss(m) {
     if (!m.contains(e.target)) dismiss();
   };
   const esc = (e) => {
-    if (e.key === 'Escape') dismiss();
+    if (e.key === 'Escape') {
+      dismiss();
+      /* the control that opened it gets focus back, or a keyboard user
+         lands at the top of the page */
+      if (anchor && anchor.isConnected) anchor.focus();
+    }
   };
   document.addEventListener('click', off);
   document.addEventListener('keydown', esc);
+  /* opened from the keyboard: the first item is where Tab/Enter should go */
+  const first = m.querySelector('button');
+  if (first) first.focus();
 }
 
 async function drawGoals(root) {
@@ -132,6 +140,7 @@ async function drawGoals(root) {
         const r = el('div', 'goal-row' + (x.done ? ' is-done' : ''));
         const lab = el('label');
         const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!x.done;
+        cb.setAttribute('aria-label', `Done: ${x.title}`.slice(0, 120));
         cb.onchange = () => {
           /* gh #74: the row answers the click, not the network. */
           const want = cb.checked;
@@ -177,7 +186,7 @@ function libPreview(title, text) {
   close.onclick = () => ov.remove();
   card.appendChild(close);
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
-  document.body.appendChild(ov);
+  mountModal(ov, card, title, close);
 }
 
 /* ---------------- projects (background agent runs) ---------------- */
@@ -242,7 +251,7 @@ async function openProjectTranscript(project) {
   card.append(body, close);
   ov.appendChild(card);
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
-  document.body.appendChild(ov);
+  mountModal(ov, card, data.title || project.title, close);
 }
 
 function projectRow(p) {
