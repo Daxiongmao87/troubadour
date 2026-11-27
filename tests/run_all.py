@@ -76,6 +76,7 @@ def main() -> int:
     base_port, blocks = blocks[0], blocks[1:]
 
     srv_env = dict(os.environ, PATH=base_dir + "/bin:" + os.environ["PATH"],
+                   TROUBADOUR_ENV_FILE="",
                    TROUBADOUR_PORT=str(base_port), TROUBADOUR_DB_PATH=base_dir + "/d.db",
                    TROUBADOUR_SANDBOX_ROOT=base_dir + "/sand", TROUBADOUR_CRON_ENABLED="false",
                    TROUBADOUR_NIGHTLY_ENABLED="false", TROUBADOUR_SANDBOX_MODE="elastic",
@@ -99,6 +100,7 @@ def main() -> int:
         name = os.path.basename(path)
         wants_base = bool(re.search(r"^\s*(from|import) _tbbase", open(path).read(), re.M))
         env = {k: v for k, v in os.environ.items() if not k.startswith("TROUBADOUR_")}
+        env["TROUBADOUR_ENV_FILE"] = ""      # a developer's .env must not leak into a suite
         env.update(TB_PORT=str(blocks[i]), TB_UI_PORT=str(blocks[i]),
                    TB_FAKE_PORT=str(blocks[i] + 5), TB_NOVNC_PORT=str(blocks[i] + 6), TB_DB=base_dir + "/d.db", TMPDIR=tmp)
         if wants_base:

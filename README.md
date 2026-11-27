@@ -82,9 +82,10 @@ Open `http://<host>:8123/`, create an account, open **Settings**, enter your
 endpoint's base URL (for example `http://localhost:8080/v1`), key and model,
 and say hello. The first message starts your sandbox.
 
-The server reads its configuration from **environment variables** (it does not
-load `.env` by itself). To use a file: `set -a; . ./.env; set +a; scripts/run.sh`,
-or point a systemd `EnvironmentFile=` at it. Every variable is documented in
+The server reads its configuration from **environment variables**, and fills
+any that are unset from a `.env` file in the directory it starts in
+(`TROUBADOUR_ENV_FILE` names another file; real environment variables always
+win). Copy `.env.example` to `.env` and edit. Every variable is documented in
 [.env.example](.env.example); the defaults live in `server/config.py`.
 
 ### The settings you will most likely change

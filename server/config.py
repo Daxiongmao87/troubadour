@@ -10,6 +10,38 @@ import os
 from pathlib import Path
 
 
+def _load_env_file() -> None:
+    """Fill unset ``TROUBADOUR_*`` variables from an env file, if there is one.
+
+    The file is ``$TROUBADOUR_ENV_FILE`` or ``./.env`` (relative to the working
+    directory; set the variable to an empty string to skip it). Lines are
+    ``KEY=VALUE`` (an ``export`` prefix, blank lines, ``#`` comments and one
+    layer of quotes are understood). The real environment always wins, and
+    only ``TROUBADOUR_*`` names are read, so the file cannot redirect anything
+    else in the process.
+    """
+    path = os.environ.get("TROUBADOUR_ENV_FILE", ".env")
+    if not path or not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].lstrip()
+            key, sep, value = line.partition("=")
+            key, value = key.strip(), value.strip()
+            if not sep or not key.startswith("TROUBADOUR_"):
+                continue
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            os.environ.setdefault(key, value)
+
+
+_load_env_file()
+
+
 def _env(name, default):
     """Return os.environ[name] as text, or ``default`` when unset."""
     return os.environ.get(name, default)
