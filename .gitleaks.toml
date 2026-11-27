@@ -1,0 +1,13 @@
+# gitleaks configuration: scan with `gitleaks git .` (history) or `gitleaks dir .`.
+# The only findings in this repository are throwaway passwords and secrets that
+# the test suites type into forms and vault fixtures on purpose.
+title = "troubadour"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "fixed credentials used by the test suites against private, temporary servers"
+condition = "AND"
+paths = ['''^tests/''']
+regexes = ['''journey-pass-1''', '''frame-pass-1234''', '''s3cr\+et/9f2a''', '''r0tat\+ed/7b1c''']

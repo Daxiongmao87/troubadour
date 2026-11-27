@@ -86,7 +86,7 @@ orig = routes.store.goal_list
 
 
 def boom(*_a, **_k):
-    raise RuntimeError("secret /home/user path SELECT * FROM users")
+    raise RuntimeError("secret /srv/hidden/db path SELECT * FROM users")
 
 
 routes.store.goal_list = boom
