@@ -15,6 +15,8 @@ the harness and not the product:
 * **Port blocks.** Each suite owns ten consecutive free ports (``TB_PORT`` is
   the first, ``TB_FAKE_PORT`` the sixth, ``TB_NOVNC_PORT`` the seventh); suites derive neighbours as +1/+2,
   and consecutive single ports collided.
+* **Private state.** Unless a suite sets its own, its database, sandbox root and
+  upload root are temp paths, so a suite can never touch ./data.
 * **tmpfs temp data** (``/dev/shm`` when present): the slow disk stalls SQLite.
 
 A suite prints ``PASS ...`` / ``FAIL ...`` / ``SKIP ... [reason]`` lines; a
@@ -101,6 +103,11 @@ def main() -> int:
         wants_base = bool(re.search(r"^\s*(from|import) _tbbase", open(path).read(), re.M))
         env = {k: v for k, v in os.environ.items() if not k.startswith("TROUBADOUR_")}
         env["TROUBADOUR_ENV_FILE"] = ""      # a developer's .env must not leak into a suite
+        # Private state by default: a suite that forgets to set its own paths
+        # must never fall back to ./data (the real database) or the real roots.
+        stem = f"{tmp}/{name[:-3]}"
+        env.update(TROUBADOUR_DB_PATH=stem + ".db", TROUBADOUR_SANDBOX_ROOT=stem + "-sand",
+                   TROUBADOUR_UPLOAD_ROOT=stem + "-up")
         env.update(TB_PORT=str(blocks[i]), TB_UI_PORT=str(blocks[i]),
                    TB_FAKE_PORT=str(blocks[i] + 5), TB_NOVNC_PORT=str(blocks[i] + 6), TB_DB=base_dir + "/d.db", TMPDIR=tmp)
         if wants_base:
