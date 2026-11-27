@@ -1,92 +1,171 @@
 # Troubadour
 
-A self-hostable personal AI assistant: a web chat surface backed by an
-agent that works inside a persistent, virtualized Linux desktop sandbox
-that belongs to your account. Point it at any OpenAI-compatible
-endpoint; nothing leaves your network.
+A self-hostable personal AI assistant. You chat with an agent in your browser;
+the agent works inside a **persistent Linux desktop that belongs to your
+account**, which you can watch live and take over at any time. It talks to any
+OpenAI-compatible model endpoint you point it at, and nothing leaves your
+network except the calls you configure.
+
+> **Status: pre-1.0, built for a trusted network.** Troubadour gives an AI
+> agent a shell and a browser. Read [SECURITY.md](SECURITY.md) before you
+> expose it to anyone you do not trust, and do not put it on the open internet
+> as it ships.
+>
+> Troubadour is an independent project. It is **not affiliated with, endorsed
+> by or sponsored by the vendor**; product names mentioned in the docs belong to
+> their owners.
 
 ## What you get
 
-- **Accounts + persistent sandboxes.** Every account owns a Dockerized
-  Xfce desktop (Chromium, terminal, Noto fonts) that survives restarts
-  and is streamed live into the browser (noVNC, one-time tickets).
-  Take-over and agent-drive share the same desktop.
-- **A desktop-driving agent.** `desktop.screenshot/open/click/type/key/
-  scroll/drag/zoom/focus` plus shell, filesystem, web fetch/search,
-  cron, and subagents — each side-effecting call shows an approval card
-  before it runs.
-- **OpenAI-compatible by configuration.** Base URL + API key + model are
-  set per account in Settings; streaming, vision (screenshots attach to
-  the next model call when your model supports image input).
-- **Chat UX.** Markdown/code rendering, streaming replies, stop button,
-  chat history, tool-call cards with outputs and approvals.
+- **Accounts and persistent sandboxes.** Every account owns a Docker container
+  with an Xfce desktop, Chromium and a terminal. Its files survive restarts.
+  The desktop streams into the browser over noVNC through the app (no sandbox
+  port is exposed to the network); *Take control* pauses the agent while you
+  drive.
+- **An agent that uses that desktop.** Tools for the shell, the filesystem, the
+  screen (`desktop.screenshot/click/type/key/scroll/drag/zoom/...`), saving
+  artifacts, goals, ideas, scheduled tasks and sub-agents. Anything that
+  changes something shows an **approval card** first; *Allow always* creates a
+  standing grant for that kind of action (there is no screen to revoke it yet).
+- **One long conversation, plus side chats.** Streaming replies, a stop button,
+  messages queued behind a running turn, markdown and code rendering, image
+  attachments (downscaled before they reach the model), replay-exact resume
+  after a reload or a dropped connection.
+- **Your agent works while you are away.** A *Feed* of posts written for you, an
+  *Ideas* tab, a *Goals* tab, scheduled tasks, long-running *Projects*, a
+  nightly review, and a *Proactive* dial (off, important only, all) with quiet
+  hours. Topics it infers from your chats are listed in Settings, and removing
+  one sticks.
+- **Memory you can read and edit.** `MEMORY`, `SOUL`, `IDENTITY`, `AGENTS`,
+  `TOOLS`, `USER`, `PROACTIVE_PREFERENCES` and `HEARTBEAT` are plain files the
+  agent reads at the start of every conversation.
+- **Secrets that stay on the server.** A per-account vault; the agent runs
+  commands with a secret piped in but never sees its value.
+- **Bring your own model.** Base URL, key and model are set per account in
+  Settings; an optional separate endpoint for sub-agents; automatic history
+  compaction sized to your context window.
+- **No build step.** The front end is vanilla HTML, CSS and JavaScript served
+  from `web/`.
+
+## How it fits together
+
+```
+ browser ──HTTP/WS──►  FastAPI server ──docker exec──►  per-account sandbox container
+ (SPA, noVNC view)     (accounts, chats,                 (Xfce, Chromium, shell,
+                        agent loop, SQLite)               noVNC on 127.0.0.1)
+                              │
+                              └── HTTPS ──►  your OpenAI-compatible model endpoint
+```
+
+The model never runs in the sandbox: the agent loop lives in the server and
+sends tool calls into the container. See [docs/architecture.md](docs/architecture.md).
 
 ## Requirements
 
-- Linux host with Docker (the sandbox image needs no privileged
-  containers; Chromium runs `--no-sandbox` inside the isolation).
-- Python 3.12+.
-- An OpenAI-compatible chat-completions endpoint.
+- Linux with Docker (the sandbox container is not privileged).
+- Python 3.12 or newer.
+- An OpenAI-compatible chat-completions endpoint (a local server such as
+  llama.cpp or vLLM, or a hosted API).
+- For the browser tests only: Playwright with Chromium.
 
 ## Quick start
 
 ```sh
+git clone <this repository> && cd troubadour
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env          # optional; defaults work for dev
-./scripts/build_sandbox_image.sh
-python3 -m server.main        # or scripts/run.sh — binds 0.0.0.0:8123
+./scripts/build_sandbox_image.sh      # builds troubadour-sandbox:latest (a few minutes)
+scripts/run.sh                        # serves http://0.0.0.0:8123
 ```
 
-Register at `http://<host>:8123/`, open Settings, paste your endpoint
-and key, chat. First message starts your sandbox (first pull is large).
+Open `http://<host>:8123/`, create an account, open **Settings**, enter your
+endpoint's base URL (for example `http://localhost:8080/v1`), key and model,
+and say hello. The first message starts your sandbox.
 
-## Configuration
+The server reads its configuration from **environment variables** (it does not
+load `.env` by itself). To use a file: `set -a; . ./.env; set +a; scripts/run.sh`,
+or point a systemd `EnvironmentFile=` at it. Every variable is documented in
+[.env.example](.env.example); the defaults live in `server/config.py`.
 
-All runtime values are environment-driven (see `.env.example`):
-bind/port, SQLite path, sandbox root/image, idle-stop seconds, session
-TTL, feature flags. Source defaults live in `server/config.py`; no
-secrets or host paths are committed.
+### The settings you will most likely change
 
-## Tests
+| Variable | Default | Meaning |
+|---|---|---|
+| `TROUBADOUR_BIND` / `TROUBADOUR_PORT` | `0.0.0.0` / `8123` | Address and port. Use `127.0.0.1` behind a reverse proxy. |
+| `TROUBADOUR_REGISTRATION` | `open` | `closed` stops sign-ups; create accounts with `python -m server.adduser EMAIL`. |
+| `TROUBADOUR_REGISTER_PER_HOUR` | `0` (unlimited) | Sign-ups one client may make per hour. |
+| `TROUBADOUR_LOGIN_MAX_FAILURES` | `8` | Wrong passwords per client+email per 10 minutes before a 429. |
+| `TROUBADOUR_COOKIE_SECURE` | `auto` | `Secure` cookie flag; `auto` follows https / `X-Forwarded-Proto`. |
+| `TROUBADOUR_TRUSTED_ORIGINS` | none | Extra origins allowed to make requests, for a proxy that rewrites `Host`. |
+| `TROUBADOUR_DB_PATH` | `./data/troubadour.db` | The SQLite database (kept `0600`). |
+| `TROUBADOUR_SANDBOX_ROOT` | `./data/sandboxes` | Where each account's desktop files live. |
+| `TROUBADOUR_SANDBOX_MODE` | `always-on` | `elastic` starts sandboxes lazily and stops idle ones. |
+
+### Running it as a service behind HTTPS
+
+Troubadour does not terminate TLS. Run it on loopback and put a reverse proxy in
+front (any proxy that forwards WebSockets), keeping the original `Host`:
+
+```
+TROUBADOUR_BIND=127.0.0.1
+TROUBADOUR_REGISTRATION=closed        # or keep it open on a trusted LAN
+```
+
+A minimal systemd unit:
+
+```ini
+[Service]
+User=troubadour
+WorkingDirectory=/opt/troubadour
+EnvironmentFile=/etc/troubadour.env
+ExecStart=/opt/troubadour/.venv/bin/python -m server.main
+Restart=always
+```
+
+## Security in one paragraph
+
+Accounts are the only boundary between users, and the agent runs arbitrary
+commands as root inside its own container. Troubadour checks the origin of
+state-changing requests and WebSocket handshakes, sets a restrictive
+Content-Security-Policy, throttles password guesses, hashes passwords with
+scrypt and session tokens with SHA-256, keeps the database and vault `0600`, and
+publishes each sandbox's desktop on loopback only. It is still a tool for a
+trusted network: see [SECURITY.md](SECURITY.md) for the threat model, what is
+and is not protected, and a hardening checklist.
+
+## Development
 
 ```sh
-python3 tests/run_all.py                # every suite, isolated, in parallel (see below)
-python3 tests/run_all.py /dev/shm/out test_feed   # only suites matching a name
-python3 tests/e2e.py                    # HTTP+WS end-to-end against a fake LLM
-python3 tests/test_journeys_core.py     # user journeys, real Chromium (docs/journeys/)
-python3 tests/test_desktop.py           # desktop driver (needs Docker + image)
+python3 tests/run_all.py              # every suite, isolated and in parallel
+python3 tests/run_all.py /tmp/out feed   # only suites whose name contains "feed"
+python3 tests/test_journeys_core.py   # one suite on its own
 ```
 
-`tests/run_all.py` is the one way to run everything: it starts a private base
-server (own database, a docker stub), gives each suite its own block of ten
-free ports and a clean environment, and prints a PASS/FAIL/SKIP summary. A
-SKIP is an environment gap said out loud (for example "no real sandbox
-container"), never a pass.
+`tests/run_all.py` starts a private base server (own database, stubbed Docker),
+gives each suite its own ports and a clean environment, and prints a
+PASS/FAIL/SKIP summary. A SKIP is an environment gap said out loud (for
+example "no real sandbox container"), never a pass. A suite run by hand either
+boots its own server or, for the ones that drive a running server, refuses to
+start without `TB_BASE` pointing at a throwaway instance (`tests/_tbbase.py`).
 
-Run one suite by hand and it either boots its own server on `TB_PORT`, or, for
-the ones that drive an already-running server (`chat_stop.py`, `chat_mgmt.py`,
-`issue_fixes.py` and the older pixel suites), **refuses to start without
-`TB_BASE`** pointing at a throwaway server (`tests/_tbbase.py` explains how to
-make one). Pointing them at the live :8123 service takes an explicit
-`TB_ALLOW_LIVE=1`.
-
-## Layout
+The in-process suites use `fastapi.testclient`, which needs `httpx` (or
+`httpx2` on Starlette 1.x); the browser suites need `playwright`. Neither is a
+runtime dependency, see [requirements-dev.txt](requirements-dev.txt).
 
 ```
-server/     HTTP, auth, sessions, chat/WS bus, sandbox streaming;
-            db.py + storage/ is the SQLite store, one mixin per domain
-agentcore/  agent loop, OpenAI-compatible client, tools, prompts
-sandboxctl/ per-account Docker sandbox lifecycle
-web/        frontend: classic scripts + css/ (vanilla, no build step)
-docs/       personas and the user-journey inventory (docs/journeys/)
-scripts/    image build, run script, fake LLM
-tests/      driver, end-to-end, pixel and journey suites
-research/   primary-source notes
-SPEC.md     intent of record
+server/      HTTP, auth, sessions, chat/WebSocket bus, desktop proxy, agent engine
+  storage/   the SQLite store, one mixin per domain (server/db.py assembles it)
+agentcore/   agent loop, OpenAI-compatible client, tools, prompts, compaction
+sandboxctl/  per-account Docker sandbox lifecycle
+web/         the front end: classic scripts and css/ (vanilla, no build step)
+docs/        architecture and the user-journey inventory used by the tests
+scripts/     sandbox image build, run script, scripted fake LLM for tests
+tests/       unit, end-to-end, pixel and journey suites
 ```
 
-## Security
+See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and
+[CHANGELOG.md](CHANGELOG.md) for what changed.
 
-Accounts are the security boundary; this app is built for LAN/trusted
-network exposure, not the public internet.
+## License
+
+[MIT](LICENSE).

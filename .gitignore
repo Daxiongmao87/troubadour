@@ -9,6 +9,10 @@ SPEC.json
 .cursor/
 TODO.md
 projectlog/
+SPEC.md
+research/
+docs/personas.md
+CHANGELOG.ledger.md
 
 # configuration and environment — real values never committed
 .env
@@ -17,6 +21,11 @@ projectlog/
 *.local
 
 # build/runtime artifacts
+*.db
+*.db-wal
+*.db-shm
+vault.json
+.pytest_cache/
 __pycache__/
 *.pyc
 .venv/

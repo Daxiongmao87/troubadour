@@ -2,8 +2,11 @@
 
 The test plan for the web UI, written as data before the checks existed.
 
-- `docs/personas.md` — who the journeys are for, with the confidence each
-  persona's evidence earns.
+- Four personas drive the inventory (ids `P1`..`P4` in each edge): **P1**, the
+  person who hosts the box and uses the agent daily from a desktop and a phone;
+  **P2**, a second household member with their own account; **P3**, someone
+  approving and triaging from a phone at 375 px, one thumb; **P4**, a keyboard
+  or assistive-technology user (a requirement, not a measured user).
 - `J01`–`J12 *.json` — one file per flow: **vertices** (every distinct
   screen *and* data condition: empty, error, expired, first-run, …) and
   **edges** (every transition: a user action, a system event, a failure).
