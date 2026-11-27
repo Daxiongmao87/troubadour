@@ -20,7 +20,8 @@ import time
 import requests
 import websockets
 
-BASE = os.environ.get("TB_BASE", "http://127.0.0.1:8123")
+from _tbbase import base  # noqa: E402
+BASE = base()
 DB = os.environ.get("TB_DB", "data/troubadour.db")
 TS = int(time.time())
 RESULTS: list[tuple[str, bool, str]] = []

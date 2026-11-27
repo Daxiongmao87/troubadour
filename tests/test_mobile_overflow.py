@@ -41,7 +41,8 @@ import requests
 import websockets
 from playwright.sync_api import sync_playwright
 
-BASE = os.environ.get("TB_BASE", "http://127.0.0.1:8123")
+from _tbbase import base  # noqa: E402
+BASE = base()
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FAKE_PORT = int(os.environ.get("TB_FAKE_PORT", "8096"))
 

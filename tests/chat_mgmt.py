@@ -19,7 +19,8 @@ import time
 import requests
 import websockets
 
-BASE = os.environ.get("TB_BASE", "http://127.0.0.1:8123")
+from _tbbase import base  # noqa: E402
+BASE = base()
 RESULTS: list[tuple[str, bool]] = []
 
 

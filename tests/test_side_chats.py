@@ -29,7 +29,8 @@ import time
 import requests
 from playwright.sync_api import sync_playwright
 
-BASE = os.environ.get("TB_BASE", "http://127.0.0.1:8123")
+from _tbbase import base  # noqa: E402
+BASE = base()
 TS = int(time.time())
 RESULTS: list[tuple[str, bool, str]] = []
 

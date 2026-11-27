@@ -219,7 +219,10 @@ class Store:
         """
         conn = getattr(self._local, "conn", None)
         if conn is None:
-            conn = sqlite3.connect(self._db_path)
+            # 30 s, not the 5 s default: a writer waiting behind another
+            # thread's commit (a slow disk, a busy host) raised "database
+            # is locked" into a turn, a gate or a request
+            conn = sqlite3.connect(self._db_path, timeout=30)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA foreign_keys=ON")

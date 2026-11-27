@@ -55,7 +55,13 @@ python3 tests/test_desktop.py   # desktop driver (needs Docker + image)
 python3 tests/e2e.py            # HTTP+WS end-to-end against a fake LLM
 python3 tests/chat_mgmt.py
 python3 tests/chat_stop.py
+python3 tests/test_journeys_core.py    # user journeys, real Chromium (docs/journeys/)
 ```
+
+Most suites boot a private server on `TB_PORT`. A few (`e2e.py`,
+`chat_stop.py`, `chat_mgmt.py`, and the older pixel suites) drive whatever
+`TB_BASE` points at and **default to the live :8123 server**, where they create
+accounts and real sandbox containers: point `TB_BASE` at a throwaway server.
 
 ## Layout
 
@@ -63,9 +69,10 @@ python3 tests/chat_stop.py
 server/     HTTP, auth, sessions, chat/WS bus, sandbox streaming
 agentcore/  agent loop, OpenAI-compatible client, tools, prompts
 sandboxctl/ per-account Docker sandbox lifecycle
-web/        frontend (vanilla JS)
+web/        frontend: classic scripts + css/ (vanilla, no build step)
+docs/       personas and the user-journey inventory (docs/journeys/)
 scripts/    image build, run script, fake LLM
-tests/      driver + end-to-end suites
+tests/      driver, end-to-end, pixel and journey suites
 research/   primary-source notes
 SPEC.md     intent of record
 ```
