@@ -116,6 +116,10 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
 .actgroup--all .actgroup__list > :nth-child(n+26) { display: block; }
 
 .bubble--system { align-self: center; max-width: 92%; }
+/* a system row that is bare text (an engine-authored "Nightly review ran",
+   an interruption notice) wears the same quiet pill as one with a body */
+.bubble--system:not(:has(> .b__body)) { background: var(--surface-2); color: var(--muted);
+  border-radius: var(--pill); padding: 5px 14px; font-size: var(--fs-sm); text-align: center; }
 .bubble--system .b__body {
   background: var(--surface-2); color: var(--muted); border-radius: var(--pill);
   padding: 5px 14px; font-size: var(--fs-sm); text-align: center; border: none;

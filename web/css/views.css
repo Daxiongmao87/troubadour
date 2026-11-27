@@ -98,7 +98,7 @@ h3.section__title { display: flex; align-items: center; gap: var(--s2); font-siz
 .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: var(--s3); }
 .lib-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
   padding: var(--s4); cursor: pointer; display: flex; flex-direction: column; gap: var(--s2);
-  min-height: 112px; justify-content: space-between; color: inherit; text-decoration: none;
+  min-height: 112px; justify-content: flex-start; color: inherit; text-decoration: none;
   box-shadow: var(--shadow-1); transition: border-color 0.12s, transform 0.12s; }
 .lib-card:hover { border-color: var(--primary); transform: translateY(-1px); }
 .lib-card__label { font-size: var(--fs-xs); color: var(--muted-2); }
@@ -186,3 +186,11 @@ html.dark .settings-nav button.is-active { color: #9db8ff; }
 .skeleton__row:nth-child(2) { width: 72%; }
 .skeleton__row:nth-child(3) { width: 48%; }
 @keyframes sk-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* long suggestion text: six lines, then a Show more toggle (the agent
+   writes paragraphs; a card should not grow to a page) */
+.card__body--clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6;
+  overflow: hidden; }
+.card__more { align-self: flex-start; border: none; background: none; padding: 0; color: var(--primary);
+  font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+html.dark .card__more { color: #9db8ff; }

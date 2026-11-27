@@ -285,7 +285,7 @@ class Engine:
             self.manager.ensure(user_id)
         except Exception as exc:  # noqa: BLE001 - surface sandbox failure
             self.emit(chat_id, "error",
-                      {"text": f"sandbox failed: {exc!r}"[:300]})
+                      {"text": f"The sandbox could not start: {exc}"[:300]})
             self._release(chat_id)
             return
         if attachments:
@@ -808,7 +808,7 @@ class Engine:
                 self.manager.ensure(uid)
             except Exception as ensure_exc:  # noqa: BLE001
                 self._project_fail(
-                    p, f"sandbox failed: {ensure_exc!r}"[:300])
+                    p, f"The sandbox could not start: {ensure_exc}"[:300])
                 return
             checks = p["checks"] + 1
             if not self.store.project_begin_turn(

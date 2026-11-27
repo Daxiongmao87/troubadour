@@ -377,8 +377,22 @@ function ideaCard(i) {
     chip.dataset.source = 'agent';
     card.appendChild(chip);
   }
-  card.append(el('div', 'card__title', i.title), el('div', 'card__body', i.body || ''),
+  const body = el('div', 'card__body card__body--clamp', i.body || '');
+  card.append(el('div', 'card__title', i.title), body,
     el('div', 'card__meta', new Date(i.created_at * 1000).toLocaleDateString()));
+  /* once the card is in the page, offer Show more only if text is cut */
+  requestAnimationFrame(() => {
+    if (!body.isConnected || body.scrollHeight <= body.clientHeight + 1) return;
+    const more = el('button', 'card__more', 'Show more');
+    more.type = 'button';
+    more.setAttribute('aria-expanded', 'false');
+    more.onclick = () => {
+      const open = body.classList.toggle('card__body--clamp') === false;
+      more.textContent = open ? 'Show less' : 'Show more';
+      more.setAttribute('aria-expanded', String(open));
+    };
+    body.after(more);
+  });
   const act = el('div', 'idea-actions');
   if (i.source === 'agent') {
     const go = el('button', 'btn btn--sm btn--primary', 'Do');
