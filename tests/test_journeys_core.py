@@ -83,7 +83,7 @@ def env_factory(group):
         return e
     if group == "stream":
         return Env(seed=seed, steps=[{"role": "assistant", "content": "alpha bravo charlie " * 8}] * 8,
-                   stream_delay=0.12, chunk=4)
+                   stream_delay=0.25, chunk=4)
     if group == "greet":
         return Env(seed=None, steps=[{"role": "assistant", "content": "Hello, I am your agent."}] * 3)
     if group == "dead":
@@ -519,13 +519,14 @@ def j03_e13(ctx):
 @edge("J03-E14")
 def j03_e14(ctx):
     pg = ctx.page(); pg.wait_for_selector(".composer__ta")
+    before = pg.locator(".bubble--user").count()
     pg.click(".composer__ta"); pg.keyboard.type("a"); pg.keyboard.press("Shift+Enter"); pg.keyboard.type("b")
     v = pg.input_value(".composer__ta")
     for _ in range(14):
         pg.keyboard.press("Shift+Enter"); pg.keyboard.type("more")
     h = pg.evaluate("document.querySelector('.composer__ta').getBoundingClientRect().height")
     users = pg.locator(".bubble--user").count()
-    return v == "a\nb" and users == 0 and h <= 175, f"value={v!r} h={h:.0f}"
+    return v == "a\nb" and users == before and h <= 175, f"value={v!r} h={h:.0f} sent={users - before}"
 
 
 @edge("J03-E15", vps=("d",))
@@ -650,6 +651,11 @@ def j04_e03(ctx):
     ctx.env.reset_llm(); send(pg, "again")
     pg.wait_for_function("document.querySelectorAll('.tool__head').length >= 8", timeout=25000)
     n1 = len(ctx.env.session().get(f"{ctx.env.base}/api/approvals", timeout=10).json())
+    # an "always" grant outlives this check and would silence every later
+    # approval in the group: revoke it so the next checks see a card again
+    with ctx.env.store._lock:
+        ctx.env.store._conn.execute("DELETE FROM grants")
+        ctx.env.store._conn.commit()
     return n1 == n0, f"approvals {n0} -> {n1}"
 
 
