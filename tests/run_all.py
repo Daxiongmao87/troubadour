@@ -33,6 +33,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -109,6 +110,17 @@ def main() -> int:
     blocks = free_blocks(len(suites) + 1)
     base_port, blocks = blocks[0], blocks[1:]
 
+    # A machine with no docker at all (a laptop, a bare CI image) would turn every sandbox
+    # call into "docker CLI not found". Give suites the world they were written for: a
+    # docker that is installed but has no daemon, so no container exists.
+    shim = None
+    if shutil.which("docker") is None:
+        shim = base_dir + "/shim"
+        os.makedirs(shim, exist_ok=True)
+        with open(shim + "/docker", "w") as fh:
+            fh.write('#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 1\n')
+        os.chmod(shim + "/docker", 0o755)
+
     srv_env = dict(os.environ, PATH=base_dir + "/bin:" + os.environ["PATH"],
                    TROUBADOUR_ENV_FILE="", TROUBADOUR_DISK_FLOOR_GB="1",
                    TROUBADOUR_PORT=str(base_port), TROUBADOUR_DB_PATH=base_dir + "/d.db",
@@ -143,6 +155,8 @@ def main() -> int:
                    TROUBADOUR_UPLOAD_ROOT=stem + "-up")
         env.update(TB_PORT=str(blocks[i]), TB_UI_PORT=str(blocks[i]),
                    TB_FAKE_PORT=str(blocks[i] + 5), TB_NOVNC_PORT=str(blocks[i] + 6), TB_DB=base_dir + "/d.db", TMPDIR=tmp)
+        if shim:
+            env["PATH"] = shim + ":" + env.get("PATH", "")
         if wants_base:
             env["TB_BASE"] = f"http://127.0.0.1:{base_port}"
         started = time.time()

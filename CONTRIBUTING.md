@@ -51,6 +51,9 @@ to merge:
 | `Analyze (...)` | CodeQL for Python and JavaScript | |
 | `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) | |
 
+The browser suites measure text, so they expect Noto Sans (`fonts-noto-core` on Debian and
+Ubuntu); with another default font a few line-count assertions will differ.
+
 Dependabot opens weekly pull requests for Python pins and for the pinned GitHub Actions.
 Actions are pinned to commit SHAs on purpose; let Dependabot move them.
 
