@@ -108,6 +108,17 @@ def open_chat(ctx, pg, title):
     pg.wait_for_timeout(600)
 
 
+def idle(ctx, secs=60):
+    """Wait until no chat of the account is mid-turn. A check that starts a
+    stream must not inherit the previous check's still-running turn."""
+    end = time.time() + secs
+    sess = ctx.env.session()
+    while time.time() < end:
+        if not any(c.get("busy") for c in sess.get(f"{ctx.env.base}/api/chats", timeout=10).json()):
+            return
+        time.sleep(0.5)
+
+
 def send(pg, text):
     pg.fill(".composer__ta", text)
     pg.press(".composer__ta", "Enter")
@@ -416,6 +427,7 @@ def j03_e02(ctx):
 @edge("J03-E03", vps=("d",))
 @g("stream")
 def j03_e03(ctx):
+    idle(ctx)
     ctx.env.reset_llm()
     pg = ctx.page(); pg.wait_for_selector(".composer__ta")
     send(pg, "finish please")
@@ -428,6 +440,7 @@ def j03_e03(ctx):
 @edge("J03-E04", vps=("d",))
 @g("stream")
 def j03_e04(ctx):
+    idle(ctx)
     ctx.env.reset_llm()
     pg = ctx.page(); pg.wait_for_selector(".composer__ta")
     send(pg, "stop me")
@@ -444,6 +457,7 @@ def j03_e04(ctx):
 @edge("J03-E05", vps=("d",))
 @g("stream")
 def j03_e05(ctx):
+    idle(ctx)
     ctx.env.reset_llm()
     pg = ctx.page(); pg.wait_for_selector(".composer__ta")
     send(pg, "first")
@@ -457,6 +471,7 @@ def j03_e05(ctx):
 
 @edge("J03-E06", vps=("d",))
 def j03_e06(ctx):
+    idle(ctx)
     ctx.env.reset_llm()
     pg = ctx.page(); pg.wait_for_selector(".composer__ta")
     send(pg, "do the thing")
