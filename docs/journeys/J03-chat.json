@@ -1,0 +1,318 @@
+{
+ "flow": "J03-chat",
+ "title": "Talking to the agent",
+ "personas": [
+  "P1",
+  "P3",
+  "P4"
+ ],
+ "vertices": [
+  {
+   "id": "J03-V01",
+   "name": "empty",
+   "desc": "Chat with no messages",
+   "invariant": "helpful empty state, composer focused"
+  },
+  {
+   "id": "J03-V02",
+   "name": "idle",
+   "desc": "Chat with history",
+   "invariant": "scrolled to the newest row"
+  },
+  {
+   "id": "J03-V03",
+   "name": "streaming",
+   "desc": "Reply streaming",
+   "invariant": "provisional bubble, Stop available"
+  },
+  {
+   "id": "J03-V04",
+   "name": "tool-activity",
+   "desc": "Tool calls in the transcript",
+   "invariant": "grouped; failures visible when collapsed"
+  },
+  {
+   "id": "J03-V05",
+   "name": "thinking",
+   "desc": "Reasoning row",
+   "invariant": "collapsed disclosure with duration"
+  },
+  {
+   "id": "J03-V06",
+   "name": "queued",
+   "desc": "Message queued mid-turn",
+   "invariant": "pending row with Send now / cancel"
+  },
+  {
+   "id": "J03-V07",
+   "name": "error",
+   "desc": "Turn failed",
+   "invariant": "plain-language error with its fix"
+  },
+  {
+   "id": "J03-V08",
+   "name": "attachments",
+   "desc": "Files attached",
+   "invariant": "chips before send, preview/download after"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J03-E01",
+   "from": "J03-V01",
+   "to": "J03-V02",
+   "trigger": "type a message and press Enter",
+   "expected_before_capture": "user bubble appears at once (optimistic), composer clears",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J03-E02",
+   "from": "J03-V02",
+   "to": "J03-V03",
+   "trigger": "agent starts replying",
+   "expected_before_capture": "live bubble grows; composer button becomes Stop",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J03-E03",
+   "from": "J03-V03",
+   "to": "J03-V02",
+   "trigger": "reply completes",
+   "expected_before_capture": "one agent bubble, no duplicate, timestamp + copy",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J03-E04",
+   "from": "J03-V03",
+   "to": "J03-V02",
+   "trigger": "press Stop",
+   "expected_before_capture": "'Stopped.' row, busy cleared within 3 s",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J03-E05",
+   "from": "J03-V03",
+   "to": "J03-V06",
+   "trigger": "send a second message mid-turn",
+   "expected_before_capture": "pending row with Send now and cancel; runs after",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J03-E06",
+   "from": "J03-V02",
+   "to": "J03-V04",
+   "trigger": "agent calls tools",
+   "expected_before_capture": "activity group; one failed step visible while collapsed",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J03-E07",
+   "from": "J03-V04",
+   "to": "J03-V04",
+   "trigger": "expand a >600-char result",
+   "expected_before_capture": "full payload scrolls inside the card; copy yields full text",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J03-E08",
+   "from": "J03-V02",
+   "to": "J03-V05",
+   "trigger": "reasoning arrives",
+   "expected_before_capture": "'Thought for Ns' disclosure, collapsed by default",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J03-E09",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "reply contains table, blockquote, code, long URL",
+   "expected_before_capture": "table has borders+header, quote has a bar, code scrolls inside, URL wraps at 375",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J03-E10",
+   "from": "J03-V02",
+   "to": "J03-V07",
+   "trigger": "endpoint down",
+   "expected_before_capture": "one sentence naming the host and the Settings field; Open Settings button",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J03-E11",
+   "from": "J03-V02",
+   "to": "J03-V08",
+   "trigger": "pick a file",
+   "expected_before_capture": "chip with name and remove control; upload errors toast the server message",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J03-E12",
+   "from": "J03-V08",
+   "to": "J03-V02",
+   "trigger": "send with an image",
+   "expected_before_capture": "bubble shows preview; click opens lightbox; Esc closes",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J03-E13",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "scroll up in a long chat, new message arrives",
+   "expected_before_capture": "Jump-to-latest pill appears; clicking pins to the bottom",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J03-E14",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "Shift+Enter",
+   "expected_before_capture": "newline, composer grows to 160 px then scrolls",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J03-E15",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "copy a message",
+   "expected_before_capture": "clipboard holds the source text; button confirms",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J03-E16",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "press ? (or the shortcuts control)",
+   "expected_before_capture": "overlay lists shortcuts; Esc closes; focus returns",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P4"
+   ]
+  },
+  {
+   "id": "J03-E17",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "open a 1,000-event chat",
+   "expected_before_capture": "first paint under 1 s of main-thread time, no long task >200 ms",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J03-E18",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "message with RTL, emoji, HTML-shaped text",
+   "expected_before_capture": "renders as text, never as markup",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  }
+ ]
+}

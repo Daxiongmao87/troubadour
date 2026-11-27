@@ -1,0 +1,195 @@
+{
+ "flow": "J04-approvals",
+ "title": "Deciding what the agent may do",
+ "personas": [
+  "P1",
+  "P3"
+ ],
+ "vertices": [
+  {
+   "id": "J04-V01",
+   "name": "card",
+   "desc": "Inline approval card in chat",
+   "invariant": "tool, purpose, Deny / Allow / Allow always"
+  },
+  {
+   "id": "J04-V02",
+   "name": "tab-pending",
+   "desc": "Approvals tab with pending items",
+   "invariant": "list with badge count"
+  },
+  {
+   "id": "J04-V03",
+   "name": "tab-empty",
+   "desc": "Approvals tab, nothing pending",
+   "invariant": "empty state, history below"
+  },
+  {
+   "id": "J04-V04",
+   "name": "decided",
+   "desc": "Resolved",
+   "invariant": "chip shows the decision; badge decrements"
+  },
+  {
+   "id": "J04-V05",
+   "name": "expired",
+   "desc": "Orphaned by a restart",
+   "invariant": "marked expired, not actionable"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J04-E01",
+   "from": "J04-V01",
+   "to": "J04-V04",
+   "trigger": "Allow",
+   "expected_before_capture": "chip 'allow' at once; the tool actually runs (not denied)",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J04-E02",
+   "from": "J04-V01",
+   "to": "J04-V04",
+   "trigger": "Deny",
+   "expected_before_capture": "chip 'deny'; agent is told 'user denied'",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J04-E03",
+   "from": "J04-V01",
+   "to": "J04-V04",
+   "trigger": "Allow always",
+   "expected_before_capture": "chip 'always'; the next call of that tool skips the gate",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J04-E04",
+   "from": "J04-V01",
+   "to": "J04-V02",
+   "trigger": "a request arrives while on another tab",
+   "expected_before_capture": "Approvals tab badge and the page title '(1)' update within 8 s",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J04-E05",
+   "from": "J04-V02",
+   "to": "J04-V04",
+   "trigger": "decide from the Approvals tab",
+   "expected_before_capture": "row moves to history; chat card resolves too",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J04-E06",
+   "from": "J04-V02",
+   "to": "J04-V03",
+   "trigger": "decide the last pending",
+   "expected_before_capture": "badge disappears; empty state shows",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J04-E07",
+   "from": "J04-V01",
+   "to": "J04-V04",
+   "trigger": "Stop while a card is waiting",
+   "expected_before_capture": "card resolves to deny, turn ends, chat not busy",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J04-E08",
+   "from": "J04-V01",
+   "to": "J04-V05",
+   "trigger": "server restarts with a card open",
+   "expected_before_capture": "card shows 'expired', no live buttons, badge clears",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J04-E09",
+   "from": "J04-V01",
+   "to": "J04-V04",
+   "trigger": "decide from the Feed needs_you row",
+   "expected_before_capture": "Feed row and chat card both resolve",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J04-E10",
+   "from": "J04-V01",
+   "to": "J04-V01",
+   "trigger": "view a card at 375 px",
+   "expected_before_capture": "three buttons visible, each >= 44 px, no overflow",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J04-E11",
+   "from": "J04-V01",
+   "to": "J04-V04",
+   "trigger": "Tab to the buttons and press Enter",
+   "expected_before_capture": "operable by keyboard; focus visible",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P4"
+   ]
+  }
+ ]
+}

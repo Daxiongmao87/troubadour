@@ -10,7 +10,17 @@
 <body>
   <div id="app" class="app"></div>
   <div id="toasts" class="toasts" aria-live="polite"></div>
+  <!-- classic scripts, one shared global scope, order matters: each file
+       may call earlier ones at load time, later ones only at run time;
+       sandbox.js ends with the boot call, so it stays last. -->
   <script src="markdown.js"></script>
-  <script src="app.js"></script>
+  <script src="core.js"></script>
+  <script src="shell.js"></script>
+  <script src="chat.js"></script>
+  <script src="chat-rows.js"></script>
+  <script src="feed.js"></script>
+  <script src="views.js"></script>
+  <script src="settings.js"></script>
+  <script src="sandbox.js"></script>
 </body>
 </html>

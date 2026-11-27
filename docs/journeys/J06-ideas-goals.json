@@ -1,0 +1,182 @@
+{
+ "flow": "J06-ideas-goals",
+ "title": "Ideas and goals",
+ "personas": [
+  "P1",
+  "P3"
+ ],
+ "vertices": [
+  {
+   "id": "J06-V01",
+   "name": "ideas-empty",
+   "desc": "No ideas",
+   "invariant": "empty copy"
+  },
+  {
+   "id": "J06-V02",
+   "name": "ideas",
+   "desc": "Ideas list",
+   "invariant": "suggestions + yours"
+  },
+  {
+   "id": "J06-V03",
+   "name": "goals-empty",
+   "desc": "No goals",
+   "invariant": "empty copy"
+  },
+  {
+   "id": "J06-V04",
+   "name": "goals",
+   "desc": "Goals list",
+   "invariant": "tracking + goals"
+  },
+  {
+   "id": "J06-V05",
+   "name": "modal",
+   "desc": "Confirm / graduate modal",
+   "invariant": "focus trapped, Esc closes"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J06-E01",
+   "from": "J06-V01",
+   "to": "J06-V02",
+   "trigger": "add an idea with Enter",
+   "expected_before_capture": "row appears at once; field clears and refocuses",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J06-E02",
+   "from": "J06-V01",
+   "to": "J06-V01",
+   "trigger": "press Add with nothing typed",
+   "expected_before_capture": "visible validation, not silence",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J06-E03",
+   "from": "J06-V02",
+   "to": "J06-V05",
+   "trigger": "Let's do it on an idea",
+   "expected_before_capture": "graduate modal: cron / goal / watch / chat",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J06-E04",
+   "from": "J06-V02",
+   "to": "J06-V02",
+   "trigger": "Snooze / Never",
+   "expected_before_capture": "card leaves; Never is remembered",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J06-E05",
+   "from": "J06-V02",
+   "to": "J06-V02",
+   "trigger": "delete an idea",
+   "expected_before_capture": "confirm before removal",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J06-E06",
+   "from": "J06-V02",
+   "to": "J06-V02",
+   "trigger": "suggestion cards at 1280 and 375",
+   "expected_before_capture": "cards never overlap or clip their buttons",
+   "oracle": [
+    "pixel",
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J06-E07",
+   "from": "J06-V03",
+   "to": "J06-V04",
+   "trigger": "add a goal",
+   "expected_before_capture": "row appears; done checkbox works",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J06-E08",
+   "from": "J06-V04",
+   "to": "J06-V05",
+   "trigger": "delete from the row menu",
+   "expected_before_capture": "inline confirm, cannot be dismissed by the opening click",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J06-E09",
+   "from": "J06-V04",
+   "to": "J06-V04",
+   "trigger": "rename / add detail",
+   "expected_before_capture": "edits persist after reload",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J06-E10",
+   "from": "J06-V04",
+   "to": "J06-V04",
+   "trigger": "tick a goal",
+   "expected_before_capture": "state persists; keyboard operable",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P4"
+   ]
+  }
+ ]
+}

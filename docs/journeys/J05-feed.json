@@ -1,0 +1,170 @@
+{
+ "flow": "J05-feed",
+ "title": "The Feed: what the agent brings to you",
+ "personas": [
+  "P1",
+  "P3"
+ ],
+ "vertices": [
+  {
+   "id": "J05-V01",
+   "name": "empty",
+   "desc": "Feed with no posts",
+   "invariant": "empty state explains where posts come from"
+  },
+  {
+   "id": "J05-V02",
+   "name": "list",
+   "desc": "Feed with posts",
+   "invariant": "cards, unread marked, kind visible"
+  },
+  {
+   "id": "J05-V03",
+   "name": "older",
+   "desc": "Older posts loaded",
+   "invariant": "end-of-feed note"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J05-E01",
+   "from": "J05-V01",
+   "to": "J05-V01",
+   "trigger": "open the Feed with nothing in it",
+   "expected_before_capture": "empty copy + the prompt editor",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J05-E02",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "open a feed with unread posts",
+   "expected_before_capture": "unread cards visibly distinct (not a word under the card)",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J05-E03",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "click an unread card",
+   "expected_before_capture": "unread mark clears, badge decrements",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J05-E04",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "heart a card",
+   "expected_before_capture": "heart fills; persists after reload",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J05-E05",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "dismiss from the menu",
+   "expected_before_capture": "card leaves; toast offers Undo; Undo restores it",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J05-E06",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "Discuss / Let's do it",
+   "expected_before_capture": "anchor chat opens with the post in the composer",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J05-E07",
+   "from": "J05-V02",
+   "to": "J05-V03",
+   "trigger": "Load older posts",
+   "expected_before_capture": "older cards append; end note shows when exhausted",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J05-E08",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "edit the Feed prompt and save",
+   "expected_before_capture": "'Prompt saved'; error keeps the draft",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J05-E09",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "a post that belongs to a chat",
+   "expected_before_capture": "click deep-links to that chat",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J05-E10",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "375 px",
+   "expected_before_capture": "cards fit, actions wrap, no horizontal scroll",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  }
+ ]
+}

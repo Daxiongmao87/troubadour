@@ -1,0 +1,140 @@
+{
+ "flow": "J07-schedule-projects",
+ "title": "Scheduled tasks and projects",
+ "personas": [
+  "P1"
+ ],
+ "vertices": [
+  {
+   "id": "J07-V01",
+   "name": "cron-list",
+   "desc": "Scheduled tasks in Settings/Feed",
+   "invariant": "next run in words"
+  },
+  {
+   "id": "J07-V02",
+   "name": "projects",
+   "desc": "Projects tab",
+   "invariant": "grouped by status"
+  },
+  {
+   "id": "J07-V03",
+   "name": "transcript",
+   "desc": "Project transcript modal",
+   "invariant": "read-only, closes with Esc"
+  },
+  {
+   "id": "J07-V04",
+   "name": "projects-empty",
+   "desc": "No projects",
+   "invariant": "empty copy"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J07-E01",
+   "from": "J07-V01",
+   "to": "J07-V01",
+   "trigger": "add a task with a bad schedule",
+   "expected_before_capture": "field-level message, nothing saved",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E02",
+   "from": "J07-V01",
+   "to": "J07-V01",
+   "trigger": "Run now",
+   "expected_before_capture": "a run appears in history; status updates",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E03",
+   "from": "J07-V01",
+   "to": "J07-V01",
+   "trigger": "pause / resume",
+   "expected_before_capture": "state persists; next run hides while paused",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E04",
+   "from": "J07-V04",
+   "to": "J07-V04",
+   "trigger": "open Projects with none",
+   "expected_before_capture": "empty copy says how projects start",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E05",
+   "from": "J07-V02",
+   "to": "J07-V02",
+   "trigger": "view a mixed list",
+   "expected_before_capture": "status shown once per row (group title not repeated as chip text)",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E06",
+   "from": "J07-V02",
+   "to": "J07-V03",
+   "trigger": "Transcript",
+   "expected_before_capture": "modal lists the supervision ledger; Esc closes",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E07",
+   "from": "J07-V02",
+   "to": "J07-V02",
+   "trigger": "Stop a running project",
+   "expected_before_capture": "status becomes cancelled; Stop disappears",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E08",
+   "from": "J07-V02",
+   "to": "J07-V02",
+   "trigger": "375 px",
+   "expected_before_capture": "rows stack; Stop >= 44 px",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  }
+ ]
+}

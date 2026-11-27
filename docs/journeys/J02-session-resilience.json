@@ -1,0 +1,195 @@
+{
+ "flow": "J02-session-resilience",
+ "title": "The connection and the session go wrong",
+ "personas": [
+  "P1",
+  "P3"
+ ],
+ "vertices": [
+  {
+   "id": "J02-V01",
+   "name": "live",
+   "desc": "Connected",
+   "invariant": "no banner; messages stream"
+  },
+  {
+   "id": "J02-V02",
+   "name": "reconnecting",
+   "desc": "Socket down, retrying",
+   "invariant": "banner says reconnecting and how long"
+  },
+  {
+   "id": "J02-V03",
+   "name": "signed-out",
+   "desc": "Session ended",
+   "invariant": "sign-in card; nothing keeps dialling"
+  },
+  {
+   "id": "J02-V04",
+   "name": "chat-gone",
+   "desc": "Chat deleted elsewhere",
+   "invariant": "toast once, lands on the anchor"
+  },
+  {
+   "id": "J02-V05",
+   "name": "server-error",
+   "desc": "API 500 / unreachable",
+   "invariant": "toast with one readable sentence"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J02-E01",
+   "from": "J02-V01",
+   "to": "J02-V02",
+   "trigger": "the socket drops",
+   "expected_before_capture": "banner 'reconnecting…', retries back off 1,2,4,8,15,30 s",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J02-E02",
+   "from": "J02-V02",
+   "to": "J02-V01",
+   "trigger": "the server comes back",
+   "expected_before_capture": "banner clears; only missed rows are replayed (?after=)",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J02-E03",
+   "from": "J02-V01",
+   "to": "J02-V03",
+   "trigger": "server closes 4401",
+   "expected_before_capture": "sign-in card shown, zero further dials",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J02-E04",
+   "from": "J02-V01",
+   "to": "J02-V04",
+   "trigger": "server closes 4404",
+   "expected_before_capture": "one toast, anchor chat opens, no loop",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J02-E05",
+   "from": "J02-V01",
+   "to": "J02-V03",
+   "trigger": "API answers 401 on any poll",
+   "expected_before_capture": "sign-in card (not a blank screen)",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J02-E06",
+   "from": "J02-V01",
+   "to": "J02-V05",
+   "trigger": "API answers 500",
+   "expected_before_capture": "toast reads 'internal error', no stack/paths",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J02-E07",
+   "from": "J02-V01",
+   "to": "J02-V05",
+   "trigger": "fetch cannot reach the server",
+   "expected_before_capture": "toast reads 'can't reach the server…', not 'Failed to fetch'",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J02-E08",
+   "from": "J02-V02",
+   "to": "J02-V02",
+   "trigger": "send while the socket is down",
+   "expected_before_capture": "not sent; draft stays; toast says so",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J02-E09",
+   "from": "J02-V01",
+   "to": "J02-V02",
+   "trigger": "go offline then back online",
+   "expected_before_capture": "reconnects at once on 'online', not after the long backoff",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J02-E10",
+   "from": "J02-V01",
+   "to": "J02-V01",
+   "trigger": "server restarts mid-turn",
+   "expected_before_capture": "transcript gets one 'interrupted' row, Stop button clears",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J02-E11",
+   "from": "J02-V03",
+   "to": "J02-V01",
+   "trigger": "sign in again",
+   "expected_before_capture": "returns to the app; no stale chat content from the other account",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P2"
+   ]
+  }
+ ]
+}

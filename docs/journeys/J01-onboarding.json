@@ -1,0 +1,244 @@
+{
+ "flow": "J01-onboarding",
+ "title": "First run: from signed-out to a working chat",
+ "personas": [
+  "P1",
+  "P2",
+  "P3"
+ ],
+ "vertices": [
+  {
+   "id": "J01-V01",
+   "name": "auth-login",
+   "desc": "Sign-in card",
+   "invariant": "brand, labelled email+password, one primary action, link to register"
+  },
+  {
+   "id": "J01-V02",
+   "name": "auth-register",
+   "desc": "Create-account card",
+   "invariant": "same card, 6+ chars hint, autocomplete=new-password"
+  },
+  {
+   "id": "J01-V03",
+   "name": "auth-error",
+   "desc": "Auth card with a failure",
+   "invariant": "plain-language message, form values kept, no HTTP codes"
+  },
+  {
+   "id": "J01-V04",
+   "name": "settings-first",
+   "desc": "Settings, first run",
+   "invariant": "endpoint form is the first thing; says why it is needed"
+  },
+  {
+   "id": "J01-V05",
+   "name": "chat-no-endpoint",
+   "desc": "Chat, no model configured",
+   "invariant": "empty state names the problem and offers Configure model"
+  },
+  {
+   "id": "J01-V06",
+   "name": "chat-error-endpoint",
+   "desc": "Chat error: endpoint missing",
+   "invariant": "error bubble carries an Open Settings action"
+  },
+  {
+   "id": "J01-V07",
+   "name": "chat-ready",
+   "desc": "Chat with a working endpoint",
+   "invariant": "composer enabled, status 'ready'"
+  },
+  {
+   "id": "J01-V08",
+   "name": "chat-greeting",
+   "desc": "Persona greeting",
+   "invariant": "agent greets once in the anchor chat"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J01-E01",
+   "from": "START",
+   "to": "J01-V01",
+   "trigger": "open the app with no session",
+   "expected_before_capture": "sign-in card, no flash of the app shell",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J01-E02",
+   "from": "J01-V01",
+   "to": "J01-V02",
+   "trigger": "click 'Sign up'",
+   "expected_before_capture": "same card, heading 'Create account', 6+ characters hint",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J01-E03",
+   "from": "J01-V02",
+   "to": "J01-V03",
+   "trigger": "submit an invalid email",
+   "expected_before_capture": "readable message (no '400'), email field keeps its text",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J01-E04",
+   "from": "J01-V02",
+   "to": "J01-V04",
+   "trigger": "submit valid details",
+   "expected_before_capture": "lands on Settings with the endpoint card on top",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J01-E05",
+   "from": "J01-V01",
+   "to": "J01-V03",
+   "trigger": "submit a wrong password",
+   "expected_before_capture": "'invalid email or password' visible and announced (role=alert)",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J01-E06",
+   "from": "J01-V01",
+   "to": "J01-V07",
+   "trigger": "submit valid credentials",
+   "expected_before_capture": "app shell with the anchor chat open",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J01-E07",
+   "from": "J01-V04",
+   "to": "J01-V05",
+   "trigger": "open Chat before saving an endpoint",
+   "expected_before_capture": "empty state 'No model configured' + Configure model button",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J01-E08",
+   "from": "J01-V05",
+   "to": "J01-V06",
+   "trigger": "(API) send a message with no endpoint",
+   "expected_before_capture": "error bubble with Open Settings -> button",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J01-E09",
+   "from": "J01-V04",
+   "to": "J01-V07",
+   "trigger": "save base URL + model",
+   "expected_before_capture": "toast 'saved'; avatar status ready; composer usable",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J01-E10",
+   "from": "J01-V07",
+   "to": "J01-V08",
+   "trigger": "first visit on a fresh account with a model",
+   "expected_before_capture": "one greeting from the agent; none on reload",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J01-E11",
+   "from": "J01-V01",
+   "to": "J01-V01",
+   "trigger": "press Enter in the password field",
+   "expected_before_capture": "form submits (no click needed)",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J01-E12",
+   "from": "J01-V01",
+   "to": "J01-V01",
+   "trigger": "load at 375 px",
+   "expected_before_capture": "card fits, no horizontal scroll, inputs >= 44 px tall",
+   "oracle": [
+    "pixel",
+    "structural"
+   ],
+   "personas": [
+    "P3"
+   ]
+  }
+ ]
+}

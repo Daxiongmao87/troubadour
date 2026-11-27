@@ -1,0 +1,172 @@
+{
+ "flow": "J10-shell-navigation",
+ "title": "Getting around",
+ "personas": [
+  "P1",
+  "P3",
+  "P4"
+ ],
+ "vertices": [
+  {
+   "id": "J10-V01",
+   "name": "desktop",
+   "desc": "Desktop layout",
+   "invariant": "sidebar + header tabs + content"
+  },
+  {
+   "id": "J10-V02",
+   "name": "drawer",
+   "desc": "Mobile drawer",
+   "invariant": "sidebar over a scrim"
+  },
+  {
+   "id": "J10-V03",
+   "name": "sheet",
+   "desc": "Menu / modal open",
+   "invariant": "focus trapped, Esc closes"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J10-E01",
+   "from": "J10-V01",
+   "to": "J10-V01",
+   "trigger": "switch every tab",
+   "expected_before_capture": "header height never changes; active tab obvious; content restores its scroll",
+   "oracle": [
+    "pixel",
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J10-E02",
+   "from": "J10-V01",
+   "to": "J10-V01",
+   "trigger": "new chat",
+   "expected_before_capture": "row appears and opens; title becomes the first message",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J10-E03",
+   "from": "J10-V01",
+   "to": "J10-V01",
+   "trigger": "rename a chat",
+   "expected_before_capture": "modal pre-filled; Enter saves",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J10-E04",
+   "from": "J10-V01",
+   "to": "J10-V01",
+   "trigger": "delete a chat",
+   "expected_before_capture": "undo toast for 5 s; undone chat returns",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J10-E05",
+   "from": "J10-V01",
+   "to": "J10-V02",
+   "trigger": "hamburger at 375",
+   "expected_before_capture": "sidebar slides over scrim; tapping scrim closes",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J10-E06",
+   "from": "J10-V02",
+   "to": "J10-V01",
+   "trigger": "choose a chat",
+   "expected_before_capture": "drawer closes, chat opens",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J10-E07",
+   "from": "J10-V01",
+   "to": "J10-V01",
+   "trigger": "reload on a non-chat tab",
+   "expected_before_capture": "returns to the same tab",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J10-E08",
+   "from": "J10-V01",
+   "to": "J10-V03",
+   "trigger": "open a row menu",
+   "expected_before_capture": "Esc closes; focus returns to the trigger",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P4"
+   ]
+  },
+  {
+   "id": "J10-E09",
+   "from": "J10-V01",
+   "to": "J10-V01",
+   "trigger": "show/hide agent chats",
+   "expected_before_capture": "preference persists",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J10-E10",
+   "from": "J10-V01",
+   "to": "J10-V01",
+   "trigger": "tab bar at 375",
+   "expected_before_capture": "every tab reachable; badges visible; no clipped labels",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  }
+ ]
+}

@@ -131,11 +131,11 @@ check("feed limit is capped", r.status_code == 200 and len(items) <= 500,
       f"{len(items)} items")
 
 # --- static delivery ---------------------------------------------------------
-r = c.get("/app.js", headers={"accept-encoding": "gzip"})
-check("app.js revalidates (no-cache)",
+r = c.get("/core.js", headers={"accept-encoding": "gzip"})
+check("core.js revalidates (no-cache)",
       "no-cache" in r.headers.get("cache-control", ""),
       str(r.headers.get("cache-control")))
-check("app.js is gzipped", r.headers.get("content-encoding") == "gzip",
+check("core.js is gzipped", r.headers.get("content-encoding") == "gzip",
       str(r.headers.get("content-encoding")))
 r2 = c.get("/", headers={"accept-encoding": "gzip"})
 check("index.html revalidates (no-cache)",
