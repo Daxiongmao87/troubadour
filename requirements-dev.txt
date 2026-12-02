@@ -2,8 +2,8 @@
 -r requirements.txt
 # fastapi.testclient (the in-process suites). On Starlette 1.x the client
 # prefers the `httpx2` package and falls back to this one with a warning.
-httpx==0.28.1
+httpx==0.29.0
 # Browser suites (pixel, journeys): after installing, run `playwright install chromium`.
-playwright==1.60.0
+playwright==1.65.2
 # Dependency audit: pip-audit -r requirements.txt
 pip-audit
