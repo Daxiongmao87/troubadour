@@ -1,0 +1,253 @@
+{
+ "flow": "J09-settings",
+ "title": "Settings",
+ "personas": [
+  "P1",
+  "P2",
+  "P3",
+  "P4"
+ ],
+ "vertices": [
+  {
+   "id": "J09-V01",
+   "name": "form",
+   "desc": "Settings",
+   "invariant": "grouped sections, each labelled"
+  },
+  {
+   "id": "J09-V02",
+   "name": "dirty",
+   "desc": "Memory file edited",
+   "invariant": "unsaved marker"
+  },
+  {
+   "id": "J09-V03",
+   "name": "saved",
+   "desc": "Saved",
+   "invariant": "confirmation without a modal"
+  },
+  {
+   "id": "J09-V04",
+   "name": "invalid",
+   "desc": "Field rejected",
+   "invariant": "message next to the field"
+  },
+  {
+   "id": "J09-V05",
+   "name": "interests",
+   "desc": "what the agent has inferred from chats, listed in Settings",
+   "invariant": "topic, kind, state, last mentioned; evidence quoted and folded; Remove sticks"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J09-E01",
+   "from": "J09-V01",
+   "to": "J09-V03",
+   "trigger": "save endpoint",
+   "expected_before_capture": "toast; API key shows masked; blank keeps stored key",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J09-E02",
+   "from": "J09-V01",
+   "to": "J09-V04",
+   "trigger": "enter a non-https/garbage URL or a 10k-char value",
+   "expected_before_capture": "server message shown on the field",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J09-E03",
+   "from": "J09-V01",
+   "to": "J09-V02",
+   "trigger": "type in a memory file",
+   "expected_before_capture": "dirty marker; leaving asks to discard",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J09-E04",
+   "from": "J09-V02",
+   "to": "J09-V03",
+   "trigger": "Save",
+   "expected_before_capture": "marker clears; mtime stamp updates",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J09-E05",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "quiet hours with an invalid time",
+   "expected_before_capture": "specific message; not saved",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J09-E06",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "add / rotate / delete a vault secret",
+   "expected_before_capture": "names only; value never shown after save",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J09-E07",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "toggle theme",
+   "expected_before_capture": "applies at once; persists after reload",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J09-E08",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "375 px",
+   "expected_before_capture": "sections stack; no horizontal scroll",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J09-E09",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "tab through every field",
+   "expected_before_capture": "every control has a visible focus ring and an accessible name",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P4"
+   ]
+  },
+  {
+   "id": "J09-E10",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "sign out",
+   "expected_before_capture": "returns to sign-in; back button shows nothing private",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J09-E11",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "a second account opens Settings",
+   "expected_before_capture": "sees only its own endpoint, secrets and memory",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P2"
+   ]
+  },
+  {
+   "id": "J09-E12",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "open Settings and read it top to bottom",
+   "expected_before_capture": "eleven groups in the order LLM endpoint, Agent, Proactive, Interests, Memory files, Secrets, Access & invites, Notifications, Nodes, Android app, Appearance; the rail lists the same order; each group says in one line what it is for; a Save button never touches the next sub-section (>= 24 px clear); the API key and its Show share one row",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J09-E13",
+   "from": "J09-V01",
+   "to": "J09-V05",
+   "trigger": "read Interests: open the evidence, follow a quote, Show all, Remove one",
+   "expected_before_capture": "rows read topic / kind / state / last mentioned; 'From N messages' opens quoted excerpts with the chat and date; a quote opens that chat; Show all reveals the rest; Remove drops the row and it does not return on reload",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J09-E14",
+   "from": "J09-V01",
+   "to": "J09-V03",
+   "trigger": "agent runs identity.set to update name and circular avatar; owner then clicks Reset avatar in Settings -> Agent",
+   "expected_before_capture": "header repaints new name and circular avatar live without page reload, stays circular at 375 px, and Reset avatar restores the letter fallback immediately",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J09-E15",
+   "from": "J09-V01",
+   "to": "J09-V04",
+   "trigger": "owner manages saved card templates in Settings -> Agent and tries saving a private/LAN LLM base URL without an operator allowlist",
+   "expected_before_capture": "saved card templates list renders with Edit/Delete controls and deletes cleanly; private/LAN endpoint is refused by the SSRF guard with a plain-language error toast",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  }
+ ]
+}

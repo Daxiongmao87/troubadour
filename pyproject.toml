@@ -1,0 +1,13 @@
+# Troubadour project metadata. This file owns the version string only
+# (the manifest is the authoritative version). Runtime dependencies keep their single
+# authoritative home in requirements.txt; the app runs from source
+# (scripts/run.sh) and is never pip-installed, so no [build-system]
+# table is declared.
+[project]
+name = "troubadour"
+version = "1.0.0"
+description = "Self-hostable personal AI assistant: accounts, per-account Linux sandboxes, agent on any OpenAI-compatible endpoint"
+requires-python = ">=3.12"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]

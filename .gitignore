@@ -1,0 +1,24 @@
+# configuration and environment — real values never committed
+.env
+.env.*
+!.env.example
+*.local
+
+# build/runtime artifacts
+*.db
+*.db-wal
+*.db-shm
+vault.json
+.pytest_cache/
+__pycache__/
+*.pyc
+.venv/
+data/
+tmp/
+*.sqlite3
+*.log
+
+# ephemeral verification evidence
+shots/
+*.png.tmp
+logs/

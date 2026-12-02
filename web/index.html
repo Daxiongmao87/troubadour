@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Troubadour</title>
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/shell.css">
+  <link rel="stylesheet" href="css/chat.css">
+  <link rel="stylesheet" href="css/cards.css">
+  <link rel="stylesheet" href="css/views.css">
+  <link rel="stylesheet" href="css/overlays.css">
+  <link rel="stylesheet" href="css/preview.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+<body>
+  <div id="app" class="app"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <!-- classic scripts, one shared global scope, order matters: each file
+       may call earlier ones at load time, later ones only at run time;
+       sandbox.js ends with the boot call, so it stays last. -->
+  <script src="icons.js"></script>
+  <script src="markdown.js"></script>
+  <script src="core.js"></script>
+  <script src="shell.js"></script>
+  <script src="chat.js"></script>
+  <script src="preview.js"></script>
+  <script src="chat-rows.js"></script>
+  <script src="cards.js"></script>
+  <script src="streaming.js"></script>
+  <script src="feed.js"></script>
+  <script src="feed-ticker.js"></script>
+  <script src="project-cycle.js"></script>
+  <script src="project-review.js"></script>
+  <script src="views.js"></script>
+  <script src="access.js"></script>
+  <script src="settings-notifications.js"></script>
+  <script src="settings-nodes.js"></script>
+  <script src="settings.js"></script>
+  <script src="android.js"></script>
+  <script src="sandbox.js"></script>
+</body>
+</html>

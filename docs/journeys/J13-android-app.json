@@ -1,0 +1,502 @@
+{
+ "flow": "J13",
+ "title": "The Android app: setup, connection, offline, notifications, updates",
+ "personas": [
+  "P1",
+  "P2",
+  "P3",
+  "P4"
+ ],
+ "coverage_target": "edge (every transition once); edge-pairs are not claimed",
+ "vertices": [
+  {
+   "id": "J13-V01",
+   "name": "first run",
+   "desc": "no server address stored yet",
+   "invariant": "native setup screen: labelled address field, Connect button, one sentence on what to enter; no web content"
+  },
+  {
+   "id": "J13-V02",
+   "name": "checking",
+   "desc": "Connect pressed",
+   "invariant": "button disabled and reads 'Checking…'; the field keeps the text"
+  },
+  {
+   "id": "J13-V03",
+   "name": "address error",
+   "desc": "the address is not a URL, does not answer, answers but is not Troubadour, or fails TLS",
+   "invariant": "a plain-language message naming which of those it was; the text stays editable; focus returns to the field; TalkBack announces the message"
+  },
+  {
+   "id": "J13-V04",
+   "name": "http warning",
+   "desc": "a reachable Troubadour server at an http:// address",
+   "invariant": "one warning that the connection is not encrypted, with 'Use anyway' and 'Back'; nothing is stored until 'Use anyway'"
+  },
+  {
+   "id": "J13-V05",
+   "name": "sign-in",
+   "desc": "connected, no session",
+   "invariant": "the server's own sign-in page, drawn from the APK's bundled UI; a 'Change server' link is present"
+  },
+  {
+   "id": "J13-V06",
+   "name": "online",
+   "desc": "signed in, server reachable",
+   "invariant": "the shell; chats, Feed and approvals load"
+  },
+  {
+   "id": "J13-V07",
+   "name": "offline, saved",
+   "desc": "signed in, server unreachable, a copy was saved",
+   "invariant": "the shell draws; the connection line says 'offline — showing what was saved'; chats and Feed show what was last seen; works for http and https addresses"
+  },
+  {
+   "id": "J13-V08",
+   "name": "offline, nothing saved",
+   "desc": "server unreachable and nothing saved yet",
+   "invariant": "a message naming the address that cannot be reached, with Retry and Change server; never a blank screen and never the sign-in form pretending to work"
+  },
+  {
+   "id": "J13-V09",
+   "name": "outbox",
+   "desc": "a message sent while offline",
+   "invariant": "a pending row 'waiting for a connection'; it survives closing the app; it is sent once, by itself, when the server answers"
+  },
+  {
+   "id": "J13-V10",
+   "name": "session ended",
+   "desc": "the session expired (7 days) or was signed out elsewhere",
+   "invariant": "the sign-in page; the background check posts one 'Sign in to Troubadour' notification, not one per run"
+  },
+  {
+   "id": "J13-V11",
+   "name": "notification",
+   "desc": "a Feed row became visible while the app is in the background",
+   "invariant": "an Android notification with the row's title and body within ~15 minutes; the first check after install or a server change posts nothing"
+  },
+  {
+   "id": "J13-V12",
+   "name": "opened from a notification",
+   "desc": "notification tapped",
+   "invariant": "the app opens on the Feed"
+  },
+  {
+   "id": "J13-V13",
+   "name": "update offered",
+   "desc": "the server built a newer APK signed with the same key as the installed app",
+   "invariant": "an 'Update' offer; tapping it downloads through the browser and Android installs it over the app"
+  },
+  {
+   "id": "J13-V14",
+   "name": "foreign app",
+   "desc": "the installed app was signed by a different server than the one it now talks to",
+   "invariant": "no update offer that cannot install; Settings explains why"
+  },
+  {
+   "id": "J13-V15",
+   "name": "change server",
+   "desc": "Change server chosen",
+   "invariant": "the setup screen with the current address filled in; a new address resets the notification cursor and the saved copy belongs to the address it came from"
+  },
+  {
+   "id": "J13-V16",
+   "name": "handed an address",
+   "desc": "the server's page opened troubadour://connect?server=…",
+   "invariant": "the setup screen with that address filled in and checked; nothing stored until the person confirms"
+  },
+  {
+   "id": "J13-V17",
+   "name": "newer web UI on the server",
+   "desc": "the server's web/ differs from the APK's bundle",
+   "invariant": "the app loads the UI from the server, never runs the older bundle against it"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J13-E01",
+   "from": "J13-V01",
+   "to": "J13-V02",
+   "trigger": "enter an https address of a Troubadour server, press Connect",
+   "expected_before_capture": "checking, then V05",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E02",
+   "from": "J13-V02",
+   "to": "J13-V05",
+   "trigger": "the server answers /api/android with a web_build",
+   "expected_before_capture": "sign-in page of that server",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E03",
+   "from": "J13-V01",
+   "to": "J13-V03",
+   "trigger": "enter text that is not an address ('my server')",
+   "expected_before_capture": "'That is not a web address…' ; field keeps the text",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P2",
+    "P4"
+   ]
+  },
+  {
+   "id": "J13-E04",
+   "from": "J13-V02",
+   "to": "J13-V03",
+   "trigger": "the address does not answer (wrong IP / VPN off)",
+   "expected_before_capture": "'Nothing answered at <address>…' naming the address",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2",
+    "P3"
+   ]
+  },
+  {
+   "id": "J13-E05",
+   "from": "J13-V02",
+   "to": "J13-V03",
+   "trigger": "the address answers but is not Troubadour (e.g. a router page)",
+   "expected_before_capture": "'<address> answered, but it is not a Troubadour server'",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E06",
+   "from": "J13-V02",
+   "to": "J13-V04",
+   "trigger": "the address is http:// and is a Troubadour server",
+   "expected_before_capture": "the unencrypted warning; nothing stored yet",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E07",
+   "from": "J13-V04",
+   "to": "J13-V05",
+   "trigger": "'Use anyway'",
+   "expected_before_capture": "the sign-in page over http",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J13-E08",
+   "from": "J13-V04",
+   "to": "J13-V01",
+   "trigger": "'Back'",
+   "expected_before_capture": "setup screen, address still in the field, nothing stored",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E09",
+   "from": "J13-V05",
+   "to": "J13-V06",
+   "trigger": "sign in",
+   "expected_before_capture": "the shell",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E10",
+   "from": "J13-V06",
+   "to": "J13-V07",
+   "trigger": "the server becomes unreachable, app cold-started",
+   "expected_before_capture": "shell from bundle + saved data + offline line (on an http address too)",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J13-E11",
+   "from": "J13-V07",
+   "to": "J13-V09",
+   "trigger": "send a message while offline",
+   "expected_before_capture": "pending row 'waiting for a connection'",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J13-E12",
+   "from": "J13-V09",
+   "to": "J13-V06",
+   "trigger": "the server answers again",
+   "expected_before_capture": "the message is sent exactly once; the row is replaced by the real message",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J13-E13",
+   "from": "J13-V06",
+   "to": "J13-V08",
+   "trigger": "first launch after setup with the server unreachable and nothing saved",
+   "expected_before_capture": "message naming the address, Retry, Change server",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2",
+    "P3"
+   ]
+  },
+  {
+   "id": "J13-E14",
+   "from": "J13-V08",
+   "to": "J13-V15",
+   "trigger": "Change server",
+   "expected_before_capture": "setup screen with the address filled in",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E15",
+   "from": "J13-V06",
+   "to": "J13-V10",
+   "trigger": "the session ends",
+   "expected_before_capture": "sign-in page; one sign-in notification from the background check",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2",
+    "P3"
+   ]
+  },
+  {
+   "id": "J13-E16",
+   "from": "J13-V06",
+   "to": "J13-V11",
+   "trigger": "a Feed row appears while the app is in the background",
+   "expected_before_capture": "a notification with its title (the first check after install posts nothing)",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J13-E17",
+   "from": "J13-V11",
+   "to": "J13-V12",
+   "trigger": "tap the notification",
+   "expected_before_capture": "the app opens the exact target where the notification lives: a Feed post on Feed (#feed), an approval on Approvals (#approvals), a project on Projects (#projects/<id>), or a chat message in its chat (#chat/<id>)",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J13-E18",
+   "from": "J13-V06",
+   "to": "J13-V13",
+   "trigger": "the server rebuilt its APK with the same key",
+   "expected_before_capture": "an Update offer inside the app",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E19",
+   "from": "J13-V06",
+   "to": "J13-V14",
+   "trigger": "the app talks to a server whose APK was signed with a different key",
+   "expected_before_capture": "no Update offer; Settings says why",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E20",
+   "from": "J13-V06",
+   "to": "J13-V15",
+   "trigger": "Settings → Android app → Change server",
+   "expected_before_capture": "setup screen with the current address",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J13-E21",
+   "from": "J13-V15",
+   "to": "J13-V02",
+   "trigger": "enter a different server's address",
+   "expected_before_capture": "checked like E01; after connecting, notifications come from the new server only",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J13-E22",
+   "from": "J13-V05",
+   "to": "J13-V16",
+   "trigger": "on the server's page in the phone browser, after installing: 'Open in the app'",
+   "expected_before_capture": "the app opens on setup with that address filled in",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E23",
+   "from": "J13-V16",
+   "to": "J13-V02",
+   "trigger": "confirm the handed address",
+   "expected_before_capture": "checked like E01",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E24",
+   "from": "J13-V06",
+   "to": "J13-V17",
+   "trigger": "the server's web UI was updated but the APK not rebuilt",
+   "expected_before_capture": "the UI loads from the server",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E25",
+   "from": "J13-V01",
+   "to": "J13-V05",
+   "trigger": "complete setup with a keyboard only, then with TalkBack",
+   "expected_before_capture": "every control reachable and named; focus visible; errors announced",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P4"
+   ]
+  },
+  {
+   "id": "J13-E26",
+   "from": "J13-V05",
+   "to": "J13-V16",
+   "trigger": "in the phone's own browser: sign in to the server, open Settings, tap 'Open the app'",
+   "expected_before_capture": "the installed app opens on setup with this server's address filled in",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P2"
+   ]
+  }
+ ],
+ "not_applicable": {
+  "two devices, same account": "the app adds no state of its own beyond the address and the saved copy; the server already handles two devices (J02)",
+  "role change mid-flow": "Troubadour has no roles",
+  "several addresses for one server (LAN + VPN) chosen automatically": "out of scope for this release: one address, changed with Change server (E20). Recorded so it is not silently dropped.",
+  "RTL / locales": "the web UI is English-only today; the app's own screens follow it"
+ }
+}

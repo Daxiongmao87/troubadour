@@ -1,0 +1,33 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. ...\n2. ..."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "0.2.0, or the output of `git rev-parse --short HEAD`"
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Docker version, Python version, browser, and the model endpoint you use (no keys).
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Server output around the failure. Remove anything private first.
+      render: text

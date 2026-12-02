@@ -1,0 +1,101 @@
+{
+ "flow": "J12-data-extremes",
+ "title": "Empty, one, and absurd",
+ "personas": [
+  "P1",
+  "P3"
+ ],
+ "vertices": [
+  {
+   "id": "J12-V01",
+   "name": "empty",
+   "desc": "Zero rows",
+   "invariant": "explained"
+  },
+  {
+   "id": "J12-V02",
+   "name": "one",
+   "desc": "One row",
+   "invariant": ""
+  },
+  {
+   "id": "J12-V03",
+   "name": "many",
+   "desc": "Hundreds of rows",
+   "invariant": "usable"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J12-E01",
+   "from": "J12-V01",
+   "to": "J12-V01",
+   "trigger": "new account, every tab",
+   "expected_before_capture": "each tab has an explanatory empty state",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J12-E02",
+   "from": "J12-V03",
+   "to": "J12-V03",
+   "trigger": "500 feed posts / 200 chats",
+   "expected_before_capture": "lists stay responsive; Feed pages; sidebar scrolls",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J12-E03",
+   "from": "J12-V02",
+   "to": "J12-V02",
+   "trigger": "a 200-char title on every list",
+   "expected_before_capture": "ellipsis or wrap, never overflow",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J12-E04",
+   "from": "J12-V02",
+   "to": "J12-V02",
+   "trigger": "an unbroken 300-char token in a message",
+   "expected_before_capture": "wraps inside the bubble at 375",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J12-E05",
+   "from": "J12-V02",
+   "to": "J12-V02",
+   "trigger": "HTML/JS-shaped titles and bodies",
+   "expected_before_capture": "shown as text everywhere",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  }
+ ]
+}

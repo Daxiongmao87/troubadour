@@ -1,0 +1,326 @@
+"""Chats and their append-only event log.
+
+One mixin of :class:`server.db.Store` (see server/db.py): it holds no state
+of its own and reaches the connection, the lock and the other mixins' methods
+through ``self``.
+"""
+
+import json
+import time
+
+from .base import (
+    ANCHOR_TITLE,
+    CHAT_KINDS,
+    StoreError,
+    _rolls_back,
+)
+
+
+class ChatsMixin:
+    """Chats, the anchored assistant chat, and the events written into them."""
+
+    # -- chats + events ------------------------------------------------------------
+
+    def chats_list(self, user_id, include_internal=False):
+        vis = "" if include_internal else " AND COALESCE(c.internal, 0) = 0"
+        rows = self._conn.execute(
+            "SELECT c.id, c.title, c.kind, COALESCE(c.internal, 0) AS internal, "
+            "c.updated_at, c.last_read_at, c.last_read_seq, "
+            "COALESCE(a.last_agent_at, 0) AS last_agent_at, "
+            "COALESCE(a.last_agent_seq, 0) AS last_agent_seq "
+            "FROM chats c "
+            "LEFT JOIN ("
+            "  SELECT chat_id, MAX(created_at) AS last_agent_at, "
+            "         MAX(seq) AS last_agent_seq "
+            "  FROM events "
+            "  WHERE type IN ('assistant_message', 'card', 'notice', "
+            "                 'assistant_partial') "
+            "     OR (type = 'attachment' AND "
+            "         COALESCE(json_extract(payload, '$.kind'), '') != 'frame') "
+            "  GROUP BY chat_id"
+            ") a ON a.chat_id = c.id "
+            f"WHERE c.user_id = ?{vis} ORDER BY CASE WHEN c.kind = 'assistant' "
+            "THEN 0 ELSE 1 END, c.updated_at DESC",
+            (user_id,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["internal"] = bool(d.get("internal"))
+            last_agent_seq = int(d.pop("last_agent_seq") or 0)
+            last_read_seq = int(d.pop("last_read_seq") or 0)
+            last_agent_at = float(d.get("last_agent_at") or 0)
+            last_read_at = float(d.get("last_read_at") or 0)
+            d["unread"] = False if d["internal"] else bool(
+                (last_agent_seq > last_read_seq)
+                or (last_agent_at > 0 and last_agent_at > last_read_at)
+            )
+            out.append(d)
+        return out
+
+    @_rolls_back
+    def chat_mark_read(self, user_id, chat_id):
+        """Record that the user focused ``chat_id`` now, clearing unread state."""
+        now = time.time()
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE chats SET "
+                "last_read_at = MAX(last_read_at, ?, COALESCE("
+                "  (SELECT MAX(created_at) FROM events WHERE chat_id = ?), 0)), "
+                "last_read_seq = MAX(last_read_seq, COALESCE("
+                "  (SELECT MAX(seq) FROM events WHERE chat_id = ?), 0)) "
+                "WHERE id = ? AND user_id = ?",
+                (now, chat_id, chat_id, chat_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = self._conn.execute(
+                "SELECT last_read_at FROM chats WHERE id = ? AND user_id = ?",
+                (chat_id, user_id)).fetchone()
+        return float(row["last_read_at"]) if row else now
+
+    @_rolls_back
+    def _insert_chat(self, user_id, title, kind, internal=False):
+        now = self._now()
+        now_f = time.time()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO chats (user_id, title, kind, internal, created_at, "
+                "updated_at, last_read_at, last_read_seq) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+                (user_id, title or "New chat", kind, 1 if internal else 0, now, now, now_f))
+            self._conn.commit()
+        return self.chat_get(user_id, cur.lastrowid)
+
+    @_rolls_back
+    def chat_create(self, user_id, title, kind="side", internal=False):
+        """A new chat owned by ``user_id`` -- never an anchor.
+
+        gh #64: the default was ``main``, a stamp meaning "this row
+        predates #48" rather than "a primary chat", and the sidebar paid
+        a heading for it. gh #63: the anchor is minted by
+        :meth:`create_user` and :meth:`assistant_chat` through
+        :meth:`_insert_chat`, so no caller can hand a second
+        ``assistant`` row into existence through this door.
+        """
+        if kind not in CHAT_KINDS:
+            raise StoreError(f"unknown chat kind {kind!r}")
+        if kind == "assistant":
+            raise StoreError("the assistant anchor is not created here")
+        return self._insert_chat(user_id, title, kind, internal=internal)
+
+    @_rolls_back
+    def internal_channel(self, user_id, title="Scheduled tasks"):
+        """Return/create an invisible internal background channel (#38)."""
+        row = self._conn.execute(
+            "SELECT id FROM chats WHERE user_id = ? AND kind = 'agent' "
+            "AND COALESCE(internal, 0) = 1 AND title = ? ORDER BY id ASC LIMIT 1",
+            (user_id, title)).fetchone()
+        if row is not None:
+            return int(row["id"])
+        return int(self._insert_chat(user_id, title, "agent", internal=True)["id"])
+
+    def chat_get(self, user_id, chat_id):
+        row = self._conn.execute(
+            "SELECT id, user_id, title, kind, COALESCE(internal, 0) AS internal, "
+            "created_at, updated_at FROM chats WHERE id = ? AND user_id = ?",
+            (chat_id, user_id)).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        d["internal"] = bool(d.get("internal"))
+        return d
+
+    @_rolls_back
+    def chat_touch(self, user_id, chat_id):
+        """gh #47: a scoped chat.read counts as activity on the chat
+        it reads: bump updated_at so recency-ordered lists reflect
+        it. Carries the same-user predicate (WHERE user_id): a
+        foreign id updates nothing."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE chats SET updated_at = ? "
+                "WHERE id = ? AND user_id = ?",
+                (self._now(), chat_id, user_id))
+            self._conn.commit()
+
+    def _guard_assistant(self, user_id, chat_id, verb):
+        """The anchor is fixed (gh #48): rename and delete refuse it."""
+        row = self._conn.execute(
+            "SELECT kind FROM chats WHERE id = ? AND user_id = ?",
+            (chat_id, user_id)).fetchone()
+        if row and row["kind"] == "assistant":
+            raise StoreError(f"the assistant chat cannot be {verb}")
+
+    @_rolls_back
+    def chat_delete(self, user_id, chat_id):
+        self._guard_assistant(user_id, chat_id, "deleted")
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM chats WHERE id = ? AND user_id = ?",
+                (chat_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("chat not found")
+
+    @_rolls_back
+    def chat_rename(self, user_id, chat_id, title):
+        self._guard_assistant(user_id, chat_id, "renamed")
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE chats SET title = ?, updated_at = ? WHERE id = ? "
+                "AND user_id = ?", (title, self._now(), chat_id, user_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("chat not found")
+        return self.chat_get(user_id, chat_id)
+
+    @_rolls_back
+    def chat_set_title_if_default(self, user_id, chat_id, title):
+        with self._lock:
+            self._conn.execute(
+                "UPDATE chats SET title = ?, updated_at = ? WHERE id = ? "
+                "AND user_id = ? AND title = 'New chat'",
+                (title, self._now(), chat_id, user_id))
+            self._conn.commit()
+
+    def assistant_chat(self, user_id):
+        """The anchored main chat (gh #48). One per user; created on
+        demand so a read between migration steps never fails."""
+        row = self._conn.execute(
+            "SELECT id FROM chats WHERE user_id = ? AND kind = "
+            "'assistant' ORDER BY id LIMIT 1", (user_id,)).fetchone()
+        if row:
+            return row["id"]
+        return self._insert_chat(user_id, ANCHOR_TITLE, "assistant")["id"]
+
+    def is_fresh(self, user_id):
+        """First-login state (gh #48): no HUMAN turn anywhere and an
+        empty SOUL. Engine-source turns are not human context (gh
+        #42), so a cron or greeting that ran before the user's first
+        visit does not consume freshness.
+
+        SOUL is empty when it still holds only the seed template."""
+        row = self._conn.execute(
+            "SELECT 1 FROM events e JOIN chats c ON e.chat_id = c.id"
+            " WHERE c.user_id = ? AND e.type = 'user_message'"
+            " AND COALESCE(json_extract(e.payload, '$.source'), 'user')"
+            " != 'engine' LIMIT 1", (user_id,)).fetchone()
+        if row:
+            return False
+        return self.memory_read(user_id, "SOUL").strip() == "# SOUL"
+
+    @_rolls_back
+    def claim_greeting(self, user_id):
+        """Atomically take the one-shot greeting claim (gh #48)."""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE settings SET greeted_at = ? WHERE user_id = ?"
+                " AND greeted_at = 0", (self._now(), user_id))
+            self._conn.commit()
+            return cur.rowcount == 1
+
+    @_rolls_back
+    def events_append(self, chat_id, type, payload):
+        with self._lock:
+            seq = self._conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM events "
+                "WHERE chat_id = ?", (chat_id,)).fetchone()[0]
+            now = self._now()
+            cur = self._conn.execute(
+                "INSERT INTO events (chat_id, seq, type, payload, "
+                "created_at) VALUES (?, ?, ?, ?, ?)",
+                (chat_id, seq, type, json.dumps(payload), now))
+            self._conn.execute(
+                "UPDATE chats SET updated_at = ? WHERE id = ?",
+                (now, chat_id))
+            self._conn.commit()
+        return {"id": cur.lastrowid, "chat_id": chat_id, "seq": seq,
+                "type": type, "payload": payload, "created_at": now}
+
+    def events_last_seq(self, chat_id):
+        """Highest stored seq in this chat (0 when empty). Taken before
+        a turn is submitted, it is the tip that scopes digest harvests
+        to the events the turn itself stores (gh #53)."""
+        row = self._conn.execute(
+            "SELECT MAX(seq) FROM events WHERE chat_id = ?",
+            (chat_id,)).fetchone()
+        return int(row[0] or 0)
+
+    def events_after(self, chat_id, after_seq=0, limit=None):
+        sql = ("SELECT id, chat_id, seq, type, payload, created_at "
+               "FROM events WHERE chat_id = ? AND seq > ? "
+               "ORDER BY seq ASC")
+        args = [chat_id, after_seq]
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(int(limit))
+        rows = self._conn.execute(sql, args).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["payload"] = json.loads(d["payload"])
+            out.append(d)
+        return out
+
+    def events_recall(self, user_id, like=None, chat_id=None,
+                      types=None, after_id=0, limit=200):
+        """gh #71: owner-scoped search over stored event payloads.
+        The owner predicate joins through chats.user_id inside the
+        WHERE clause -- filtering a cross-user scan afterwards
+        would make result counts an existence oracle for other
+        users' chats. LIKE over the JSON payload scans; at this
+        table's size that is the honest first step (FTS5 is the
+        documented follow-up on the issue). `like` arrives with
+        the caller's LIKE metacharacters already escaped."""
+        sql = ("SELECT e.id, e.chat_id, e.seq, e.type, e.payload "
+               "FROM events e JOIN chats c ON c.id = e.chat_id "
+               "WHERE c.user_id = ? AND e.id > ?")
+        args = [user_id, int(after_id)]
+        if chat_id is not None:
+            sql += " AND e.chat_id = ?"
+            args.append(int(chat_id))
+        if types:
+            sql += (" AND e.type IN ("
+                    + ",".join("?" * len(types)) + ")")
+            args.extend(types)
+        if like:
+            sql += " AND e.payload LIKE ? ESCAPE '\\'"
+            args.append(f"%{like}%")
+        sql += " ORDER BY e.id ASC LIMIT ?"
+        args.append(int(limit))
+        rows = self._conn.execute(sql, args).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["payload"] = json.loads(d["payload"])
+            out.append(d)
+        return out
+
+    def event_at(self, chat_id, seq):
+        """One event by (chat_id, seq) -- the chat:seq handle the
+        recall scout hands the drill (gh #71). Payload decoded
+        like events_after; None when the address is not there."""
+        r = self._conn.execute(
+            "SELECT id, chat_id, seq, type, payload, created_at "
+            "FROM events WHERE chat_id = ? AND seq = ?",
+            (chat_id, int(seq))).fetchone()
+        if r is None:
+            return None
+        d = dict(r)
+        d["payload"] = json.loads(d["payload"])
+        return d
+
+    def recent_user_messages(self, user_id, limit=30):
+        """Return bounded, account-scoped excerpts of human chat messages."""
+        rows = self._conn.execute(
+            "SELECT e.chat_id, e.seq, e.created_at, e.payload "
+            "FROM events e JOIN chats c ON c.id = e.chat_id "
+            "WHERE c.user_id = ? AND e.type = 'user_message' "
+            "AND COALESCE(json_extract(e.payload, '$.source'), 'user') = 'user' "
+            "ORDER BY e.id DESC LIMIT ?", (user_id, limit)).fetchall()
+        return [
+            {"chat_id": row["chat_id"], "seq": row["seq"],
+             "created_at": row["created_at"],
+             "text": (json.loads(row["payload"]).get("text") or "")[:1000]}
+            for row in rows
+        ]

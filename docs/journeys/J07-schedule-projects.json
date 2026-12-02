@@ -1,0 +1,196 @@
+{
+ "flow": "J07-schedule-projects",
+ "title": "Scheduled tasks and projects",
+ "personas": [
+  "P1"
+ ],
+ "vertices": [
+  {
+   "id": "J07-V01",
+   "name": "cron-list",
+   "desc": "Scheduled tasks in Settings/Feed",
+   "invariant": "next run in words"
+  },
+  {
+   "id": "J07-V02",
+   "name": "projects",
+   "desc": "Projects tab",
+   "invariant": "grouped by status"
+  },
+  {
+   "id": "J07-V03",
+   "name": "transcript",
+   "desc": "Project transcript modal",
+   "invariant": "read-only, closes with Esc"
+  },
+  {
+   "id": "J07-V04",
+   "name": "projects-empty",
+   "desc": "No projects",
+   "invariant": "empty copy"
+  },
+  {
+   "id": "J07-V05",
+   "name": "projects-review-modal",
+   "desc": "Stakeholder review modal and formatted Markdown Briefing modal for a project",
+   "invariant": "compact card links deliverables; Inspect review modal shows full summary, verdicts, checks, and Accept/Request changes actions"
+  },
+  {
+   "id": "J07-V06",
+   "name": "projects-work-cycle",
+   "desc": "Managed project work cycle modal with 4-stage progress, TODO DAG, dynamic validations, N/A reasons, and final review",
+   "invariant": "card shows compact 4-stage progress without clutter; Work cycle modal expands TODO criteria, evidence, N/A reasons, remediation history, and final review"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J07-E01",
+   "from": "J07-V01",
+   "to": "J07-V01",
+   "trigger": "add a task with a bad schedule",
+   "expected_before_capture": "field-level message, nothing saved",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E02",
+   "from": "J07-V01",
+   "to": "J07-V01",
+   "trigger": "Run now",
+   "expected_before_capture": "a run appears in history; status updates",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E03",
+   "from": "J07-V01",
+   "to": "J07-V01",
+   "trigger": "pause / resume",
+   "expected_before_capture": "state persists; next run hides while paused",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E04",
+   "from": "J07-V04",
+   "to": "J07-V04",
+   "trigger": "open Projects with none",
+   "expected_before_capture": "empty copy says how projects start",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E05",
+   "from": "J07-V02",
+   "to": "J07-V02",
+   "trigger": "view a mixed list",
+   "expected_before_capture": "status shown once per row (group title not repeated as chip text)",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E06",
+   "from": "J07-V02",
+   "to": "J07-V03",
+   "trigger": "Transcript",
+   "expected_before_capture": "modal lists the supervision ledger; Esc closes",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E07",
+   "from": "J07-V02",
+   "to": "J07-V02",
+   "trigger": "Stop a running project",
+   "expected_before_capture": "status becomes cancelled; Stop disappears",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E08",
+   "from": "J07-V02",
+   "to": "J07-V02",
+   "trigger": "375 px",
+   "expected_before_capture": "rows stack; Stop >= 44 px",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J07-E09",
+   "from": "J07-V02",
+   "to": "J07-V05",
+   "trigger": "open Inspect review on a stakeholder_review project, inspect verdicts and deliverable cards, then Accept",
+   "expected_before_capture": "review modal renders bounded Markdown summary, Met/Unmet verdicts, deliverable file cards, and Accept moves the project to done",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J07-E10",
+   "from": "J07-V02",
+   "to": "J07-V02",
+   "trigger": "open the formatted Briefing modal (toggling Raw view), archive a finished project, then restore it from Archived",
+   "expected_before_capture": "Briefing modal renders formatted Markdown and toggles Raw text; Archive moves the project out of active list and Restore brings it back",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E11",
+   "from": "J07-V02",
+   "to": "J07-V06",
+   "trigger": "inspect a managed project's 4-stage work-cycle progress strip and open its Work cycle modal",
+   "expected_before_capture": "card shows compact 4-stage progress (Implemented/Verified/Manager accepted/Final review); Work cycle modal displays dependency-aware TODOs, dynamic validation categories with evidence refs and justified N/A reasons, remediation history, and integrated final review without horizontal overflow",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,189 @@
+/* Troubadour web UI - Detected artifact thumbnail strip & unified file preview modal. */
+
+.file-strip {
+  display: flex; flex-wrap: wrap; gap: 10px;
+  margin-top: 10px; max-width: 100%;
+}
+
+.file-card {
+  display: flex; flex-direction: column; width: 176px; max-width: 100%;
+  flex: 0 1 176px; min-width: 0; cursor: pointer;
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); overflow: hidden;
+  box-shadow: var(--shadow-1);
+  transition: border-color 0.14s, transform 0.14s, box-shadow 0.14s;
+}
+.file-card:hover {
+  border-color: var(--primary);
+  box-shadow: var(--shadow-2);
+  transform: translateY(-1px);
+}
+.file-card:focus-visible { outline: var(--focus); outline-offset: var(--focus-offset); }
+
+.file-card__thumb {
+  position: relative; height: 96px; width: 100%;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.file-card__thumb img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+}
+.file-card__tile {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.file-card__glyph {
+  font-size: 24px; line-height: 1; color: var(--muted);
+}
+.file-card__badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 2px 8px; border-radius: var(--pill);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  background: var(--surface-2); color: var(--text);
+}
+.file-card--html .file-card__badge { background: var(--primary-soft); color: var(--primary); }
+.file-card--pdf .file-card__badge { background: var(--danger-soft); color: var(--danger); }
+.file-card--audio .file-card__badge,
+.file-card--video .file-card__badge { background: var(--violet-soft); color: var(--violet); }
+.file-card--table .file-card__badge,
+.file-card--json .file-card__badge { background: var(--success-soft); color: var(--success); }
+.file-card--markdown .file-card__badge,
+.file-card--svg .file-card__badge { background: var(--warn-soft); color: var(--warn); }
+
+.file-card__pill {
+  position: absolute; bottom: 6px; right: 6px;
+  padding: 2px 7px; border-radius: var(--pill);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  border: 1px solid var(--border); backdrop-filter: blur(4px);
+  font-size: 10.5px; font-weight: 600; color: var(--muted);
+  opacity: 0.92;
+}
+.file-card:hover .file-card__pill { color: var(--primary); border-color: var(--primary); }
+
+.file-card__foot {
+  display: flex; align-items: center; gap: 6px; padding: 7px 8px 8px 10px; min-width: 0;
+}
+.file-card__info { flex: 1 1 auto; min-width: 0; }
+.file-card__name {
+  font-size: var(--fs-xs); font-weight: 600; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.file-card__sub {
+  font-size: 11px; color: var(--muted-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.file-card__dl {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: var(--pill);
+  background: var(--surface); border: 1px solid var(--border);
+  color: var(--muted); text-decoration: none; font-size: var(--fs-xs);
+}
+.file-card__dl:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+
+/* ---------------- Unified File Preview Modal (.fprev) ---------------- */
+
+.fprev-ov { z-index: 88; }
+.modal__card.fprev {
+  width: min(920px, calc(100vw - 24px));
+  height: min(84vh, calc(100dvh - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0; gap: 0; overflow: hidden;
+}
+.modal__card.fprev--audio, .modal__card.fprev--file {
+  width: min(520px, calc(100vw - 24px));
+  height: auto;
+}
+.fprev__head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--s3); padding: 12px var(--s4);
+  border-bottom: 1px solid var(--border); background: var(--surface);
+  flex: 0 0 auto; flex-wrap: wrap;
+}
+.fprev__titlewrap {
+  display: flex; align-items: center; gap: 10px; flex: 1 1 200px; min-width: 0;
+}
+.fprev__badge {
+  flex: 0 0 auto; padding: 3px 8px; border-radius: var(--pill);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  background: var(--surface-2); color: var(--text);
+}
+.fprev__badge--html { background: var(--primary-soft); color: var(--primary); }
+.fprev__badge--pdf { background: var(--danger-soft); color: var(--danger); }
+.fprev__badge--audio, .fprev__badge--video { background: var(--violet-soft); color: var(--violet); }
+.fprev__badge--table, .fprev__badge--json { background: var(--success-soft); color: var(--success); }
+.fprev__badge--markdown, .fprev__badge--svg { background: var(--warn-soft); color: var(--warn); }
+
+.fprev__titles { min-width: 0; flex: 1 1 auto; }
+.fprev__title {
+  font-size: var(--fs-md); margin: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fprev__sub {
+  font-size: 11.5px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fprev__acts {
+  display: flex; align-items: center; gap: 6px; flex: 0 0 auto; flex-wrap: wrap;
+}
+.fprev__acts .copybtn { opacity: 1; }
+a.fprev__dl, html.dark a.fprev__dl { text-decoration: none; color: var(--primary-ink); }
+a.fprev__acts-link, html.dark .fprev__acts a.btn--ghost { text-decoration: none; color: var(--text); }
+.fprev__close { min-width: 30px; padding: 0 8px; }
+
+.fprev__stage {
+  flex: 1 1 auto; min-height: 0; overflow: auto;
+  display: flex; flex-direction: column;
+  background: var(--bg);
+}
+.fprev__img {
+  margin: auto; max-width: 100%; max-height: 100%; object-fit: contain;
+  padding: var(--s3); display: block;
+}
+.fprev__frame {
+  flex: 1 1 auto; width: 100%; min-height: 300px; border: none;
+  background: #ffffff;
+}
+.fprev__frame--pdf { background: var(--surface-2); }
+.fprev__note {
+  flex: 0 0 auto; padding: 6px var(--s4);
+  font-size: var(--fs-xs); color: var(--muted);
+  background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.fprev__code {
+  margin: 0; padding: var(--s4); flex: 1 1 auto; overflow: auto;
+  font: 12.5px/1.6 var(--mono); color: var(--text);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.fprev__md { padding: var(--s4) var(--s5); max-width: 100%; }
+.fprev__table { padding: var(--s3); overflow: auto; flex: 1 1 auto; }
+.fprev__table table { margin: 0; }
+.fprev__media {
+  margin: auto; padding: var(--s6) var(--s4); text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: var(--s3);
+  max-width: 100%;
+}
+.fprev__media-glyph { font-size: 36px; color: var(--primary); line-height: 1; }
+.fprev__media-name { font-weight: 650; font-size: var(--fs-base); overflow-wrap: anywhere; }
+.fprev__media-sub { font-size: var(--fs-sm); color: var(--muted); max-width: 42ch; }
+.fprev__audio { width: min(420px, 100%); }
+.fprev__video { margin: auto; max-width: 100%; max-height: 100%; background: #000; }
+.fprev__loading, .fprev__err {
+  margin: auto; padding: var(--s6); color: var(--muted); font-size: var(--fs-md);
+}
+.fprev__err { color: var(--danger); }
+
+@media (max-width: 520px) {
+  .file-card { flex: 1 1 140px; width: auto; max-width: 100%; }
+  .modal__card.fprev { width: calc(100vw - 12px); height: calc(100dvh - 12px); max-height: calc(100dvh - 12px); }
+  .fprev__head { padding: 10px 12px; gap: 8px; }
+  .fprev__frame { min-height: 220px; }
+}
+
+@media (max-height: 520px) {
+  .modal__card.fprev {
+    width: calc(100vw - 16px); height: calc(100dvh - 16px);
+    max-height: calc(100dvh - 16px); border-radius: 10px;
+  }
+  .fprev__head { padding: 6px 12px; gap: 6px; }
+  .fprev__sub { display: none; }
+  .fprev__frame { min-height: 160px; }
+}

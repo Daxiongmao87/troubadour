@@ -1,0 +1,761 @@
+/* Troubadour SPA — vanilla JS, no build step, no CDN deps.
+   Talks to the REST + WS contract (see docs/architecture.md). Data is rendered with
+   textContent only; never innerHTML with server data. */
+'use strict';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const state = {
+  user: null, chats: [], chatId: null, ws: null, view: 'chat', busy: {},
+  events: [], theme: localStorage.getItem('tb-theme') || 'light',
+  paneOpen: localStorage.getItem('tb-pane') === '1',
+  takeover: false, sandboxStatus: '', memName: 'MEMORY', memBase: null,
+  sbPaused: false, sbFailed: null, sbEnsuring: false,
+  chatScroll: {}, tabScroll: {}, chatLoaded: {}, chatForceBottom: {},
+  refCache: {}, streamNode: null, streamThink: null,
+  showReason: 'collapsed', errors: [], llmSet: true,
+  agentOpen: localStorage.getItem('tb-agent-open') === '1',
+  queued: [],
+  /* gh #64: this flag governs the agent's own transcripts. The storage
+     key predates the rename and stays put so a saved preference
+     survives the upgrade. */
+  showAgent: localStorage.getItem('tb-showside') === '1',
+};
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined && text !== null) n.textContent = String(text);
+  return n;
+}
+
+/* A tab's opening: title (the .section__title the suites read), one
+   line of what the tab is for, and the primary action(s) on the right.
+   Every tab starts the same way, so the page never jumps between them. */
+function pageHead(title, sub, ...actions) {
+  const head = el('div', 'page-head');
+  const text = el('div', 'page-head__text');
+  text.appendChild(el('h2', 'section__title', title));
+  if (sub) text.appendChild(el('p', 'page-sub', sub));
+  head.appendChild(text);
+  if (actions.length) {
+    const box = el('div', 'page-head__actions');
+    box.append(...actions);
+    head.appendChild(box);
+  }
+  return head;
+}
+
+/* An empty state says what is missing, why that is fine, and offers the
+   one action that changes it. `action` is an optional <button>. */
+function emptyState(iconName, title, text, action) {
+  const box = el('div', 'empty');
+  const ic = el('div', 'empty__icon');
+  ic.appendChild(icon(iconName, { size: 24 }));
+  box.append(ic, el('div', 'empty__title', title));
+  if (text) box.appendChild(el('p', null, text));
+  if (action) box.appendChild(action);
+  return box;
+}
+
+function syncToastClearance() {
+  const box = $('#toasts');
+  if (!box) return;
+  const comp = document.querySelector('.composer');
+  if (comp && comp.offsetParent !== null) {
+    const r = comp.getBoundingClientRect();
+    if (r.height > 0) {
+      box.style.bottom = `${Math.ceil(window.innerHeight - r.top + 10)}px`;
+      return;
+    }
+  }
+  box.style.bottom = '';
+}
+window.addEventListener('resize', syncToastClearance);
+
+/* Toast stack (gh #12): errors get role=alert, a red style, a longer
+   window, click-to-dismiss, a persistent error log, and an optional
+   action button (used by delete-undo). Max 3 on screen. */
+function toast(msg, opts = {}) {
+  const box = $('#toasts');
+  syncToastClearance();
+  const t = el('div', 'toast' + (opts.error ? ' toast--error' : ''));
+  t.appendChild(document.createTextNode(msg));
+  if (opts.error) {
+    t.setAttribute('role', 'alert');
+    state.errors.push({ at: Date.now(), msg });
+    if (state.errors.length > 30) state.errors.shift();
+  }
+  let dead = false;
+  const kill = () => { if (!dead) { dead = true; t.remove(); } };
+  if (opts.action) {
+    const b = el('button', 'toast__action', opts.action.label);
+    b.onclick = (e) => { e.stopPropagation(); opts.action.fn(); kill(); };
+    t.appendChild(b);
+  } else {
+    t.onclick = kill;
+  }
+  box.appendChild(t);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(kill, opts.ms || (opts.error ? 9000 : 3500));
+}
+
+/* A failed request's message, always one string (audit R-1): the
+   server sends {"detail": "..."}; a list of validation errors is
+   flattened instead of reaching a toast as "[object Object]". */
+function errorDetail(body) {
+  const d = body && body.detail;
+  if (typeof d === 'string') return d;
+  if (Array.isArray(d)) {
+    return d.map((x) => (x && x.msg) || String(x)).join('; ');
+  }
+  return '';
+}
+
+/* What the connection line says while the page runs on saved copies
+   (sw.js served them because the server was unreachable or too slow). */
+const SAVED_NOTE = 'offline — showing what was saved';
+
+async function api(path, opts = {}) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method: opts.method || (opts.body ? 'POST' : 'GET'),
+      credentials: 'same-origin',
+      headers: opts.body ? { 'Content-Type': 'application/json' } : {},
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (e) {
+    /* fetch rejects only when no response arrived at all */
+    throw new Error("can't reach the server - check your connection");
+  }
+  /* sw.js marks an answer it served from the device's copy because the
+     network failed or was too slow: say so, and clear it once fresh data
+     arrives (only this notice; a reconnect notice is the socket's). */
+  if (res.headers.get('X-TB-Offline')) {
+    state.savedCopy = true;
+    setConn(SAVED_NOTE);
+  } else if (state.savedCopy) {
+    state.savedCopy = false;
+    if (connEl && connEl.textContent === SAVED_NOTE) setConn('');
+  }
+  if (!res.ok) {
+    let d = '';
+    try { d = errorDetail(await res.json()); } catch (e) { /* keep */ }
+    if (res.status === 401) {
+      /* Only a session that ENDED re-draws the sign-in card. A wrong
+         password is also a 401, and redrawing then wiped the card's own
+         error message and the email the user had just typed. */
+      if (state.user) {
+        state.user = null;
+        renderAuth('Your session ended. Sign in again to continue.');
+      }
+      throw new Error(d || 'not signed in');
+    }
+    throw new Error(d || res.statusText || String(res.status));
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+/* Every modal goes through here (audit U-2): Esc closes it, Tab stays
+   inside it, focus starts where the caller says and returns to the
+   control that opened it, and the card announces itself as a dialog. */
+function mountModal(ov, card, title, focusEl) {
+  const opener = document.activeElement;
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', title);
+  const keys = (e) => {
+    if (!ov.isConnected) {
+      document.removeEventListener('keydown', keys, true);
+      if (opener && opener.isConnected && opener.focus) opener.focus();
+      return;
+    }
+    if (e.key === 'Escape') { e.stopPropagation(); ov.remove(); return; }
+    if (e.key !== 'Tab') return;
+    const f = [...card.querySelectorAll(
+      'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')]
+      .filter((n) => !n.disabled && n.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0];
+    const last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  document.addEventListener('keydown', keys, true);
+  document.body.appendChild(ov);
+  if (focusEl && focusEl.focus) focusEl.focus();
+}
+
+/* Small custom modal replacing window.prompt (gh #10). */
+function promptModal(title, value, onok) {
+  const ov = el('div', 'overlay');
+  const card = el('div', 'modal__card');
+  card.appendChild(el('h3', null, title));
+  const i = el('input'); i.value = value || '';
+  card.appendChild(i);
+  const row = el('div', 'modal__row');
+  const no = el('button', 'btn btn--ghost btn--sm', 'Cancel');
+  const ok = el('button', 'btn btn--primary btn--sm', 'Save');
+  no.onclick = () => ov.remove();
+  ok.onclick = () => { ov.remove(); onok(i.value); };
+  i.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok.onclick(); } };
+  row.append(no, ok);
+  card.appendChild(row);
+  ov.appendChild(card);
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  mountModal(ov, card, title, i);
+}
+
+/* gh #26: unsaved memory text is silently destroyed by any re-render
+   of the Settings view — tab clicks, sidebar actions, and the pane
+   toggle all rebuild the textarea. memGuard gates every such redraw
+   behind a confirm; beforeunload covers closing the tab. The modal
+   mirrors promptModal (gh #10 replaced native dialogs). */
+function confirmModal(title, okLabel, onok, cancelLabel = 'Keep editing') {
+  const ov = el('div', 'overlay');
+  const card = el('div', 'modal__card');
+  card.appendChild(el('h3', null, title));
+  const row = el('div', 'modal__row');
+  const no = el('button', 'btn btn--ghost btn--sm', cancelLabel);
+  const ok = el('button', 'btn btn--danger-ghost btn--sm', okLabel);
+  no.onclick = () => ov.remove();
+  ok.onclick = () => { ov.remove(); onok(); };
+  row.append(no, ok);
+  card.appendChild(row);
+  ov.appendChild(card);
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  mountModal(ov, card, title, no);
+}
+function modalForm(title, fields, onSave) {
+  const ov = el('div', 'overlay');
+  const card = el('div', 'modal__card');
+  card.appendChild(el('h3', null, title));
+  const inputs = {};
+  fields.forEach((f) => {
+    if (f.type === 'note') {
+      card.appendChild(el('div', 'field__note', f.text || f.label));
+      return;
+    }
+    const wrap = el('div', 'field');
+    const lab = el('label', null, f.label);
+    let inp;
+    if (f.type === 'select') {
+      inp = el('select');
+      (f.options || []).forEach((o) => {
+        const opt = el('option', null, o.label || o.value || o);
+        opt.value = (o.value !== undefined ? o.value : (o.label || o));
+        if (f.value === opt.value) opt.selected = true;
+        inp.appendChild(opt);
+      });
+    } else if (f.type === 'checkbox') {
+      inp = el('input'); inp.type = 'checkbox'; inp.checked = !!f.value;
+    } else if (f.type === 'textarea') {
+      inp = el('textarea'); inp.value = f.value || '';
+    } else {
+      inp = el('input'); inp.type = f.type || 'text'; inp.value = f.value || '';
+    }
+    if (f.placeholder) inp.placeholder = f.placeholder;
+    else inp.placeholder = f.label;
+    if (f.id) inp.id = f.id;
+    wrap.append(lab, inp);
+    card.appendChild(wrap);
+    inputs[f.key] = inp;
+  });
+  const err = el('div', 'field__error', '');
+  err.setAttribute('role', 'alert');
+  card.appendChild(err);
+  const row = el('div', 'modal__row');
+  const cancel = el('button', 'btn btn--ghost btn--sm', 'Cancel');
+  const save = el('button', 'btn btn--primary btn--sm', 'Save');
+  cancel.onclick = () => ov.remove();
+  save.onclick = async () => {
+    const vals = {};
+    Object.keys(inputs).forEach((k) => {
+      const inp = inputs[k];
+      vals[k] = (inp.type === 'checkbox') ? inp.checked : inp.value;
+    });
+    try {
+      await onSave(vals, err);
+      ov.remove();
+    } catch (e) {
+      err.textContent = String(e.message || e);
+    }
+  };
+  row.append(cancel, save);
+  card.appendChild(row);
+  ov.appendChild(card);
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  mountModal(ov, card, title, Object.values(inputs)[0]);
+  return ov;
+}
+
+function memDirty() {
+  const ta = $('.memory__ta');
+  return !!ta && typeof state.memBase === 'string'
+    && ta.value !== state.memBase;
+}
+function memGuard(fn) {
+  if (!memDirty()) { fn(); return; }
+  confirmModal(`Discard changes to ${state.memName}?`, 'Discard', fn);
+}
+/* gh #26: one choke point for view changes — any redraw of Settings
+   while dirty asks instead of discarding. */
+function nav(view) {
+  memGuard(() => { state.view = view; draw(); });
+}
+window.onbeforeunload = (e) => {
+  if (memDirty()) { e.preventDefault(); e.returnValue = ''; }
+};
+
+/* The one owner of the theme switch: the sidebar button and the
+   Settings checkbox both call it. */
+function setTheme(dark) {
+  state.theme = dark ? 'dark' : 'light';
+  localStorage.setItem('tb-theme', state.theme);
+  document.documentElement.classList.toggle('dark', dark);
+  document.querySelectorAll('.theme-toggle').forEach((b) => {
+    b.setAttribute('aria-pressed', String(dark));
+    b.replaceChildren(icon(dark ? 'sun' : 'moon', { size: 17 }));
+    b.title = dark ? 'Switch to light mode' : 'Switch to dark mode';
+  });
+}
+
+/* ---------------- auth ---------------- */
+
+/* `notice` is a one-line reason shown above the form: a session that
+   ended mid-use says so instead of silently showing a login card. */
+function inviteFromHash() {
+  const m = /^#?invite=([A-Za-z0-9_-]{8,128})$/.exec(String(location.hash || '').trim());
+  return m ? m[1] : '';
+}
+
+function renderAuth(notice = '') {
+  disconnectWs();
+  document.body.classList.remove('has-composer');
+  state.user = null;
+  state.events = [];
+  state.chatLoaded = {};
+  state.chatForceBottom = {};
+  state.chatScroll = {};
+  state.refCache = {};
+  liveBlocks.clear();
+  $('.feed-ticker')?.disposeTicker?.();
+  const app = $('#app');
+  app.textContent = '';
+  if (connEl && !connEl.isConnected) mountShellBanner(connEl, 'conn--floating');
+  const hashInvite = inviteFromHash();
+  if (hashInvite) state.inviteToken = hashInvite;
+  const inviteToken = state.inviteToken || '';
+  let mode = inviteToken ? 'register' : 'login';
+  let regInfo = null;
+
+  const draw = () => {
+    app.textContent = '';
+    const wrap = el('div', 'auth');
+    const card = el('div', 'auth__card');
+    const head = el('div', 'auth__head');
+    const brand = el('div', 'brand');
+    brand.append(brandMark(34), el('span', 'brand__name', 'Troubadour'));
+    head.appendChild(brand);
+    head.appendChild(el('h1', null, mode === 'login' ? 'Sign in' : 'Create account'));
+    head.appendChild(el('p', 'auth__sub', 'Your personal agent sandbox'));
+    card.appendChild(head);
+    /* One alert region for every failure on this card (role=alert, so a
+       screen reader announces it); the notice shares it. */
+    const msg = el('div', 'auth__error');
+    msg.setAttribute('role', 'alert');
+    msg.hidden = true;
+    const say = (text, kind) => {
+      msg.textContent = '';
+      msg.classList.toggle('auth__error--info', kind === 'info');
+      if (text) msg.append(icon('alert', { size: 16 }), el('span', null, text));
+      msg.hidden = !text;
+    };
+    if (notice) say(notice, 'info');
+    if (mode === 'register' && regInfo) {
+      if (regInfo.mode === 'closed') {
+        say('Account creation is closed on this server. Ask the owner to create an account for you.', 'info');
+      } else if (inviteToken && regInfo.invite_valid) {
+        const lbl = regInfo.invite_label ? ` (${regInfo.invite_label})` : '';
+        say(`You were invited to join this server${lbl}. Create your account below.`, 'info');
+      } else if (inviteToken && regInfo.invite_valid === false) {
+        say(`${regInfo.invite_reason || 'This invite link is not valid.'} Ask the person who invited you for a fresh link.`);
+      } else if (regInfo.mode === 'invite-owner' || regInfo.mode === 'invite-user') {
+        say('An invite link is required to create an account on this server. Ask '
+          + (regInfo.mode === 'invite-owner' ? 'the server owner' : 'a member')
+          + ' to send you one.', 'info');
+      }
+    }
+    /* gh #5: a real <form> gives Enter-to-submit and required-field
+       validation; the toggle is a keyboard-reachable button; copy carries
+       no raw status codes (api() strips them). Every field has a real
+       <label> - a placeholder is not a name. */
+    const form = el('form');
+    form.noValidate = true;
+    form.appendChild(msg);
+    const field = (id, label, type, autocomplete) => {
+      const g = el('div', 'auth__group');
+      const lab = el('label', null, label);
+      lab.htmlFor = id;
+      const inp = el('input');
+      inp.id = id; inp.type = type; inp.required = true;
+      inp.autocomplete = autocomplete;
+      g.append(lab, inp);
+      form.appendChild(g);
+      return { g, inp };
+    };
+    const { inp: email } = field('auth-email', 'Email', 'email', 'username');
+    const { g: g2, inp: pass } = field('auth-pass', 'Password', 'password',
+      mode === 'login' ? 'current-password' : 'new-password');
+    email.placeholder = 'you@example.com';
+    if (mode === 'register') {
+      pass.minLength = 6;
+      g2.appendChild(el('div', 'field__hint', 'At least 6 characters'));
+    }
+    const btn = el('button', 'btn btn--primary', mode === 'login' ? 'Sign in' : 'Create account');
+    btn.type = 'submit';
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!email.value.trim() || !pass.value) {
+        say('Enter your email and password.');
+        (email.value.trim() ? pass : email).focus();
+        return;
+      }
+      btn.disabled = true;
+      say('');
+      try {
+        const body = { email: email.value, password: pass.value };
+        if (mode === 'register' && inviteToken) body.invite = inviteToken;
+        await api(`/api/${mode}`, { body });
+        state.inviteToken = '';
+        if (typeof clearHash === 'function') clearHash();
+        state.user = await api('/api/me');
+        if (mode === 'register') {
+          const s = await api('/api/settings').catch(() => null);
+          state.view = (s && s.using_shared_endpoint) ? 'chat' : 'settings';
+        }
+        renderShell();
+        startShellPollers();
+        return;
+      } catch (e2) {
+        /* the values stay put: a typo is one edit away, not a retype */
+        say(String(e2.message || e2));
+        pass.select();
+      }
+      btn.disabled = false;
+    };
+    form.appendChild(btn);
+    card.appendChild(form);
+    const toggle = el('p', 'auth__toggle');
+    toggle.appendChild(document.createTextNode(mode === 'login' ? 'No account? ' : 'Already have one? '));
+    const link = el('button', 'linkbtn', mode === 'login' ? 'Sign up' : 'Sign in');
+    link.type = 'button';
+    link.onclick = () => { mode = mode === 'login' ? 'register' : 'login'; notice = ''; draw(); };
+    toggle.appendChild(link);
+    card.appendChild(toggle);
+    appAuthExtras(card);          /* inside the Android app: Change server */
+    wrap.appendChild(card);
+    app.appendChild(wrap);
+    email.focus();
+  };
+  draw();
+  const q = inviteToken ? `?invite=${encodeURIComponent(inviteToken)}` : '';
+  api(`/api/auth/registration${q}`).then((info) => {
+    regInfo = info;
+    if (!state.user && (mode === 'register' || inviteToken)) draw();
+  }).catch(() => {});
+}
+
+/* ---------------- websockets ---------------- */
+
+/* Reconnect ladder (audit W-3). The socket used to retry every 2 s for
+   ever, whatever the reason, so a tab with a dead session or a deleted
+   chat hammered the server (about 2,900 rejected upgrades in two hours
+   on the live host). The wait now doubles to a 30 s ceiling with jitter,
+   and the server's close code says whether retrying can ever work. */
+const WS_LADDER_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+const WS_SIGNED_OUT = 4401;   /* server/ws.py CLOSE_SIGNED_OUT */
+const WS_NO_SUCH_CHAT = 4404; /* server/ws.py CLOSE_NO_SUCH_CHAT */
+
+function disconnectWs() {
+  clearTimeout(state.wsTimer);
+  state.wsTimer = null;
+  if (state.ws) { state.ws.onclose = null; state.ws.close(); state.ws = null; }
+}
+
+/* Newest stored seq this tab holds for a chat: a reconnect asks only
+   for what came after it instead of replaying the whole transcript. */
+function maxSeq(chatId) {
+  let m = 0;
+  for (const e of state.events) {
+    if (e.chat_id === chatId && e.seq > m) m = e.seq;
+  }
+  return m;
+}
+
+/* The wait before reconnect attempt n (0-based), jittered +-20%. */
+function wsDelay(n) {
+  const base = WS_LADDER_MS[Math.min(n, WS_LADDER_MS.length - 1)];
+  return Math.round(base * (0.8 + Math.random() * 0.4));
+}
+
+function scheduleReconnect(chatId) {
+  const wait = wsDelay(state.wsTries++);
+  /* No network on the device, or the page is already running on saved
+     copies because the server is unreachable: say that, not just
+     "reconnecting". The 'online' event and the backoff still reconnect. */
+  if (navigator.onLine === false || state.savedCopy) setConn(SAVED_NOTE);
+  else setConn(state.wsTries > 2
+    ? `reconnecting… retrying in ${Math.round(wait / 1000)}s`
+    : 'reconnecting…');
+  clearTimeout(state.wsTimer);
+  state.wsTimer = setTimeout(() => {
+    if (state.chatId === chatId) connectWs({ resume: true });
+  }, wait);
+}
+
+/* A chat deleted elsewhere (or never ours): stop knocking, say so,
+   and land on the anchor. */
+async function chatGone(chatId) {
+  setConn('');
+  if (state.chatId !== chatId) return;
+  toast('that chat no longer exists', { error: true });
+  try { await loadChats(); } catch (e) { return; }
+  const next = state.chats.find((c) => c.kind === 'assistant')
+    || state.chats[0];
+  if (next && next.id === chatId) {
+    /* the list still has it but the socket refuses it: do not loop */
+    setConn("can't open this chat right now");
+    return;
+  }
+  state.chatId = next ? next.id : null;
+  connectWs();
+  draw();
+}
+
+function connectWs(opts = {}) {
+  disconnectWs();
+  if (!state.chatId) return;
+  if (!opts.resume) state.wsTries = 0;
+  const chatId = state.chatId;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const after = (opts.resume || state.chatLoaded[chatId]) ? maxSeq(chatId) : 0;
+  const ws = new WebSocket(
+    `${proto}://${location.host}/ws/chat/${chatId}?after=${after}`);
+  state.ws = ws;
+  ws.onmessage = (ev) => handleEvent(JSON.parse(ev.data));
+  /* gh #65: a fresh socket is the moment the busy picture can have gone
+     stale -- the server died mid-turn, or a turn finished while the tab
+     had no connection. Re-take the authoritative flag and repaint the
+     composer, so a stale Stop outlives the turn by a reconnect instead
+     of by every reload after it. */
+  ws.onopen = () => {
+    state.wsTries = 0;
+    setConn('');
+    outboxFlush();
+    loadChats().then(() => state.refreshSend?.()).catch(() => {});
+  };
+  ws.onclose = (ev) => {
+    if (state.ws !== ws || !state.chatId) return;
+    if (ev.code === WS_SIGNED_OUT) {
+      state.user = null;
+      renderAuth('Your session ended. Sign in again to continue.');
+      return;
+    }
+    if (ev.code === WS_NO_SUCH_CHAT) { chatGone(chatId); return; }
+    scheduleReconnect(chatId);
+  };
+}
+
+/* Coming back to the tab, or the network returning, is the moment a
+   long backoff has stopped being right: reconnect now. */
+function reconnectNow() {
+  if (!state.user || !state.chatId) return;
+  if (state.ws && state.ws.readyState <= 1) return;
+  state.wsTries = 0;
+  connectWs({ resume: true });
+}
+window.addEventListener('online', reconnectNow);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    reconnectNow();
+    if (state.user && state.view === 'chat' && state.chatId
+        && typeof markChatRead === 'function') {
+      markChatRead(state.chatId);
+    }
+  }
+});
+window.addEventListener('focus', () => {
+  if (state.user && state.view === 'chat' && state.chatId
+      && !document.hidden && typeof markChatRead === 'function') {
+    markChatRead(state.chatId);
+  }
+});
+
+/* gh #74: the app's one rollback idiom. Paint the user's intent now;
+   revert with a visible toast only if the request refuses. The server
+   still decides what is true — optimistic is a head start, not a lie. */
+async function optimistic(apply, request, revert) {
+  apply();
+  try { await request(); return true; }
+  catch (e) {
+    if (revert) revert();
+    toast(String(e.message || e), { error: true });
+    return false;
+  }
+}
+
+/* Mount a shell status/offer banner inside .shell-banners (in-flow below
+   .header and .feed-ticker so it never overlaps the marquee ticker or content).
+   Falls back to floating on document.body only on the unauthenticated auth screen. */
+function mountShellBanner(node, floatingClass) {
+  if (!node) return;
+  const dock = document.querySelector('.main > .shell-banners');
+  if (dock) {
+    if (floatingClass) node.classList.remove(floatingClass);
+    if (node.parentNode !== dock) dock.appendChild(node);
+  } else {
+    if (floatingClass) node.classList.add(floatingClass);
+    if (node.parentNode !== document.body) document.body.appendChild(node);
+  }
+}
+
+/* gh #74: the connection line. The socket reconnected silently before;
+   the user learned it was down only when nothing they typed appeared. */
+let connEl = null;
+function setConn(text) {
+  if (!connEl) {
+    connEl = el('div', 'conn');
+    connEl.id = 'conn-banner';
+    connEl.setAttribute('role', 'status');
+  }
+  mountShellBanner(connEl, 'conn--floating');
+  connEl.textContent = text || '';
+  connEl.hidden = !text;
+}
+
+function handleEvent(ev) {
+  /* gh #23/#24: transient frames bypass dedupe/history (seq null, never
+     stored): deltas paint the stream bubble, queue frames own the rows. */
+  if (['assistant_delta', 'block_start', 'block_delta', 'block_end', 'stream_snapshot']
+      .includes(ev.type)) { streamFrame(ev); return; }
+  if (ev.type === 'queued') { queueSet(ev); return; }
+  if (ev.type === 'unqueued') { queueDel(ev.payload.qid); return; }
+  if (ev.type === 'identity_updated') {
+    if (typeof paintAgentIdentity === 'function') {
+      paintAgentIdentity(ev.payload?.agent_name, ev.payload?.agent_avatar);
+    }
+    return;
+  }
+  const key = `${ev.chat_id}:${ev.seq}`;
+  if (handleEvent.seen.has(key)) return;
+  handleEvent.seen.add(key);
+  state.events.push(ev);
+  if (ev.chat_id === state.chatId) {
+    streamClear();
+    reconcileStream(ev);
+  }
+  /* gh #65: busy has exactly two owners -- the server's flag from
+     loadChats, and the LIVE frames on this socket. Replaying history
+     through handleEvent must not touch it: the last row of a turn that
+     died mid-flight is not terminal, so the replay alone decided a dead
+     chat was still running, and the Stop button survived every reload
+     and every restart because the lie was rebuilt from the database at
+     each boot. fetchEvents sets .pause around exactly that loop. */
+  if (!handleEvent.pause && ev.type === 'user_message')
+    state.busy[ev.chat_id] = true;
+  /* gh #24: the drain echoes the queued text with its qid; the real
+     user bubble replaces the pending row. */
+  if (ev.type === 'user_message' && ev.payload && ev.payload.qid != null)
+    queueDel(ev.payload.qid);
+  if (!handleEvent.pause && (ev.type === 'assistant_message'
+      || ev.type === 'error' || ev.type === 'interrupted'))
+    state.busy[ev.chat_id] = false;
+  if (ev.type === 'approval_request' || ev.type === 'approval_resolved')
+    refreshApprovalBadge();
+  state.refreshSend?.();
+  if (!handleEvent.pause && ev.chat_id === state.chatId
+      && state.view === 'chat') {
+    appendEvent(ev);
+    const agentOut = ['assistant_message', 'card', 'notice', 'assistant_partial']
+      .includes(ev.type)
+      || (ev.type === 'attachment' && (ev.payload || {}).kind !== 'frame');
+    if (agentOut && !document.hidden && typeof markChatRead === 'function') {
+      markChatRead(ev.chat_id);
+    }
+  }
+  if (ev.type === 'user_message' && ev.chat_id === state.chatId) {
+    const c = state.chats.find((x) => x.id === state.chatId);
+    if (c && c.title === 'New chat') loadChats();
+  }
+  /* The status line says what the agent is doing NOW. A socket replays
+     the whole transcript on connect, so an old error row used to pin
+     "That turn ended before it finished" under the avatar for good; only
+     a recent row may speak, and a finished reply says "ready" again. */
+  const fresh = Date.now() / 1000 - (ev.created_at || 0) < 30;
+  if (fresh && !handleEvent.pause) {
+    if (ev.type === 'status' || ev.type === 'error' || ev.type === 'interrupted')
+      setStatus(ev.type, ev.payload?.text || '');
+    else if (ev.type === 'assistant_message') setStatus('ready', 'ready');
+  }
+}
+handleEvent.seen = new Set();
+
+function setStatus(kind, text) {
+  const s = $('.avatar__status');
+  if (!s) return;
+  const txt = text || (kind === 'status' ? 'working…'
+    : kind === 'ready' ? 'ready' : 'error');
+  s.textContent = txt;
+  s.title = txt;              /* gh #15: full text on hover */
+  s.setAttribute('aria-label', txt);
+}
+
+/* gh #32: pending approvals must be visible from any view: a badge on
+   the Approvals tab and the count in the document title. The socket
+   only covers the active chat, so a poll keeps other chats' counts
+   honest; ws events refresh it instantly for the chat we are on. */
+const TITLE_BASE = document.title;
+const APPROVAL_POLL_MS = 8000;
+function setApprovalBadge(n) {
+  const tab = document.querySelector('[data-tab="approvals"]');
+  if (tab) {
+    let b = tab.querySelector('.tab__badge');
+    if (!b) { b = el('span', 'tab__badge'); tab.appendChild(b); }
+    b.textContent = String(n);
+    b.hidden = n <= 0;
+  }
+  document.title = n > 0 ? `(${n}) ${TITLE_BASE}` : TITLE_BASE;
+}
+async function refreshApprovalBadge() {
+  if (!state.user) return;
+  let n = 0;
+  try {
+    const rows = await api('/api/approvals');
+    n = (rows || []).filter((a) => a.status === 'pending').length;
+  } catch (e) { return; }
+  setApprovalBadge(n);
+}
+
+function showFeedCountEnabled() {
+  return state.user?.show_feed_count !== false;
+}
+function setFeedBadge(n) {
+  state.feedUnseen = Number(n) || 0;
+  const tab = document.querySelector('[data-tab="feed"]');
+  if (tab) {
+    let b = tab.querySelector('.tab__badge');
+    if (!b) { b = el('span', 'tab__badge'); tab.appendChild(b); }
+    b.textContent = String(state.feedUnseen);
+    b.hidden = !showFeedCountEnabled() || state.feedUnseen <= 0;
+  }
+}
+async function refreshFeedBadge() {
+  if (!state.user) return;
+  try {
+    const on = feedTickerEnabled();
+    const d = await api(on ? '/api/feed?unread=1' : '/api/feed');
+    setFeedBadge((d && d.unseen) || 0);
+    paintFeedTicker(on ? (d.items || []) : []);
+  } catch (e) { /* keep */ }
+}

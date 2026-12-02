@@ -1,0 +1,17 @@
+// The Troubadour Android shell. Built by scripts/build_android.sh inside the
+// container defined by build.Dockerfile; see README.md.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "troubadour"
+include ":app"

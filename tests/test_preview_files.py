@@ -1,0 +1,232 @@
+"""Previews: the owner can see what the agent has, when it has it (issue #5).
+
+Expected values, written before the code:
+
+PUBLISH (agentcore/loop.py + tools.publish_file)
+ 1. message.attach emits an ``attachment`` event the moment the tool returns,
+    BEFORE the turn's final message; the final message still carries the same
+    attachment (the existing contract is kept; the UI draws each row once)
+ 2. the caption rides the event
+ 3. an explicit desktop.screenshot publishes its frame as an assistant
+    attachment (kind "frame"); another desktop action's auto-frame does not
+    (a long task would otherwise store hundreds)
+ 4. a failed attach (no such file) emits nothing
+ 5. a worker that stops at its cap has still shown what it made (the event
+    does not wait for a final message)
+
+LIBRARY (artifact.save from_path + the raw route)
+ 6. artifact.save with from_path keeps a binary file; with neither content nor
+    from_path it refuses; over the cap it refuses
+ 7. an image artifact is served inline on request (image/png, inline,
+    nosniff, the sandbox CSP); without ?inline it is a download; an svg or
+    html artifact is NEVER served inline; another account gets 404
+
+Script-style: PASS/FAIL per check, non-zero exit on any FAIL. Part A is pure
+store + loop; part B boots a private server.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import requests
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+from PIL import Image  # noqa: E402
+
+from _boot import wait_up  # noqa: E402
+
+RESULTS: list[tuple[str, bool]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((name, bool(ok)))
+    print(f"{'PASS' if ok else 'FAIL'} {name} {str(detail)[:160]}")
+
+
+tmp = Path(tempfile.mkdtemp(prefix="tbprev-"))
+os.environ.update(TROUBADOUR_UPLOAD_ROOT=str(tmp / "up"), TROUBADOUR_SANDBOX_ROOT=str(tmp / "sand"),
+                  TROUBADOUR_ENV_FILE="", TROUBADOUR_DB_PATH=str(tmp / "unit.db"))
+from agentcore import client, loop, tools  # noqa: E402
+from server import uploads  # noqa: E402
+from server.db import Store  # noqa: E402
+
+buf = io.BytesIO()
+Image.new("RGB", (40, 30), (200, 30, 30)).save(buf, "PNG")
+PNG = buf.getvalue()
+FILES = {"/home/guest/workspace/out.png": PNG, "/home/guest/workspace/screenshots/desktop-1.png": PNG}
+WRITTEN: dict[str, bytes] = {}
+
+
+class Sandbox:
+    def get_takeover(self, uid):
+        return False
+
+    def ensure(self, uid):
+        return {}
+
+    def run(self, uid, cmd, stdin=None):
+        if cmd.startswith("base64 -w0"):
+            path = cmd.split("base64 -w0 ", 1)[1].strip("'\" ")
+            if path in FILES:
+                return {"rc": 0, "out": base64.b64encode(FILES[path]).decode(), "err": ""}
+            return {"rc": 1, "out": "", "err": f"base64: {path}: No such file or directory"}
+        if "base64 -d >" in cmd:
+            path = cmd.split("base64 -d > ", 1)[1].strip("'\" ")
+            WRITTEN[path] = base64.b64decode(stdin or "")
+            return {"rc": 0, "out": "", "err": ""}
+        return {"rc": 0, "out": "", "err": ""}
+
+
+store = Store(str(tmp / "unit.db"))
+uid = store.create_user("prev@e.dev", "pass-123")
+store.settings_put(uid, {"base_url": "http://f/v1", "api_key": "k", "model": "m", "context_window": 24000})
+CALLS = [
+    ("message.attach", {"path": "/home/guest/workspace/out.png", "caption": "rendered frame 1"}),
+    ("message.attach", {"path": "/home/guest/workspace/missing.png"}),
+    ("desktop.click", {"x": 1, "y": 1}),
+    ("desktop.screenshot", {}),
+]
+STEP = [0]
+_orig = tools.execute
+FRAME = "/home/guest/workspace/screenshots/desktop-1.png"
+
+
+def execute(user_id, name, args, store_, sandbox, cfg, chat_id):
+    if name in ("desktop.click", "desktop.screenshot"):
+        return True, FRAME
+    return _orig(user_id, name, args, store_, sandbox, cfg, chat_id)
+
+
+def fake(cfg, messages, tools=None, on_delta=None, **kw):
+    if not tools:
+        return {"content": "summary", "reasoning": None, "tool_calls": [], "usage": {}}
+    i = sum(1 for m in messages if m.get("role") == "tool")
+    if i < len(CALLS):
+        name, args = CALLS[i]
+        return {"content": None, "reasoning": None, "usage": {},
+                "tool_calls": [{"id": f"t{i}", "name": name, "arguments": json.dumps(args)}]}
+    return {"content": "All shown.", "reasoning": None, "tool_calls": [], "usage": {}}
+
+
+client.chat = fake
+tools.execute = execute
+chat = store.chat_create(uid, "work", "agent")["id"]
+store.events_append(chat, "user_message", {"text": "go", "source": "engine"})
+cfg = dict(store.settings_get(uid))
+cfg["_uploads"] = uploads
+loop.run_turn(uid, chat, "go", store=store, sandbox=Sandbox(), cfg=cfg,
+              emit=lambda t, p: store.events_append(chat, t, p), gate=lambda *a: "allow")
+evs = store.events_after(chat, 0)
+atts = [e for e in evs if e["type"] == "attachment"]
+final = [e for e in evs if e["type"] == "assistant_message"][-1]
+first = next(e for e in atts if not (e["payload"] or {}).get("kind"))
+check("1. message.attach shows the file before the turn ends",
+      first["seq"] < final["seq"] and len(first["payload"]["attachments"]) == 1, f"seq {first['seq']}<{final['seq']}")
+check("1b. the final message still carries it (contract kept)",
+      first["payload"]["attachments"][0]["id"] in [a["id"] for a in final["payload"].get("attachments", [])])
+check("2. the caption rides the event", first["payload"].get("caption") == "rendered frame 1")
+frames = [e for e in atts if (e["payload"] or {}).get("kind") == "frame"]
+check("3. an explicit screenshot publishes its frame, once; desktop.click's auto-frame does not",
+      len(frames) == 1 and frames[0]["payload"]["attachments"][0]["mime"] == "image/png"
+      and frames[0]["payload"]["attachments"][0]["direction"] == "assistant",
+      f"frames={len(frames)} all={len(atts)}")
+check("4. a failed attach emits nothing (one attach event, one frame event)", len(atts) == 2, f"events={len(atts)}")
+
+# 5: a worker cut off at its stint cap has still shown what it made
+chat2 = store.chat_create(uid, "worker", "agent")["id"]
+store.events_append(chat2, "user_message", {"text": "go", "source": "engine"})
+stop = __import__("threading").Event()
+cfg2 = dict(cfg, _stop=stop)
+seen = []
+
+
+def emit2(t, p):
+    store.events_append(chat2, t, p)
+    if t == "attachment":
+        stop.set()                              # the cap fires right after the preview
+        seen.append(t)
+
+
+CALLS[:] = [("message.attach", {"path": "/home/guest/workspace/out.png"}), ("desktop.click", {})]
+loop.run_turn(uid, chat2, "go", store=store, sandbox=Sandbox(), cfg=cfg2, emit=emit2, gate=lambda *a: "allow")
+shown = [e for e in store.events_after(chat2, 0) if e["type"] == "attachment"]
+check("5. a turn cut off right after the attach has still shown the file", len(shown) == 1, f"{len(shown)}")
+
+# ---------------------------------------------------------------- LIBRARY
+CALLS[:] = []
+tools.execute = _orig
+store.events_append(chat, "user_message", {"text": "x"})
+ok, out = tools.execute(uid, "artifact.save", {"title": "Frame One", "kind": "png",
+                        "from_path": "/home/guest/workspace/out.png"}, store, Sandbox(), cfg, chat)
+art = [a for a in store.artifacts_list(uid) if a["title"] == "Frame One"]
+check("6a. artifact.save from_path keeps a binary file",
+      ok and WRITTEN.get("/home/guest/workspace/artifacts/frame-one.png") == PNG and art and art[0]["kind"] == "png",
+      out)
+ok2, out2 = tools.execute(uid, "artifact.save", {"title": "Nothing", "kind": "txt"}, store, Sandbox(), cfg, chat)
+check("6b. with neither content nor from_path it refuses", not ok2 and "from_path" in out2, out2)
+real_cap = uploads.MAX_BYTES
+uploads.MAX_BYTES = 10
+ok3, out3 = tools.execute(uid, "artifact.save", {"title": "Big", "kind": "png",
+                          "from_path": "/home/guest/workspace/out.png"}, store, Sandbox(), cfg, chat)
+uploads.MAX_BYTES = real_cap
+check("6c. over the cap it refuses", not ok3 and "cap" in out3, out3)
+
+# ---- the raw route
+PORT = int(os.environ.get("TB_PORT", "18978"))
+BASE = f"http://127.0.0.1:{PORT}"
+env = dict(os.environ, TROUBADOUR_PORT=str(PORT), TROUBADOUR_DB_PATH=str(tmp / "srv.db"),
+           TROUBADOUR_CRON_ENABLED="false", TROUBADOUR_NIGHTLY_ENABLED="false",
+           TROUBADOUR_DISK_FLOOR_GB="1", DISK_FLOOR_GB="1")
+srv = subprocess.Popen([sys.executable, "-m", "server.main"], cwd=str(ROOT), env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    wait_up(PORT)
+    a = requests.Session()
+    a.post(f"{BASE}/api/register", json={"email": "a@e.dev", "password": "pass-123"}, timeout=10).raise_for_status()
+    b = requests.Session()
+    b.post(f"{BASE}/api/register", json={"email": "b@e.dev", "password": "pass-123"}, timeout=10).raise_for_status()
+    srv_store = Store(str(tmp / "srv.db"))
+    a_id = srv_store._conn.execute("SELECT id FROM users WHERE email='a@e.dev'").fetchone()[0]
+    ids = {}
+    for kind, data in (("png", PNG), ("svg", b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"),
+                       ("html", b"<script>alert(1)</script>")):
+        rel = f"workspace/artifacts/x.{kind}"
+        p = Path(os.environ["TROUBADOUR_SANDBOX_ROOT"]) / str(a_id) / "config" / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        ids[kind] = srv_store.artifacts_add(a_id, None, f"x.{kind}", kind, rel)
+        ids[kind] = ids[kind] if isinstance(ids[kind], int) else ids[kind]["id"]
+    r = a.get(f"{BASE}/api/artifacts/{ids['png']}/raw?inline=1", timeout=10)
+    cd, ct, csp = r.headers.get("content-disposition", ""), r.headers.get("content-type", ""), r.headers.get("content-security-policy", "")
+    check("7a. an image artifact is served inline on request, sandboxed",
+          r.status_code == 200 and ct == "image/png" and cd.startswith("inline")
+          and r.headers.get("x-content-type-options") == "nosniff" and "sandbox" in csp, f"{ct} {cd}")
+    r = a.get(f"{BASE}/api/artifacts/{ids['png']}/raw", timeout=10)
+    check("7b. without ?inline it is a download", r.headers.get("content-disposition", "").startswith("attachment"))
+    bad = []
+    for kind in ("svg", "html"):
+        r = a.get(f"{BASE}/api/artifacts/{ids[kind]}/raw?inline=1", timeout=10)
+        if not r.headers.get("content-disposition", "").startswith("attachment"):
+            bad.append(kind)
+    check("7c. svg and html are NEVER served inline", not bad, str(bad))
+    r = b.get(f"{BASE}/api/artifacts/{ids['png']}/raw?inline=1", timeout=10)
+    check("7d. another account gets 404", r.status_code == 404, str(r.status_code))
+finally:
+    srv.terminate()
+    try:
+        srv.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        srv.kill()
+
+failed = [n for n, ok in RESULTS if not ok]
+print(f"TOTAL {len(RESULTS)} FAIL {len(failed)}")
+sys.exit(1 if failed else 0)

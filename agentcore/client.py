@@ -1,0 +1,445 @@
+"""OpenAI-compatible chat client. Plain requests, streaming optional."""
+import json
+import logging
+import re
+import threading
+import time
+
+import requests
+
+from . import llm_gate
+
+log = logging.getLogger("troubadour.client")
+
+
+class LLMError(RuntimeError):
+    """Raised for non-200 responses; carries a body excerpt."""
+
+
+# gh #58: memories shared by every turn of the process.
+# _usage_rejected: base_urls whose server 400/422s on the
+# stream_options field (older OpenAI-compatible servers reject
+# unknown fields; a working endpoint must not be turned red).
+# _windows: /models context-window discovery cache, (base_url,
+# model) -> (window_or_None, expires_at). Successes live an hour,
+# misses five minutes so a blip retries; a cached None is the
+# "unknown" verdict, never an exception.
+_USAGE_LOCK = threading.Lock()
+_usage_rejected: set = set()
+_WINDOW_LOCK = threading.Lock()
+_windows: dict = {}
+_WINDOW_TTL, _MISS_TTL = 3600.0, 300.0
+#: Window fields sniffed, in priority order, first in "meta" then
+# top level: gateways (LiteLLM-style routers) nest n_ctx, vLLM answers
+# max_model_len, llama.cpp historically carries no metadata at all.
+_WINDOW_FIELDS = ("n_ctx", "max_model_len", "max_context_length")
+
+
+def reset_usage_rejections():
+    """Forget every cached stream_options rejection (tests)."""
+    with _USAGE_LOCK:
+        _usage_rejected.clear()
+
+
+def reset_window_cache():
+    """Forget every cached /models window verdict (tests)."""
+    with _WINDOW_LOCK:
+        _windows.clear()
+
+
+def _bkey(cfg):
+    return str(cfg.get("base_url", "")).rstrip("/")
+
+
+def _usage_wanted(cfg, stream):
+    """True when this request should ask for a usage frame."""
+    if not stream:
+        return False
+    with _USAGE_LOCK:
+        return _bkey(cfg) not in _usage_rejected
+
+
+def _payload(cfg, messages, tools, stream, want_usage=True,
+             max_tokens=None):
+    body = {"model": cfg.get("model", ""), "messages": messages,
+            "stream": stream}
+    if tools:
+        body["tools"] = tools
+    # gh #62: a caller that must bound what comes BACK (the compaction
+    # summariser) says so here. Absent everywhere else, so no existing
+    # request changes shape.
+    if max_tokens:
+        body["max_tokens"] = int(max_tokens)
+    # gh #58: stream_options makes the final SSE chunk carry the real
+    # usage (prompt_tokens is the true request size the compaction
+    # trigger calibrates on). The rejection cache keeps endpoints that
+    # do not know the field answering exactly as before.
+    if _usage_wanted(cfg, stream) and want_usage:
+        body["stream_options"] = {"include_usage": True}
+    return body
+
+
+def _headers(cfg):
+    return {"Authorization": f"Bearer {cfg.get('api_key', '')}"}
+
+
+def _guard_url(cfg, url):
+    if cfg.get("_block_private_llm"):
+        from . import account_settings
+        try:
+            account_settings.check_public_endpoint(url, resolve_required=True)
+        except Exception as exc:  # noqa: BLE001 - StoreError -> LLMError
+            raise LLMError(str(exc)) from exc
+
+
+def _post(cfg, messages, tools, stream, want_usage=True, max_tokens=None):
+    url = cfg["base_url"].rstrip("/") + "/chat/completions"
+    _guard_url(cfg, url)
+    timeout = cfg.get("timeout", 300)
+    last = None
+    for _ in range(1 if cfg.get("_single_attempt") else 2):
+        try:
+            return requests.post(
+                url,
+                json=_payload(cfg, messages, tools, stream, want_usage,
+                              max_tokens),
+                headers=_headers(cfg), timeout=timeout, stream=stream,
+                allow_redirects=False)
+        except requests.RequestException as exc:
+            last = exc
+    raise LLMError(f"network error: {last}")
+
+
+def _excerpt(resp, limit=400):
+    """Body excerpt for an error, tolerant of a dead connection."""
+    try:
+        return resp.text[:limit]
+    except requests.RequestException:
+        return ""
+
+
+def _probe_window(cfg, timeout):
+    """One GET /models probe -> the window int for cfg's model, or None.
+
+    Sniffs, never assumes: the value may sit in entry["meta"] (some
+    gateways) or at the entry's top level (vLLM), under any of the
+    three known field names. Malformed JSON, timeouts, 401s and
+    missing entries are all the same None: discovery is best-effort
+    and must never break a turn.
+    """
+    try:
+        url = cfg["base_url"].rstrip("/") + "/models"
+        _guard_url(cfg, url)
+        resp = requests.get(url, headers=_headers(cfg), timeout=timeout,
+                            allow_redirects=False)
+        if resp.status_code != 200:
+            return None
+        entries = (resp.json() or {}).get("data") or []
+    except Exception:  # noqa: BLE001 -- best-effort by contract
+        return None
+    for entry in entries:
+        if not isinstance(entry, dict) or \
+                entry.get("id") != cfg.get("model"):
+            continue
+        meta = entry.get("meta")
+        meta = meta if isinstance(meta, dict) else {}
+        for src in (meta, entry):
+            for field in _WINDOW_FIELDS:
+                v = src.get(field)
+                if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                    return v
+        return None
+    return None
+
+
+def discover_window(cfg, timeout=5):
+    """Best-effort context window (tokens) for cfg's model, or None.
+
+    Resolved from the endpoint's model listing, cached per
+    (base_url, model): hits for an hour, misses for five minutes so
+    a blip retries. Never raises -- None is also the answer for a
+    timeout, a 401, or malformed JSON, and the caller degrades to
+    the built-in default.
+    """
+    base, model = _bkey(cfg), str(cfg.get("model", ""))
+    if not base or not model:
+        return None
+    key = (base, model)
+    now = time.time()
+    with _WINDOW_LOCK:
+        hit = _windows.get(key)
+        if hit is not None and hit[1] > now:
+            return hit[0]
+    window = _probe_window(cfg, timeout)
+    with _WINDOW_LOCK:
+        _windows[key] = (window, now + (_WINDOW_TTL if window
+                                        else _MISS_TTL))
+    return window
+
+
+def _collect_stream(resp, on_delta):
+    content = ""
+    reason = ""
+    calls = {}
+    usage = None
+    finish = None
+    # chunk_size=1: the default 512 makes urllib3's read(512) block for
+    # 512 bytes on the unknown-length body, and SSE frames are far
+    # smaller than 512 B — the default silently delivers the whole
+    # stream in one burst at close (measured: 5 frames spaced 50 ms
+    # apart all arriving at t=266 ms). One byte is the smallest read
+    # urllib3 serves from its buffer as soon as anything arrives.
+    for raw in resp.iter_lines(chunk_size=1):
+        if not raw:
+            continue
+        line = raw.decode("utf-8", "replace")
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
+        try:
+            chunk = json.loads(data)
+        except json.JSONDecodeError:
+            continue
+        # gh #55 fix 2: usage frames carry no choices; harvest them
+        # before the delta parse bails on the missing choice.
+        usage = chunk.get("usage") or usage
+        choice = (chunk.get("choices") or [{}])[0]
+        if choice.get("finish_reason"):
+            # gh #55 fix 2: finish_reason rides the final chunk of a
+            # stream; without it a blank completion's cause (length,
+            # content_filter, router hiccup) is undiagnosable.
+            finish = choice["finish_reason"]
+        if choice.get("delta"):
+            # gh #55: finish/usage frames reach here with an empty
+            # choice; parsing a {} delta used to NameError on rtext.
+            # gh #38: deltas arrive on two channels. Reasoning
+            # (llama.cpp/vLLM/Ollama reasoning_content,
+            # OpenRouter-style reasoning) accumulates separately and
+            # reaches the caller tagged; the back-compatible payload
+            # rule (absent channel = content) is applied by the
+            # caller when it publishes frames.
+            delta = choice["delta"]
+            rtext = (delta.get("reasoning_content")
+                     or delta.get("reasoning"))
+            if rtext:
+                reason += rtext
+                if on_delta:
+                    on_delta(rtext, "reasoning")
+            piece = delta.get("content")
+            if piece:
+                content += piece
+                if on_delta:
+                    on_delta(piece, "content")
+            for tc in delta.get("tool_calls") or []:
+                slot = calls.setdefault(
+                    tc.get("index", 0),
+                    {"id": "", "name": "", "arguments": ""})
+                if tc.get("id"):
+                    slot["id"] = tc["id"]
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    slot["name"] = fn["name"]
+                if fn.get("arguments"):
+                    slot["arguments"] += fn["arguments"]
+                tool_delta = getattr(on_delta, "tool_delta", None)
+                if tool_delta and (fn.get("name") or fn.get("arguments")):
+                    tool_delta(tc.get("index", 0), slot["name"], fn.get("arguments") or "")
+    tool_calls = [calls[k] for k in sorted(calls)]
+    return {"content": content or None,
+            "reasoning": reason or None,
+            "tool_calls": tool_calls,
+            # gh #55 fix 2: usage frames (no choices) are harvested;
+            # endpoints that send none still report None, not a lying
+            # {} (gh #49 rule preserved).
+            "usage": usage,
+            "finish_reason": finish}
+
+
+def chat(cfg, messages, tools=None, on_delta=None, max_tokens=None):
+    """One chat completion, through the gate (see :mod:`agentcore.llm_gate`):
+    it may wait for the person's own turn or for a free slot first, and holds
+    its slot until the whole reply (stream included) has been read.
+
+    A request the person is waiting on (``_priority`` "user") fails fast, as
+    it always did: they see the error and can retry. Optional decisions
+    can also request a single attempt with their caller's timeout. Other
+    background work is held to a different rule
+    (:func:`_chat_background`): no wall-clock cap, and a transient failure is
+    retried with exponential backoff instead of ending the job.
+    """
+    if cfg.get("_priority") == "user" or cfg.get("_single_attempt"):
+        with llm_gate.slot(cfg):
+            return _chat_request(cfg, messages, tools, on_delta, max_tokens)
+    return _chat_background(cfg, messages, tools, on_delta, max_tokens)
+
+
+def _background_policy():
+    """(idle seconds, retries, first delay, delay ceiling, cool-down first,
+    cool-down ceiling) from the server's config when it is there, else the
+    same defaults."""
+    try:
+        from server import config as c
+        return (c.BACKGROUND_IDLE_S, c.BACKGROUND_RETRIES,
+                c.BACKGROUND_BACKOFF_S, c.BACKGROUND_BACKOFF_MAX_S,
+                c.ENDPOINT_COOLDOWN_S, c.ENDPOINT_COOLDOWN_MAX_S)
+    except Exception:  # noqa: BLE001 - agentcore used on its own
+        return 1800, 4, 15, 120, 60, 1800
+
+
+# Endpoints that background work found down: base url -> (failures, until).
+# While cooling off, a background call fails at once (its job ends and the
+# loop tries again later) instead of a thread sleeping in backoff for each of
+# them: live, 264 accounts pointed at endpoints that no longer exist, and
+# in-thread backoff held every job slot.
+_down: dict = {}
+_down_lock = threading.Lock()
+
+
+def _unreachable(exc) -> bool:
+    """Nothing answered at all (refused, no such host, no connection)."""
+    s = str(exc)
+    return any(k in s for k in ("Connection refused", "NewConnectionError",
+                                "NameResolutionError", "Failed to resolve",
+                                "Name or service not known", "ConnectTimeout",
+                                "No route to host"))
+
+
+def endpoint_cooling(url) -> float:
+    """Seconds until a background call may try this endpoint again (0 = now)."""
+    with _down_lock:
+        entry = _down.get(_bkey({"base_url": url}))
+    return max(0.0, entry[1] - time.time()) if entry else 0.0
+
+
+def _mark_down(cfg, first, ceiling):
+    k = _bkey(cfg)
+    with _down_lock:
+        fails = (_down.get(k) or (0, 0))[0] + 1
+        wait = min(first * (2 ** (fails - 1)), ceiling)
+        _down[k] = (fails, time.time() + wait)
+    return wait
+
+
+def _mark_up(cfg):
+    with _down_lock:
+        _down.pop(_bkey(cfg), None)
+
+
+def transient(exc) -> bool:
+    """True for a failure another attempt may not meet: the network, a
+    timeout, a cut-off stream, the server busy or failing (408, 409, 425,
+    429, 5xx). A refusal of the request itself (other 4xx: bad request,
+    context too long, bad key) is the same on every attempt."""
+    s = str(exc)
+    if s.startswith("network error") or "timed out" in s.lower():
+        return True
+    m = re.search(r"LLM HTTP (\d{3})", s)
+    return bool(m) and (m.group(1) in ("408", "409", "425", "429")
+                        or m.group(1).startswith("5"))
+
+
+def _chat_background(cfg, messages, tools, on_delta, max_tokens):
+    """A background request: streamed, so the only time limit is SILENCE
+    (no byte for ``idle`` seconds; every streamed token resets it), whatever
+    timeout the caller passed.
+
+    Failures back off at two levels. A server that answers but struggles
+    (timeout, 429, 5xx) is retried within the call: first delay, doubling, to
+    the ceiling (minutes, not an hour). An endpoint where nothing answers, or
+    one still failing after those retries, is marked down for a cool-down that
+    doubles each time (a minute, up to 30): until it ends, background calls to
+    it fail at once, their jobs end, and the loops try again later. Backoff,
+    without parking a thread per job on a dead endpoint. Stop, when the caller
+    has one, ends a wait between attempts."""
+    idle, retries, first, ceiling, cool, cool_max = _background_policy()
+    left = endpoint_cooling(cfg.get("base_url"))
+    if left > 0:
+        raise LLMError(f"network error: endpoint down, cooling off ({left:.0f}s left)")
+    c = dict(cfg, timeout=idle)
+    sink = on_delta or (lambda *_: None)
+    stop = cfg.get("_stop")
+    for attempt in range(retries + 1):
+        try:
+            with llm_gate.slot(cfg):
+                out = _chat_request(c, messages, tools, sink, max_tokens)
+            _mark_up(cfg)
+            return out
+        except (LLMError, requests.RequestException, ValueError) as exc:
+            err = exc if isinstance(exc, LLMError) else \
+                LLMError(f"network error: {exc}")
+            if transient(err) and (_unreachable(err) or attempt >= retries):
+                wait = _mark_down(cfg, cool, cool_max)
+                log.warning("background model endpoint %s down (%s); background "
+                            "calls to it pause %ds", cfg.get("base_url"),
+                            str(err)[:120], wait)
+                raise err from exc
+            if attempt >= retries or not transient(err):
+                raise err from exc
+            delay = min(first * (2 ** attempt), ceiling)
+            log.warning("background model call failed (%s); retry %d of %d "
+                        "in %ds", str(err)[:160], attempt + 1, retries, delay)
+            if stop is not None:
+                if stop.wait(delay):
+                    raise llm_gate.Stopped() from exc
+            else:
+                time.sleep(delay)
+    raise LLMError("unreachable")  # the loop returns or raises
+
+
+def _chat_request(cfg, messages, tools=None, on_delta=None, max_tokens=None):
+    """One chat completion. Returns {content, reasoning, tool_calls:
+    [{id,name,arguments}]}: reasoning is the model's thinking channel,
+    None when the endpoint has none (#38). Streams SSE when on_delta is
+    given; the callback takes (text, channel) with channel in
+    {"content", "reasoning"}. ``max_tokens`` (gh #62) bounds the
+    completion: the compaction summariser uses it, because a summary
+    with no ceiling can come back bigger than the history it replaced
+    and the fold stops being a fold."""
+    stream = on_delta is not None
+    asked_usage = _usage_wanted(cfg, stream)
+    resp = _post(cfg, messages, tools, stream=stream,
+                 max_tokens=max_tokens)
+    # gh #58: an older server that 400/422s on stream_options gets the
+    # request resent once WITHOUT the field, and the rejection is
+    # cached per base_url so the endpoint never pays for the probe
+    # again. Any other failure falls through to the error below.
+    if (stream and asked_usage and resp.status_code in (400, 422)
+            and "stream_options" in _excerpt(resp).lower()):
+        with _USAGE_LOCK:
+            _usage_rejected.add(_bkey(cfg))
+        resp = _post(cfg, messages, tools, stream=stream,
+                     want_usage=False, max_tokens=max_tokens)
+    if resp.status_code != 200:
+        raise LLMError(f"LLM HTTP {resp.status_code}: {_excerpt(resp)}")
+    if on_delta is not None and \
+            "event-stream" in (resp.headers.get("content-type") or ""):
+        try:
+            return _collect_stream(resp, on_delta)
+        finally:
+            resp.close()  # gh #23: Stop aborts mid-stream; free the conn
+    # Endpoint ignored stream=true and answered plain JSON (or gave no
+    # callback): parse normally. SSE-parsing a JSON body truncates the
+    # turn to empty content and zero tool_calls.
+    body = resp.json()
+    choice = body["choices"][0]
+    msg = choice["message"]
+    calls = []
+    for tc in msg.get("tool_calls") or []:
+        fn = tc.get("function") or {}
+        calls.append({"id": tc.get("id", ""), "name": fn.get("name", ""),
+                      "arguments": fn.get("arguments", "")})
+    return {"content": msg.get("content"),
+            # non-standard field: some servers answer in reasoning_content
+            "reasoning": (msg.get("reasoning_content")
+                          or msg.get("reasoning")),
+            "tool_calls": calls,
+            # gh #55 fix 2: finish_reason from the plain choice; the
+            # blank-completion error text names it so the cause is on
+            # the record, not a guess to re-derive later.
+            "finish_reason": choice.get("finish_reason"),
+            # gh #49: prompt_tokens from the endpoint is the real
+            # window size; the compaction status reports it when the
+            # server sends usage (OpenAI-compatible servers may not).
+            "usage": body.get("usage") or {}}

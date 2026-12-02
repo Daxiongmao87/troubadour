@@ -1,0 +1,49 @@
+// What arrives from scripts/build_android.sh: the version and the signing key,
+// which lives in the building server's data directory, never here. No server
+// address: the app asks for it on first launch, so one APK serves any server.
+plugins {
+    id 'com.android.application'
+}
+
+def tb = { String key, String fallback -> project.findProperty(key) ?: fallback }
+
+android {
+    namespace 'org.troubadour.app'
+    compileSdk 34
+    buildToolsVersion '34.0.0'
+
+    defaultConfig {
+        applicationId 'org.troubadour.app'
+        minSdk 26
+        targetSdk 34
+        versionCode Integer.parseInt(tb('tbVersionCode', '1'))
+        versionName tb('tbVersionName', '0.0.0-dev')
+    }
+
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('TB_KEYSTORE') ?: 'unsigned.jks')
+            storePassword System.getenv('TB_KEYSTORE_PASS')
+            keyAlias 'troubadour'
+            keyPassword System.getenv('TB_KEYSTORE_PASS')
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        // Release lint would pull its own toolchain on every instance's
+        // first build; the shell is small and checked by the repo's tests.
+        checkReleaseBuilds false
+    }
+}

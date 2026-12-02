@@ -1,0 +1,771 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Troubadour chat card",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 160
+    },
+    "size": {
+      "type": "string",
+      "enum": [
+        "inline",
+        "normal",
+        "wide"
+      ]
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/component"
+      },
+      "maxItems": 12,
+      "minItems": 1
+    }
+  },
+  "required": [
+    "version",
+    "components"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "component": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/text"
+        },
+        {
+          "$ref": "#/$defs/stat"
+        },
+        {
+          "$ref": "#/$defs/factset"
+        },
+        {
+          "$ref": "#/$defs/table"
+        },
+        {
+          "$ref": "#/$defs/image"
+        },
+        {
+          "$ref": "#/$defs/badge"
+        },
+        {
+          "$ref": "#/$defs/progress"
+        },
+        {
+          "$ref": "#/$defs/gauge"
+        },
+        {
+          "$ref": "#/$defs/sparkline"
+        },
+        {
+          "$ref": "#/$defs/chart"
+        },
+        {
+          "$ref": "#/$defs/divider"
+        },
+        {
+          "$ref": "#/$defs/container"
+        },
+        {
+          "$ref": "#/$defs/document"
+        },
+        {
+          "$ref": "#/$defs/code"
+        },
+        {
+          "$ref": "#/$defs/checklist"
+        },
+        {
+          "$ref": "#/$defs/timeline"
+        },
+        {
+          "$ref": "#/$defs/link"
+        },
+        {
+          "$ref": "#/$defs/form"
+        },
+        {
+          "$ref": "#/$defs/input"
+        },
+        {
+          "$ref": "#/$defs/textarea"
+        },
+        {
+          "$ref": "#/$defs/select"
+        },
+        {
+          "$ref": "#/$defs/choice"
+        },
+        {
+          "$ref": "#/$defs/checkbox"
+        },
+        {
+          "$ref": "#/$defs/button"
+        }
+      ]
+    },
+    "text": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "body",
+            "heading",
+            "caption"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "stat": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "stat"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "factset": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "factset"
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 40,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "type",
+        "facts"
+      ],
+      "additionalProperties": false
+    },
+    "table": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "table"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "maxItems": 12,
+          "minItems": 1
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "maxItems": 12,
+            "minItems": 1
+          },
+          "maxItems": 60,
+          "minItems": 0
+        }
+      },
+      "required": [
+        "type",
+        "columns",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "image"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "attachment",
+            "artifact"
+          ]
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "alt": {
+          "type": "string",
+          "maxLength": 300,
+          "minLength": 1
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "type",
+        "source",
+        "id",
+        "alt"
+      ],
+      "additionalProperties": false
+    },
+    "badge": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "badge"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "tone": {
+          "type": "string",
+          "enum": [
+            "neutral",
+            "success",
+            "warning",
+            "danger"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "progress"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "gauge": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "gauge"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sparkline": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "sparkline"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000000000.0,
+            "maximum": 1000000000000.0
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "chart": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "chart"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "line",
+            "bar",
+            "area"
+          ]
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000000000.0,
+            "maximum": 1000000000000.0
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "maxItems": 5000,
+          "minItems": 0
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "kind",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "divider": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "divider"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "container": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "container"
+        },
+        "layout": {
+          "type": "string",
+          "enum": [
+            "stack",
+            "row",
+            "grid"
+          ]
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/component"
+          },
+          "maxItems": 12,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "type",
+        "children"
+      ],
+      "additionalProperties": false
+    },
+    "document": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "document"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "attachment",
+            "artifact"
+          ]
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160,
+          "minLength": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 120,
+          "maximum": 720
+        }
+      },
+      "required": [
+        "type",
+        "source",
+        "id",
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "code": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "code"
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 8000,
+          "minLength": 1
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "type",
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "checklist": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "checklist"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              "done": {
+                "type": "boolean"
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "text",
+              "done"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 40,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "timeline": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "timeline"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "time": {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 400
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "neutral",
+                  "success",
+                  "warning",
+                  "danger"
+                ]
+              }
+            },
+            "required": [
+              "time",
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 40,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "link": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "link"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 160,
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 1000,
+          "minLength": 8
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "action": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["send", "open"] },
+        "message": { "type": "string", "maxLength": 1000 },
+        "url": { "type": "string", "maxLength": 1000, "minLength": 8 },
+        "form": { "type": "string", "maxLength": 64, "minLength": 1 },
+        "context": { "type": "object", "additionalProperties": true }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "form": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "form" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/component" },
+          "minItems": 1,
+          "maxItems": 24
+        },
+        "submit_label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "message": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["type", "id", "children"],
+      "additionalProperties": false
+    },
+    "input": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "input" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "placeholder": { "type": "string", "maxLength": 200 },
+        "value": { "type": "string", "maxLength": 2000 },
+        "input_type": { "type": "string", "enum": ["text", "email", "number", "date", "url"] },
+        "required": { "type": "boolean" }
+      },
+      "required": ["type", "name", "label"],
+      "additionalProperties": false
+    },
+    "textarea": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "textarea" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "placeholder": { "type": "string", "maxLength": 200 },
+        "value": { "type": "string", "maxLength": 4000 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 10 },
+        "required": { "type": "boolean" }
+      },
+      "required": ["type", "name", "label"],
+      "additionalProperties": false
+    },
+    "select": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "select" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "value": { "type": "string", "minLength": 1, "maxLength": 120 }
+            },
+            "required": ["label", "value"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 40
+        },
+        "value": { "type": "string", "maxLength": 120 },
+        "required": { "type": "boolean" }
+      },
+      "required": ["type", "name", "label", "options"],
+      "additionalProperties": false
+    },
+    "choice": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "choice" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "value": { "type": "string", "minLength": 1, "maxLength": 120 }
+            },
+            "required": ["label", "value"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 24
+        },
+        "value": { "type": "string", "maxLength": 120 },
+        "multi": { "type": "boolean" },
+        "required": { "type": "boolean" }
+      },
+      "required": ["type", "name", "label", "options"],
+      "additionalProperties": false
+    },
+    "checkbox": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "checkbox" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "checked": { "type": "boolean" },
+        "required": { "type": "boolean" }
+      },
+      "required": ["type", "name", "label"],
+      "additionalProperties": false
+    },
+    "button": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "button" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "style": { "type": "string", "enum": ["primary", "secondary", "danger"] },
+        "action": { "$ref": "#/$defs/action" }
+      },
+      "required": ["type", "label", "action"],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,276 @@
+"""The instance's own Android app: notifications, the APK, its version.
+
+The Android app is a thin shell around this server's own ``web/`` files,
+bundled into the APK (android/README.md). Three things live here:
+
+* ``GET /api/notifications`` -- what the app's background check reads:
+  Feed rows that became visible since the last look, keyed on *delivery*
+  time so a row held for quiet hours still notifies when it is released.
+* ``GET /api/android`` -- whether this instance offers an APK, and which
+  web UI it was built from (``web_build``). The app compares the build it
+  carries with the one the server is serving; when they differ it loads
+  the server's copy and offers the update.
+* ``GET /android/troubadour.apk`` -- the APK itself, built and signed on
+  this machine by ``scripts/build_android.sh``. Nothing here reaches GitHub:
+  an instance distributes its own app.
+
+The web build id comes from :mod:`server.webbuild`, which the build script
+also runs, so the id stamped into the APK is the one this module reports.
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse, JSONResponse
+
+from . import config
+from .auth import user_from_request
+from .deps import store
+from .storage.base import StoreError
+from .storage.settings import NOTIFICATION_CATEGORIES
+from .webbuild import web_build
+
+APK_NAME = "troubadour.apk"
+APK_TYPE = "application/vnd.android.package-archive"
+#: Characters of a Feed body a notification carries; the app opens the
+#: Feed for the rest.
+NOTIFY_BODY_MAX = 280
+
+router = APIRouter()
+
+
+def _apk_dir() -> Path:
+    return Path(config.ANDROID_DIR)
+
+
+def build_record() -> dict | None:
+    """The record the build script wrote next to the APK, if both exist."""
+    d = _apk_dir()
+    rec, apk = d / "build.json", d / APK_NAME
+    if not (rec.is_file() and apk.is_file()):
+        return None
+    try:
+        return json.loads(rec.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+@router.get("/api/android")
+def android_info():
+    """Whether this instance offers its app, and what the app should be.
+
+    Public on purpose: the sign-in page on a phone may offer the app, and
+    the APK reveals nothing the web UI does not already serve.
+    """
+    rec = build_record()
+    out = {"available": rec is not None, "web_build": web_build()}
+    if rec:
+        out.update(version=rec.get("version"),
+                   app_build=rec.get("web_build"),
+                   signer=rec.get("signer"),
+                   size=rec.get("size"), sha256=rec.get("sha256"),
+                   built_at=rec.get("built_at"),
+                   url=f"/android/{APK_NAME}")
+    return out
+
+
+@router.get(f"/android/{APK_NAME}")
+def android_apk():
+    """The signed APK this instance built for itself."""
+    if build_record() is None:
+        return JSONResponse({"detail": "this server has not built its "
+                                       "Android app"}, status_code=404)
+    return FileResponse(_apk_dir() / APK_NAME, media_type=APK_TYPE,
+                        filename=APK_NAME,
+                        headers={"Cache-Control": "no-cache"})
+
+
+_PROJECT_TITLE_PREFIXES = (
+    "Ready for your review:",
+    "Project accepted:",
+    "Project complete:",
+    "Project completed:",
+    "Project failed:",
+    "Project stopped:",
+    "Project needs you:",
+    "Project stalled:",
+    "Project overran",
+    "Project update:",
+)
+
+
+def _match_project_id(projects: list[dict], title: str, chat_id: int | None) -> int | None:
+    suffix = title.split(":", 1)[1].strip() if ":" in title else ""
+    if suffix:
+        for p in projects:
+            if (p.get("title") or "").strip() == suffix:
+                return int(p["id"])
+    if chat_id is not None:
+        for p in projects:
+            if p.get("manager_chat_id") == chat_id or p.get("chat_id") == chat_id:
+                return int(p["id"])
+    return None
+
+
+def _notification_route(row: dict, projects: list[dict]) -> tuple[str, str, int | None]:
+    """Return ``(view, target, project_id)`` where tapping a notification lands."""
+    title = str(row.get("title") or "")
+    kind = row.get("kind") or ""
+    chat_id = row.get("chat_id")
+    if kind == "post" or row.get("feed_summary"):
+        return "feed", "feed", None
+    if kind == "needs_you" and row.get("ref_id"):
+        return "approvals", "approvals", None
+    if any(title.startswith(p) for p in _PROJECT_TITLE_PREFIXES):
+        pid = _match_project_id(projects, title, chat_id)
+        return "projects", (f"projects/{pid}" if pid else "projects"), pid
+    return "chat", (f"chat/{chat_id}" if chat_id else "chat"), None
+
+
+NOTIFICATION_CHANNELS = {
+    "chat_reply": {
+        "channel_id": "tb_chat_reply",
+        "label": "Direct chat responses",
+        "description": "Replies or completed work from your direct conversations while away.",
+        "importance": "default",
+    },
+    "project_updates": {
+        "channel_id": "tb_project_updates",
+        "label": "Important project updates",
+        "description": "Project blockers, stalls, or questions needing your input.",
+        "importance": "default",
+    },
+    "project_complete": {
+        "channel_id": "tb_project_complete",
+        "label": "Project review & completion",
+        "description": "Projects ready for your review, accepted, or stopped.",
+        "importance": "default",
+    },
+    "approvals": {
+        "channel_id": "tb_approvals",
+        "label": "Approvals & action required",
+        "description": "Tool permissions and actions waiting on your decision.",
+        "importance": "high",
+    },
+    "failures": {
+        "channel_id": "tb_failures",
+        "label": "Actionable failures & blockers",
+        "description": "Failed projects, broken scheduled tasks, or actionable errors.",
+        "importance": "high",
+    },
+    "scheduled_updates": {
+        "channel_id": "tb_scheduled_updates",
+        "label": "Surfaced scheduled updates",
+        "description": "Scheduled task and heartbeat updates explicitly flagged for your attention.",
+        "importance": "default",
+    },
+    "feed_items": {
+        "channel_id": "tb_feed_items",
+        "label": "New Feed items",
+        "description": "Researched Feed posts and synthesized Feed summaries.",
+        "importance": "default",
+    },
+}
+
+
+def classify_notification(row: dict) -> str:
+    """Map one user-facing notification row to its canonical category (#40)."""
+    title = str(row.get("title") or "")
+    kind = str(row.get("kind") or "")
+    low = title.lower()
+    if kind == "post" or row.get("feed_summary"):
+        return "feed_items"
+    if kind == "needs_you" and (row.get("ref_id") or low.startswith("approval needed")):
+        return "approvals"
+    if (low.startswith("project failed") or low.startswith("scheduled task failed")
+            or low.startswith("scheduled task turned off") or low.endswith(" failed")):
+        return "failures"
+    if any(title.startswith(p) for p in ("Ready for your review:", "Project accepted:",
+                                         "Project complete:", "Project completed:",
+                                         "Project stopped:")):
+        return "project_complete"
+    if any(title.startswith(p) for p in ("Project needs you:", "Project stalled:",
+                                         "Project overran", "Project update:")):
+        return "project_updates"
+    if title.startswith("Heartbeat") or title.startswith("Cron summary") or kind in ("found", "digest"):
+        return "scheduled_updates"
+    return "chat_reply"
+
+
+@router.get("/api/notifications/preferences")
+def notification_preferences_get(request: Request):
+    """Owner-scoped granular notification preferences and channel catalog (#40)."""
+    user = user_from_request(request)
+    prefs = store.notification_prefs_get(user["id"])
+    return {
+        **prefs,
+        "channels": [
+            {"key": k, **NOTIFICATION_CHANNELS[k]} for k in NOTIFICATION_CATEGORIES
+        ],
+    }
+
+
+@router.put("/api/notifications/preferences")
+def notification_preferences_put(body: dict, request: Request):
+    """Update owner-scoped master and per-category notification preferences (#40)."""
+    user = user_from_request(request)
+    try:
+        updated = store.notification_prefs_put(user["id"], body)
+    except StoreError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return {"ok": True, **updated}
+
+
+@router.get("/api/notifications")
+def notifications(request: Request, since: float = 0, limit: int = 20):
+    """Feed rows that became visible after ``since`` (the app's cursor).
+
+    Applies the owner's master and per-category notification preferences
+    BEFORE dispatch (#40), deduplicates within a batch, and tags every item
+    with its canonical ``category`` and Android ``channel_id``.
+    """
+    user = user_from_request(request)
+    now = time.time()
+    if since <= 0:
+        return {"now": now, "items": []}
+    prefs = store.notification_prefs_get(user["id"])
+    if not prefs["enabled"]:
+        return {"now": now, "items": [], "muted": True}
+    rows = store.feed_since(user["id"], since, now=now,
+                            limit=max(1, min(int(limit), 50)))
+    projects: list[dict] = []
+    if any(any(str(r.get("title") or "").startswith(p)
+               for p in _PROJECT_TITLE_PREFIXES) for r in rows):
+        projects = (store.project_list(user["id"], archived=False)
+                    + store.project_list(user["id"], archived=True))
+    items = []
+    seen_keys: set[tuple[str, str, str]] = set()
+    for r in rows:
+        cat = classify_notification(r)
+        if not prefs["categories"].get(cat, True):
+            continue
+        view, target, project_id = _notification_route(r, projects)
+        dedup_key = (cat, str(r.get("title") or ""), target)
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+        ch = NOTIFICATION_CHANNELS[cat]
+        item = {
+            "id": r["id"],
+            "kind": r["kind"],
+            "category": cat,
+            "channel_id": ch["channel_id"],
+            "title": r["title"] or "Troubadour",
+            "body": (r["body"] or "")[:NOTIFY_BODY_MAX],
+            "important": bool(r["important"]),
+            "chat_id": r["chat_id"],
+            "view": view,
+            "target": target,
+        }
+        if project_id is not None:
+            item["project_id"] = project_id
+        items.append(item)
+    return {"now": now, "items": items}

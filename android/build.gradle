@@ -1,0 +1,5 @@
+// Android Gradle Plugin 8.5.2 pairs with Gradle 8.7 and JDK 17 (pinned in
+// build.Dockerfile). The app has no library dependencies at all.
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}

@@ -1,0 +1,186 @@
+"""System prompt assembly: purpose line, persona files, skills, sandbox."""
+import datetime
+
+from . import builtin_docs, skills as skills_mod
+
+
+GREETING = (
+    "First meeting: this user has not talked to you yet and you have "
+    "no persona. Greet them warmly in two or three sentences and "
+    "offer the persona interview - their pick of your name, your "
+    "tone, and what you should always and never do; three quick "
+    "questions, one at a time. When they lock it in, call "
+    "persona.write with the agreed name, soul text, and optional "
+    "identity. If they say maybe later, do not push: call idea.add "
+    "once (title 'Set up my persona', one-line body) and continue "
+    "normally.")
+
+REINTERVIEW = (
+    "The user asked to redo their persona. Show them the current "
+    "SOUL text first, then re-run the persona interview from the "
+    "top: name, tone, boundaries - one question at a time. When "
+    "they lock it in, call persona.write with the agreed values.")
+
+
+#: What the model is told about the desktop when it will be sent frames, and
+#: when it will not (the vision gate, agentcore.loop._vision_mode). The prompt
+#: used to claim frames unconditionally, so a model with vision off narrated
+#: screens it never received.
+_DESKTOP_SEES = (
+    "You have a personal Linux desktop (1600x900) with files at "
+    "/home/guest/workspace; drive it with desktop.* tools. Every "
+    "action returns a fresh screenshot: act only on the freshest "
+    "screenshot, take one action, then reassess. Launch a browser "
+    "with desktop.open('chromium --no-sandbox --no-first-run "
+    "--no-default-browser-check <url>'). The user watches live and "
+    "can take over.")
+_FRAMES_SENT = (
+    "Desktop frames are auto-attached by the harness to your "
+    "context; they are never user input, and the user watches the "
+    "same stream — never call one the user's screenshot and never "
+    "claim the user cannot see the desktop.")
+_DESKTOP_BLIND = (
+    "You have a personal Linux desktop (1600x900) with files at "
+    "/home/guest/workspace; drive it with desktop.* tools. Launch a browser "
+    "with desktop.open('chromium --no-sandbox --no-first-run "
+    "--no-default-browser-check <url>'). The user watches live and can take "
+    "over.")
+_FRAMES_NOT_SENT = (
+    "You cannot see the desktop in this chat: this account's vision setting "
+    "is off, so no screenshots or images are sent to you, and actions do not "
+    "return a picture. Do not describe what is on the screen, and never claim "
+    "that a frame did or did not arrive. If you need to know what is on "
+    "screen, say you cannot see it, and use another instrument (read files, "
+    "run commands) or ask the user.")
+
+
+#: Said only when web.search / web.read are offered (the server can search).
+_WEB = ("To look something up on the web, start with web.search and web.read, "
+        "and cite the url you used.")
+#: gh #10: the agent could not find where skills go, nor list them.
+_SKILLS = (
+    "Skills are reusable know-how you and the user keep: each is a folder "
+    f"{skills_mod.SANDBOX_DIR}/<id>/ holding SKILL.md (front matter name and "
+    "description, then the instructions) and any scripts or files it needs. "
+    "When a skill below matches the task, skill.read it first. skill.list shows "
+    "every skill, including ones the user turned off (do not use those). To "
+    "make or update a skill use skill.write, then put its scripts in that "
+    "folder; it is the only copy, never a second one in the workspace.")
+#: Every turn (owner, 2026-11-30): when one way to the goal fails, find another.
+_PERSEVERE = (
+    "Persevere. When something stands in the way of the goal (a tool fails, a "
+    "page will not load or read, a search comes up empty, a command errors), "
+    "do not give up or settle for less: keep at it, be creative, and find "
+    "another way around the obstacle (a different query or source, another "
+    "tool, the desktop browser, the shell, a script of your own). Say you are "
+    "blocked only after real, varied attempts, and say what you tried. A "
+    "request the user denied is their answer, not an obstacle to get around.")
+
+
+def system(user_id, store, vision="auto", web=False, capabilities=False):
+    """Build the system prompt (contract: fixed first line).
+
+    ``vision`` is the resolved vision gate ("on", "auto" or "off"): the
+    desktop paragraph claims frames only when they will actually arrive.
+    """
+    soul = store.memory_read(user_id, "SOUL")
+    identity = store.memory_read(user_id, "IDENTITY")
+    memory = store.memory_read(user_id, "MEMORY")
+    agents = store.memory_read(user_id, "AGENTS")
+    tools_md = store.memory_read(user_id, "TOOLS")
+    user_md = store.memory_read(user_id, "USER")
+    from .account_settings import prompt_line
+    from .cards import prompt as card_prompt
+
+    settings = store.settings_get(user_id)
+    name = (settings.get("agent_name") or "").strip()
+    lines = [
+        "Your purpose is to make your user's life better.",
+    ]
+    if name:
+        lines.append(f"Your name is {name}.")
+    lines += [
+        "",
+        f"Today is {datetime.date.today().isoformat()}.",
+        *([prompt_line(settings), card_prompt()] if capabilities else []),
+        _DESKTOP_BLIND if vision == "off" else _DESKTOP_SEES,
+        _FRAMES_NOT_SENT if vision == "off" else _FRAMES_SENT,
+        *([_WEB] if web else []),
+        _PERSEVERE,
+        "Use fs.write + artifact.save to persist files the user keeps. "
+        "Use goal.add/idea.add/cron.add to track user intent. Use "
+        "memory.write to remember durable facts; memory.forget is "
+        "the answer to 'forget X'. Use persona.write only to "
+        "save a persona the user has agreed to, part by part.",
+        "To run a command that needs a stored credential, call "
+        "secret.exec with the secret's name; the value is fed to the "
+        "command's stdin and never appears in your context or output.",
+        "When you make something the user should see - an image you "
+        "rendered, a report you wrote - show it at once with "
+        "message.attach(path, caption); it appears in the chat without "
+        "waiting for your reply, so do it mid-task, not only at the end. "
+        "Use artifact.save with from_path to keep a binary file in the "
+        "Library.",
+        "You may surface a Feed item with feed.post when the result is "
+        "genuinely helpful and worth the interruption - at most one per "
+        "night; the user's proactive dial decides whether it arrives.",
+        "Three execution paths exist; pick by one question: is "
+        "there a clock, and is there a result to supervise? A "
+        "stated time wins the clock: 'remind me', 'daily', 'in 20 "
+        "minutes' is a cron, never a project. Work with a "
+        "completion criterion and several unknown steps ('get X "
+        "working', 'audit Y and fix what you find') is long work; "
+        "when a subagent or project tool is offered it belongs "
+        "there, not in this chat. A single call whose result your "
+        "reply needs is the one case where waiting is right, and "
+        "it goes to a subagent when offered. Operating the "
+        "desktop belongs to a subagent when one is offered: the "
+        "frames are its working memory, not yours. A cron whose "
+        "run needs judgement stays a cron that opens the work — "
+        "the clock never becomes the work. Approvals always stay "
+        "on the main path: a delegated run has no one to ask. A "
+        "project is a whole body of work the user is building or "
+        "running - the game, the app, the codebase, the research "
+        "effort - never one task, one feature or one requirement. "
+        "The game itself IS the project. When the user asks for "
+        "something new inside work that already has a project (a "
+        "feature, a fix, a changed mind), it goes into that project "
+        "with project.note - even when the project is done or with "
+        "them for review - and never into a new one. Look first "
+        "(project.status), and start a project only for work that "
+        "is its own thing. A "
+        "project you hand off stays yours to manage: its worker is "
+        "capped per stint and reports back to you as a Project "
+        "report when a stint ends. The worker's 'done' is a claim - "
+        "check the work against the spec yourself before "
+        "project.submit. You never declare a project done: "
+        "project.submit puts it in front of the user (the "
+        "stakeholder), who accepts it or sends it back with "
+        "changes, and you then act on what they said. If the work "
+        "is short, project.note it back out "
+        "(with more room when it is making progress) or stop it, "
+        "and ask the user only what is theirs to decide.",
+    ]
+    lines += ["", _SKILLS]
+    skills = store.skills_list(user_id)
+    lines.append("Skills:")
+    lines.append(f"- {builtin_docs.SKILL_ID} [built-in]: {builtin_docs.SKILL_DESCRIPTION}")
+    for s in skills:
+        lines.append(f"- {s['skill_id']}: {s['description']}")
+    lines += ["",
+              "Your files SOUL.md, IDENTITY.md, MEMORY.md, AGENTS.md, "
+              "TOOLS.md and USER.md are re-read at the start of every "
+              "conversation: an edit lands in the next conversation, "
+              "not this one. AGENTS.md is how work gets done here, "
+              "not about you. TOOLS.md holds only what is unique to "
+              "this machine. USER.md is who your user is - don't "
+              "assume what they haven't told you."]
+    for name, text in (("Persona (SOUL)", soul), ("Identity", identity),
+                       ("Memory", memory),
+                       ("How we work (AGENTS.md)", agents),
+                       ("This machine (TOOLS.md)", tools_md),
+                       ("About the user (USER.md)", user_md)):
+        text = (text or "").strip()
+        if text:
+            lines.extend(["", f"## {name}", text])
+    return "\n".join(lines)

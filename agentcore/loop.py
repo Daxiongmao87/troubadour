@@ -1,0 +1,672 @@
+"""The agent turn loop: replay events, call the LLM, run tools, gate.
+
+Contract: run_turn(user_id, chat_id, text, *, store, sandbox, cfg,
+emit, gate, depth=0). The caller persists user_message before calling.
+Messages are rebuilt from stored events every turn; the loop is
+unbounded — a turn ends only when the model stops calling tools.
+"""
+import base64
+import json
+import logging
+import os
+import re
+import shlex
+import tempfile
+import time
+
+from . import account_settings, cards, client, llm_gate, prompts, skills as skills_mod, tools, vision
+from .context import (_budget, _looks_like_context_error, _observe_ratio,
+                      _ratio, _request_chars, _RECALIBRATE, _RETRY_SLACK,
+                      _window)
+from .streaming import StreamRound
+from .summary import _summary_head
+from .fit import _fit, _FIT_STATUS
+from .fold import _is_image, _maybe_compact, _replay
+from server.storage.base import StoreError
+
+log = logging.getLogger("troubadour.agent")
+
+
+#: gh #77: a capture tool's entire output IS the path it saved --
+#: tools._screenshot_to_file returns ``(ok, path)``. Anchor on that shape
+#: instead of searching arbitrary text: a traceback quoting an old frame
+#: or a grep pattern that happens to match one is a path *mentioned*, not
+#: a frame *produced*, and must not put an image on the wire.
+_CAPTURE_PATH = re.compile(
+    r"^(/home/guest/workspace/screenshots/[\w.\-]+\.png)$")
+
+
+def _capture_path(out) -> str | None:
+    """The frame a capture tool just saved, else ``None``.
+
+    Only a line that is nothing but a capture path counts, so the two
+    false triggers from a real chat -- a Python traceback
+    quoting ``desktop-1795530215.png`` and the agent's own ``\\S+\\.png``
+    grep pattern -- stop attaching anything (gh #77, bug 2)."""
+    for line in str(out).strip().splitlines():
+        m = _CAPTURE_PATH.match(line.strip())
+        if m:
+            return m.group(1)
+    return None
+
+
+class _StopStream(Exception):
+    """Raised from the delta callback when Stop fires mid-stream."""
+
+
+def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
+                 emit=None):
+    """Append the screenshot at ``path`` as a vision part, text first;
+    replace the previously attached shot so only the newest survives.
+    The text part carries harness provenance (gh #19): the frame is
+    auto-attached by the harness, never user input, and the user is
+    watching the same stream — without this the model credits the
+    user with "their screenshot".
+
+    gh #77: the bytes go through :func:`agentcore.vision.data_url`, the
+    gh #45 <=1024px JPEG q85 contract uploads already obey, so a frame
+    costs what the context estimator already charges for an image instead
+    of a raw 1600x900 PNG re-read and re-encoded on every call.
+
+    A capture whose file is gone degrades LOUDLY through ``emit``. The
+    old silent ``return idx`` was indistinguishable from "the desktop did
+    not change", so a lost frame read to the agent as a stable screen."""
+    name = path.rsplit("/", 1)[-1]
+    res = sandbox.run(user_id, f"base64 -w0 {shlex.quote(path)}")
+    b64 = (res.get("out") or "").strip()
+    if res.get("rc") != 0 or not b64:
+        if emit is not None:
+            emit("status", {"text": f"desktop frame {name} could not be "
+                                    "read — the model got no frame this "
+                                    "round"})
+        return idx
+    tmp = None
+    try:
+        tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+        tmp.write(base64.b64decode(b64))
+        tmp.close()
+        url = vision.data_url(tmp.name)
+    except Exception:                               # noqa: BLE001
+        if emit is not None:
+            emit("status", {"text": f"desktop frame {name} could not be "
+                                    "encoded — sent without it"})
+        return idx
+    finally:
+        if tmp is not None:
+            os.unlink(tmp.name)
+    if idx is not None:
+        messages[idx] = {"role": "user",
+                         "content": "[prior harness-attached frame]"}
+    messages.append({"role": "user", "content": [
+        {"type": "text",
+         "text": f"[harness auto-attached sandbox desktop frame: "
+                 f"{label}] — not user input; the user sees this same "
+                 f"frame in their UI"},
+        {"type": "image_url", "image_url": {"url": url}}]})
+    if emit is not None:
+        emit("status", {"text": f"desktop frame attached to this request "
+                                f"({label}: {name})"})
+    return len(messages) - 1
+
+
+def _vision_mode(cfg) -> str:
+    """gh #45: the tri-state vision gate. Maps the legacy boolean
+    (True -> auto, False -> off) so cfg dicts written before the
+    setting keep behaving; unknown values degrade to auto."""
+    v = cfg.get("vision", "auto")
+    if v is True:
+        return "auto"
+    if v is False:
+        return "off"
+    return v if v in ("off", "auto", "on") else "auto"
+
+
+def _attach_turn_images(messages, head, turns, store, emit) -> None:
+    """Attach the images of every human turn still inside the window.
+
+    gh #76: the window belongs to the projection
+    (:func:`agentcore.fold._img_window`, bounded by
+    ``TROUBADOUR_IMAGE_TURNS``), so this puts the newest N picture-bearing
+    human turns on the wire instead of only the last one. ``head`` is how
+    many messages precede the replay, so a present summary shifts every
+    index exactly once -- gh #49 trap (a), now honoured per turn rather
+    than once for a single attach.
+
+    Each row refetches its disk path from the store (the event row is a
+    projection, not a path) and is downscaled once by agentcore.vision. An
+    undecodable row degrades loudly: a status event names it and the turn
+    proceeds without that image."""
+    for idx, rows in turns or ():
+        urls = []
+        for r in rows:
+            if not _is_image(r):
+                continue
+            try:
+                dbrow = store.attachment_get(r.get("id"))
+                if dbrow is None:
+                    continue
+                urls.append(vision.data_url(
+                    store.attachment_abs_path(dbrow)))
+            except Exception:
+                emit("status", {"text": f"attachment {r.get('name')} "
+                                        "could not be encoded for vision "
+                                        "— sent without it"})
+        if not urls:
+            continue
+        at = idx + head
+        orig = messages[at].get("content")
+        parts = [{"type": "text", "text": orig if isinstance(orig, str)
+                  else ""}]
+        parts += [{"type": "image_url", "image_url": {"url": u}}
+                  for u in urls]
+        messages[at] = {"role": "user", "content": parts}
+
+
+def _has_img_parts(messages) -> bool:
+    return any(isinstance(m.get("content"), list)
+               and any(isinstance(p, dict)
+                       and p.get("type") == "image_url"
+                       for p in m["content"])
+               for m in messages)
+
+
+def _strip_img_parts(messages) -> None:
+    """Fallback path: collapse every parts message back to its text,
+    so the retry is what a non-vision endpoint can answer."""
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            txt = "\n".join(p.get("text", "") for p in c
+                            if isinstance(p, dict)
+                            and p.get("type") == "text").strip()
+            m["content"] = txt or "(image attachment)"
+
+
+def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
+                      with_images=True):
+    """Re-assemble the request from the store after a fold landed.
+
+    gh #58: the fold only helps if the array that goes out is the
+    shrunk one, so a landed summary rebuilds from the replay instead
+    of patching the in-memory list -- the same assembly path as turn
+    start, which keeps tool pairing, head placement and the image
+    attach index exactly as _replay defines them.
+
+    gh #77: it attaches no desktop frame. A frame rides only the turn
+    whose tool round captured it. Scanning replayed history for the
+    newest screenshot path re-read an old capture from disk and rode it
+    on every later call for the rest of the chat, captioned "desktop
+    (latest)" -- a stale screen presented as the current one."""
+    replayed, t_turns, summary = _replay(store, chat_id)
+    head = [system] + _summary_head(summary)
+    messages = head + replayed
+    if not with_images or _vision_mode(cfg) == "off":
+        return messages, None
+    _attach_turn_images(messages, len(head), t_turns, store, emit)
+    return messages, None
+
+
+# gh #55: a model that mis-serialises tool calls emits them on the
+# text channel (live chat 405 seq 646); that text is not an answer.
+_PSEUDO_TC = re.compile(r"<tool_call|<function=|<parameter=")
+
+
+def subagent_cfg(main_cfg):
+    """gh #75: the subagent's own endpoint, or exactly today's cfg.
+
+    Blank subagent settings are the common case: the returned dict is
+    the parent cfg unchanged, so the feature stays invisible until it
+    is used. A partial fill inherits the missing parts from the main
+    model. Any override keeps the main triple as ``_fallback`` --
+    run_turn spends it on exactly one retry if the subagent endpoint
+    fails before the turn's first tool result.
+    """
+    cfg = dict(main_cfg)
+    if not (main_cfg.get("subagent_base_url")
+            or main_cfg.get("subagent_api_key")
+            or main_cfg.get("subagent_model")):
+        return cfg
+    cfg["base_url"] = (main_cfg.get("subagent_base_url")
+                       or main_cfg.get("base_url", ""))
+    cfg["api_key"] = (main_cfg.get("subagent_api_key")
+                      or main_cfg.get("api_key", ""))
+    cfg["model"] = (main_cfg.get("subagent_model")
+                    or main_cfg.get("model", ""))
+    cfg["_fallback"] = {"base_url": main_cfg.get("base_url", ""),
+                        "api_key": main_cfg.get("api_key", ""),
+                        "model": main_cfg.get("model", "")}
+    return cfg
+
+
+def _fallback_eligible(exc):
+    """gh #75: retry on the main model only for failures a different
+    client may answer differently -- a connection error or a 4xx
+    refusal. A 429 is the host throttling the endpoint, so a second
+    client inherits the same refusal; a 5xx is a host already down,
+    and retrying there only adds load to it.
+    """
+    s = str(exc)
+    if s.startswith("network error"):
+        return True
+    m = re.search(r"LLM HTTP (\d{3})", s)
+    if not m:
+        return False
+    code = int(m.group(1))
+    return 400 <= code < 500 and code != 429
+
+
+def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
+             gate, depth=0):
+    cfg = dict(cfg)
+    cfg["_gate"] = gate
+    cfg["_depth"] = depth
+    pending_cards = []
+    cfg["_card_emit"] = lambda t, p: pending_cards.append((t, p))
+    # gh #46: refresh the skills view before the prompt is built, so
+    # a SKILL.md the agent wrote last turn -- by fs.write, shell, any
+    # tool -- is in this turn's catalog. Sync failure is visible, not
+    # fatal: a status event says so and the turn proceeds.
+    if cfg.get("sandbox_root"):
+        try:
+            skills_mod.sync(store, cfg["sandbox_root"], user_id)
+        except OSError as exc:
+            emit("status", {"text": f"skill sync failed: {exc}"})
+    policy = cfg.get("policy", "standard")
+    system = {"role": "system",
+              "content": prompts.system(user_id, store,
+                                        vision=_vision_mode(cfg),
+                                        web=cfg.get("_web") is not None,
+                                        capabilities=cfg.get("_engine") is not None)}
+    if cfg.get("_project_brief"):
+        system["content"] += "\n\n" + cfg["_project_brief"]
+    replayed, t_turns, summary = _replay(store, chat_id)
+    head = [system] + _summary_head(summary)
+    messages = head + replayed
+    if _vision_mode(cfg) != "off":
+        # gh #49 trap (a): the attach index counts the whole head,
+        # so a present summary shifts it exactly once.
+        _attach_turn_images(messages, len(head), t_turns, store, emit)
+    # gh #77: no frame before the model has asked for one. The only path
+    # that attaches a desktop frame is the tool round below, so a turn
+    # with no desktop call sends no frame -- which is the invariant:
+    # a turn that never called a desktop tool never carries a frame.
+    shot_idx = None
+    takeover_notified = False
+    img_stripped = False
+    # gh #75: the subagent endpoint is retried on the main model at
+    # most once per turn, and only while this turn has run no tool --
+    # once a tool has run, its side effects belong to the endpoint
+    # that asked for them.
+    fell_back = False
+    tools_ran = False
+    # gh #55: a contentless completion retries exactly once; the
+    # second blank ends the turn with a named error, never a third
+    # upstream call.
+    blank_retried = False
+    # gh #45: rows attached during tool rounds ride the final emit.
+    turn_atts: list = []
+    # gh #58: the tool schemas ride every real request while
+    # _context_chars only sees system + history; charge them with the
+    # same number in the estimate and in the calibration sample.
+    schemas = tools.schemas_for(cfg)
+    schema_chars = len(json.dumps(schemas)) if schemas else 0
+    # gh #58: the reactive fold runs at most once per turn; a second
+    # context-length failure raises exactly as the pre-#58 code did.
+    ctx_recovery_used = False
+    # gh #62: what the fit aims at. 1.0 is the estimate's own budget;
+    # an endpoint rejection tightens it, because that endpoint has just
+    # measured what the estimate could not.
+    fit_slack = 1.0
+    # gh #62: one transcript line per kind of loss per turn, not one per
+    # round -- a long tool loop trims again and again and must not say so
+    # again and again.
+    fit_told: set = set()
+
+    def check_stream_stop():
+        stop = cfg.get("_stop")
+        if stop is not None and stop.is_set():
+            raise _StopStream()
+
+    while True:
+        stop = cfg.get("_stop")
+        if stop is not None and stop.is_set():
+            emit("assistant_message", {"text": "Stopped.", "harness": True})
+            return
+        if not depth and cfg.get("compact_enabled", True):
+            # gh #58: the gate #49 never had. Every tool round appends
+            # to this array and re-sends it, so the size check lives
+            # where the growth happens and measures the exact array
+            # about to go out -- turn start included, as its first
+            # call site. One fold per call site bounds the cost.
+            if _maybe_compact(store, chat_id, cfg, emit, system,
+                              messages, schema_chars):
+                messages, shot_idx = _rebuild_messages(
+                    store, chat_id, cfg, emit, system, user_id,
+                    with_images=not img_stripped)
+        if cfg.get("compact_enabled", True):
+            # gh #62: the guarantee lives at the send site, so every
+            # tool round and every depth is covered and not only the
+            # turn-start fold. The fold decides what history becomes a
+            # summary; this decides that whatever goes out fits -- or
+            # goes out degraded and named, never refused.
+            messages, kinds = _fit(cfg, messages, schema_chars,
+                                   fit_slack)
+            if "tools" in kinds and schemas:
+                # The schemas left the request; charging them to the
+                # estimate or the calibration after that would bill
+                # bytes the endpoint never saw.
+                schemas = []
+                schema_chars = 0
+            for kind in kinds:
+                if kind not in fit_told:
+                    fit_told.add(kind)
+                    emit("status", {"text": _FIT_STATUS[kind]})
+        blocks = StreamRound(emit, check_stream_stop)
+        # the gate may make this call wait (the person's own turn, a busy
+        # model); say so in the transcript, once per wait
+        cfg["_chat_id"] = chat_id
+        cfg["_wait_note"] = lambda why: emit("status", {"text": why})
+        try:
+            resp = client.chat(cfg, messages, schemas,
+                               on_delta=blocks)
+            check_stream_stop()
+        except client.LLMError as exc:
+            blocks.end(discard=True)
+            if (_vision_mode(cfg) == "auto" and not img_stripped
+                    and _has_img_parts(messages)
+                    and "LLM HTTP 4" in str(exc)
+                    and re.search(r"image|modality|vision|multimodal",
+                                  str(exc).lower())):
+                _strip_img_parts(messages)
+                img_stripped = True
+                emit("status", {"text": "model rejected images — "
+                                        "sent text only"})
+                # The user was told; the model was not, and replay will not
+                # bring the images back, so the chat would stay silently text
+                # only. Tell the model now, and keep it in this chat's context
+                # (an engine row flagged keep, which replay retains).
+                note = ("[harness note] Images were removed from this request "
+                        "because the model endpoint rejected them; from here "
+                        "on this chat is text-only. Do not claim to see any "
+                        "image or screenshot.")
+                messages.append({"role": "user", "content": note})
+                emit("user_message", {
+                    "text": note, "source": "engine", "keep": True,
+                    "row": "Images removed: this model endpoint does not "
+                           "accept them"})
+                continue
+            if (cfg.get("_fallback") and not fell_back
+                    and not tools_ran and _fallback_eligible(exc)):
+                fb = cfg["_fallback"]
+                cfg["base_url"] = fb["base_url"]
+                cfg["api_key"] = fb["api_key"]
+                cfg["model"] = fb["model"]
+                fell_back = True
+                if not img_stripped and _has_img_parts(messages):
+                    # the main model may not be a vision model; the
+                    # safe first ask on it is text only
+                    _strip_img_parts(messages)
+                    img_stripped = True
+                log.warning("chat=%s subagent endpoint failed (%s); "
+                            "one retry on the main model", chat_id,
+                            str(exc)[:120])
+                emit("status", {"text": "subagent endpoint failed — "
+                                        "used main model"})
+                continue
+            if (not depth and cfg.get("compact_enabled", True)
+                    and not ctx_recovery_used
+                    and _looks_like_context_error(exc)):
+                # gh #58 forced one fold and one resend here, and a fold
+                # that could not land raised instead of looping. gh #62
+                # reads the same 400 as the measurement it is: this array
+                # of this many chars did not fit this window, so this
+                # account's real chars-per-token is at most chars/window.
+                # Adopting that ceiling tells the fit what to cut; the
+                # retry target is what makes the cut provably large
+                # enough. Both are turn-local on purpose: one rejection
+                # is a ceiling, not a sample, so neither enters the
+                # persisted EMA.
+                ctx_recovery_used = True
+                window, budget = _window(cfg), _budget(cfg)[0]
+                if window and budget:
+                    ceiling = (_request_chars(cfg, messages, schema_chars)
+                               / window)
+                    cfg["token_ratio"] = max(
+                        min(_ratio(cfg), ceiling * _RECALIBRATE), 1.0)
+                # The target is chosen after the ceiling is adopted, not
+                # before: the room the retry aims at is a product of the
+                # ratio the endpoint just corrected.
+                # The tightened target is aimed at every rung of the
+                # ladder, floor pieces included: the ratio adopted
+                # above is the endpoint's own measurement, so a cut it
+                # demands is its price, not our margin.
+                fit_slack = _RETRY_SLACK
+                log.warning("chat=%s endpoint refused the request as "
+                            "context_length_exceeded; adopting its "
+                            "bound (ratio<=%.2f) and forcing one fold "
+                            "and one resend", chat_id,
+                            float(cfg.get("token_ratio") or 0))
+                emit("status", {"text": "Out of context — compacting "
+                                        "and retrying once."})
+                if _maybe_compact(store, chat_id, cfg, emit, system,
+                                  messages, schema_chars, force=True):
+                    messages, shot_idx = _rebuild_messages(
+                        store, chat_id, cfg, emit, system, user_id,
+                        with_images=not img_stripped)
+                # The next pass re-measures with the adopted bound, so
+                # the body that goes out is smaller whether or not the
+                # fold landed. ctx_recovery_used still allows exactly one
+                # resend, so this cannot loop.
+                continue
+            raise
+        except (_StopStream, llm_gate.Stopped):
+            blocks.end()
+            for kind in ("thinking", "text"):
+                if blocks.text(kind):
+                    emit("thinking" if kind == "thinking" else "assistant_partial",
+                         {"text": blocks.text(kind), "block_id": blocks.id(kind),
+                          **blocks.stats(kind)})
+            emit("assistant_message", {"text": "Stopped.", "harness": True})
+            return
+        blocks.end()
+        if schemas:
+            # gh #58: one calibration sample per call, measured
+            # against the exact array that was sent -- before the
+            # reply and the tool rows grow it.
+            _observe_ratio(store, user_id, cfg, messages,
+                           resp.get("usage"), schema_chars)
+        # gh #38: one thinking event per LLM call, above the reply it
+        # precedes. ms is the observed reasoning-delta window; a
+        # non-stream endpoint gives no timing, so ms is 0 there.
+        rtext = blocks.text("thinking") or (resp.get("reasoning") or "")
+        if rtext:
+            emit("thinking", {"text": rtext, "block_id": blocks.id("thinking"),
+                              "ms": 0, "words": len(rtext.split()), **blocks.stats("thinking")})
+        calls = resp.get("tool_calls") or []
+        content = resp.get("content")
+        if not calls:
+            text = (content or "").strip()
+            if text and _PSEUDO_TC.search(text):
+                # gh #55: a tool call rendered as plain text is not
+                # an answer - name it, run nothing, end the turn.
+                emit("status", {"text": "model emitted a tool call "
+                                        "as plain text - not run"})
+                return
+            if not text:
+                # gh #55: a blank completion does not end the turn
+                # with an empty bubble; retry once on an unchanged
+                # message list, then fail loudly with the cause.
+                if not blank_retried:
+                    blank_retried = True
+                    continue
+                fr = resp.get("finish_reason")
+                emit("error", {"text": "model returned no content "
+                                       "after retry"
+                               + (f" (finish_reason={fr})"
+                                  if fr else "")})
+                return
+            payload = {"text": content, "block_id": blocks.id("text")}
+            if turn_atts:
+                payload["attachments"] = turn_atts
+            emit("assistant_message", payload)
+            return
+        if blocks.id("text"):
+            emit("block_end", {"block_id": blocks.id("text"), "kind": "text", "discard": True})
+        messages.append({"role": "assistant", "content": content,
+                         "tool_calls": [
+                             {"id": c["id"], "type": "function",
+                              "function": {"name": c["name"],
+                                           "arguments": (json.dumps(cards.replay_args(c["arguments"]))
+                                                         if c["name"] == cards.NAME
+                                                         else c["arguments"])}}
+                             for c in calls]})
+        for index, c in enumerate(calls):
+            name = c["name"]
+            block_id = blocks.id(index)
+            raw = c["arguments"] or "{}"
+            try:
+                args = json.loads(raw)
+            except (TypeError, ValueError):
+                args = None
+            if not isinstance(args, dict):
+                result = "Tool arguments must be a JSON object. Correct them and try again."
+                emit("tool_call", {"call_id": c["id"], "name": name,
+                                   "args": {}, "invalid_arguments": (
+                                       "[invalid card schema]" if name == cards.NAME else raw[:4000]),
+                                   "block_id": block_id})
+                emit("tool_result", {"call_id": c["id"], "ok": False, "output": result})
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+                continue
+            while sandbox.get_takeover(user_id):
+                if not takeover_notified:
+                    # gh #59: the row is persisted, so it has to
+                    # explain itself -- who holds the desktop and how
+                    # the agent gets it back.
+                    emit("status", {"text": "Paused — you hold the "
+                                            "desktop. Hand it back to "
+                                            "resume."})
+                    takeover_notified = True
+                time.sleep(10)
+            takeover_notified = False
+            try:
+                cls = tools.tool_class(name, args)
+            except (StoreError, ValueError):
+                emit("tool_call", {"call_id": c["id"], "name": name, "args": {},
+                                   "block_id": block_id})
+                result = "Invalid settings proposal. Use only fields in the tool schema."
+                emit("tool_result", {"call_id": c["id"], "ok": False, "output": result})
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+                continue
+            fresh = name == "settings.set" and cls == "sensitive-write"
+            decision = "allow"
+            if cls != "read" and (fresh or not store.grant_check(user_id, name)):
+                if cls == "sensitive-write" or policy == "cautious":
+                    purpose = tools.approval_purpose(user_id, name,
+                                                     cards.replay_args(args) if name == cards.NAME
+                                                     else args, store)
+                    decision = gate(name, cls,
+                                    cards.replay_args(args) if name == cards.NAME else args,
+                                    purpose)
+                    if decision == "always":
+                        if fresh:
+                            decision = "deny"
+                        else:
+                            store.grant_add(user_id, name)
+            emit("tool_call", {"call_id": c["id"], "name": name,
+                               "args": cards.replay_args(args) if name == cards.NAME else args,
+                               "block_id": block_id})
+            pending_cards.clear()
+            try:
+                # gh #49: an exception between the tool_call event
+                # and its result used to escape run_turn and leave
+                # the tool_call unpaired in the log -- every later
+                # replay then sent an assistant tool_calls row with
+                # no tool answer and the endpoint rejected the chat
+                # forever. The pair is always written; the model
+                # sees the failure and the log replays well-formed.
+                if decision == "deny":
+                    ok, out = False, "user denied"
+                elif fresh:
+                    secret = decision["secret"] if isinstance(decision, dict) else None
+                    try:
+                        ok = True
+                        out = json.dumps(account_settings.apply(
+                            store, user_id, args, secret=secret, approved=True))
+                    except (StoreError, ValueError) as exc:
+                        ok, out = False, str(exc)
+                    finally:
+                        secret = None
+                        decision = None
+                else:
+                    ok, out = tools.execute(user_id, name, args,
+                                            store, sandbox, cfg,
+                                            chat_id)
+            except Exception as exc:  # noqa: BLE001
+                ok, out = False, f"no result: {exc!r}"
+            raw_out = str(out)
+            result_pl = {"call_id": c["id"], "ok": bool(ok),
+                         "output": raw_out[:4000]}
+            if len(raw_out) > 4000:
+                result_pl["truncated"] = True
+                result_pl["output_chars"] = len(raw_out)
+            emit("tool_result", result_pl)
+            if pending_cards:
+                # Emit cards after tool_result (matching message.attach) so
+                # tool_call + tool_result stay paired above the card instead
+                # of stranding a raw tool result underneath it.
+                for card_type, card_payload in pending_cards:
+                    emit(card_type, card_payload)
+                pending_cards.clear()
+            tools_ran = True
+            if ok and name in ("identity.set", "persona.write"):
+                try:
+                    s_now = store.settings_get(user_id)
+                    emit("identity_updated", {
+                        "agent_name": s_now.get("agent_name", ""),
+                        "agent_avatar": s_now.get("agent_avatar"),
+                    })
+                except Exception:  # noqa: BLE001
+                    pass
+            if ok and name in ("chat.list", "chat.read"):
+                # gh #47: chat reads are read-class (gate-free), so
+                # this status event is the user's ONLY view of them.
+                # gh #73: kind=activity marks this row as machinery the
+                # client may fold into an activity group; status rows
+                # with no kind default to visible, which is what keeps
+                # every compaction notice (and all history written
+                # before this field existed) un-hidden by construction.
+                emit("status", {"text":
+                    f"agent read chat {args.get('chat_id')} for "
+                    f"context" if name == "chat.read"
+                    else "agent looked through your chat list for "
+                         "context",
+                    "kind": "activity"})
+            messages.append({"role": "tool", "tool_call_id": c["id"],
+                             "content": f"ok={ok} {out}"[:6000]})
+            if ok and name == "message.attach":
+                try:
+                    row = json.loads(str(out))
+                except ValueError:
+                    row = None
+                if row:
+                    turn_atts.append(row)
+                    # Show it now, not when the turn ends: a worker that
+                    # hits its cap, or a long task, would otherwise show
+                    # nothing (the final message still carries it too).
+                    emit("attachment", {
+                        "attachments": [row],
+                        "caption": str(args.get("caption") or "")[:200]})
+            shot = _capture_path(out) if ok else None
+            if shot and _vision_mode(cfg) != "off":
+                shot_idx = _attach_shot(messages, sandbox, user_id, shot,
+                                        name, shot_idx, emit)
+            if shot and name == "desktop.screenshot":
+                # The caption in _attach_shot tells the model the user sees
+                # this frame; for an explicit screenshot it is now true. (Not
+                # every action's auto-frame: that would store hundreds.)
+                shown, frame = tools.publish_file(
+                    user_id, sandbox, store, cfg, chat_id, shot,
+                    shot.rsplit("/", 1)[-1])
+                if shown:
+                    emit("attachment", {"attachments": [frame],
+                                        "kind": "frame"})

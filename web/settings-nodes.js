@@ -1,0 +1,261 @@
+/* Settings -> Nodes: cross-platform remote execution nodes management (#80).
+
+   Classic script, shared global scope; loaded before settings.js. Uses DOM
+   helpers only (zero innerHTML). Handles:
+   - Downloading instance-branded platform packages (no embedded credentials)
+   - Approving one-time browser pairing codes (including /#enroll=<code> links)
+   - Inspecting live node status, OS/arch, capabilities, leases, and audit logs
+   - Least-privilege permission toggles with explicit unrestricted-shell disclosure
+   - Pausing, resuming, disconnecting, and revoking devices
+*/
+
+const NODE_PERM_META = [
+  ['sysinfo', 'System info', 'OS, CPU, memory, disk, and capability discovery.'],
+  ['fs_read', 'Read files', 'List directories and read files inside allowed paths.'],
+  ['fs_write', 'Write files', 'Create or overwrite files inside allowed paths.'],
+  ['file_transfer', 'File transfer', 'Upload and download bounded files (<= 10 MiB) inside allowed paths.'],
+  ['shell_readonly', 'Read-only commands', 'Run allowlisted inspection commands (ls, cat, git status, etc.).'],
+  ['shell', 'Unrestricted shell', 'Run arbitrary terminal commands on this machine.'],
+  ['app_launch', 'Launch applications', 'Open local files or apps using the OS launcher.'],
+  ['desktop', 'Desktop interaction', 'Screenshots and user-session desktop access (exclusive lease).'],
+];
+
+function nodesSettingsGroup() {
+  const g = el('div', 'settings-group settings-nodes');
+  g.appendChild(el('h3', null, 'Nodes'));
+  g.appendChild(groupLede(
+    'Connect your own Windows, macOS, or Linux machines without SSH, inbound '
+    + 'ports, or a VPN. Downloaded packages already know this server’s address '
+    + 'and contain zero credentials — pair once via your browser, then grant '
+    + 'only the permissions you want.'));
+
+  /* 1. Download instance-branded node package */
+  const dlCard = el('div', 'node-box');
+  dlCard.appendChild(el('strong', null, 'Download Node'));
+  dlCard.appendChild(el('div', 'field__hint',
+    'Pre-configured for this server. No passwords, cookies, or device keys are embedded in the package.'));
+  const dlRow = el('div', 'node-dl-row');
+  const platSel = el('select', 'node-select');
+  platSel.setAttribute('aria-label', 'Target platform');
+  [
+    ['linux-x86_64', 'Linux (x86_64)'],
+    ['linux-arm64', 'Linux (ARM64)'],
+    ['macos-arm64', 'macOS (Apple Silicon / ARM64)'],
+    ['macos-x86_64', 'macOS (Intel / x86_64)'],
+    ['windows-x86_64', 'Windows (x86_64)'],
+  ].forEach(([val, lbl]) => {
+    const o = el('option', null, lbl);
+    o.value = val;
+    platSel.appendChild(o);
+  });
+  const dlLink = el('a', 'btn btn--primary btn--sm', 'Download Node');
+  const syncHref = () => {
+    dlLink.href = '/api/nodes/package?platform=' + encodeURIComponent(platSel.value);
+  };
+  platSel.onchange = syncHref;
+  syncHref();
+  dlRow.append(platSel, dlLink);
+  dlCard.appendChild(dlRow);
+
+  /* 2. Approve one-time browser pairing code */
+  const pairCard = el('div', 'node-box');
+  pairCard.appendChild(el('strong', null, 'Pair a device'));
+  pairCard.appendChild(el('div', 'field__hint',
+    'Launch the downloaded node on your machine, then enter the one-time code it prints.'));
+  const pairRow = el('div', 'node-pair-row');
+  const codeInp = el('input', 'node-input');
+  codeInp.type = 'text';
+  codeInp.placeholder = 'ABCD-EFGH';
+  codeInp.setAttribute('aria-label', 'One-time pairing code');
+  if (state.pendingEnrollCode) {
+    codeInp.value = state.pendingEnrollCode;
+    state.pendingEnrollCode = null;
+  }
+  const nameInp = el('input', 'node-input');
+  nameInp.type = 'text';
+  nameInp.placeholder = 'Optional device name';
+  nameInp.setAttribute('aria-label', 'Device display name');
+  const pairBtn = el('button', 'btn btn--primary btn--sm', 'Approve device');
+  pairBtn.type = 'button';
+  const pairMsg = el('div', 'field__hint', '');
+  pairRow.append(codeInp, nameInp, pairBtn);
+  pairCard.append(pairRow, pairMsg);
+
+  /* 3. Connected & enrolled nodes list */
+  const listWrap = el('div', 'node-list');
+  listWrap.appendChild(el('p', 'field__hint', 'Loading nodes…'));
+
+  const loadNodes = async () => {
+    listWrap.textContent = '';
+    let nodes = [];
+    try {
+      const res = await api('/api/nodes');
+      nodes = Array.isArray(res.nodes) ? res.nodes : [];
+    } catch (e) {
+      listWrap.appendChild(el('p', 'field__hint', 'Could not load nodes: ' + String(e.message || e)));
+      return;
+    }
+    if (!nodes.length) {
+      listWrap.appendChild(el('div', 'empty--section',
+        'No remote nodes paired yet. Download a package above to connect your computer.'));
+      return;
+    }
+    nodes.forEach((n) => listWrap.appendChild(renderNodeRow(n, loadNodes)));
+  };
+
+  pairBtn.onclick = async () => {
+    const code = (codeInp.value || '').trim();
+    if (!code) {
+      pairMsg.textContent = 'Enter the one-time pairing code shown by your node.';
+      pairMsg.style.color = 'var(--danger)';
+      return;
+    }
+    pairBtn.disabled = true;
+    pairMsg.textContent = '';
+    try {
+      const res = await api('/api/nodes/enroll/approve', {
+        method: 'POST',
+        body: { user_code: code, name: (nameInp.value || '').trim() || undefined },
+      });
+      codeInp.value = '';
+      nameInp.value = '';
+      pairMsg.style.color = 'var(--success)';
+      pairMsg.textContent = `Approved ${res.name} (${res.os}/${res.arch}). Waiting for it to connect…`;
+      toast('device approved');
+      setTimeout(loadNodes, 600);
+    } catch (e) {
+      pairMsg.style.color = 'var(--danger)';
+      pairMsg.textContent = String(e.message || e);
+    } finally {
+      pairBtn.disabled = false;
+    }
+  };
+
+  g.append(dlCard, pairCard, listWrap);
+  loadNodes();
+  return g;
+}
+
+function renderNodeRow(node, refresh) {
+  const card = el('div', 'node-card');
+  card.dataset.nodeId = String(node.id);
+
+  const head = el('div', 'node-card__head');
+  const titleWrap = el('div', 'g__main');
+  const nameRow = el('div', 'node-card__title');
+  nameRow.append(
+    el('strong', null, node.name),
+    el('span', `chip node-status node-status--${node.status}`, node.status));
+  titleWrap.append(
+    nameRow,
+    el('div', 'field__hint',
+      `${node.os}/${node.arch}`
+      + (node.version ? ` · v${node.version}` : '')
+      + (node.desktop_lease ? ` · desktop lease: ${node.desktop_lease}` : '')));
+
+  const acts = el('div', 'node-card__actions');
+  if (!node.revoked_at) {
+    const pauseBtn = el('button', 'btn btn--sm btn--ghost', node.paused ? 'Resume' : 'Pause');
+    pauseBtn.type = 'button';
+    pauseBtn.onclick = async () => {
+      try {
+        await api(`/api/nodes/${node.id}`, { method: 'PATCH', body: { paused: !node.paused } });
+        toast(node.paused ? 'node resumed' : 'node paused');
+        refresh();
+      } catch (e) { toast(String(e.message || e), { error: true }); }
+    };
+    const discBtn = el('button', 'btn btn--sm btn--ghost', 'Disconnect');
+    discBtn.type = 'button';
+    discBtn.disabled = !node.online;
+    discBtn.onclick = async () => {
+      try {
+        await api(`/api/nodes/${node.id}/disconnect`, { method: 'POST', body: {} });
+        toast('node disconnected');
+        refresh();
+      } catch (e) { toast(String(e.message || e), { error: true }); }
+    };
+    const revBtn = el('button', 'btn btn--sm btn--danger-ghost', 'Revoke');
+    revBtn.type = 'button';
+    let armed = false;
+    revBtn.onclick = async () => {
+      if (!armed) { armed = true; revBtn.textContent = 'Confirm revoke?'; return; }
+      try {
+        await api(`/api/nodes/${node.id}/revoke`, { method: 'POST', body: {} });
+        toast('device credential revoked');
+        refresh();
+      } catch (e) { toast(String(e.message || e), { error: true }); }
+    };
+    acts.append(pauseBtn, discBtn, revBtn);
+  }
+  head.append(titleWrap, acts);
+  card.appendChild(head);
+
+  if (node.revoked_at) {
+    card.appendChild(el('div', 'field__hint',
+      'Revoked — this device can no longer connect until explicitly re-enrolled.'));
+    return card;
+  }
+
+  /* Permissions & allowed paths disclosure */
+  const details = el('details', 'node-perms');
+  details.appendChild(el('summary', null, 'Permissions & allowed paths'));
+  const perms = Object.assign({}, node.permissions || {});
+  const shellWarn = el('div', 'node-shell-warn',
+    'Warning: enabling Unrestricted shell allows commands that can bypass '
+    + 'filesystem-level allowed-path restrictions unless OS-enforced isolation is used.');
+  shellWarn.hidden = !perms.shell;
+
+  const permGrid = el('div', 'node-perm-grid');
+  NODE_PERM_META.forEach(([key, label, hint]) => {
+    const row = el('label', 'node-perm-row');
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.checked = !!perms[key];
+    cb.dataset.nodePerm = key;
+    cb.onchange = async () => {
+      const prev = !!perms[key];
+      perms[key] = cb.checked;
+      if (key === 'shell') shellWarn.hidden = !cb.checked;
+      try {
+        await api(`/api/nodes/${node.id}`, {
+          method: 'PATCH',
+          body: { permissions: { [key]: cb.checked } },
+        });
+        toast(`${label} ${cb.checked ? 'enabled' : 'disabled'}`);
+      } catch (e) {
+        perms[key] = prev;
+        cb.checked = prev;
+        if (key === 'shell') shellWarn.hidden = !prev;
+        toast(String(e.message || e), { error: true });
+      }
+    };
+    const m = el('div', 'g__main');
+    m.append(el('div', null, label), el('div', 'field__hint', hint));
+    row.append(cb, m);
+    permGrid.appendChild(row);
+  });
+
+  const pathsWrap = el('div', 'node-paths');
+  pathsWrap.appendChild(el('label', 'field__hint',
+    'Allowed directories (one per line; required before Read/Write/File transfer work):'));
+  const pathsTa = el('textarea', 'node-paths__ta');
+  pathsTa.rows = 2;
+  pathsTa.value = (perms.allowed_paths || []).join('\n');
+  const savePaths = el('button', 'btn btn--sm btn--ghost', 'Save allowed paths');
+  savePaths.type = 'button';
+  savePaths.onclick = async () => {
+    const lines = pathsTa.value.split('\n').map(s => s.trim()).filter(Boolean);
+    try {
+      await api(`/api/nodes/${node.id}`, {
+        method: 'PATCH',
+        body: { permissions: { allowed_paths: lines } },
+      });
+      toast('allowed paths saved');
+    } catch (e) { toast(String(e.message || e), { error: true }); }
+  };
+  pathsWrap.append(pathsTa, savePaths);
+
+  details.append(shellWarn, permGrid, pathsWrap);
+  card.appendChild(details);
+  return card;
+}

@@ -1,0 +1,124 @@
+{
+ "flow": "J11-accessibility-environment",
+ "title": "Hostile environments",
+ "personas": [
+  "P3",
+  "P4"
+ ],
+ "vertices": [
+  {
+   "id": "J11-V01",
+   "name": "any",
+   "desc": "Any screen",
+   "invariant": "usable under the condition"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J11-E01",
+   "from": "J11-V01",
+   "to": "J11-V01",
+   "trigger": "keyboard only through sign-in, chat, approval",
+   "expected_before_capture": "never trapped; focus ring visible; order follows layout",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P4"
+   ]
+  },
+  {
+   "id": "J11-E02",
+   "from": "J11-V01",
+   "to": "J11-V01",
+   "trigger": "prefers-reduced-motion",
+   "expected_before_capture": "no essential motion; transitions off",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P4"
+   ]
+  },
+  {
+   "id": "J11-E03",
+   "from": "J11-V01",
+   "to": "J11-V01",
+   "trigger": "200 % zoom (640 css px)",
+   "expected_before_capture": "single column, no clipped controls",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P4"
+   ]
+  },
+  {
+   "id": "J11-E04",
+   "from": "J11-V01",
+   "to": "J11-V01",
+   "trigger": "forced-colors: active",
+   "expected_before_capture": "controls stay distinguishable",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P4"
+   ]
+  },
+  {
+   "id": "J11-E05",
+   "from": "J11-V01",
+   "to": "J11-V01",
+   "trigger": "dark theme",
+   "expected_before_capture": "text contrast >= 4.5:1 on body, >= 3:1 on controls (measured)",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3",
+    "P4"
+   ]
+  },
+  {
+   "id": "J11-E06",
+   "from": "J11-V01",
+   "to": "J11-V01",
+   "trigger": "touch at 375 px",
+   "expected_before_capture": "interactive targets >= 40 px on primary actions",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J11-E07",
+   "from": "J11-V01",
+   "to": "J11-V01",
+   "trigger": "screen reader name for every icon-only control",
+   "expected_before_capture": "accessible name present (axe-style audit)",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P4"
+   ]
+  },
+  {
+   "id": "J11-E08",
+   "from": "J11-V01",
+   "to": "J11-V01",
+   "trigger": "slow CPU (4x throttle) opening a long chat",
+   "expected_before_capture": "no spinner that never resolves",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P3"
+   ]
+  }
+ ]
+}

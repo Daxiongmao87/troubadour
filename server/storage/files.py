@@ -1,0 +1,180 @@
+"""Artifacts, attachments, skills and the MEMORY files.
+
+One mixin of :class:`server.db.Store` (see server/db.py): it holds no state
+of its own and reaches the connection, the lock and the other mixins' methods
+through ``self``.
+"""
+
+from pathlib import Path
+
+from .. import config
+
+from .base import (
+    MEMORY_NAMES,
+    StoreError,
+    _CONSENT_TEMPLATES,
+    _MEMORY_TEMPLATE,
+    _rolls_back,
+)
+
+
+class FilesMixin:
+    """Everything stored as a file under an account's sandbox directory, plus its index rows."""
+
+    # -- artifacts ----------------------------------------------------------------------
+
+    @_rolls_back
+    def artifacts_add(self, user_id, chat_id, title, kind, path):
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO artifacts (user_id, chat_id, title, kind, "
+                "path, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, chat_id, title, kind, path, self._now()))
+            self._conn.commit()
+            return cur.lastrowid
+
+    def artifacts_list(self, user_id):
+        rows = self._conn.execute(
+            "SELECT id, chat_id, title, kind, path, created_at "
+            "FROM artifacts WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+            (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def artifact_get(self, artifact_id):
+        row = self._conn.execute(
+            "SELECT id, user_id, chat_id, title, kind, path, created_at "
+            "FROM artifacts WHERE id = ?", (artifact_id,)).fetchone()
+        return dict(row) if row else None
+
+    def artifact_abs_path(self, row):
+        return Path(config.SANDBOX_ROOT) / str(row["user_id"]) / "config" \
+            / row["path"]
+
+    @_rolls_back
+    def attachment_add(self, user_id, chat_id, name, mime, size, path,
+                       direction="user"):
+        """Insert one attachment row and return it as a dict.
+
+        ``path`` is stored relative to UPLOAD_ROOT; ``direction`` records
+        whether the attachment was uploaded ('user', the only value today)
+        or served back into a turn later.
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO attachments "
+                "(user_id, chat_id, direction, name, mime, size, path, "
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (user_id, chat_id, direction, name, mime, size, path,
+                 self._now()))
+            self._conn.commit()
+            return self.attachment_get(cur.lastrowid)
+
+    def attachment_get(self, attachment_id):
+        """Return the attachment row dict for ``attachment_id``, or None."""
+        row = self._conn.execute(
+            "SELECT id, user_id, chat_id, direction, name, mime, size, "
+            "path, created_at FROM attachments WHERE id = ?",
+            (attachment_id,)).fetchone()
+        return dict(row) if row else None
+
+    def attachment_abs_path(self, row):
+        """Absolute path of an attachment's stored bytes: UPLOAD_ROOT / path."""
+        return Path(config.UPLOAD_ROOT) / row["path"]
+
+    # -- skills ---------------------------------------------------------------------------
+
+    def skills_list(self, user_id):
+        rows = self._conn.execute(
+            "SELECT skill_id, description, path, enabled FROM skills "
+            "WHERE user_id = ? AND enabled = 1 ORDER BY skill_id",
+            (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def skills_all(self, user_id):
+        """gh #46: every skill incl. disabled ones (the UI list); the
+        prompt catalog keeps skills_list (enabled only)."""
+        rows = self._conn.execute(
+            "SELECT skill_id, description, path, enabled FROM skills "
+            "WHERE user_id = ? ORDER BY skill_id", (user_id,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["enabled"] = bool(d["enabled"])
+            out.append(d)
+        return out
+
+    @_rolls_back
+    def skills_set_enabled(self, user_id, skill_id, enabled):
+        if not isinstance(enabled, bool):
+            raise StoreError("enabled must be true or false")
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE skills SET enabled = ? WHERE user_id = ? "
+                "AND skill_id = ?", (1 if enabled else 0, user_id,
+                                     skill_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("skill not found")
+
+    @_rolls_back
+    def skills_sync(self, user_id, rows):
+        """gh #46: the skills table as a view over the skills
+        directory. `enabled` is the only state the DB owns: upsert
+        preserves it, vanished directories drop their rows."""
+        ids = [r["skill_id"] for r in rows]
+        with self._lock:
+            for r in rows:
+                self._conn.execute(
+                    "INSERT INTO skills (user_id, skill_id, "
+                    "description, path) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(user_id, skill_id) DO UPDATE SET "
+                    "description = excluded.description, "
+                    "path = excluded.path",
+                    (user_id, r["skill_id"], r["description"],
+                     r["path"]))
+            if ids:
+                self._conn.execute(
+                    "DELETE FROM skills WHERE user_id = ? "  # only "?" placeholders are interpolated  # nosec B608
+                    "AND skill_id NOT IN ("
+                    + ",".join("?" * len(ids)) + ")",
+                    (user_id, *ids))
+            else:
+                self._conn.execute(
+                    "DELETE FROM skills WHERE user_id = ?", (user_id,))
+            self._conn.commit()
+
+    @_rolls_back
+    def skills_delete(self, user_id, skill_id):
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM skills WHERE user_id = ? AND skill_id = ?",
+                (user_id, skill_id))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                raise StoreError("skill not found")
+
+    # -- memory files -----------------------------------------------------------------------
+
+    @staticmethod
+    def _memory_path(user_id, name):
+        if name not in MEMORY_NAMES:
+            raise StoreError("unknown memory file")
+        base = (Path(config.SANDBOX_ROOT) / str(user_id) / "config"
+                / "workspace")
+        base.mkdir(parents=True, exist_ok=True)
+        return base / f"{name}.md"
+
+    def memory_read(self, user_id, name):
+        path = self._memory_path(user_id, name)
+        if not path.exists():
+            path.write_text(_CONSENT_TEMPLATES.get(
+                name, _MEMORY_TEMPLATE.format(name=name)))
+        return path.read_text()
+
+    def memory_write(self, user_id, name, text):
+        self._memory_path(user_id, name).write_text(text or "")
+
+    def memory_mtime(self, user_id, name):
+        """gh #68: last-edit stamp (epoch seconds) of a memory file;
+        GET /memory answers with it so the UI can date each file."""
+        return self._memory_path(user_id, name).stat().st_mtime

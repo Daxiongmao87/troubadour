@@ -1,0 +1,98 @@
+# Contributing
+
+Thanks for looking. Troubadour is small and opinionated; these notes keep
+changes easy to review.
+
+## Setup
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt && playwright install chromium
+./scripts/build_sandbox_image.sh      # only needed for tests that want a real sandbox
+python3 tests/run_all.py              # every suite, isolated, about ten minutes
+```
+
+A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
+`PASS`/`FAIL`/`SKIP` line per check and exit non-zero on a failure.
+
+## Conventions
+
+- **Tests prove behaviour.** A bug fix lands with a regression test that was red
+  before the fix; a new route or rule lands with a test of its contract.
+- **User journeys.** When changing a user-facing flow, check the
+  [journey coverage backlog](docs/journeys/README.md#journey-coverage-backlog).
+  Link its acceptance criteria to existing edges or extend the map where a
+  transition is missing. Install the local pre-commit hook with
+  `./scripts/install-hooks.sh` so file-size, JS syntax, secret-scan, and
+  Playwright journey checks run before each commit.
+- **UI changes are looked at.** Run the page at 1280 px and 375 px, light and
+  dark, and look at the result. Screenshots are never committed (`shots/` is
+  ignored).
+- **Files stay under 1000 lines**, tests included. Split along a real seam.
+- **No new dependency without a reason** stated in the pull request.
+- **Configuration comes from the environment** (`server/config.py`), never from
+  a hard-coded path or host. Real values never go in the repository; `.env.example`
+  is the template.
+- **Replace, do not accumulate.** When a path is superseded, remove the old
+  path, its flag and its tests.
+- **Documentation is part of the definition of done.** Every change must review
+  its impact on canonical documentation. Changes to features, behaviour, UI,
+  workflows, configuration, APIs, agent tools, skills, permissions, installation
+  or architecture must update all affected documentation in the same change,
+  including examples, reference material and user journeys where applicable.
+  Remove obsolete guidance when replacing functionality. Keep user-facing
+  documentation accurate for the version being shipped; the built-in
+  documentation skill must consume the same canonical source, not a duplicate.
+  Contributors (human or agent) must verify documentation against implemented
+  behaviour and identify updated documentation in the pull request, or explicitly
+  justify why no documentation changes are applicable. Reviewers must reject
+  changes with missing, stale or inaccurate documentation; documentation work
+  must not be deferred to a separate follow-up as a substitute for completion.
+- **Changelog.** Add a short entry under *Unreleased* in `CHANGELOG.md`, with the
+  SemVer class (pre-1.0: a new capability or contract is a minor bump, a fix a
+  patch).
+
+## Continuous integration
+
+Every pull request runs these checks (see `.github/workflows/`); all of them must be green
+to merge:
+
+| Check | What it does | Run it locally |
+|---|---|---|
+| `lint` | ruff for syntax errors and undefined names, `compileall`, `node --check` on `web/*.js` | `ruff check --select E9,F server agentcore sandboxctl scripts tests` |
+| `tests (no browser)` | every suite that needs no Chromium | `python3 tests/run_all.py --fast` |
+| `tests (browser)` | the pixel and journey suites in headless Chromium | `python3 tests/run_all.py --browser` |
+| `CI ok` | one status that is green only when the three above are | |
+| `secrets` | gitleaks over the whole history (allowlist: `.gitleaks.toml`) | `gitleaks git .` |
+| `dependencies` | `pip-audit` on the pinned `requirements.txt`; also runs weekly | `pip-audit -r requirements.txt --no-deps` |
+| `static analysis` | bandit at medium and above | `bandit -r server agentcore sandboxctl scripts -ll` |
+| `dependency review` | a PR that adds a vulnerable dependency fails | |
+| `Analyze (...)` | CodeQL for Python and JavaScript | |
+| `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) | |
+
+CI reruns a failed suite once, alone (`RETRIES=1`), and says so loudly if it then passes:
+timing-sensitive suites on a shared runner are the reason, and a suite listed under
+"passed only on retry" is a bug to fix, not a pass to ignore.
+
+The browser suites measure text, so they expect Noto Sans (`fonts-noto-core` on Debian and
+Ubuntu); with another default font a few line-count assertions will differ.
+
+Dependabot opens weekly pull requests for Python pins and for the pinned GitHub Actions.
+Actions are pinned to commit SHAs on purpose; let Dependabot move them.
+
+Maintainers:
+
+- `scripts/harden_repo.sh` (once, after the repository is public) turns on Dependabot alerts and
+  security updates, private vulnerability reporting, secret scanning with push protection, and
+  squash-only merges titled by the PR title. `DESCRIPTION=... TOPICS=a,b,c` set those too.
+- `scripts/protect_main.sh` applies `.github/rulesets/main.json` (pull request required, the
+  checks above required, no force pushes, linear history) to the default branch.
+- A release: bump `version` in `pyproject.toml`, rename *Unreleased* in `CHANGELOG.md` to the new
+  version and date (and start a fresh *Unreleased*), merge, then push an annotated tag:
+  `git tag -a vX.Y.Z -m "Troubadour vX.Y.Z" && git push origin vX.Y.Z`. The *Release* workflow
+  refuses a tag that disagrees with the manifest or has no changelog section, and otherwise
+  publishes the GitHub release with that section as its notes.
+
+## Security
+
+Please do not open public issues for vulnerabilities; see [SECURITY.md](SECURITY.md).

@@ -1,0 +1,160 @@
+{
+ "flow": "J08-sandbox",
+ "title": "Watching and taking over the desktop",
+ "personas": [
+  "P1",
+  "P3"
+ ],
+ "vertices": [
+  {
+   "id": "J08-V01",
+   "name": "closed",
+   "desc": "Pane closed",
+   "invariant": "header Sandbox toggle, not pressed"
+  },
+  {
+   "id": "J08-V02",
+   "name": "open",
+   "desc": "Pane open",
+   "invariant": "desktop or an honest placeholder"
+  },
+  {
+   "id": "J08-V03",
+   "name": "takeover",
+   "desc": "You hold control",
+   "invariant": "persistent header chip"
+  },
+  {
+   "id": "J08-V04",
+   "name": "down",
+   "desc": "Sandbox not running",
+   "invariant": "status says so; Take control disabled with a reason"
+  }
+ ],
+ "edges": [
+  {
+   "id": "J08-E01",
+   "from": "J08-V01",
+   "to": "J08-V02",
+   "trigger": "press Sandbox",
+   "expected_before_capture": "pane opens; aria-pressed true; status line",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J08-E02",
+   "from": "J08-V02",
+   "to": "J08-V01",
+   "trigger": "close with the X",
+   "expected_before_capture": "pane closes; preference remembered on reload",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J08-E03",
+   "from": "J08-V02",
+   "to": "J08-V03",
+   "trigger": "Take control",
+   "expected_before_capture": "header chip 'You have control' from every tab",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J08-E04",
+   "from": "J08-V03",
+   "to": "J08-V02",
+   "trigger": "hand back",
+   "expected_before_capture": "chip clears; agent resumes",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J08-E05",
+   "from": "J08-V02",
+   "to": "J08-V04",
+   "trigger": "sandbox stops",
+   "expected_before_capture": "Take control disabled with a visible reason",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J08-E06",
+   "from": "J08-V02",
+   "to": "J08-V02",
+   "trigger": "375 px",
+   "expected_before_capture": "pane is a bottom sheet; close reachable; no overlap with composer",
+   "oracle": [
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J08-E07",
+   "from": "J08-V02",
+   "to": "J08-V02",
+   "trigger": "Paste access toggle",
+   "expected_before_capture": "off by default; label states on/off",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J08-E08",
+   "from": "J08-V01",
+   "to": "J08-V02",
+   "trigger": "open the Sandbox pane and query GET /api/sandbox with resource ceilings configured",
+   "expected_before_capture": "GET /api/sandbox reports effective limits (memory, cpus, pids_limit, shm_size, cpu_shares, ram_reserve_gb) while the Sandbox pane opens cleanly without blocking shell navigation",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J08-E09",
+   "from": "J08-V02",
+   "to": "J08-V02",
+   "trigger": "open the Sandbox pane when an isolated project desktop session is active, inspect GET /api/desktop/sessions, and switch between Primary (:1) and the project desktop session",
+   "expected_before_capture": "Sandbox pane session selector lists Primary (:1) and active isolated project sessions with controller and slot-cap metadata, switches sessions cleanly without exposing new host ports, and blocks cross-account access with 404",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  }
+ ]
+}
