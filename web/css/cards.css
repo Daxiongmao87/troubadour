@@ -1,0 +1,39 @@
+/* Chat cards use the same colour and spacing tokens as the transcript. */
+.chat-card { width: min(100%, 42rem); min-width: 0; box-sizing: border-box;
+  display: grid; gap: var(--s3); align-self: flex-start; padding: var(--s4);
+  color: var(--text); background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius); overflow-wrap: anywhere; }
+.chat-card--inline { width: fit-content; max-width: 100%; }
+.chat-card--wide { width: 100%; }
+.chat-card :is(h3,h4,p,dl,figure,hr) { margin: 0; }
+.card__text--caption, .card__sample, .card__label, .chat-card small { color: var(--muted); }
+.card__layout { display: grid; gap: var(--s3); min-width: 0; }
+.card__layout > * { min-width: 0; }
+.card__layout--row, .card__layout--grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.card__stat { display: grid; padding: var(--s3); gap: 4px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); }
+.card__stat strong { font-size: 1.5rem; }
+.card__facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  column-gap: var(--s3); row-gap: 4px; }
+.card__facts dd { margin: 0; }
+.card__table { overflow-x: auto; max-width: 100%; }
+.card__table table { width: 100%; }
+.card__table td, .card__table th { white-space: normal; }
+.card__chart { display: grid; gap: 6px; }
+.card__chart svg { display: block; width: 100%; color: var(--primary); }
+.card__axis { stroke: var(--border-strong); }
+.card__plot { stroke: currentColor; fill: none; stroke-width: 2; }
+.card__plot-fill, .card__plot-area { fill: currentColor; }
+.card__plot-area { opacity: .2; }
+.card__image img { display: block; max-width: 100%; max-height: 32rem; object-fit: contain; }
+.card__indicator { display: grid; align-items: center; gap: 6px;
+  grid-template-columns: minmax(0, 1fr) minmax(3rem, 2fr) auto; }
+.card__indicator :is(progress,meter) { width: 100%; accent-color: var(--primary); }
+.card__badge { justify-self: start; }
+.card__badge--warning, .card__unsupported { color: var(--warn); }
+.card__badge--success { color: var(--success); }
+.card__badge--danger { color: var(--danger); }
+.card__unsupported pre { max-width: 100%; overflow: auto; white-space: pre-wrap; }
+.card__divider { border: 0; border-top: 1px solid var(--border); }
+@media (forced-colors: active) { .card__axis { stroke: CanvasText; } }

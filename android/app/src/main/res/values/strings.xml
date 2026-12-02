@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Troubadour</string>
+    <string name="channel_feed">Feed</string>
+    <string name="channel_feed_desc">New posts and things that need you</string>
+    <string name="signin_title">Sign in to Troubadour</string>
+    <string name="signin_body">Your session ended, so notifications are paused until you sign in again.</string>
+    <string name="more_title">%1$d new in your Feed</string>
+    <string name="more_body">Open Troubadour to read them.</string>
+    <string name="no_chooser">No app on this phone can pick a file.</string>
+    <string name="setup_title">Connect to your Troubadour</string>
+    <string name="setup_lede">Enter the address you use to open Troubadour in a browser. Whoever runs the server can tell you what it is.</string>
+    <string name="setup_label">Server address</string>
+    <string name="setup_hint">https://troubadour.example.org</string>
+    <string name="setup_connect">Connect</string>
+    <string name="setup_checking">Checking…</string>
+    <string name="setup_back">Back</string>
+    <string name="setup_use_anyway">Use anyway</string>
+    <string name="err_not_address">That is not a web address. It looks like https://troubadour.example.org, or an address and port such as http://192.168.1.20:8123.</string>
+    <string name="err_no_answer">Nothing answered at %1$s. Check the address, and that this phone is on a network that can reach it (for example your home Wi-Fi or your VPN).</string>
+    <string name="err_not_troubadour">%1$s answered, but it is not a Troubadour server. Check the address and the port.</string>
+    <string name="err_tls">%1$s answered, but this phone does not trust its security certificate.</string>
+    <string name="warn_http">%1$s does not encrypt the connection: your password and chats travel as plain text. Use it only on a network you trust, such as your home network or a VPN.</string>
+</resources>

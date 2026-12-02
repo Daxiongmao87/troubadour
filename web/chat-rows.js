@@ -187,12 +187,38 @@ let runGroup = null;  // the open group: {det, list, cnt, fail, more,...}
 let revealAll = false;
 
 function isNoisyRun(ev) {
+  /* a desktop frame is working material, like the tool call that took it */
+  if (ev.type === 'attachment') return (ev.payload || {}).kind === 'frame';
   if (ev.type === 'status') return (ev.payload || {}).kind === 'activity';
   return ev.type === 'tool_call' || ev.type === 'tool_result'
     || ev.type === 'thinking';
 }
 
-function groupReset() { runBuf = []; runGroup = null; }
+/* An attachment can arrive twice: as its own `attachment` event the moment
+   the agent shows it, and again on the turn's final message (that contract
+   stays). Each attachment row is drawn once per transcript. */
+let seenAtt = new Set();
+function freshAtt(a) {
+  if (!a || seenAtt.has(a.id)) return false;
+  seenAtt.add(a.id);
+  return true;
+}
+/* Render a different transcript (a modal) without disturbing the open chat's
+   set, and with a clean one of its own. */
+function withFreshAttachments(fn) {
+  const saved = seenAtt;
+  seenAtt = new Set();
+  try { return fn(); } finally { seenAtt = saved; }
+}
+
+function groupReset() { runBuf = []; runGroup = null; seenAtt = new Set(); }
+
+/* A background turn ends with "[notify: none|feed|urgent]" (the agent telling
+   the engine whether to tell a person); it is machine talk, not part of what
+   is read. Same pattern as server/notify_verdict.py. */
+function stripNotify(text) {
+  return String(text || '').replace(/[ \t]*\[notify:[ \t]*(none|feed|urgent)[ \t]*\][ \t]*$/gim, '').trim();
+}
 
 function actText(ev) {
   const p = ev.payload || {};
@@ -200,6 +226,9 @@ function actText(ev) {
     return JSON.stringify(p.args === undefined ? null : p.args, null, 2);
   }
   if (ev.type === 'tool_result') return String(p.output || '');
+  if (ev.type === 'attachment') {
+    return (p.attachments || []).map((a) => a.name).join(', ');
+  }
   return String(p.text || '');
 }
 
@@ -378,6 +407,22 @@ function shortcutsOverlay() {
   mountModal(ov, card, 'Keyboard shortcuts', close);
 }
 
+/** The same disclosure presents live and stored reasoning. */
+function thinkingRow(p, live = false) {
+  if (state.showReason === 'off') return null;
+  const det = el('details', 'think');
+  const label = p.ms > 0
+    ? `Thought for ${Math.max(1, Math.round(p.ms / 1000))}s` : 'Thought';
+  const sum = el('summary');
+  sum.appendChild(el('span', null,
+    `${label} · ${p.words || 0} words`));
+  if (!live) sum.appendChild(copyBtn('thinking', p.text || ''));
+  det.appendChild(sum);
+  det.appendChild(el('pre', 'think__body', p.text || ''));
+  if (state.showReason === 'expanded') det.open = true;
+  return det;
+}
+
 function renderEvent(ev) {
   const p = ev.payload || {};
   const t = ev.type;
@@ -390,9 +435,19 @@ function renderEvent(ev) {
     if (t === 'user_message' && p.source === 'engine') {
       /* gh #42: an engine-authored instruction (nightly/cron) renders
          as a slim muted row - the human never wrote it, so never a
-         user bubble; the digest itself arrives through the Feed. */
+         user bubble; its result is the agent's reply below it. */
       return el('div', 'bubble bubble--system',
-        `${p.label || 'Background task'} ran`);
+        p.row || `${p.label || 'Background task'} ran`);
+    }
+    if (t === 'summary') {
+      /* a compaction summary is a document, not a status line: one collapsed
+         row the person can open, never a long text inside the quiet pill */
+      const det = el('details', 'bubble bubble--summary');
+      det.appendChild(el('summary', null, 'Earlier conversation summarized'));
+      const sb = el('div', 'b__body');
+      sb.appendChild(renderMarkdown(p.text || ''));
+      det.appendChild(sb);
+      return det;
     }
     const cls = t === 'user_message' ? 'bubble bubble--user'
       : t === 'assistant_message' ? 'bubble bubble--agent'
@@ -400,16 +455,20 @@ function renderEvent(ev) {
           : 'bubble bubble--system';
     const b = el('div', cls);
     const body = el('div', 'b__body');
-    body.appendChild(renderMarkdown(p.text || ''));
+    body.appendChild(renderMarkdown(t === 'assistant_message'
+      ? stripNotify(p.text) : (p.text || '')));
     b.appendChild(body);
     /* gh #45: attachment rows ride both user_message and
        assistant_message; attachRow applies the preview matrix per
        row (issue #45). */
     if ((t === 'user_message' || t === 'assistant_message')
         && Array.isArray(p.attachments) && p.attachments.length) {
-      const strip = el('div', 'b__attach');
-      for (const a of p.attachments) attachRow(strip, a);
-      b.appendChild(strip);
+      const fresh = p.attachments.filter(freshAtt);
+      if (fresh.length) {
+        const strip = el('div', 'b__attach');
+        for (const a of fresh) attachRow(strip, a);
+        b.appendChild(strip);
+      }
     }
     if (t === 'error' && /Settings/i.test(p.text || '')) {
       /* gh #4: the LLM-not-configured error carries its fix */
@@ -431,43 +490,54 @@ function renderEvent(ev) {
     }
     return b;
   }
-  if (t === 'thinking') {
-    /* gh #38: the model's thinking as a collapsed disclosure above
-       the reply (gh #31 details precedent). ms is the observed
-       reasoning window; a non-stream turn reports none, so the label
-       drops the duration there. show_reasoning picks the policy. */
-    if (state.showReason === 'off') return null;
-    const det = el('details', 'think');
-    const label = p.ms > 0
-      ? `Thought for ${Math.max(1, Math.round(p.ms / 1000))}s` : 'Thought';
-    const sum = el('summary');
-    sum.appendChild(el('span', null,
-      `${label} · ${p.words || 0} words`));
-    sum.appendChild(copyBtn('thinking', p.text || ''));
-    det.appendChild(sum);
-    det.appendChild(el('pre', 'think__body', p.text || ''));
-    if (state.showReason === 'expanded') det.open = true;
-    return det;
+  if (t === 'card') return renderCard(p.spec);
+  if (t === 'thinking') return thinkingRow(p);
+  if (t === 'assistant_partial') {
+    const row = el('div', 'bubble bubble--agent');
+    const body = el('div', 'b__body');
+    body.appendChild(renderMarkdown(p.text || ''));
+    row.append(body, el('div', 'b__meta', 'Partial reply'));
+    return row;
+  }
+  if (t === 'attachment') {
+    /* a file the agent showed mid-task (message.attach, or an explicit
+       desktop screenshot): its own row, drawn as soon as it exists */
+    const fresh = (p.attachments || []).filter(freshAtt);
+    if (!fresh.length) return null;
+    const b = el('div', 'bubble bubble--agent bubble--attach');
+    if (p.caption) b.appendChild(el('div', 'b__body', p.caption));
+    const strip = el('div', 'b__attach');
+    for (const a of fresh) attachRow(strip, a);
+    b.appendChild(strip);
+    return b;
   }
   if (t === 'tool_call' || t === 'tool_result') {
     /* gh #31: never silently truncate — preview 600 chars, full text
        in a scrollable <details> (args pretty-printed when expanded),
        and the head always carries the payload size. */
     const full = t === 'tool_call'
-      ? JSON.stringify(p.args === undefined ? null : p.args)
+      ? (p.invalid_arguments ?? JSON.stringify(p.args === undefined ? null : p.args))
       : String(p.output || '');
     /* gh #70: what the copy button writes matches the disclosure, not
        the size header: pretty-printed args, full output. */
     const copyText = t === 'tool_call'
-      ? JSON.stringify(p.args === undefined ? null : p.args, null, 2)
+      ? (p.invalid_arguments ?? JSON.stringify(p.args === undefined ? null : p.args, null, 2))
       : full;
     const card = el('div', 'tool');
     const head = el('div', 'tool__head');
     head.appendChild(el('span', null, (t === 'tool_call'
-      ? `⚙ ${p.name}` : `↩ ${p.ok ? 'ok' : 'failed'}`)
+      ? `⚙ ${p.name}${p.invalid_arguments !== undefined ? ' · Invalid arguments' : ''}`
+      : `↩ ${p.ok ? 'ok' : 'failed'}`)
       + ` · ${fmtSize(full.length)}`));
     head.appendChild(copyBtn(t === 'tool_call' ? 'arguments' : 'output',
       copyText));
+    /* a subagent's result names its hidden transcript: open it */
+    const sub = t === 'tool_result' && /\[agent chat (\d+)\]\s*$/.exec(full);
+    if (sub) {
+      const open = el('button', 'btn btn--sm btn--ghost', 'Open transcript');
+      open.onclick = () => openChatTranscript(Number(sub[1]));
+      head.appendChild(open);
+    }
     card.appendChild(head);
     if (full.length > 600) {
       const body = el('div', 'tool__body', full.slice(0, 600));
@@ -476,7 +546,7 @@ function renderEvent(ev) {
       const det = el('details', 'tool__more');
       det.appendChild(el('summary', null, '… show more'));
       const pre = el('pre', null, t === 'tool_call'
-        ? JSON.stringify(p.args, null, 2) : full);
+        ? copyText : full);
       pre.addEventListener('click', selectAllIn);
       det.appendChild(pre);
       card.appendChild(det);
@@ -486,6 +556,15 @@ function renderEvent(ev) {
       card.appendChild(body);
     }
     return card;
+  }
+  if (t === 'notice') {
+    /* a notification from background work (a project, the heartbeat): it
+       lives in the chat it concerns, never in the Feed */
+    const row = el('div', 'bubble bubble--notice' + (p.important ? ' bubble--notice-important' : ''));
+    row.setAttribute('role', 'status');
+    row.appendChild(el('div', 'notice__title', p.title || 'Update'));
+    if (p.text) row.appendChild(el('div', 'notice__text', p.text));
+    return row;
   }
   if (t === 'approval_request') return renderApproval(ev, p);
   if (t === 'approval_resolved') {
@@ -525,13 +604,38 @@ function settleApproval(card, decision) {
   }
 }
 
+/** An owner enters endpoint credentials directly on the approval surface. */
+function approvalSecret(tool, args) {
+  if (tool !== 'settings.set' || !['main', 'subagent'].includes(args?.capture_key)) return null;
+  const input = el('input', 'approval__secret');
+  input.type = 'password';
+  input.autocomplete = 'new-password';
+  input.placeholder = `${args.capture_key === 'main' ? 'Main' : 'Subagent'} endpoint API key`;
+  input.setAttribute('aria-label', input.placeholder);
+  input.maxLength = 2000;
+  return input;
+}
+
+/** Build a one-time approval request without logging the credential. */
+function approvalDecision(decision, input) {
+  if (decision !== 'allow_once' || !input) return { decision };
+  if (input.value.trim()) return { decision, secret: input.value };
+  toast('Enter the API key to approve.', { error: true });
+  input.focus();
+  return null;
+}
+
 function renderApproval(ev, p) {
   const card = el('div', 'approval');
   card.dataset.approvalId = String(p.approval_id);
   card.appendChild(el('div', 'approval__tool', `Approve ${p.tool}?`));
   card.appendChild(el('div', 'approval__purpose', p.purpose || JSON.stringify(p.args).slice(0, 200)));
   const actions = el('div', 'approval__actions');
+  const secret = approvalSecret(p.tool, p.args);
+  if (secret) actions.appendChild(secret);
   const resolve = (decision) => {
+    const body = approvalDecision(decision, secret);
+    if (!body) return;
     /* gh #74: the chip lands on click; a refused request puts the
        buttons back with a toast (the shared rollback idiom). */
     const prev = Array.from(actions.childNodes);
@@ -541,7 +645,11 @@ function renderApproval(ev, p) {
       else prev.forEach((n) => actions.appendChild(n));
     };
     optimistic(() => { paint(true); refreshApprovalBadge(); },
-      () => api(`/api/approvals/${p.approval_id}`, { body: { decision } }),
+      async () => {
+        const result = await api(`/api/approvals/${p.approval_id}`, { body });
+        if (secret) secret.value = '';
+        return result;
+      },
       () => { paint(false); refreshApprovalBadge(); });
   };
   const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');

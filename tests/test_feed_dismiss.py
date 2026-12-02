@@ -52,7 +52,7 @@ from pathlib import Path
 
 import requests
 from _boot import wait_up
-from _feedkit import drop_onboarding
+from _feedkit import drop_onboarding, post
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -148,8 +148,7 @@ def main() -> int:
 
             rows = {}
             for title in ("alpha row", "beta row", "gamma row"):
-                rows[title] = store.feed_add(uid, "work_done", title,
-                                             "body", important=True)["id"]
+                rows[title] = post(store, uid, title, important=True)["id"]
             # The store's own order is the ground truth the route inverts.
             store_order = [it["title"] for it in store.feed_list(uid)]
 

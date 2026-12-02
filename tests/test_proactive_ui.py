@@ -96,6 +96,11 @@ def main():
         # greeting turn neither hangs nor consumes that step.
         store.claim_greeting(uid)
         drop_onboarding(store, uid)
+        # the Feed tab holds posts (researched, each citing its source);
+        # notifications of other kinds live in chat and on the phone
+        for n in range(5):
+            store.feed_add(uid, "post", f"Feed post {n}", f"body {n}", important=True,
+                           sources=[{"title": f"src {n}", "url": f"https://news.example/{n}"}])
         for kind in ["work_done", "found", "alert", "digest", "needs_you"]:
             store.feed_add(uid, kind, f"Feed {kind}", f"body {kind}", important=True)
         store.idea_add(uid, "agent idea one", "agent body one", source="agent")
@@ -121,15 +126,13 @@ def main():
             pg.wait_for_selector(".feed-row", timeout=8000)
             rows = pg.locator(".feed-row")
             check("feed: renders 5 rows", rows.count() == 5, f"count={rows.count()}")
-            # gh #61 presentation replaced the per-kind word chips
-            # with a tile on every card; only needs_you keeps a word.
-            # The old word-for-every-kind expectation encoded the
-            # pre-#61 row and is replaced by the shipped shape.
+            # every post leads with a tile; no notification row is here
             tiles = pg.locator(".feed-row .feed-tile").count()
-            check("feed: all kinds render",
+            check("feed: posts only, each with a tile",
                   tiles == 5
-                  and pg.locator(".feed-row:has-text('Needs you')")
-                      .count() >= 1, f"tiles={tiles}")
+                  and pg.locator(".feed-row[data-kind='post']").count() == 5
+                  and pg.locator(".feed-row:has-text('Feed needs_you')").count() == 0,
+                  f"tiles={tiles}")
             unseen_markers = pg.locator(".unread-marker").count()
             check("feed: unseen markers on all 5", unseen_markers == 5,
                   f"markers={unseen_markers}")

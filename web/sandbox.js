@@ -224,11 +224,18 @@ async function showActivity() {
 
 (async function boot() {
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
+  registerOffline();
   try {
     state.user = await api('/api/me');
     const saved = localStorage.getItem('tb-view');
     if (saved && (TABS.includes(saved) || saved === 'settings')) state.view = saved;
+    /* a notification (or any #feed-style link) names the tab to open */
+    const linked = viewFromHash();
+    if (linked) state.view = linked;
+    clearHash();
     renderShell();
+    outboxPaint();
+    offerApp();
     refreshApprovalBadge();
     /* gh #59: the control flag rides the poll that already exists; a
        third timer for one chip would only cost another round trip. */
@@ -239,6 +246,15 @@ async function showActivity() {
     refreshFeedBadge();
     setInterval(refreshFeedBadge, APPROVAL_POLL_MS);
   } catch (e) {
-    renderAuth();
+    /* No answer at all (and no saved copy): that is a connection problem,
+       not a signed-out user, so say so and come back when the network does. */
+    if (/can't reach the server/.test(String(e.message))) {
+      renderAuth('Can\u2019t reach your Troubadour server right now. This '
+        + 'page reconnects by itself when your connection returns.');
+      window.addEventListener('online', () => location.reload(), { once: true });
+    } else {
+      renderAuth();
+    }
+    offerApp();
   }
 })();

@@ -1,0 +1,90 @@
+# Troubadour for Android
+
+Each Troubadour server builds and serves its own Android app. Nothing about
+it depends on GitHub or an app store once you have cloned the repository.
+
+## What the app is
+
+One interface, several shells. The app is a thin native shell around the
+**same `web/` files the server serves**, bundled into the APK:
+
+- **It works with any server, on any route.** On first launch it asks for the
+  address you open Troubadour at in a browser (a LAN address, a VPN address,
+  a domain; `http` or `https`), checks that a Troubadour server answers there,
+  and says plainly what is wrong when one does not. Opening it from the
+  server's own page ("Open the app") fills the address in for you. Settings,
+  *Android app*, *Change server* changes it later. Nothing about a server is
+  built into the APK.
+- **It opens at once, even with no connection.** Every file of the interface
+  comes out of the APK (`WebBundle.java`); only data goes over the network. The
+  app keeps a copy of what the server last answered (`ApiCache.java`), on
+  `http` and `https` alike, so on a bad connection you read your chats and
+  Feed; messages you send wait in an outbox and go out by themselves.
+- **Notifications, with no push service.** Every 15 minutes (the shortest
+  period Android allows) a background job asks your server what is new in your
+  Feed (`GET /api/notifications`) and turns it into notifications. Tapping one
+  opens the Feed.
+- **It never runs an old interface against a new server**, and it is only
+  offered an update that can actually install (one signed with the same key).
+- **Everything else is the web UI.** Features are built once, in `web/`.
+
+Who it is for and every path through it: `docs/personas.md` (*The Android
+app*) and `docs/journeys/J13-android-app.json`.
+
+## For the server's owner: build and offer the app
+
+You need Docker and Python 3.11+. On the server, from the repository:
+
+```bash
+scripts/build_android.sh
+```
+
+It takes no arguments. It:
+
+1. builds a pinned, checksummed build toolchain image (`build.Dockerfile`):
+   a JDK from Docker Hub, the Android SDK from `dl.google.com`, Gradle from
+   `services.gradle.org`, libraries from Google's Maven and Maven Central.
+   Building it accepts the Android SDK licenses on your behalf;
+2. creates a signing key **once**, in `data/android/` (or
+   `TROUBADOUR_ANDROID_DIR`), and reuses it for every later build. Android
+   installs an update only over an app signed with the same key, so **back that
+   directory up**; lose the key and everyone must uninstall and reinstall;
+3. bundles `web/`, builds and signs the APK, verifies the signature, and
+   publishes it at `/android/troubadour.apk`.
+
+From then on the web UI offers the app to anyone who opens your server on an
+Android phone, and Settings has an *Android app* section. **Re-run the script
+after updating Troubadour**; installed apps offer the update themselves.
+
+The first build downloads about 1 GB of toolchain and takes several minutes;
+later builds take a minute or two. Gradle's cache lives in
+`data/android/gradle-cache` (`TROUBADOUR_ANDROID_CACHE` to move it).
+
+## For people installing it
+
+Open your Troubadour server in the phone's browser and tap **Get the app** (or
+Settings, *Android app*). Android asks once to allow installs from your
+browser; Play Protect may warn about an app that is not from the store. Then
+tap **Open the app** on the same page: the app opens already pointed at that
+server. (Opened any other way, it asks for the address.) Sign in the way you do
+on the web. A plain `http` address works, with a warning that the connection is
+not encrypted. Android 8.0 or newer.
+
+## Layout
+
+| File | What it does |
+|---|---|
+| `app/src/main/java/.../SetupActivity.java` | first run and *Change server*: the address, checked, with plain errors and an `http` warning |
+| `.../MainActivity.java` | the WebView, file picker, downloads, opening at a tab, the build check |
+| `.../WebBundle.java` | serves the bundled `web/` under the chosen server's origin |
+| `.../ApiCache.java` | the saved copy of the server's answers (offline on `http` and `https`) |
+| `.../Notify.java`, `NotifyJob.java` | the 15-minute Feed check and its notifications |
+| `.../Instance.java` | the `web/` build id and page policy from the build, the address from the person |
+| `.../Signer.java` | this app's signing-key id, so only installable updates are offered |
+| `build.Dockerfile` | the pinned toolchain |
+| `../scripts/build_android.sh` | build, sign, publish |
+| `../scripts/android_stamp.py` | writes `assets/instance.json` |
+| `../server/android.py` | `/api/notifications`, `/api/android`, `/android/troubadour.apk` |
+| `../web/android.js`, `../web/sw.js` | the offer, the offline layer |
+
+The app has no library dependencies: plain Java against the Android SDK.

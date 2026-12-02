@@ -18,7 +18,7 @@ container per account.
 
 | Path | Owns |
 |---|---|
-| `server/` | HTTP and WebSocket routes, auth and sessions, the desktop reverse proxy, the engine that runs turns, the schedulers, security checks (`security.py`) |
+| `server/` | HTTP and WebSocket routes, auth and sessions, the desktop reverse proxy, the engine that runs turns, project supervision (`supervisor.py`), the schedulers, security checks (`security.py`) |
 | `server/storage/` | The SQLite store, one mixin per domain: schema, accounts, settings, chats and events, interests, planning (goals, ideas), feed, schedule, projects, files (artifacts, attachments, skills, memory), approvals. `server/db.py` assembles `Store` from them |
 | `agentcore/` | The OpenAI-compatible client, the tool loop, tool definitions and safety checks, prompts, history compaction, vision encoding |
 | `sandboxctl/` | Container lifecycle (create, start, stop, reset, delete), `docker exec`, port lookup |
@@ -36,6 +36,9 @@ container per account.
    sequence number it saw.
 3. The loop sends the history, trimmed by compaction to fit the model's context
    window, to the account's endpoint and streams the reply back as events.
+   Compaction splits the history by size: the newest ~20% stays word for word
+   and only the older ~80% is summarised, into a structured memory that later
+   folds update rather than rewrite (`agentcore/fold.py`, `agentcore/summary.py`).
 4. A tool call goes through the **approval gate**: reads run, anything that
    changes state raises an approval card and waits for *Allow once*, *Allow
    always* or *Deny*. The `cautious` policy asks for more than `standard`.
@@ -70,13 +73,47 @@ vault is a separate `0600` JSON file keyed by account.
 ## Background work
 
 - **Scheduled tasks** (crons) fire a turn in their own chat.
-- **Projects** are long-running tasks supervised on a timer, with their own
-  budget and approvals handled as standing permissions.
+- **Projects** are long-running tasks with two roles (`server/supervisor.py`).
+  A *worker* runs in the project's own hidden chat, one supervision check at a
+  time, capped per *stint* (checks and output characters). The *manager* is the
+  chat that created the project and is never capped. When a stint ends - the
+  worker claims it is done, asks for input, or reaches its cap - the project
+  moves to `review` and the manager is woken with a Project report. It checks
+  the work and decides: `project.submit` (hands it to *you*, the stakeholder:
+  the manager never declares a project done), `project.note` (a fresh stint,
+  with more room if it wants), or `project.stop`. A submission waits in
+  `stakeholder_review` until you accept it (`done`) or send it back with your
+  own words, which wakes the manager again; you can send a done project back
+  too. Only the project's state ends a project; `failed` is kept for what nobody inside it
+  can fix (no model endpoint, no sandbox). Approvals a worker needs are
+  recorded for you and handled as standing permissions.
+- **The model is shared by priority.** Every request passes `agentcore/llm_gate.py`
+  (in `client.chat`): a turn the person started has the model first, background work on
+  the same endpoint pauses at its next request, and each endpoint can cap simultaneous
+  requests (Settings → Agent → *Sharing the model*). It is keyed by endpoint address, so
+  a different endpoint is never paused.
 - **The nightly review** distils interests from recent chats, writes Feed posts
   and tidies memory.
 - **The heartbeat** runs the checks listed in the account's `HEARTBEAT` file.
 - A **proactive** dial and quiet hours decide whether and when the agent may
   start a conversation.
+
+## Phones and the Android app
+
+One interface, several shells. `web/sw.js` (a service worker) keeps the
+interface and the last data seen usable when the server is slow or unreachable;
+messages sent meanwhile wait in a device-side outbox (`web/chat.js`) and are sent
+when a socket opens. The Android app (`android/`) is a thin shell around the
+same `web/`, bundled into the APK and served under the origin of whatever server
+the person connected it to (the address is asked on first launch, never built
+in), so cookies, the WebSocket and the CSP behave as in a browser. It keeps its
+own copy of the server's answers so it works offline on `http` too, and adds
+notifications (a 15-minute check of `GET /api/notifications`, keyed on delivery
+time), file picking, downloads and opening at a tab. Each server builds and
+signs its own APK (`scripts/build_android.sh`) and serves it at
+`/android/troubadour.apk`; `server/webbuild.py` gives `web/` one build id, which
+the app and the server compare so the app never runs an older interface against
+a newer server.
 
 ## Front end
 

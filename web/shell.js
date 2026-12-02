@@ -60,7 +60,11 @@ async function renderShell() {
   themeBtn.onclick = () => setTheme(state.theme !== 'dark');
   const outBtn = el('button');
   outBtn.append(icon('logout', { size: 17 }), el('span', null, 'Sign out'));
-  outBtn.onclick = async () => { await api('/api/logout', { method: 'POST' }); renderAuth(); };
+  outBtn.onclick = async () => {
+    await api('/api/logout', { method: 'POST' });
+    await forgetLocal();          /* this device keeps none of the account */
+    renderAuth();
+  };
   const row = el('div', 'sidebar__row');
   row.append(setBtn, themeBtn);
   foot.append(agentBtn, row, outBtn);

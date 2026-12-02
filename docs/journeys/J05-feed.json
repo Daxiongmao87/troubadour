@@ -150,8 +150,8 @@
    "id": "J05-E09",
    "from": "J05-V02",
    "to": "J05-V02",
-   "trigger": "a post that belongs to a chat",
-   "expected_before_capture": "click deep-links to that chat",
+   "trigger": "background work posts a notification (work done, project status)",
+   "expected_before_capture": "it is not in the Feed: the Feed holds researched posts only; the notice is in the chat it concerns and on the phone",
    "oracle": [
     "structural"
    ],

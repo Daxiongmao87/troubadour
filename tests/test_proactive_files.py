@@ -109,6 +109,12 @@ class StubEngine:
         self.deliveries.append((interest_id, text))
         return True
 
+    def notify_human(self, user_id, title, body, chat_id=None, important=True,
+                     kind="needs_you", ref_id=None, once_per_s=0, deliver_at=None):
+        return self.feed_post(user_id, kind, title, body, chat_id=chat_id,
+                              important=important, ref_id=ref_id,
+                              deliver_at=deliver_at)
+
     def feed_post(self, user_id, kind, title, body, chat_id=None,
                   important=False, ref_id=None, deliver_at=None):
         self.posts.append({"kind": kind, "title": title, "body": body,
@@ -201,9 +207,12 @@ def main() -> int:
         uid_c = user(store, "c@t.test")
         store.feed_prompt_put(uid_c, "keep me posted on culture")
         store.memory_write(uid_c, "PROACTIVE_PREFERENCES", sample)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from _feedkit import research_on
+        item = research_on(feed_posts.config, feed_posts.research, store, uid_c)
         cards = json.dumps([
-            {"title": "Gardening basics", "body": "soil prep", "actionable": False},
-            {"title": "New album", "body": "music drop", "actionable": True},
+            {"title": "Gardening basics", "body": "soil prep", "source_url": item},
+            {"title": "New album", "body": "music drop", "source_url": item},
         ])
         script = Scripted([{"content": cards}])
         client.chat = script.chat
@@ -219,6 +228,7 @@ def main() -> int:
               repr(sorted(prompt.keys())))
         uid_d = user(store, "d@t.test")
         store.feed_prompt_put(uid_d, "keep me posted on culture")
+        research_on(feed_posts.config, feed_posts.research, store, uid_d)
         script2 = Scripted([{"content": cards}])
         client.chat = script2.chat
         feed_posts.generate(store, uid_d, {"timeout": 5})
@@ -298,12 +308,8 @@ def main() -> int:
         queued = store._conn.execute(
             "SELECT title, deliver_at FROM feed_items WHERE user_id = ?",
             (uid_f,)).fetchall()
-        check("E4 composed rows are queued to the window end",
-              queued and all(
-                  r["deliver_at"] and abs(
-                      float(r["deliver_at"]) - (lm(7) + 86400)) < 2
-                  for r in queued)
-              and store.feed_list(uid_f) == [],
+        check("E4 the nightly pass writes no Feed rows (the Feed has its own pass)",
+              not queued and store.feed_list(uid_f) == [],
               repr([dict(r) for r in queued]))
         calls_after_quiet = len(script.calls)
         nightly.time = FakeTime(lm(23, 45))
@@ -362,8 +368,11 @@ def main() -> int:
               and abs(engine.posts[0]["deliver_at"] - (lm(7) + 86400)) < 2,
               repr(engine.posts[0]["deliver_at"]))
         engine.posts.clear()
+        # Under gh #15, the same incident would be suppressed. Exercise
+        # immediate delivery with a different condition outside quiet hours.
         script.replies = [{"content": json.dumps(
-            {"notes": [{"i": 1, "text": "deploy is red"}]})}]
+            {"notes": [{"i": 1, "text": "deploy rolled back",
+                        "condition": "rolled-back"}]})}]
         heartbeat.tick(store, engine, uid_g, settings, now=lm(12, 0))
         check("F4 outside the window the note is immediate",
               engine.posts and engine.posts[0]["deliver_at"] is None,

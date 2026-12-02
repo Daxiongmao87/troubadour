@@ -93,6 +93,10 @@ function errorDetail(body) {
   return '';
 }
 
+/* What the connection line says while the page runs on saved copies
+   (sw.js served them because the server was unreachable or too slow). */
+const SAVED_NOTE = 'offline — showing what was saved';
+
 async function api(path, opts = {}) {
   let res;
   try {
@@ -105,6 +109,16 @@ async function api(path, opts = {}) {
   } catch (e) {
     /* fetch rejects only when no response arrived at all */
     throw new Error("can't reach the server - check your connection");
+  }
+  /* sw.js marks an answer it served from the device's copy because the
+     network failed or was too slow: say so, and clear it once fresh data
+     arrives (only this notice; a reconnect notice is the socket's). */
+  if (res.headers.get('X-TB-Offline')) {
+    state.savedCopy = true;
+    setConn(SAVED_NOTE);
+  } else if (state.savedCopy) {
+    state.savedCopy = false;
+    if (connEl && connEl.textContent === SAVED_NOTE) setConn('');
   }
   if (!res.ok) {
     let d = '';
@@ -294,6 +308,8 @@ function setTheme(dark) {
    ended mid-use says so instead of silently showing a login card. */
 function renderAuth(notice = '') {
   disconnectWs();
+  liveBlocks.clear();
+  $('.feed-ticker')?.disposeTicker?.();
   const app = $('#app');
   app.textContent = '';
   let mode = 'login';
@@ -379,6 +395,7 @@ function renderAuth(notice = '') {
     link.onclick = () => { mode = mode === 'login' ? 'register' : 'login'; notice = ''; draw(); };
     toggle.appendChild(link);
     card.appendChild(toggle);
+    appAuthExtras(card);          /* inside the Android app: Change server */
     wrap.appendChild(card);
     app.appendChild(wrap);
     email.focus();
@@ -421,7 +438,11 @@ function wsDelay(n) {
 
 function scheduleReconnect(chatId) {
   const wait = wsDelay(state.wsTries++);
-  setConn(state.wsTries > 2
+  /* No network on the device, or the page is already running on saved
+     copies because the server is unreachable: say that, not just
+     "reconnecting". The 'online' event and the backoff still reconnect. */
+  if (navigator.onLine === false || state.savedCopy) setConn(SAVED_NOTE);
+  else setConn(state.wsTries > 2
     ? `reconnecting… retrying in ${Math.round(wait / 1000)}s`
     : 'reconnecting…');
   clearTimeout(state.wsTimer);
@@ -468,6 +489,7 @@ function connectWs(opts = {}) {
   ws.onopen = () => {
     state.wsTries = 0;
     setConn('');
+    outboxFlush();
     loadChats().then(() => state.refreshSend?.()).catch(() => {});
   };
   ws.onclose = (ev) => {
@@ -525,14 +547,18 @@ function setConn(text) {
 function handleEvent(ev) {
   /* gh #23/#24: transient frames bypass dedupe/history (seq null, never
      stored): deltas paint the stream bubble, queue frames own the rows. */
-  if (ev.type === 'assistant_delta') { streamAppend(ev); return; }
+  if (['assistant_delta', 'block_start', 'block_delta', 'block_end', 'stream_snapshot']
+      .includes(ev.type)) { streamFrame(ev); return; }
   if (ev.type === 'queued') { queueSet(ev); return; }
   if (ev.type === 'unqueued') { queueDel(ev.payload.qid); return; }
   const key = `${ev.chat_id}:${ev.seq}`;
   if (handleEvent.seen.has(key)) return;
   handleEvent.seen.add(key);
   state.events.push(ev);
-  if (ev.chat_id === state.chatId) streamClear();
+  if (ev.chat_id === state.chatId) {
+    streamClear();
+    reconcileStream(ev);
+  }
   /* gh #65: busy has exactly two owners -- the server's flag from
      loadChats, and the LIVE frames on this socket. Replaying history
      through handleEvent must not touch it: the last row of a turn that
@@ -619,7 +645,9 @@ function setFeedBadge(n) {
 async function refreshFeedBadge() {
   if (!state.user) return;
   try {
-    const d = await api('/api/feed');
+    const on = feedTickerEnabled();
+    const d = await api(on ? '/api/feed?unread=1' : '/api/feed');
     setFeedBadge((d && d.unseen) || 0);
+    paintFeedTicker(on ? (d.items || []) : []);
   } catch (e) { /* keep */ }
 }

@@ -425,6 +425,9 @@ store = Store(config.DB_PATH)
 u1 = store.create_user("cron1@x.io", "cron-pass-1")
 u2 = store.create_user("cron2@x.io", "cron-pass-2")
 store.settings_put(u2, {"paused": True})
+# gh #12: a task only runs for an account with a model set
+for _u in (u1, u2):
+    store.settings_put(_u, {"base_url": "http://127.0.0.1:9/v1", "model": "fake"})
 store.cron_add(u1, "prompt-unpaused", "3600")
 store.cron_add(u2, "prompt-paused", "3600")
 with store._lock:

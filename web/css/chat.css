@@ -125,6 +125,21 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
   padding: 5px 14px; font-size: var(--fs-sm); text-align: center; border: none;
   box-shadow: none;
 }
+/* a notification from background work, in the chat it concerns */
+.bubble--notice { align-self: stretch; max-width: 100%; background: var(--surface-2);
+  border-left: 3px solid var(--border); border-radius: var(--radius-sm);
+  padding: var(--s2) var(--s3); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.bubble--notice-important { border-left-color: var(--accent); }
+.notice__title { font-weight: 600; color: var(--text); }
+.notice__text { color: var(--muted); margin-top: 2px; white-space: pre-wrap; }
+/* a compaction summary: collapsed until opened, then an ordinary left-aligned card */
+.bubble--summary { align-self: stretch; max-width: 100%; }
+.bubble--summary > summary { cursor: pointer; user-select: none; color: var(--muted);
+  font-size: var(--fs-sm); padding: 6px 2px; }
+.bubble--summary[open] > summary { margin-bottom: var(--s2); }
+.bubble--summary .b__body { background: var(--surface-2); color: var(--text);
+  border-radius: var(--radius-sm); padding: var(--s3) var(--s4); font-size: var(--fs-sm);
+  text-align: left; border: none; box-shadow: none; overflow-wrap: anywhere; }
 .bubble--error .b__body {
   background: var(--danger-soft); border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   color: var(--danger); border-radius: var(--radius-sm); text-align: left;
@@ -190,6 +205,9 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
   background: var(--warn); flex: 0 0 auto; }
 .approval__purpose { color: var(--muted); font-size: var(--fs-md); margin-bottom: var(--s3);
   overflow-wrap: anywhere; }
+.approval__secret { flex: 1 0 100%; min-width: 0; max-width: 24rem;
+  min-height: 40px; padding: 0 var(--s2); color: var(--text); background: var(--bg);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-xs); }
 .approval__actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .approval__select { padding: 7px 9px; border-radius: 9px; border: 1px solid var(--border-strong);
   background: var(--bg); font-size: var(--fs-sm); }
@@ -289,6 +307,8 @@ details.b__attach__text summary a.b__attach__dlbtn { margin-left: var(--s2); }
 .queued-row--failed { border-color: var(--danger); border-style: solid; }
 .queued-row__meta { font-size: var(--fs-xs); color: var(--muted); }
 .queued-row--failed .queued-row__meta { color: var(--danger); }
+.queued-row--offline { border-style: dashed; opacity: 0.85; }
+.queued-row--offline .queued-row__meta { color: var(--warn); }
 
 /* jump-to-latest pill (gh #18 / #41) */
 .newmsg { position: fixed; bottom: 112px; left: 50%; transform: translateX(-50%); z-index: 30;

@@ -92,8 +92,8 @@ class InterestsMixin:
         """
         with self._lock:
             rows = {r["id"]: r for r in self._conn.execute(
-                "SELECT id, state, evidence FROM interests WHERE user_id = ? "
-                "AND id IN (?, ?) AND state != 'retired'",
+                "SELECT id, state, evidence, source, expires_at FROM interests "
+                "WHERE user_id = ? AND id IN (?, ?) AND state != 'retired'",
                 (user_id, keep_id, drop_id)).fetchall()}
             if len(rows) != 2:
                 return False
@@ -102,12 +102,14 @@ class InterestsMixin:
             state = ("active" if "active" in (rows[keep_id]["state"],
                                               rows[drop_id]["state"])
                      else "dormant")
+            kept = rows[keep_id]
+            # a topic the owner stated keeps its own, long expiry
+            expires = (kept["expires_at"] if kept["source"] == "owner"
+                       else max((e["created_at"] for e in merged), default=0)
+                       + self.INTEREST_TTL_S)
             self._conn.execute(
                 "UPDATE interests SET state = ?, evidence = ?, expires_at = ? "
-                "WHERE id = ?",
-                (state, json.dumps(merged),
-                 max((e["created_at"] for e in merged), default=0)
-                 + self.INTEREST_TTL_S, keep_id))
+                "WHERE id = ?", (state, json.dumps(merged), expires, keep_id))
             self._conn.execute("DELETE FROM interests WHERE id = ?", (drop_id,))
             self._conn.commit()
             return True
@@ -169,6 +171,69 @@ class InterestsMixin:
                 raise StoreError("that topic is retired; un-retire it "
                                  "before watching it again")
             return row["id"]
+
+    #: An interest the owner stated themselves (kind interest, source 'owner')
+    #: does not lapse with chat evidence.
+    STATED_TTL_S = 10 * 365 * 86400
+
+    @_rolls_back
+    def interest_state(self, user_id, topic, now):
+        """The owner says what they want to hear about: an active interest that
+        stays until they remove it (re-stating a removed one brings it back)."""
+        topic = " ".join(str(topic or "").split())[:120]
+        if not topic:
+            raise StoreError("say what you want to hear about")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id FROM interests WHERE user_id = ? AND topic = ? "
+                "AND kind = 'interest'", (user_id, topic)).fetchone()
+            if row is None:
+                cur = self._conn.execute(
+                    "INSERT INTO interests (user_id, topic, kind, state, "
+                    "evidence, created_at, expires_at, source) "
+                    "VALUES (?, ?, 'interest', 'active', '[]', ?, ?, 'owner')",
+                    (user_id, topic, now, now + self.STATED_TTL_S))
+                rid = cur.lastrowid
+            else:
+                rid = row["id"]
+                self._conn.execute(
+                    "UPDATE interests SET state = 'active', source = 'owner', "
+                    "expires_at = ? WHERE id = ?",
+                    (now + self.STATED_TTL_S, rid))
+            self._conn.commit()
+            return rid
+
+    @_rolls_back
+    def interest_world(self, user_id, topic, now):
+        """A subject from the wider world the person follows, inferred from
+        their messages for the Feed to research (kind interest, source
+        'world'). It lapses like any inferred interest unless seen again, and
+        never overrides a topic the person stated or removed."""
+        topic = " ".join(str(topic or "").split())[:120]
+        if not topic:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, state, source FROM interests WHERE user_id = ? "
+                "AND topic = ? AND kind = 'interest'", (user_id, topic)).fetchone()
+            if row is None:
+                cur = self._conn.execute(
+                    "INSERT INTO interests (user_id, topic, kind, state, "
+                    "evidence, created_at, expires_at, source) "
+                    "VALUES (?, ?, 'interest', 'active', '[]', ?, ?, 'world')",
+                    (user_id, topic, now, now + self.INTEREST_TTL_S))
+                rid = cur.lastrowid
+            elif row["state"] == "retired" or row["source"] == "owner":
+                rid = row["id"]
+            else:
+                rid = row["id"]
+                self._conn.execute(
+                    "UPDATE interests SET state = 'active', expires_at = ?, "
+                    "created_at = ?, source = CASE WHEN source = '' THEN "
+                    "'world' ELSE source END WHERE id = ?",
+                    (now + self.INTEREST_TTL_S, now, rid))
+            self._conn.commit()
+            return rid
 
     def interest_list(self, user_id, now):
         """List the account's current interests and their chat evidence."""

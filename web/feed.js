@@ -7,22 +7,41 @@
 
 async function drawFeed(root) {
   const generation = draw.gen;
-  const data = await api('/api/feed');
+  const focusId = takeFeedFocus();
+  const data = await api(focusId ? `/api/feed?focus=${focusId}` : '/api/feed');
   if (generation !== draw.gen) return;
   const items = (data && data.items) || [];
+  if (data.focused && !items.some(item => item.id === focusId)) items.unshift(data.focused);
   setFeedBadge((data && data.unseen) || 0);
-  const pendingIds = await pendingApprovalIds();
-  if (generation !== draw.gen) return;
   const sec = el('section', 'section');
   sec.appendChild(pageHead('Feed',
     'Posts your agent writes for you, shaped by what you care about.'));
   sec.appendChild(feedPromptForm(data.prompt || ''));
+  /* say what the Feed researches, every few hours, and where to change it */
+  const about = el('div', 'feed-about field__hint');
+  const topics = (data && data.topics) || [];
+  if (data && data.research === false) {
+    about.textContent = 'Web search is turned off on this server, so your Feed has '
+      + 'nothing to research. Whoever runs it can turn it on (TROUBADOUR_SEARCH).';
+  } else if (!topics.length) {
+    about.textContent = 'Your Feed researches what you follow. Add something '
+      + 'you want to hear about in Settings \u2192 Interests.';
+  } else {
+    about.textContent = `Researching every few hours: ${topics.join(' \u00b7 ')}. `;
+  }
+  if (!(data && data.research === false)) {
+    const change = el('button', 'linkbtn', 'Change');
+    change.type = 'button';
+    change.onclick = () => nav('settings');
+    about.appendChild(change);
+  }
+  sec.appendChild(about);
   const list = el('div', 'feed-list');
   if (!items.length) {
-    list.appendChild(emptyState('feed', 'Your Feed is empty',
-      'Posts will appear here as your agent gets to know your interests.'));
+    list.appendChild(emptyState('feed', 'Nothing new yet',
+      'Posts appear here as your agent finds news about what you follow, each with its source.'));
   }
-  items.forEach((i) => list.appendChild(feedItem(i, pendingIds)));
+  items.forEach((i) => list.appendChild(feedItem(i)));
   /* gh #61: the table is append-only and its read was uncapped, so the
      tab now takes one page at a time. The list simply ends where the
      oldest post is: there is no "you're all caught up" line (gh #61),
@@ -42,8 +61,10 @@ async function drawFeed(root) {
       try {
         const page = await api(`/api/feed?before=${before}`);
         if (generation !== draw.gen) return;
-        ((page && page.items) || []).forEach((r) => list
-          .insertBefore(feedItem(r, pendingIds), ctl));
+        ((page && page.items) || []).forEach((r) => {
+          if (!list.querySelector(`[data-id="${r.id}"]`))
+            list.insertBefore(feedItem(r), ctl);
+        });
         before = page.next_before_id || null;
       } catch (error) {
         toast(String(error.message || error), { error: true });
@@ -58,6 +79,20 @@ async function drawFeed(root) {
   list.appendChild(ctl);
   sec.appendChild(list);
   root.appendChild(sec);
+  if (focusId) requestAnimationFrame(() => {
+    if (generation !== draw.gen) return;
+    const row = list.querySelector(`[data-id="${focusId}"]`);
+    if (!row) {
+      toast('That post is no longer available.');
+      return;
+    }
+    row.tabIndex = -1;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'center' });
+    row.classList.add('feed-ticker-target');
+    setTimeout(() => row.classList.remove('feed-ticker-target'), 1600);
+    row.click();
+  });
 }
 
 /* The Feed prompt: one quiet line at the top of the page, like a
@@ -111,66 +146,12 @@ function feedPromptForm(initialPrompt) {
   return form;
 }
 
-function feedKindLabel(k) {
-  return ({ work_done: 'Work done', found: 'Found', alert: 'Alert',
-    digest: 'Digest', needs_you: 'Needs you', post: 'Post' })[k] || k;
-}
-/* gh #61 G3: the glyph a card leads with. The tile replaces the word
-   chip on every kind except needs_you - the glyph already says
-   "Found"; a decision waiting on the user says it better in a word. */
-const FEED_ICON = { post: 'sparkle', work_done: 'check', found: 'search',
-  alert: 'alert', digest: 'file', needs_you: 'hand' };
-/* gh #43: the approvals still pending, derived from the approvals list
-   the app already polls for the badge. A needs_you feed row is actionable
-   inline only while its ref_id names one of these. */
-async function pendingApprovalIds() {
-  try {
-    const rows = await api('/api/approvals');
-    return new Map((rows || []).filter((a) => a.status === 'pending')
-      .map((a) => [a.id, a]));
-  } catch (e) { return new Map(); }
-}
-
-/* gh #43: inline Allow/Deny for a needs_you feed row. Uses the same
-   endpoint and payload shape as the chat/approvals decision handlers.
-   On resolve the buttons are swapped for the resolved decision chip,
-   the approvals badge is refreshed, and propagation is stopped so the
-   inline action does not also fire the row's mark-seen / deep-link. */
-function feedApprovalActions(refId, approval) {
-  const actions = el('div', 'feed-row__actions');
-  const resolve = (decision) => {
-    /* gh #74: same rollback idiom as the inline approval card. */
-    const prev = Array.from(actions.childNodes);
-    const paint = (on) => {
-      actions.textContent = '';
-      if (on) actions.appendChild(decisionChip(decision));
-      else prev.forEach((n) => actions.appendChild(n));
-    };
-    optimistic(() => { paint(true); refreshApprovalBadge(); },
-      () => api(`/api/approvals/${refId}`, { body: { decision } }),
-      () => { paint(false); refreshApprovalBadge(); });
-  };
-  const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
-  deny.addEventListener('click', (ev) => { ev.stopPropagation(); resolve('deny'); });
-  /* a project runs unattended: only a standing permission can be honoured
-     (server/engine.py resolve_approval), so "Allow once" is not offered */
-  const unattended = !!(approval && approval.unattended);
-  const allow = el('button', 'btn btn--sm btn--primary',
-    unattended ? 'Allow always' : 'Allow');
-  allow.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    resolve(unattended ? 'always' : 'allow_once');
-  });
-  actions.append(deny, allow);
-  return actions;
-}
-
 /* The soft tile each card leads with. A post takes a glyph from its own
    subject when the title names one (the onboarding cards do) and from a
    stable hash of the title otherwise, so a column of posts reads as a
    column of different things instead of one repeated sparkle. The hue
-   is part of the same choice; amber and red stay reserved for the two
-   kinds that mean "needs you" and "something is wrong". */
+   is part of the same choice. The Feed holds posts only: notifications
+   (approvals, project status, digests) live in chat and on the phone. */
 const POST_GLYPHS = ['sparkle', 'bulb', 'target', 'folder', 'chat', 'layers',
   'feed', 'monitor'];
 const POST_TOPICS = [[/getting started|what's new/i, 'sparkle'], [/idea/i, 'bulb'], [/goal|track|watch/i, 'target'],
@@ -178,31 +159,37 @@ const POST_TOPICS = [[/getting started|what's new/i, 'sparkle'], [/idea/i, 'bulb
   [/computer|desktop|background/i, 'monitor'], [/chat|talk|discuss/i, 'chat'],
   [/prompt|shape|tone/i, 'settings']];
 const POST_TONES = ['primary', 'violet', 'success'];
-const KIND_TONE = { work_done: 'success', found: 'primary', alert: 'danger',
-  digest: 'violet', needs_you: 'warn' };
 function titleHash(text) {
   let h = 0;
   for (const ch of String(text)) h = (h * 31 + ch.codePointAt(0)) >>> 0;
   return h;
 }
 function feedGlyph(i) {
-  if (i.kind !== 'post') return FEED_ICON[i.kind] || 'sparkle';
   const topic = POST_TOPICS.find(([re]) => re.test(i.title || ''));
   return topic ? topic[1] : POST_GLYPHS[titleHash(i.title) % POST_GLYPHS.length];
 }
 function feedTone(i) {
-  return KIND_TONE[i.kind] || POST_TONES[titleHash(i.title) % POST_TONES.length];
+  return POST_TONES[titleHash(i.title) % POST_TONES.length];
 }
-/* "Nov 7", the way the Feed it copies dates a card; the year only when
-   it is not this one. The full timestamp stays on hover. */
+/* "14m ago", "12h ago", "2d ago" for the first week, then "Nov 7" (the year
+   only when it is not this one): the reference Feed dates a card by how long
+   ago it appeared, and a Feed is read for what is new. The full timestamp
+   stays on hover. */
 function feedDate(ts) {
+  const age = Date.now() / 1000 - (ts || 0);
+  if (age >= 0 && age < 7 * 86400) {
+    if (age < 60) return 'now';
+    if (age < 3600) return `${Math.floor(age / 60)}m ago`;
+    if (age < 86400) return `${Math.floor(age / 3600)}h ago`;
+    return `${Math.floor(age / 86400)}d ago`;
+  }
   const d = new Date((ts || 0) * 1000);
   const opts = { month: 'short', day: 'numeric' };
   if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
   return d.toLocaleDateString(undefined, opts);
 }
 
-function feedItem(i, pendingIds) {
+function feedItem(i) {
   const unseen = i.seen_at == null || i.seen_at === undefined;
   const cls = 'feed-row feed-item feed-entry ' +
     (unseen ? 'feed-row--unseen feed-item--unseen feed-row--unread ' +
@@ -212,14 +199,11 @@ function feedItem(i, pendingIds) {
   row.dataset.seen = String(!unseen);
   row.dataset.unseen = String(unseen);
   row.dataset.kind = i.kind;
-  /* gh #61 G3/G8: the card leads with a tile; the word chip is gone
-     except on needs_you, where actionable urgency earns a word. */
+  /* gh #61 G3/G8: the card leads with a tile, no word chip */
   const tile = el('div', 'feed-tile');
   tile.dataset.icon = feedGlyph(i);
   tile.dataset.tone = feedTone(i);
   tile.appendChild(icon(tile.dataset.icon, { size: 22 }));
-  const kind = i.kind === 'needs_you'
-    ? el('span', 'feed-kind chip', feedKindLabel(i.kind)) : null;
   const title = el('div', 'feed-title card__title', i.title);
   /* gh #61: the body is markdown-capable text - the nightly digest
      arrives as LLM prose with paragraph breaks and bullets - and it was
@@ -229,6 +213,40 @@ function feedItem(i, pendingIds) {
      already trusts renderMarkdown; the Feed now uses the same renderer. */
   const body = el('div', 'feed-body card__body');
   body.appendChild(renderMarkdown(i.body || ''));
+  /* where a researched card's facts came from: the sites, as links */
+  const cited = (Array.isArray(i.sources) ? i.sources : [])
+    .filter((s) => s && /^https?:\/\//i.test(s.url || ''));
+  /* the source page's own picture, as a link preview: it opens the source */
+  const pic = cited.find((s) => Number.isInteger(s.image));
+  if (pic) {
+    const link = el('a', 'feed-image-link');
+    link.href = pic.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer nofollow';
+    link.onclick = (e) => e.stopPropagation();
+    const img = el('img', 'feed-image');
+    img.src = `/api/attachments/${pic.image}/raw?inline=1`;
+    img.alt = pic.title || '';
+    img.loading = 'lazy';
+    link.appendChild(img);
+    body.appendChild(link);
+  }
+  if (cited.length) {
+    const src = el('div', 'feed-sources', 'Source: ');
+    cited.forEach((s, k) => {
+      if (k) src.appendChild(document.createTextNode(' \u00b7 '));
+      let host = s.url;
+      try { host = new URL(s.url).hostname.replace(/^www\./, ''); } catch (e) { /* keep url */ }
+      const a = el('a', null, host);
+      a.href = s.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer nofollow';
+      a.title = s.title || s.url;
+      a.onclick = (e) => e.stopPropagation();
+      src.appendChild(a);
+    });
+    body.appendChild(src);
+  }
   const meta = el('div', 'feed-meta card__meta');
   if (unseen) {
     /* a quiet dot beside the date, not a bar down the card; the text
@@ -243,7 +261,7 @@ function feedItem(i, pendingIds) {
   const head = el('div', 'feed-head', null);
   head.append(title, meta);
   const main = el('div', 'feed-main');
-  main.append(...(kind ? [kind] : []), head, body);
+  main.append(head, body);
   const foot = el('div', 'feed-foot');
   const actions = el('div', 'feed-row__actions');
   const tools = el('div', 'feed-tools');
@@ -299,29 +317,10 @@ function feedItem(i, pendingIds) {
       const mm = row.querySelector('.unread-marker');
       if (mm) mm.remove();
     }
-    /* gh #36: a feed row authored from a chat deep-links to it - the
-       Feed is the durable record of the proactive stream, and the
-       conversation it came from is the context. A chat_id that no
-       longer resolves (deleted thread) must not dead-end the click:
-       the row still marked seen above, so stay put. */
-    if (i.chat_id && state.chats.some((c) => c.id === i.chat_id)) {
-      state.chatId = i.chat_id;
-      state.view = 'chat';
-      connectWs();
-      draw();
-    }
   };
-  /* gh #43: a needs_you row whose ref_id names a pending approval is
-     actionable inline — render inline Allow/Deny. stopPropagation on the
-     buttons keeps a decision from also firing the row's mark-seen /
-     deep-link; the row click itself is untouched. */
-  if (i.kind === 'needs_you' && i.ref_id != null && pendingIds
-      && pendingIds.has(i.ref_id)) {
-    actions.replaceWith(feedApprovalActions(i.ref_id, pendingIds.get(i.ref_id)));
-  }
-  if (i.kind === 'post') {
-    /* gh #61: the card's own flag, not ref_id === 1. That column is the
-       approval-id namespace on needs_you rows. */
+  {
+    /* gh #61: the card's own flag (only the welcome cards still offer work;
+       the writer never does) */
     for (const label of ['Discuss', ...(i.actionable ? ["Let's do it"] : [])]) {
       /* gh #61: two filled blue buttons under every post competed with
          the composer's primary action; a card's own actions are quiet.
@@ -401,12 +400,12 @@ function feedMenu(anchor, i, row) {
 function graduateModal(i, card) {
   modalForm('Make it real', [
     { key: 'spec', label: 'What this becomes', type: 'note',
-      text: 'Scheduled task — runs on its cadence and posts a summary '
-          + 'to the Feed, not a chat interruption; edit or delete it '
+      text: 'Scheduled task — runs in your main chat on its cadence, '
+          + 'and its summary reaches your phone; edit or delete it '
           + 'in Settings. Goal — appears in your Goals list. Watch a '
-          + 'page — the nightly pass reads it and posts material '
-          + 'changes to the Feed. Just talk — nothing is created; the '
-          + 'idea opens a chat turn.' },
+          + 'page — the nightly pass reads it and tells you about '
+          + 'material changes in your chat. Just talk — nothing is '
+          + 'created; the idea opens a chat turn.' },
     { key: 'kind', label: 'Make it', type: 'select', value: 'chat',
       options: [
         { value: 'chat', label: 'Just talk about it' },
@@ -442,12 +441,12 @@ function graduateModal(i, card) {
           { action: { label: 'Open chat', fn: () => nav('chat') } });
       }
     } else if (vals.kind === 'cron') {
-      toast('Scheduled — summaries land in the Feed');
+      toast('Scheduled — it runs in your main chat');
     } else if (vals.kind === 'goal') {
       toast('Added to your Goals',
         { action: { label: 'Open Goals', fn: () => nav('goals') } });
     } else {
-      toast('Watching — nightly checks post changes to the Feed');
+      toast('Watching — changes are told in your chat');
     }
   });
 }

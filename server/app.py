@@ -5,12 +5,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from . import config, errors
-from .deps import engine, hub
+from .deps import engine, hub, store
 from .account_routes import router as account_router
+from .android import router as android_router
 from .desktop import proxy_ws, router as desktop_router
+from .project_routes import router as project_router
 from .routes import router
 from .security import SecurityMiddleware
 from .static import CACHE_CONTROL, web_app
@@ -58,7 +60,9 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityMiddleware)
     app.include_router(account_router)
     app.include_router(router)
+    app.include_router(project_router)
     app.include_router(desktop_router)
+    app.include_router(android_router)
 
     @app.websocket("/ws/chat/{chat_id}")
     async def ws_chat_route(ws: WebSocket, chat_id: int):
@@ -67,6 +71,19 @@ def create_app() -> FastAPI:
     @app.websocket("/websockify")
     async def ws_desktop_root(ws: WebSocket):
         await proxy_ws(ws)
+
+    @app.get("/healthz")
+    def healthz():
+        """gh #11: liveness for a watchdog or a deploy gate: the process
+        answers AND its database does (the static root answers even when the
+        store is dead). Unauthenticated, cheap, and says nothing else."""
+        try:
+            store._conn.execute("SELECT 1").fetchone()
+        except Exception:  # noqa: BLE001 - any failure is "not healthy"
+            return JSONResponse({"ok": False, "store": "down"}, status_code=503,
+                                headers={"Cache-Control": "no-store"})
+        return JSONResponse({"ok": True, "store": "ok"},
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/")
     def index():

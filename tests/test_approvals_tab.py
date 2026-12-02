@@ -175,11 +175,8 @@ def main():
                 for e in s.get(f"{BASE}/api/chats/{cid}/events",
                                timeout=5).json()), 20)
             check("blocked turn released after decision", done)
-            # gh #36 gave the Feed tab its own .tab__badge, and the
-            # gate posts a needs_you Feed item on every approval, so
-            # a page-wide zero is unachievable by design: the check
-            # owns the approvals badge + title (setApprovalBadge
-            # writes both as one unit).
+            # the check owns the approvals badge + title (setApprovalBadge
+            # writes both as one unit)
             cleared = acted and wait_for(lambda:
                                          pg.locator(
                                              "[data-tab='approvals']"
@@ -187,10 +184,12 @@ def main():
                                          ).count() == 0
                                          and pg.title() == "Troubadour", 15)
             check("badge and title clear after resolve", cleared, pg.title())
+            # An approval is a notification, not Feed content: it lives in
+            # this tab and in its chat, and the Feed tab never counts it.
             feed_badge = pg.locator(
                 "[data-tab='feed'] .tab__badge:visible").count()
-            check("neg control: Feed keeps its needs_you badge (#36)",
-                  feed_badge >= 1, f"feed_badges={feed_badge}")
+            check("the approval never reaches the Feed tab's badge",
+                  feed_badge == 0, f"feed_badges={feed_badge}")
 
             time.sleep(0.5)
             row2 = pg.locator(".list-item:has-text('allow_once')").first

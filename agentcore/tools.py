@@ -12,7 +12,8 @@ import shlex
 import threading
 import time
 
-from . import desktop
+from . import account_settings, cards, desktop, project_tools, web_tools
+from .web_tools import SCHEMAS as _WEB_SCHEMAS
 from . import skills as skills_mod
 try:
     from server import config as _scfg
@@ -45,7 +46,6 @@ def _fn(name, desc, props=None, required=None):
         "name": name, "description": desc,
         "parameters": {"type": "object", "properties": props or {},
                        "required": required or []}}}
-
 
 _P = {"type": "string"}
 _I = {"type": "integer"}
@@ -126,8 +126,17 @@ TOOL_SCHEMAS = [
                             "enum": ["work_done", "found", "alert"]},
                    "important": {"type": "boolean"}},
         ["title", "kind"]),
-    _fn("cron.add", "Schedule a recurring prompt: seconds or HH:MM.",
-        {"prompt": _P, "cron": _P}, ["prompt", "cron"]),
+    _fn("cron.add", "Schedule a prompt to run in your main chat: cron is "
+        "seconds (every N seconds) or HH:MM (daily). once=true runs it a "
+        "single time, when first due, even if the server was down then (a "
+        "wake-up after a restart), and it turns itself off after; "
+        "expires_in=N stops it N seconds from now.",
+        {"prompt": _P, "cron": _P, "once": {"type": "boolean"},
+         "expires_in": _I}, ["prompt", "cron"]),
+    _fn("cron.list", "List the scheduled tasks: id, schedule, next run, "
+        "on/off, failures in a row, last outcome, expiry."),
+    _fn("cron.cancel", "Delete a scheduled task by id (its run history "
+        "goes with it).", {"id": _I}, ["id"]),
     _fn("memory.write", "Append a durable note to a memory file. "
         "file selects the destination: MEMORY.md durable facts "
         "(default), TOOLS.md this machine's quirks and workarounds, "
@@ -144,15 +153,20 @@ TOOL_SCHEMAS = [
         "the user has agreed to every part.",
         {"name": _P, "soul": _P, "identity": _P},
         ["name", "soul"]),
-    _fn("artifact.save", "Save a kept artifact file.",
-        {"title": _P, "kind": _P, "content": _P},
-        ["title", "kind", "content"]),
-    _fn("message.attach", "Attach a file from the sandbox workspace "
-        "to your reply; the user sees it as an attachment. Same file "
-        "types and size cap as user uploads.",
-        {"path": _P, "title": _P}, ["path"]),
-    _fn("read_skill", "Load a skill's body by id.", {"skill_id": _P},
-        ["skill_id"]),
+    _fn("artifact.save", "Save a kept artifact file to the Library: give "
+        "content (text), or from_path (a file in the sandbox, for images "
+        "and other binary files). Images (png, jpg, gif, webp) preview in "
+        "the Library.",
+        {"title": _P, "kind": _P, "content": _P, "from_path": _P},
+        ["title", "kind"]),
+    _fn("message.attach", "Show the user a file from the sandbox "
+        "workspace right now: it appears in the chat as soon as this "
+        "call returns, without waiting for your reply, so use it the "
+        "moment you have something worth seeing (an image you rendered, "
+        "a report you wrote), including mid-task. caption says what "
+        "they are looking at. Same file types and size cap as user "
+        "uploads.",
+        {"path": _P, "title": _P, "caption": _P}, ["path"]),
     _fn("secret.exec", "Run a shell command in the sandbox with a "
         "stored secret piped to its stdin: id is the secret's name "
         "(never its value), cmd the command, e.g. cmd='gh auth login "
@@ -160,40 +174,118 @@ TOOL_SCHEMAS = [
         {"id": _P, "cmd": _P}, ["id", "cmd"]),
     _fn("subagent.spawn", "Run a subtask in a side chat (depth 1).",
         {"task": _P}, ["task"]),
-    _fn("project.add", "Queue a long-running project the hive "
-        "supervises while nobody is talking: title (short) and spec "
-        "(what done means). It works in its own transcript; watch it "
-        "in the Projects tab or ask project.status.",
-        {"title": _P, "spec": _P}, ["title", "spec"]),
+    _fn("project.add", "Start a project: a whole body of work the user is "
+        "building or running (a game, an app, a codebase, a research "
+        "effort), handed to a worker agent that runs it in its own "
+        "transcript while nobody is talking. A project is NOT one task, "
+        "feature or requirement: the game itself is the project, and new "
+        "requirements for it go into it with project.note. Check "
+        "project.status first. title "
+        "(short), spec (what done means, concretely checkable) and ask "
+        "(the owner's request in THEIR words, verbatim: the spec is your "
+        "reading of it, and the accept is measured against both). "
+        "The worker is capped per stint (max_turns checks, "
+        "budget_chars of output; both optional); you manage the "
+        "project. When a stint ends - the worker claims done, needs "
+        "input, or hits its cap - you get a Project report in this "
+        "chat and decide: project.submit, project.note or "
+        "project.stop. Watch it in the Projects tab or ask "
+        "project.status. Also give criteria: one entry per clause of what "
+        "done means, each {text, origin}, origin 'owner' when the clause is "
+        "the owner's own requirement and 'manager' when it is your idea. "
+        "Every clause the owner stated needs an entry: you cannot accept "
+        "the project with one unmet, and the owner is told which clauses "
+        "you chose yourself. If the user already has a project, this is "
+        "refused until you either project.note the one it belongs to or "
+        "repeat the call with separate=true (it is its own body of work).",
+        {"title": _P, "spec": _P, "ask": _P, "max_turns": _I,
+         "budget_chars": _I, "separate": {"type": "boolean"},
+         "criteria": {"type": "array", "items": {
+             "type": "object", "properties": {
+                 "text": _P, "origin": {"type": "string",
+                                        "enum": ["owner", "manager"]}},
+             "required": ["text", "origin"]}}},
+        ["title", "spec"]),
     _fn("project.status", "Read one project (project_id) or list "
-        "yours: status, checks and max turns, output spent and "
-        "budget, last report.", {"project_id": _I}),
-    _fn("project.note", "Send an instruction into a project's "
-        "transcript; a waiting project resumes.",
-        {"project_id": _I, "note": _P}, ["project_id", "note"]),
-    _fn("project.stop", "Stop a live project for good. A late "
+        "yours: status (queued, running, waiting on the user, review "
+        "= waiting on you, done, failed, cancelled), why it is in "
+        "review, chat_id (worker) and manager_chat_id, the stint "
+        "number, checks and output this stint against the worker's "
+        "caps, the last report.",
+        {"project_id": _I}),
+    _fn("project.evidence", "Read the tool calls and outputs a project's "
+        "worker ran, in order (name, args, ok, output, and whether "
+        "output was truncated at write time). Paginate with "
+        "after_seq=<next_after>.",
+        {"project_id": _I, "after_seq": _I, "limit": _I},
+        ["project_id"]),
+    _fn("project.note", "Send the worker an instruction; it keeps it. "
+        "This is also how new work enters a project: when the user asks "
+        "for a feature, a fix or a changed requirement inside it, note it "
+        "here (a done project, or one with the user for review, picks up "
+        "again with a fresh stint). Pass ask (the user's new words, "
+        "verbatim; appended to the project's ask) and criteria (new "
+        "{text, origin} checklist entries) so the new work is held to "
+        "what they said. A project waiting or in review starts a fresh "
+        "stint; pass max_turns and/or budget_chars to give the worker "
+        "more room (the caps bound the worker, not you).",
+        {"project_id": _I, "note": _P, "max_turns": _I,
+         "budget_chars": _I, "ask": _P,
+         "criteria": {"type": "array", "items": {
+             "type": "object", "properties": {
+                 "text": _P, "origin": {"type": "string",
+                                        "enum": ["owner", "manager"]}},
+             "required": ["text", "origin"]}}},
+        ["project_id", "note"]),
+    _fn("project.submit", "Submit a project to the stakeholder (the "
+        "owner) for review. You never declare a project done: they do, "
+        "and they may send it back. The submission has to be earned: summary (what was made), evidence "
+        "(the checks YOU ran in this turn, each named as the command or "
+        "file; each must appear among your own tool calls this turn, and a "
+        "worker's report is not evidence) and not_done (what remains, "
+        "measured against the owner's ask and not only the spec). An "
+        "independent reader sees the ask, the spec and what your checks "
+        "printed, and may refuse the submission once with an objection. When the "
+        "project has a checklist, verdicts is required: one {n, verdict: "
+        "met|unmet, how} per criterion ('met' names the check that shows "
+        "it); an owner-stated criterion cannot be submitted unmet.",
+        {"project_id": _I, "summary": _P,
+         "evidence": {"type": "array", "items": _P}, "not_done": _P,
+         "verdicts": {"type": "array", "items": {
+             "type": "object", "properties": {
+                 "n": _I, "verdict": {"type": "string",
+                                      "enum": ["met", "unmet"]},
+                 "how": _P}}}},
+        ["project_id", "summary", "evidence", "not_done"]),
+    _fn("project.archive", "Move a finished project (done, stopped or "
+        "failed) off the Projects list; its verdict and evidence are "
+        "kept. restore=true brings it back.",
+        {"project_id": _I, "restore": {"type": "boolean"}},
+        ["project_id"]),
+    _fn("project.stop", "Stop a live project for good (not to fold it into "
+        "another: new work for the same body of work goes in with "
+        "project.note). The owner is told, in your words: say why. A late "
         "verdict from its supervision turns cannot undo a stop.",
-        {"project_id": _I}, ["project_id"]),
+        {"project_id": _I, "reason": _P}, ["project_id", "reason"]),
 ]
 
 if not SUBAGENT_ENABLED:
     _HIVE_TOOLS = {"subagent.spawn", "project.add", "project.status",
-                   "project.note", "project.stop"}
+                   "project.evidence", "project.note", "project.submit",
+                   "project.stop", "project.archive"}
     TOOL_SCHEMAS = [s for s in TOOL_SCHEMAS
                     if s["function"]["name"] not in _HIVE_TOOLS]
 
-TOOL_SCHEMAS = TOOL_SCHEMAS + _CHAT_SCHEMAS
+TOOL_SCHEMAS += skills_mod.SCHEMAS + _CHAT_SCHEMAS + _WEB_SCHEMAS
+_WEB_TOOLS = web_tools.NAMES
 _CHAT_TOOLS = {s["function"]["name"] for s in _CHAT_SCHEMAS}
 # gh #47: per-call render caps for chat.read's tool surface.
 _CHAT_LIMIT = 200
 _CHAT_CAP = 12000
-# gh #46: read_skill body cap in characters; truncation is announced
-# to the model rather than silently dropped.
-_SKILL_CAP = 32768
 
 # gh #71: recall budgets and snippet shape. The footer announces
 # bytes=used/budget so the model sees what it spent -- the
-# _SKILL_CAP announce-truncation house rule. Snippets cut on LINE
+# skill-read announce-truncation house rule (skills.READ_CAP). Snippets cut on LINE
 # boundaries: a char cut would break the line addressing the
 # drill is built on.
 _RECALL_ROWS = 200
@@ -217,10 +309,13 @@ def schemas_for(cfg):
     "tool schemas rebuilt, not just refused" -- so the model never
     sees a tool it cannot call. Default on; the Settings toggle
     writes the same column."""
-    if cfg.get("cross_chat_reads", 1):
-        return TOOL_SCHEMAS
-    return [s for s in TOOL_SCHEMAS
-            if s["function"]["name"] not in _CHAT_TOOLS]
+    drop = set() if cfg.get("cross_chat_reads", 1) else (set(_CHAT_TOOLS) | {"project.evidence"})
+    if cfg.get("_web") is None:
+        drop |= _WEB_TOOLS
+    schemas = [s for s in TOOL_SCHEMAS if s["function"]["name"] not in drop]
+    if cfg.get("_engine") is not None:
+        schemas += account_settings.SCHEMAS + project_tools.schemas(cfg, SUBAGENT_ENABLED) + [cards.SCHEMA]
+    return schemas
 
 
 def _chat_list(store, user_id, a):
@@ -416,7 +511,8 @@ def _chat_read_at(store, user_id, a):
         total = len(lines)
         lo = max(1, span[0]) if span else 1
         hi = min(total, span[1]) if span else total
-        capped = (t == "tool_result" and len(text) >= _OUTPUT_CAP)
+        capped = (t == "tool_result" and (bool((row.get("payload") or {}).get("truncated"))
+                                          or len(text) >= _OUTPUT_CAP))
         note = f"\n{_CAP_NOTICE}" if capped else ""
         chunk: list = []
         for ln in (lines[lo - 1:hi] if lo <= hi else []):
@@ -446,25 +542,37 @@ def _chat_read_at(store, user_id, a):
     return True, "\n\n".join(blocks)
 
 TOOL_CLASS = {
+    "settings.get": "read", "settings.set": "write",
     "fs.list": "read", "fs.read": "read", "shell.readonly": "read",
     "chat.list": "read", "chat.read": "read",
     "chat.recall": "read", "chat.read_at": "read",
     "desktop.screenshot": "read", "desktop.cursor": "read",
-    "desktop.windows": "read", "desktop.zoom": "read", "read_skill": "read",
+    "desktop.windows": "read", "desktop.zoom": "read",
+    **skills_mod.CLASSES,
     "shell": "write", "fs.write": "write", "desktop.click": "write",
     "desktop.key": "write", "desktop.type": "write",
     "desktop.scroll": "write", "desktop.move": "write",
     "desktop.drag": "write", "desktop.focus": "write",
     "desktop.open": "write", "goal.add": "write", "idea.add": "write",
-    "cron.add": "write", "memory.write": "write", "artifact.save": "write",
+    "cron.add": "write", "cron.list": "read", "cron.cancel": "write",
+    "memory.write": "write", "artifact.save": "write",
     "memory.forget": "write",
     "persona.write": "sensitive-write",
     "feed.post": "write", "message.attach": "write",
     "secret.exec": "write", "subagent.spawn": "write",
-    "project.status": "read",
+    "project.status": "read", "project.evidence": "read",
     "project.add": "write", "project.note": "write",
-    "project.stop": "write",
+    "project.submit": "write", "project.stop": "write",
+    "project.archive": "write",
+    "web.search": "read", "web.read": "read",
 }
+
+
+def tool_class(name, args):
+    """Resolve the approval class for a validated call."""
+    if name == "settings.set" and account_settings.sensitive(args):
+        return "sensitive-write"
+    return TOOL_CLASS.get(name, "write")
 
 
 def approval_purpose(user_id, name, args, store):
@@ -473,6 +581,8 @@ def approval_purpose(user_id, name, args, store):
     persona.write replaces a file the user also edits in Settings, so
     its card shows the before/after of SOUL.md; every other tool keeps
     the original name + JSON form verbatim."""
+    if name == "settings.set":
+        return account_settings.purpose(args)
     if name == "persona.write":
         soul = str(args.get("soul") or "")
         old = store.memory_read(user_id, "SOUL")
@@ -556,6 +666,14 @@ def execute(user_id, name, args, store, sandbox, cfg, chat_id):
 
 def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
     a = args or {}
+    if name == cards.NAME:
+        return cards.emit_card(user_id, a, store, cfg.get("_card_emit"))
+    if name in project_tools.NAMES:
+        return project_tools.execute(name, user_id, a, store, cfg, chat_id)
+    if name == "settings.get":
+        return True, json.dumps(account_settings.public(store, user_id))
+    if name == "settings.set":
+        return True, json.dumps(account_settings.apply(store, user_id, a))
     if name == "feed.post":
         post = cfg.get("_feed_post")
         if post is None:
@@ -592,14 +710,28 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         slug = re.sub(r"[^a-z0-9]+", "-", a["title"].lower()).strip("-")
         kind = re.sub(r"[^a-z0-9]+", "", a["kind"].lower())[:8] or "txt"
         rel = f"workspace/artifacts/{slug}.{kind}"
-        ok, out = _write_b64(sandbox, user_id, f"/home/guest/{rel}",
-                             (a.get("content") or "").encode())
+        if a.get("from_path"):
+            res = sandbox.run(
+                user_id, f"base64 -w0 {shlex.quote(_path(a['from_path']))}")
+            if res.get("rc") != 0:
+                return _out(res)
+            data = base64.b64decode((res.get("out") or "").strip())
+            cap = getattr(cfg.get("_uploads"), "MAX_BYTES", 25 * 1024 * 1024)
+            if len(data) > cap:
+                return False, f"file exceeds the {cap // (1024 * 1024)} MB cap"
+        elif a.get("content") is not None:
+            data = str(a["content"]).encode()
+        else:
+            return False, "give content (text) or from_path (a sandbox file)"
+        ok, out = _write_b64(sandbox, user_id, f"/home/guest/{rel}", data)
         if not ok:
             return ok, out
         store.artifacts_add(user_id, chat_id, a["title"], kind, rel)
         return True, f"saved artifact: {rel}"
     if name.startswith("desktop."):
         return desktop.execute(name, a, sandbox, user_id)
+    if name in _WEB_TOOLS:
+        return web_tools.execute(name, a, cfg.get("_web"))
     if name == "goal.add":
         gid = store.goal_add(user_id, a["title"], a.get("subtitle", ""),
                              a.get("section", "goal"))
@@ -608,9 +740,8 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         iid = store.idea_add(user_id, a["title"], a.get("body", ""),
                              source="agent")
         return True, f"idea {iid} added"
-    if name == "cron.add":
-        cid = store.cron_add(user_id, a["prompt"], a["cron"])
-        return True, f"cron {cid} added"
+    if name in ("cron.add", "cron.list", "cron.cancel"):
+        return _cron_tool(name, a, store, user_id)
     if name == "persona.write":
         pname = str(a.get("name") or "").strip()
         soul = str(a.get("soul") or "")
@@ -649,15 +780,9 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         store.memory_write(user_id, target,
                            "\n".join(kept) + ("\n" if kept else ""))
         return True, f"forgot {gone} line(s) from {target.lower()}.md"
-    if name == "read_skill":
-        body = skills_mod.load_skill(cfg["sandbox_root"], user_id,
-                                      a["skill_id"])
-        if not body:
-            return False, "skill not found"
-        if len(body) > _SKILL_CAP:
-            return True, (body[:_SKILL_CAP]
-                          + "\n[skill body truncated]")
-        return True, body
+    if name in skills_mod.NAMES:
+        return skills_mod.execute(name, a, store, cfg["sandbox_root"],
+                                  user_id)
     if name == "subagent.spawn":
         if not SUBAGENT_ENABLED:
             return False, "subagents disabled"
@@ -665,25 +790,11 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
     if name.startswith("project."):
         if not SUBAGENT_ENABLED:
             return False, "projects disabled"
-        return _project_tool(name, user_id, a, store, cfg)
+        return _project_tool(name, user_id, a, store, cfg, chat_id)
     if name == "message.attach":
-        up = cfg.get("_uploads")
-        if up is None:
-            return False, "uploads not configured"
-        res = sandbox.run(
-            user_id, f"base64 -w0 {shlex.quote(_path(a['path']))}")
-        if res.get("rc") != 0:
-            return _out(res)
-        data = base64.b64decode((res.get("out") or "").strip())
-        title = a.get("title") or a["path"].rstrip("/").rsplit("/", 1)[-1]
-        try:
-            fields = up.save_upload(user_id, title, io.BytesIO(data))
-        except up.UploadError as exc:
-            return False, str(exc)
-        row = store.attachment_add(user_id, chat_id, fields["name"],
-                                   fields["mime"], fields["size"],
-                                   fields["path"], direction="assistant")
-        return True, json.dumps(row)
+        ok, row = publish_file(user_id, sandbox, store, cfg, chat_id,
+                               a["path"], a.get("title"))
+        return (True, json.dumps(row)) if ok else (False, row)
     if name in _CHAT_TOOLS:
         if not cfg.get("cross_chat_reads", 1):
             return False, "chat reads are off (Settings -> Agent)"
@@ -695,6 +806,44 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
             return _chat_read_at(store, user_id, a)
         return _chat_read(store, user_id, a)
     return False, f"unknown tool {name}"
+
+
+def _cron_tool(name, a, store, user_id):
+    """cron.add / cron.list / cron.cancel (gh #11: the agent could add a task
+    but never see, stop or expire one)."""
+    if name == "cron.list":
+        rows = store.cron_list(user_id)
+        if not rows:
+            return True, "no scheduled tasks"
+        out = []
+        for c in rows:
+            nxt = time.strftime("%Y-%m-%d %H:%M", time.localtime(c["next_run"]))
+            exp = (" · expires " + time.strftime("%Y-%m-%d %H:%M",
+                                                  time.localtime(c["expires"]))
+                   if c.get("expires") else "")
+            fails = f" · {c['failures']} failures in a row" if c.get("failures") else ""
+            last = f" · last {c['last_status']}" if c.get("last_status") else ""
+            sched = f"once, after {c['cron']}" if c.get("once") else f"every {c['cron']}"
+            out.append(f"{c['id']}. {sched} · next {nxt}"
+                       f" · {'on' if c['active'] else 'OFF'}{fails}{last}{exp}"
+                       f"\n   {str(c['prompt'])[:200]}")
+        return True, "\n".join(out)
+    if name == "cron.cancel":
+        try:
+            store.cron_delete(user_id, int(a.get("id")))
+        except (TypeError, ValueError):
+            return False, "give the task's id (cron.list shows them)"
+        return True, f"scheduled task {a.get('id')} deleted"
+    expires = None
+    try:
+        if a.get("expires_in"):
+            expires = time.time() + int(a["expires_in"])
+    except (TypeError, ValueError):
+        return False, "expires_in is a number of seconds"
+    cid = store.cron_add(user_id, a["prompt"], a["cron"], expires=expires,
+                         once=bool(a.get("once")))
+    return True, f"cron {cid} added" + (" (runs once)" if a.get("once") else
+                                        " (expires)" if expires else "")
 
 
 def _subagent(user_id, task, store, sandbox, cfg):
@@ -717,69 +866,40 @@ def _subagent(user_id, task, store, sandbox, cfg):
         run_turn(user_id, chat["id"], task, store=store,
                  sandbox=sandbox, cfg=subagent_cfg(cfg), emit=emit,
                  gate=cfg.get("_gate"), depth=1)
-        return True, (seen[-1] if seen else "(no answer)")[:4000]
+        answer = (seen[-1] if seen else "(no answer)")[:4000]
+        # Name the transcript so the person can open what the subagent did:
+        # it lives in a hidden agent chat, and the parent turn used to show
+        # them only this answer. The UI turns the trailing marker into an
+        # "Open transcript" link.
+        return True, f"{answer}\n[agent chat {chat['id']}]"
     finally:
         _sem.release()
 
 
-def _project_public(row):
-    """Contract shape a project row shows the model and the UI."""
-    return {k: row.get(k) for k in
-            ("id", "title", "status", "checks", "max_turns",
-             "spent_chars", "budget_chars", "last_report", "error")}
+def publish_file(user_id, sandbox, store, cfg, chat_id, path, title=None):
+    """Copy a sandbox file out through the upload path and store its row.
 
-
-def _project_tool(name, user_id, a, store, cfg):
-    """The four project tools, one home (gh #72).
-
-    The engine travels by reference through ``cfg`` like the vault:
-    ``note`` and ``stop`` need its live turn machinery, ``add`` and
-    ``status`` are pure store reads and writes. The ceilings come
-    from ``cfg`` (built by the engine from config), so this module
-    never duplicates those numbers.
+    Returns ``(True, row)`` or ``(False, message)``. The one way a file the
+    agent has becomes something the person can see: ``message.attach`` and
+    the explicit desktop screenshot both go through it, so the same file
+    types, size cap, owner scoping and storage apply to every preview.
     """
-    engine = cfg.get("_engine")
-    if name == "project.add":
-        row = store.project_add(
-            user_id, str(a["title"])[:120], str(a["spec"])[:4000],
-            time.time(),
-            max_turns=int(a.get("max_turns")
-                          or cfg["project_max_turns"]),
-            budget_chars=int(a.get("budget_chars")
-                             or cfg["project_budget_chars"]))
-        return True, (f"project {row['id']} queued: the hive "
-                      "supervises it between conversations; watch "
-                      "the Projects tab or ask project.status")
-    if name == "project.status":
-        if a.get("project_id") is not None:
-            row = store.project_get_for(user_id, int(a["project_id"]))
-            if row is None:
-                return False, "project not found"
-            return True, json.dumps(_project_public(row))
-        rows = [_project_public(r)
-                for r in store.project_list(user_id)][:50]
-        return True, json.dumps(rows)
-    if name == "project.note":
-        row = store.project_get_for(user_id, int(a["project_id"]))
-        if row is None:
-            return False, "project not found"
-        if engine is None:
-            return False, "engine not available"
-        engine.emit(row["chat_id"], "user_message",
-                    {"text": str(a["note"])[:4000], "source": "engine",
-                     "label": "Project note"})
-        if row["status"] == "waiting":
-            store.project_set(row["id"], {"status": "queued",
-                                          "next_check_at": time.time()})
-        return True, f"note delivered to project {row['id']}"
-    if name == "project.stop":
-        row = store.project_get_for(user_id, int(a["project_id"]))
-        if row is None:
-            return False, "project not found"
-        store.project_set(row["id"], {"status": "cancelled",
-                                      "next_check_at": 0,
-                                      "finished_at": time.time()})
-        if engine is not None:
-            engine.stop(user_id, row["chat_id"])
-        return True, f"project {row['id']} stopped"
-    return False, f"unknown project tool {name}"
+    up = cfg.get("_uploads")
+    if up is None:
+        return False, "uploads not configured"
+    res = sandbox.run(user_id, f"base64 -w0 {shlex.quote(_path(path))}")
+    if res.get("rc") != 0:
+        return _out(res)
+    data = base64.b64decode((res.get("out") or "").strip())
+    name = title or str(path).rstrip("/").rsplit("/", 1)[-1]
+    try:
+        fields = up.save_upload(user_id, name, io.BytesIO(data))
+    except up.UploadError as exc:
+        return False, str(exc)
+    return True, store.attachment_add(user_id, chat_id, fields["name"],
+                                      fields["mime"], fields["size"],
+                                      fields["path"], direction="assistant")
+
+
+_project_public = project_tools.project_public
+_project_tool = project_tools.project_tool

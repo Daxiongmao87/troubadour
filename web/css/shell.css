@@ -365,3 +365,21 @@ html.dark .chip--always { color: #9db8ff; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
 .dot--ok { background: var(--success); box-shadow: 0 0 0 3px var(--success-soft); }
 .dot--off { background: var(--muted-2); }
+
+/* Opt-in Feed headlines. The strip is absent when disabled or empty. */
+.feed-ticker { display: flex; align-items: center; min-width: 0;
+  padding: 0 var(--s3); gap: var(--s2); border-bottom: 1px solid var(--border);
+  background: var(--surface); }
+.feed-ticker__scroll { flex: 1 1 auto; min-width: 0; overflow-x: auto;
+  scrollbar-width: none; }
+.feed-ticker__list { display: flex; width: max-content; align-items: center; padding: 0;
+  margin: 0; list-style: none; gap: var(--s2); }
+.feed-ticker__item, .feed-ticker__pause { font: inherit; font-size: var(--fs-sm);
+  background: transparent; color: var(--text); border: 0; padding: 0 var(--s2);
+  min-height: 36px; cursor: pointer; }
+.feed-ticker__item { max-width: min(45vw, 32rem); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; text-align: start; }
+.feed-ticker__pause { color: var(--muted); }
+.feed-ticker__item:focus-visible { outline-offset: -2px; }
+.feed-ticker-target { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .feed-ticker__pause { display: none; } }

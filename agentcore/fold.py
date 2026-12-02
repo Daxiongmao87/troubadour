@@ -11,7 +11,10 @@ import logging
 from . import client
 from .context import (_budget, _cap_chars, _context_chars, _DEFAULT_WINDOW,
                       _estimate, _window)
-from .summary import _clamp_summary, _summary_head, _summary_tokens
+from .summary import (SUMMARIZE_ASK_FRESH, SUMMARIZE_ASK_UPDATE,
+                      SUMMARIZE_SYS_FRESH, SUMMARIZE_SYS_UPDATE, TAIL_SHARES,
+                      _SUMMARY_HEADROOM_TOKENS, _clamp_summary,
+                      _summary_head, _summary_tokens, extract_summary)
 
 log = logging.getLogger("troubadour.agent")
 
@@ -20,18 +23,40 @@ log = logging.getLogger("troubadour.agent")
 _COMPACTED = "Compacted the earlier conversation to fit the model's context."
 
 
-_SUMMARIZE_SYS = (
-    "You compress conversation history for an assistant that must "
-    "continue the chat after the summarized part. Write a dense, "
-    "factual summary: the user's goals, decisions, file paths, "
-    "commands and their results, open questions, and anything the "
-    "user asked to remember. No commentary, no preamble.")
-_SUMMARIZE_ASK = ("Summarize the conversation above so the assistant "
-                  "can continue without seeing it. Keep every fact.")
+def _event_size(ev) -> int:
+    """What one stored event weighs, for sizing the verbatim tail."""
+    try:
+        return len(json.dumps(ev["payload"], default=str))
+    except (TypeError, ValueError):
+        return 0
 
 
-# gh #49: human user turns kept verbatim besides the current one.
-_KEEP_TURNS = 2
+def _tail_boundary(events, user_seqs, share):
+    """The human-turn boundary that keeps about ``share`` of the unsummarised
+    conversation verbatim (the Pareto split: the newest ~20% stays word for
+    word, only the older remainder is summarised).
+
+    Whole turns only, so a tool call is never separated from its result, and
+    never less than the live turn: the boundary is the OLDEST turn start whose
+    tail still fits the share, else the newest turn start (the live turn alone).
+    """
+    total = sum(_event_size(ev) for ev in events) or 1
+    sizes: dict = {}
+    for ev in events:
+        sizes[ev["seq"]] = _event_size(ev)
+    ordered = sorted(sizes)
+    suffix: dict = {}
+    run = 0
+    for seq in reversed(ordered):
+        run += sizes[seq]
+        suffix[seq] = run
+    best = user_seqs[-1]
+    for seq in reversed(user_seqs):
+        if suffix.get(seq, 0) <= share * total:
+            best = seq
+        else:
+            break
+    return best
 
 
 def _is_image(row) -> bool:
@@ -71,21 +96,34 @@ def _project(events):
     keeps a written trace in its own text, because replaying it as bare
     text -- or, for an image-only turn, as an empty string -- tells the
     model nothing about what it used to have. Engine rows are not human
-    context (gh #42), hence the skip. Callers pass exactly the events to
-    project -- _replay does the gh #49 windowing before calling this."""
+    context (gh #42), but they are instructions: one nobody has answered
+    yet is the prompt of the turn now starting, so it goes out (gh #42
+    dropped it too, and a cron or a project worker was never told its
+    task). Once answered it leaves later turns' context, unless it is
+    flagged ``keep`` -- a project note or an approval decision, which
+    stays part of that chat's working memory. A turn that ended in an
+    error counts as answered: its retry carries its own prompt. Callers
+    pass exactly the events to project -- _replay does the gh #49
+    windowing before calling this."""
+    events = list(events)
+    answered = max((i for i, ev in enumerate(events)
+                    if ev["type"] in ("assistant_message", "error")),
+                   default=-1)
     messages = []
     pending_calls = None
     image_turns = []
-    for ev in events:
+    for i, ev in enumerate(events):
         t, p = ev["type"], ev["payload"]
         if t == "user_message":
-            if p.get("source") == "engine":
-                continue  # #42: machine turns are not human context
+            if (p.get("source") == "engine" and i < answered
+                    and not p.get("keep")):
+                continue  # #42: an answered machine turn is not context
             atts = p.get("attachments") or []
             if any(_is_image(a) for a in atts):
                 image_turns.append((len(messages), atts))
             messages.append({"role": "user",
-                             "content": p.get("text", "")})
+                             "content": p.get("text", "")
+                             + (p.get("note") or "")})
             pending_calls = None
         elif t == "assistant_message":
             messages.append({"role": "assistant",
@@ -188,9 +226,9 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
     below summary["covers_to"]. The cut lands on a human user_message
     boundary -- and on a project chat, on the supervision row carrying
     turn_boundary (gh #72: the one machine turn that owns its chat) --
-    never eating the current turn or the last _KEEP_TURNS human turns
-    (tool rows follow their user row, so keeping the row keeps the
-    group). Chained summaries fold forward: the head summary
+    never eating the current turn or the newest ~20% of the conversation
+    (whole turns; tool rows follow their user row, so keeping the row keeps
+    the group). The summariser sees only the older ~80%. Chained summaries fold forward: the head summary
     joins the summarizer input and the new covers_to supersedes the
     old, so each fold shrinks the request again and covered text is
     never re-summarized.
@@ -202,7 +240,7 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
     -- the fold landed and the request was still over budget, which is
     the whole feature failing while reporting success. The candidate is
     measured before its row lands, and when it still does not fit the
-    cut goes deeper: _KEEP_TURNS human turns, then 1, then 0 (the live
+    cut goes deeper: a 20% tail, then 10%, then none (the live
     turn is never eaten at any depth). What no cut reaches is the live
     turn itself, and gh #62 moved that case out of here: the fold says
     what it folded, and _fit -- run against the exact array at the
@@ -243,9 +281,17 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
                      if ev["type"] == "user_message"
                      and (ev["payload"].get("source") != "engine"
                           or ev["payload"].get("turn_boundary"))]
-        ask_head = ([{"role": "system", "content": _SUMMARIZE_SYS}]
-                    + head)
-        ask_tail = [{"role": "user", "content": _SUMMARIZE_ASK}]
+        # The anchored iterative form (Factory's finding, and how Claude Code
+        # carries a summary across folds): with a memory already held the
+        # summariser UPDATES it with the newly-covered span instead of
+        # regenerating it, so what the new part does not change survives.
+        updating = bool(head)
+        ask_head = ([{"role": "system", "content":
+                      SUMMARIZE_SYS_UPDATE if updating
+                      else SUMMARIZE_SYS_FRESH}] + head)
+        ask_tail = [{"role": "user", "content":
+                     SUMMARIZE_ASK_UPDATE if updating
+                     else SUMMARIZE_ASK_FRESH}]
         cap_tokens = _summary_tokens(cfg)
         cap_chars = int(cap_tokens * ratio)
         # gh #62: the fold escalates. Its first cut is the gh #49
@@ -266,13 +312,19 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
         # kept turns for nothing.
         ceiling = (str(budget) if budget is not None
                    else f"{limit} chars")
-        cuts = [k for k in (_KEEP_TURNS, 1, 0) if len(user_seqs) >= k + 1]
-        cuts = [k for k in cuts if (user_seqs[-(k + 1)] - 1) > covers]
+        if not user_seqs:
+            return False
+        cuts = []                    # [(tail share, boundary seq)], deepest last
+        for share in (*TAIL_SHARES, 0.0):
+            boundary = (user_seqs[-1] if share == 0.0
+                        else _tail_boundary(events, user_seqs, share))
+            if (boundary - 1) > covers and boundary not in [c[1] for c in cuts]:
+                cuts.append((share, boundary))
         if not cuts:
-            return False  # nothing older than the kept turns to fold
+            return False  # nothing older than the kept tail to fold
         deepest = cuts[-1]
         kept_deep, _ride = _project(
-            ev for ev in events if ev["seq"] >= user_seqs[-(deepest + 1)])
+            ev for ev in events if ev["seq"] >= deepest[1])
         # The floor's summary is the LARGEST the clamp allows, so this is
         # an upper bound on the best any fold could ever measure.
         floor_msgs = ([system]
@@ -313,10 +365,9 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
                          "only", chat_id,
                          "chars" if budget is None else "tokens",
                          floor_tokens, ceiling)
-            cuts = [k for k in cuts if k == _KEEP_TURNS]
+            cuts = cuts[:1]
         landed = None
-        for keep in cuts:
-            boundary = user_seqs[-(keep + 1)]
+        for keep, boundary in cuts:
             new_covers = boundary - 1
             covered, _ride = _project(ev for ev in events
                                          if ev["seq"] < boundary)
@@ -331,16 +382,32 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
                          chat_id,
                          "chars" if budget is None else "tokens", limit)
                 return False
-            try:
-                resp = client.chat(cfg, ask, None, max_tokens=cap_tokens)
-            except client.LLMError as exc:
-                log.warning("compaction failed chat=%s: summariser "
-                            "error: %s", chat_id, str(exc)[:300])
-                return False
-            text = (resp or {}).get("content")
+            # room for the scratchpad and a reasoning model's thinking on top
+            # of the summary itself; one retry with twice the room when the
+            # reply was cut off before the summary closed
+            text, complete, tries = None, False, 0
+            for room in (cap_tokens + _SUMMARY_HEADROOM_TOKENS,
+                         2 * (cap_tokens + _SUMMARY_HEADROOM_TOKENS)):
+                tries += 1
+                try:
+                    resp = client.chat(cfg, ask, None, max_tokens=room)
+                except client.LLMError as exc:
+                    log.warning("compaction failed chat=%s: summariser "
+                                "error: %s", chat_id, str(exc)[:300])
+                    return False
+                text, complete = extract_summary(
+                    (resp or {}).get("content"),
+                    (resp or {}).get("finish_reason"))
+                if complete and text:
+                    break
             if not text:
                 log.warning("compaction failed chat=%s: the summariser "
                             "returned no content", chat_id)
+                return False
+            if not complete:
+                log.warning("compaction failed chat=%s: the summary was cut "
+                            "off twice (%d tokens allowed); not stored",
+                            chat_id, room)
                 return False
             text, clamped = _clamp_summary(text, cap_chars)
             # The candidate is measured BEFORE its row lands: a summary
@@ -373,7 +440,7 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
         # already lives in the Settings field, so the transcript keeps
         # one quiet sentence and nothing else.
         log.info("compacted chat=%s mode=%s est_tokens=%.0f->%.0f "
-                 "chars=%d->%d ratio=%.2f window=%d source=%s keep=%d "
+                 "chars=%d->%d ratio=%.2f window=%d source=%s tail_share=%.2f "
                  "floor_tokens=%.0f reachable=%s summary_chars=%d "
                  "clamped=%s dropped_turns=%s fold_left_over=%s "
                  "budget=%s ask_prompt_tokens=%s",

@@ -52,6 +52,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from agentcore import client as llm  # noqa: E402
 from server import deps, feed_posts, suppression  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _feedkit import research_on  # noqa: E402
 from server.app import app  # noqa: E402
 
 RESULTS: list[tuple[str, bool]] = []
@@ -167,9 +169,10 @@ check("another account's never list does not carry it",
       LAST not in suppression.never_list(store, uid_b))
 store.feed_prompt_put(uid_a, "rockets")
 CAPTURED.clear()
+ITEM = research_on(feed_posts.config, feed_posts.research, store, uid_a)
 REPLY["content"] = json.dumps([
-    {"title": LAST.upper(), "body": "again", "actionable": False},
-    {"title": "A fresh topic", "body": "Something new.", "actionable": False}])
+    {"title": LAST.upper(), "body": "again", "source_url": ITEM},
+    {"title": "A fresh topic", "body": "Something new.", "source_url": ITEM}])
 feed_posts.generate(store, uid_a, SETTINGS)
 ctx = json.loads(CAPTURED[-1][-1]["content"]) if CAPTURED else {}
 check("generate() context lists it under never", LAST in ctx.get("never", []),

@@ -1,6 +1,6 @@
 """A project's approval offers only what can be honoured (audit E-5, UI).
 
-The Approvals tab and the Feed's needs-you row show Deny and Allow
+The Approvals tab shows Deny and Allow
 always - no Allow-once - for an approval that came from an unattended
 project, with a line saying why; an ordinary approval keeps all three.
 Clicking Allow always settles the row as "always allowed" and the server
@@ -71,8 +71,6 @@ def main():
                 check(f"{vp}: Allow always settles the row",
                       proj.locator(".chip--always").count() == 1,
                       proj.locator(".chip").all_text_contents())
-                pg.click(".tab[data-tab=feed]")
-                pg.wait_for_selector(".feed-row")
                 if vp == "d":
                     check("the grant is stored",
                           env.store.grant_check(env.uid, "shell"))

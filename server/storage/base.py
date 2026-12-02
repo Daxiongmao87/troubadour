@@ -43,10 +43,10 @@ _CONSENT_TEMPLATES = {
     ),
     "HEARTBEAT": (
         "# HEARTBEAT\n\n"
-        "Questions the agent re-asks itself on its heartbeat. An "
+        "Checks for changes that need your attention. An "
         "empty list means the heartbeat stays silent.\n\n"
         "## Checks\n"
-        "(one question per line, e.g. Is the deploy green?)\n"
+        "(one question per line, e.g. Did the scheduled deploy start failing?)\n"
     ),
 }
 # gh #63: the anchored main thread's label of record. Every write site
@@ -169,10 +169,11 @@ _FEED_SCHEMA = """CREATE TABLE IF NOT EXISTS feed_items (
                 actionable INTEGER NOT NULL DEFAULT 0,
                 dismissed_at REAL,
                 deliver_at REAL,
+                sources TEXT,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )"""
 
 #: Every feed row's columns, in the order the store hands them back.
 _FEED_COLS = ("id, user_id, chat_id, title, body, kind, important, "
               "created_at, seen_at, ref_id, actionable, dismissed_at, "
-              "deliver_at")
+              "deliver_at, sources")

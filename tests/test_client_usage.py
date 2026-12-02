@@ -89,7 +89,10 @@ class FakeRequests:
         return self.get_reply or FakeResp(200, {"data": []})
 
 
-CFG = {"base_url": "http://g/v1", "api_key": "k", "model": "the-model"}
+# the person's own call: plain request shapes, no retry. Background calls
+# always stream and retry (tests/test_background_llm.py).
+CFG = {"base_url": "http://g/v1", "api_key": "k", "model": "the-model",
+       "_priority": "user"}
 MSGS = [{"role": "user", "content": "hi"}]
 SSE = "data: [DONE]\n\n"
 STREAM_HDRS = {"content-type": "text/event-stream"}

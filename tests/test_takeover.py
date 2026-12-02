@@ -68,7 +68,7 @@ def main():
 
     with sync_playwright() as p:
         b = p.chromium.launch()
-        pg = b.new_page(bypass_csp=True, viewport={"width": 1280, "height": 800})
+        pg = b.new_page(bypass_csp=True, service_workers="block", viewport={"width": 1280, "height": 800})
 
         def inject(p):
             p.goto(BASE, wait_until="domcontentloaded")

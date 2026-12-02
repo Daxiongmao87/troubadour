@@ -3,7 +3,7 @@ import logging
 import time
 
 from . import config
-from . import deps, feed_posts, interests, quiet, tidy
+from . import account_jobs, deps, feed_notifications, feed_posts, interests, quiet, research, tidy
 
 log = logging.getLogger(__name__)
 
@@ -95,10 +95,73 @@ def _jobs(store, engine, user_id, settings, now, deliver_at=None):
              store, engine, user_id, settings, int(now)), "deliver"),
         ("Memory tidy",
          lambda: tidy.tidy(store, user_id, settings, int(now)), "compose"),
-        ("Feed generation",
-         lambda: feed_posts.generate(store, user_id, settings,
-                                     deliver_at=deliver_at), "compose"),
     )
+
+
+_feed_running: set = set()
+_feed_lock = __import__("threading").Lock()
+
+
+def feed_refresh(store, engine, user_id, now=None, wait=False):
+    """The Feed's own pass: research the account's interests and write posts.
+
+    A news feed on a nightly schedule was empty all day, so it runs every
+    ``FEED_REFRESH_S`` (4 h), apart from the nightly review. It renews the
+    wider-world topics it researches when they are stale, then writes. It
+    never runs while the person is in a conversation or the account is paused,
+    and inside quiet hours its posts are held, not dropped.
+
+    It runs on its own thread (``wait`` runs it inline, for tests): its model
+    calls have no wall-clock cap and retry with backoff, so a pass can take a
+    while and must not hold the loop that serves every account. A pass counts
+    as done only when it worked; one that failed is due again after
+    ``FEED_RETRY_S``, not after the whole four hours. Returns True when a pass
+    started.
+    """
+    if not research.enabled():
+        return False
+    settings = store.settings_get(user_id)
+    if settings.get("paused") or not settings.get("base_url") or not settings.get("model"):
+        return False
+    now = time.time() if now is None else now
+    if now - float(settings.get("feed_research_last") or 0) < config.FEED_REFRESH_S:
+        return False
+    if engine.user_busy_human(user_id):
+        return False
+    with _feed_lock:
+        if user_id in _feed_running:
+            return False
+        _feed_running.add(user_id)
+    # claimed for this pass; a failure below moves it to "due soon"
+    store.settings_set_feed_research_last(user_id, now)
+    deliver_at = (quiet.window_end(settings, now)
+                  if quiet.within(settings, now) else None)
+
+    def work():
+        ok = True
+        try:
+            for label, job in (("World topics", lambda: feed_posts.derive_world_topics(
+                                    store, user_id, settings, now)),
+                               ("Feed research", lambda: feed_posts.generate(
+                                    store, user_id, settings, deliver_at=deliver_at))):
+                try:
+                    job()
+                except Exception as exc:  # noqa: BLE001 - one account must not stop the loop
+                    ok = False
+                    log.warning("%s failed for account %s: %s", label, user_id,
+                                str(exc)[:300] or type(exc).__name__)
+            if not ok:
+                store.settings_set_feed_research_last(
+                    user_id, time.time() - config.FEED_REFRESH_S + config.FEED_RETRY_S)
+        finally:
+            with _feed_lock:
+                _feed_running.discard(user_id)
+
+    if wait:
+        work()
+    else:
+        __import__("threading").Thread(target=work, daemon=True).start()
+    return True
 
 
 def _fire(user_id):
@@ -160,6 +223,11 @@ def _fire(user_id):
     seq0 = store.events_last_seq(chat_id)
     engine.submit_user_message(user_id, chat_id, prompt, source="engine",
                                label="Nightly review")
+    _harvest_digest(store, engine, user_id, chat_id, seq0)
+
+
+def _harvest_digest(store, engine, user_id, chat_id, seq0):
+    """Wait for the nightly turn to finish, then post its digest (gh #43/#53)."""
     # wait for completion
     deadline = time.time() + config.NIGHTLY_WAIT_S
     while engine.is_busy(chat_id) and time.time() < deadline:
@@ -173,8 +241,9 @@ def _fire(user_id):
         return
     # gh #43: blank assistant text posts nothing - an empty digest is
     # noise; cadence still advances so the loop does not retry all day.
-    text = _digest_text(store.events_after(chat_id, seq0))
-    if not text:
+    from .notify_verdict import parse
+    verdict, text = parse(_digest_text(store.events_after(chat_id, seq0)))
+    if not text or verdict == "none":
         store.settings_set_nightly_last(user_id, time.time())
         return
     from .feed import feed_post
@@ -189,8 +258,17 @@ def nightly_loop(stop):
             continue
         try:
             for uid in deps.store.users_list():
+                # each account's pass on its own thread: one account's
+                # failing endpoint (retrying with backoff) must not hold the rest
                 try:
-                    _fire(uid)
+                    account_jobs.spawn("nightly", uid, _fire, uid)
+                except Exception:
+                    pass
+                try:
+                    feed_refresh(deps.store, deps.engine, uid)
+                    if deps.store.feed_notice_due(uid, time.time(), config.FEED_NOTIFY_BATCH_S):
+                        account_jobs.spawn("feed-notify", uid, feed_notifications.flush,
+                                           deps.store, uid)
                 except Exception:
                     pass
         except Exception:

@@ -11,7 +11,9 @@ Pins:
      turn boundary (the event at covers_to+1 is a non-engine user_message);
   3. the assembled context shrinks past the compaction and lands under
      the limit;
-  4. the last two user turns stay verbatim in the windowed tail;
+  4. the newest ~20% of the conversation (whole turns, never less than the
+     live turn) stays verbatim in the windowed tail, and only the older
+     remainder is summarised;
   5. pairing (trap b): the windowed replay never carries a tool result
      without its tool_call, nor a tool_call group without its results;
   6. image index (trap a): with a summary in the head, the current
@@ -211,7 +213,7 @@ try:
     cid = store.chat_create(uid, "trap-a")["id"]
     seed(cid, 8)
     att = png_attachment(cid)
-    run(cid, "look at this screenshot", fake, compact_chars=2000,
+    run(cid, "look at this screenshot", fake, compact_chars=7000,
         vision="on", atts=[att])
     sm = summaries(cid)
     msgs = fake.turn_calls[-1] if fake.turn_calls else []
@@ -273,13 +275,13 @@ try:
     # 2/3/4/5/7 together: one over-limit turn. seed(30) content is
     # ~17k chars (one 4k tool result at the KEPT turn 30 so the pairing
     # check below is not vacuous); limit 8000 triggers the cut, and the
-    # kept window (turns 29-30 + current + that tool group) stays under
-    # it. Contract pinned: the current turn plus the last two prior
-    # user turns stay verbatim.
+    # kept window (turns 57-60 + current + that tool group) stays under
+    # it. Contract pinned: the newest ~20% of the conversation, in whole
+    # turns and never less than the live turn, stays verbatim.
     fake = FakeClient()
     client.chat = fake.chat
     cid = store.chat_create(uid, "compact")["id"]
-    seed(cid, 30, tool_group_at=30, engine_at=20)
+    seed(cid, 60, tool_group_at=60, engine_at=20)
     before_msgs, *_ = fold._replay(store, cid)
     before_chars = sum(len(str(m.get("content") or "")) for m in before_msgs)
     LIMIT = 8000
@@ -303,10 +305,10 @@ try:
     check("3b windowed tail is under the limit", after_chars < LIMIT,
           f"after={after_chars} limit={LIMIT}")
     tail_texts = [str(m.get("content")) for m in after_msgs]
-    check("4 last two user turns verbatim in tail",
-          any("turn 30 question" in t for t in tail_texts)
-          and any("turn 29 question" in t for t in tail_texts)
-          and not any("turn 28 question" in t for t in tail_texts))
+    check("4 the newest ~20% (whole turns, here 57-60 + the live one) stays verbatim; older turns do not",
+          any("turn 60 question" in t for t in tail_texts)
+          and any("turn 57 question" in t for t in tail_texts)
+          and not any("turn 56 question" in t for t in tail_texts))
     call_ids, tool_ids = set(), set()
     orphan = False
     for m in after_msgs:
@@ -345,8 +347,12 @@ try:
     # accounting moved that floor above it, the fit's unreachable-cap
     # guard then raised the aim to the floor and nothing cut -- the
     # same vacuous cap that once made 3000 mean nothing.
+    # 2026-11-30: the system prompt's perseverance paragraph raised the
+    # floor past 14500 (measured: 14800 and below cut nothing; 15000 to
+    # 23000 pass; 26000 is over the request). 19000 is the middle of that
+    # window, so the next prompt line does not silently empty this check.
     seed(cid9, 12, tool_group_at=12)
-    evs = run(cid9, "after failure", fake, compact_chars=14500)
+    evs = run(cid9, "after failure", fake, compact_chars=19000)
     st = [p for t, p in evs if t == "status"]
     check("9a no summary event when summarizer fails",
           not summaries(cid9))
@@ -507,7 +513,7 @@ try:
     _log = logging.getLogger("troubadour.agent")
     _log.addHandler(_h)
     try:
-        evs = run(cid15, "still here?", fake, compact_chars=2000)
+        evs = run(cid15, "still here?", fake, compact_chars=7000)
     finally:
         _log.removeHandler(_h)
     sm15 = summaries(cid15)

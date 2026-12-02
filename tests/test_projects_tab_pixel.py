@@ -4,19 +4,22 @@ Mechanism: drawProjects (web/app.js) lists every project grouped in
 PROJECT_ORDER; projectRow shows the title, the first report line
 truncated at PROJECT_REPORT_MAX=160, check/budget meta lines, a
 status chip, a Transcript button always, a Stop button only while
-the status is in PROJECT_LIVE (queued/running/waiting), and the
-error line on failed/cancelled rows. Mobile must not scroll
+the status is in PROJECT_LIVE (queued/running/waiting/review), the
+error line on failed/cancelled rows and, for a project in review, a
+line saying why the worker handed it back. Mobile must not scroll
 sideways and must keep the Stop target tappable.
 
 Expected values (written before measuring):
-  1280x800: heading "Projects"; three seeded rows grouped running
-    -> waiting -> failed; chips carry data-status; exactly two
-    Stop buttons (none on failed); three Transcript buttons; the
-    running row's meta reads exactly "check 3 of 40" and
-    "1200 of 200000 chars"; the seeded 300-char report renders
+  1280x800: heading "Projects"; four seeded rows grouped review
+    -> running -> waiting -> failed; chips carry data-status and the
+    review one reads "needs your agent" under a "Needs your agent" group with
+    a line naming the stint cap; exactly three Stop buttons (none on
+    failed); four Transcript buttons; the running row's meta reads
+    exactly "Worker, stint 2: check 3 of 40, 1200 of 200000 chars"
+    plus the line saying a worker limit never ends the project; the seeded 300-char report renders
     160 characters ending in the ellipsis; the failed row shows
     its error text; no horizontal overflow (scrollWidth <= 1280).
-  375x667: scrollWidth <= 375; all three rows visible; chips not
+  375x667: scrollWidth <= 375; all four rows visible; chips not
     clipped; Stop buttons at least 24 px tall.
 
 Harness: private server on $TB_PORT (default 8971) with a tmp DB
@@ -63,17 +66,26 @@ p_wait = store.project_add(uid, "watch the bake", "monitor",
                            time.time() + 3600, 12, 50000)
 p_fail = store.project_add(uid, "old job", "done badly",
                            time.time(), 5, 1000)
-store.project_set(p_run["id"], {"status": "running", "checks": 3,
-                                "spent_chars": 1200,
+p_rev = store.project_add(uid, "audit the repo", "fix what you find",
+                          time.time() + 3600, 8, 20000)
+store.project_set(p_run["id"], {"status": "running", "checks": 9,
+                                "stint": 2, "stint_checks": 3,
+                                "spent_chars": 5200, "stint_chars": 1200,
                                 "last_report": LONG})
 store.project_set(p_wait["id"], {"status": "waiting", "checks": 7,
-                                 "spent_chars": 900,
+                                 "stint_checks": 7, "spent_chars": 900,
+                                 "stint_chars": 900,
                                  "last_report": "waiting on the build"})
 store.project_set(p_fail["id"], {"status": "failed", "checks": 5,
-                                 "spent_chars": 1000,
+                                 "stint_checks": 5, "spent_chars": 1000,
+                                 "stint_chars": 1000,
                                  "last_report": "final try",
-                                 "error": "project output budget "
-                                          "exhausted"})
+                                 "error": "The sandbox could not start: "
+                                          "docker is not running"})
+store.project_set(p_rev["id"], {"status": "review", "checks": 8,
+                                "stint_checks": 8, "stint_chars": 60000,
+                                "review_reason": "cap", "stall_count": 1,
+                                "last_report": "found three issues"})
 cookie = store.new_session(uid)
 
 env = dict(os.environ,
@@ -117,30 +129,72 @@ try:
         check("projects_heading", head == "Projects", str(head))
         ids = pg.eval_on_selector_all(
             ".list-item[data-id]", "es => es.map(e => e.dataset.id)")
-        check("three_rows_rendered", len(ids) == 3, str(ids))
+        check("four_rows_rendered", len(ids) == 4, str(ids))
         statuses = pg.eval_on_selector_all(
             ".chip[data-status]", "es => es.map(e => e.dataset.status)")
-        check("groups_running_waiting_failed",
-              statuses == ["running", "waiting", "failed"], str(statuses))
+        check("groups_review_running_waiting_failed",
+              statuses == ["review", "running", "waiting", "failed"],
+              str(statuses))
+        labels = pg.eval_on_selector_all(
+            ".chip[data-status]", "es => es.map(e => e.textContent)")
+        titles = pg.locator(".group-title").all_text_contents()
+        check("review_names_the_agent_and_waiting_names_the_owner",
+              labels[0] == "needs your agent" and labels[2] == "waiting on you"
+              and titles[0].startswith("Needs your agent"),
+              f"{labels} {titles}")
+        why = pg.locator(".list-item[data-id]").nth(0).locator(
+            ".list-item__sub").all_text_contents()
+        check("review_row_says_why_the_worker_handed_it_back",
+              any("stint cap" in t for t in why), str(why))
         stops = pg.locator(".list-item button:has-text('Stop')").count()
-        check("stop_on_live_rows_only", stops == 2, str(stops))
+        check("stop_on_live_rows_only", stops == 3, str(stops))
         trans = pg.locator(
             ".list-item button:has-text('Transcript')").count()
-        check("transcript_on_every_row", trans == 3, str(trans))
-        metas = pg.locator(".list-item[data-id]").nth(0).locator(
+        check("transcript_on_every_row", trans == 4, str(trans))
+        metas = pg.locator(".list-item[data-id]").nth(1).locator(
             ".list-item__meta").all_text_contents()
-        check("meta_names_checks_and_budget",
-              metas == ["check 3 of 40", "1200 of 200000 chars"],
+        check("meta_names_stint_checks_and_budget",
+              metas == ["Worker, stint 2: check 3 of 40, 1200 of 200000 chars",
+                        "A worker limit hands the project back to your agent;"
+                        " it never ends it."],
               str(metas))
-        rep = pg.locator(".list-item[data-id]").nth(0).locator(
+        rep = pg.locator(".list-item[data-id]").nth(1).locator(
             ".list-item__sub").first.text_content()
         check("long_report_truncated_to_160_ellipsis",
               len(rep) == 160 and rep.endswith("…"),
               f"len={len(rep)} tail={rep[-3:]!r}")
-        err = pg.locator(".list-item[data-id]").nth(2).locator(
+        err = pg.locator(".list-item[data-id]").nth(3).locator(
             ".list-item__sub").all_text_contents()
         check("failed_row_shows_error",
-              any("budget exhausted" in t for t in err), str(err))
+              any("could not start" in t for t in err), str(err))
+        subs = " ".join(pg.locator(".list-item[data-id]").nth(0).locator(
+            ".list-item__sub").all_text_contents())
+        check("a stalled project says so, and an overrun shows both numbers",
+              "Stalled: 2 stints in a row" in subs
+              and "Overran its budget: 60000 of 20000" in subs
+              and "3.0\u00d7" in subs, subs[:200])
+        arch = pg.locator(".list-item[data-id]").nth(3).locator("button:has-text('Archive')")
+        check("a finished project offers Archive; a live one does not",
+              arch.count() == 1 and pg.locator(
+                  ".list-item[data-id]").nth(0).locator("button:has-text('Archive')").count() == 0)
+        arch.click()
+        pg.wait_for_function("document.querySelectorAll('.list-item[data-id]').length === 3",
+                             timeout=10000)
+        toggle = pg.locator("button:has-text('Show archived (1)')")
+        check("archiving takes it off the list and offers the archive", toggle.count() == 1)
+        toggle.click()
+        pg.wait_for_selector("button:has-text('Restore')", timeout=10000)
+        check("the archive shows it with Restore",
+              pg.locator(".list-item[data-id]").count() == 4
+              and pg.locator("button:has-text('Restore')").count() == 1)
+        pg.locator("button:has-text('Restore')").click()
+        pg.wait_for_function("!document.querySelector('button.btn:not([disabled])') || "
+                             "[...document.querySelectorAll('button')].every(b => b.textContent !== 'Restore')",
+                             timeout=10000)
+        pg.wait_for_timeout(600)
+        check("restoring brings it back onto the list",
+              pg.locator(".list-item[data-id]").count() == 4
+              and pg.locator("button:has-text('Show archived')").count() == 0)
         sw = pg.evaluate("() => document.documentElement.scrollWidth")
         check("no_h_overflow_1280", sw <= 1280, str(sw))
         pg.locator(".section__title:has-text('Projects')") \
@@ -154,7 +208,7 @@ try:
         check("no_h_overflow_375", sw375 <= 375, str(sw375))
         vis = pg.eval_on_selector_all(
             ".list-item[data-id]",
-            "es => es.length === 3 && es.every(e => "
+            "es => es.length === 4 && es.every(e => "
             "e.getBoundingClientRect().height > 0 && "
             "e.getBoundingClientRect().width > 0)")
         check("rows_visible_375", vis)
@@ -164,7 +218,7 @@ try:
         check("chips_not_clipped_375", clip)
         taps = pg.eval_on_selector_all(
             ".list-item button:has-text('Stop')",
-            "es => es.length === 2 && es.every(e => "
+            "es => es.length === 3 && es.every(e => "
             "e.getBoundingClientRect().height >= 24)")
         check("stop_tappable_375", taps)
         pg.screenshot(path=str(shots / "projects_tab_375.png"))

@@ -90,3 +90,22 @@ html.dark .toast__action { color: var(--primary); }
 .lightbox img { max-width: 92vw; max-height: 92vh; border-radius: var(--radius-sm); }
 .lightbox a.b__attach__dlbtn { position: absolute; top: 12px; right: 16px; width: 34px; height: 34px;
   background: var(--card); color: var(--text); }
+
+/* ---------------- The Android app, offered (web/android.js) ---------------- */
+
+.app-offer { position: fixed; left: var(--s3); right: var(--s3); z-index: 30;
+  top: calc(var(--header-h) + var(--s2));
+  display: flex; align-items: center; gap: var(--s2);
+  padding: var(--s2) var(--s2) var(--s2) var(--s3); border-radius: var(--radius);
+  background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow-2); }
+.app-offer__text { flex: 1; font-size: var(--fs-sm); line-height: 1.35; }
+.app-offer__close { background: none; border: 0; color: var(--muted); font-size: 16px;
+  min-width: 32px; min-height: 32px; cursor: pointer; }
+.app-offer a.btn, .android-app a.btn { text-decoration: none; }
+@media (min-width: 768px) {
+  .app-offer { left: auto; right: var(--s4); max-width: 420px; }
+}
+.android-app p { margin: 0 0 var(--s2); }
+.android-app__cmd { display: block; margin-top: var(--s1); padding: var(--s2);
+  border-radius: var(--radius-xs); background: var(--surface-2);
+  font-size: var(--fs-sm); overflow-wrap: anywhere; }

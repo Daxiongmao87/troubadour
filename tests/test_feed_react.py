@@ -46,6 +46,7 @@ from pathlib import Path
 
 import requests
 from _boot import wait_up
+from _feedkit import post, research_on
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -149,8 +150,7 @@ def main() -> int:
 
             rows = {}
             for title in ("alpha row", "beta row", "gamma row"):
-                rows[title] = store.feed_add(uid, "work_done", title,
-                                             "body", important=True)["id"]
+                rows[title] = post(store, uid, title, important=True)["id"]
             alpha, beta, gamma = (rows[t] for t in
                                   ("alpha row", "beta row", "gamma row"))
 
@@ -200,8 +200,8 @@ def main() -> int:
             check("a heart earned while alive survives the round trip",
                   "gamma row" in liked, f"liked={liked}")
 
-            post = store.feed_add(uid, "post", "Liked post", "body")["id"]
-            store.feed_react(uid, post, "like")
+            liked_id = post(store, uid, "Liked post")["id"]
+            store.feed_react(uid, liked_id, "like")
             liked = store.feed_liked_titles(uid)
             check("liked titles are live hearts, newest first",
                   liked == ["Liked post", "gamma row", "alpha row"],
@@ -229,6 +229,7 @@ def main() -> int:
 
             orig = fp.client.chat
             fp.client.chat = fake_chat
+            research_on(fp.config, fp.research, store, uid)
             try:
                 store.idea_add(uid, "61 context idea")
                 fp.generate(store, uid, {"timeout": 5})

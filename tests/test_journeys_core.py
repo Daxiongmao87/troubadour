@@ -365,9 +365,15 @@ def j02_e08(ctx):
     pg.wait_for_selector(".composer__ta")
     pg.fill(".composer__ta", "draft that must survive")
     pg.press(".composer__ta", "Enter")
-    pg.wait_for_selector(".toast--error", timeout=4000)
-    kept = pg.input_value(".composer__ta")
-    return kept == "draft that must survive" and "not sent" in pg.text_content(".toast--error"), repr(kept)
+    # The outbox contract: never silent, never lost -- the message waits on
+    # the device as a row that says so, and the composer is free again.
+    pg.wait_for_selector(".queued-row--offline:has-text('draft that must survive')",
+                         timeout=4000)
+    meta = pg.text_content(".queued-row--offline .queued-row__meta") or ""
+    stored = pg.evaluate("localStorage.getItem('tb-outbox') || ''")
+    free = pg.input_value(".composer__ta") == ""
+    return ("waiting for a connection" in meta and "draft that must survive" in stored
+            and free), f"{meta!r} free={free}"
 
 
 @edge("J02-E09", vps=("d",))
@@ -759,29 +765,15 @@ def j04_e11(ctx):
 @edge("J04-E09", vps=("d",))
 @g("approve")
 def j04_e09(ctx):
+    # An approval is a notification: it lives in its chat and the Approvals
+    # tab, never in the Feed (which holds researched posts only).
     pg = ctx.page(); ask(ctx, pg, "feed route")
-    pg.click(".tab[data-tab='feed']")
-    pg.wait_for_selector(".feed-row[data-kind='needs_you'] .feed-row__actions .btn--primary", timeout=10000)
-
-    def status(aid):
-        rows = ctx.env.session().get(f"{ctx.env.base}/api/approvals", timeout=10).json()
-        return next((a["status"] for a in rows if a["id"] == aid), None)
-    posts = []
-    pg.on("request", lambda r: posts.append(r.url.split("/api/")[-1]) if r.method == "POST" else None)
-    pg.click(".feed-row[data-kind='needs_you'] .feed-row__actions .btn--primary")
-    # The decision is judged on the approval the click named, not on the
-    # pending COUNT: after an Allow the scripted turn may go on to ask for
-    # another approval, which keeps the count at 1 and says nothing about
-    # whether the Feed button worked.
-    end = time.time() + 12          # the POST can queue behind a busy host
-    while not posts and time.time() < end:
-        time.sleep(0.2)
-    aid = int(posts[0].rsplit("/", 1)[-1]) if posts and posts[0].startswith("approvals/") else None
-    now = status(aid)
-    while now == "pending" and time.time() < end:
-        time.sleep(0.5)
-        now = status(aid)
-    return aid is not None and now not in (None, "pending"), f"approval {aid} is now {now!r} posts={posts}"
+    pg.click(".tab[data-tab='feed']"); pg.wait_for_timeout(1200)
+    in_feed = pg.locator(".feed-row[data-kind='needs_you']").count()
+    feed_badge = pg.locator("[data-tab='feed'] .tab__badge:visible").count()
+    appr_badge = pg.evaluate("(document.querySelector('[data-tab=approvals] .tab__badge')||{}).textContent||''")
+    return in_feed == 0 and feed_badge == 0 and appr_badge.strip() not in ("", "0"), \
+        f"feed needs_you rows={in_feed} feed badge={feed_badge} approvals badge={appr_badge!r}"
 
 
 if __name__ == "__main__":

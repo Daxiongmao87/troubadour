@@ -134,6 +134,8 @@ def main():
         deltas, final = collect_until_final("one")
         check("deltas stream before the final (>=2)", len(deltas) >= 2,
               f"deltas={len(deltas)}")
+        check("short SSE chunks coalesce on the wire",
+              len(deltas) < (len(A_TEXT) + 2) // 3, f"deltas={len(deltas)}")
         joined = "".join(deltas)
         check("delta concat equals the final text",
               bool(deltas) and final is not None

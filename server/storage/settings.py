@@ -21,6 +21,23 @@ from .base import (
 class SettingsMixin:
     """One row of settings per account (plus the Feed prompt that lives beside them)."""
 
+    def heartbeat_observations(self, user_id):
+        """Read the last reported heartbeat conditions for this account."""
+        row = self._conn.execute(
+            "SELECT observations FROM heartbeat_observations WHERE user_id = ?",
+            (user_id,)).fetchone()
+        return json.loads(row["observations"]) if row else {}
+
+    @_rolls_back
+    def heartbeat_observations_put(self, user_id, observations):
+        """Keep incident identities across process restarts."""
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO heartbeat_observations VALUES (?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET observations = excluded.observations",
+                (user_id, json.dumps(observations)))
+            self._conn.commit()
+
     def settings_get(self, user_id):
         row = self._conn.execute(
             "SELECT base_url, api_key, model, policy, show_reasoning, "
@@ -29,7 +46,9 @@ class SettingsMixin:
             "nightly_compose_last, paused, "
             "compact_chars, cross_chat_reads, agent_name, greeted_at, "
             "context_window, context_window_detected, token_ratio, "
-            "subagent_base_url, subagent_api_key, subagent_model "
+            "subagent_base_url, subagent_api_key, subagent_model, "
+            "user_first, llm_concurrency, subagent_concurrency, "
+            "feed_research_last, scrolling_headlines "
             "FROM settings "
             "WHERE user_id = ?",
             (user_id,)).fetchone()
@@ -38,6 +57,7 @@ class SettingsMixin:
         out = dict(row)
         out["paused"] = bool(out["paused"])
         out["cross_chat_reads"] = bool(out["cross_chat_reads"])
+        out["scrolling_headlines"] = bool(out["scrolling_headlines"])
         return out
 
     def feed_prompt_get(self, user_id):
@@ -88,14 +108,17 @@ class SettingsMixin:
         # round-trip them (same posture as nightly_last).
         fields.pop("token_ratio", None)
         fields.pop("context_window_detected", None)
+        fields.pop("feed_research_last", None)
         vals = dict(cur)
         if "paused" in fields and not isinstance(fields["paused"], bool):
             raise StoreError("paused must be true or false")
         if ("cross_chat_reads" in fields
                 and not isinstance(fields["cross_chat_reads"], bool)):
             raise StoreError("cross_chat_reads must be true or false")
+        if "scrolling_headlines" in fields and type(fields["scrolling_headlines"]) is not bool:
+            raise StoreError("scrolling_headlines must be true or false")
         for k, v in fields.items():
-            if k in ("paused", "cross_chat_reads"):
+            if k in ("paused", "cross_chat_reads", "scrolling_headlines"):
                 vals[k] = bool(v)
             elif k in vals:
                 if k in _TEXT_SETTINGS:
@@ -108,6 +131,17 @@ class SettingsMixin:
                 "show_reasoning must be off, collapsed or expanded")
         if vals["vision"] not in ("off", "auto", "on"):
             raise StoreError("vision must be off, auto or on")
+        if vals["user_first"] not in ("pause", "off"):
+            raise StoreError("user_first must be pause or off")
+        for count in ("llm_concurrency", "subagent_concurrency"):
+            n = vals[count]
+            if isinstance(n, str) and n.strip().isdigit():
+                n = int(n.strip())
+            if n == "" or n is None:
+                n = 0
+            if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+                raise StoreError(f"{count} must be an integer >= 0")
+            vals[count] = n
         if "proactive" in vals and vals["proactive"] is not None:
             if vals["proactive"] not in ("off", "only-important", "all"):
                 raise StoreError(
@@ -163,7 +197,9 @@ class SettingsMixin:
                 "quiet_hours = ?, nightly_last = ?, paused = ?, "
                 "compact_chars = ?, cross_chat_reads = ?, "
                 "context_window = ?, subagent_base_url = ?, "
-                "subagent_api_key = ?, subagent_model = ? "
+                "subagent_api_key = ?, subagent_model = ?, "
+                "user_first = ?, llm_concurrency = ?, "
+                "subagent_concurrency = ?, scrolling_headlines = ? "
                 "WHERE user_id = ?",
                 (vals["base_url"], vals["api_key"], vals["model"],
                  vals["policy"], vals["show_reasoning"], vals["vision"],
@@ -176,6 +212,8 @@ class SettingsMixin:
                  vals.get("subagent_base_url", ""),
                  vals.get("subagent_api_key", ""),
                  vals.get("subagent_model", ""),
+                 vals["user_first"], int(vals["llm_concurrency"]),
+                 int(vals["subagent_concurrency"]), int(vals["scrolling_headlines"]),
                  user_id))
             self._conn.commit()
 
@@ -184,6 +222,15 @@ class SettingsMixin:
         with self._lock:
             self._conn.execute(
                 "UPDATE settings SET nightly_last = ? WHERE user_id = ?",
+                (float(value), user_id))
+            self._conn.commit()
+
+    @_rolls_back
+    def settings_set_feed_research_last(self, user_id, value):
+        """When the Feed last researched (its own cadence, FEED_REFRESH_S)."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE settings SET feed_research_last = ? WHERE user_id = ?",
                 (float(value), user_id))
             self._conn.commit()
 

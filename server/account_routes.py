@@ -89,4 +89,5 @@ def me(request: Request):
     s = store.settings_get(user["id"])
     return {"email": user["email"],
             "agent_name": s["agent_name"],
+            "scrolling_headlines": s["scrolling_headlines"],
             "fresh": store.is_fresh(user["id"])}

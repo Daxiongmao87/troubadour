@@ -71,27 +71,36 @@ def hits(text, never):
     return any(topic and topic.casefold() in folded for topic in never)
 
 
-def prefs_never(text):
-    """Topics the consent file lists under its Never section (gh #67).
-
-    Casefolded body lines of ``## Never tell me about`` up to the next
-    heading. Blank lines and ``(parenthetical guidance)`` are not
-    topics: the shipped template guides without denying anything.
-    """
+def _prefs_lines(text, heading):
+    """Body lines of one ``## heading`` section of the consent file, up to
+    the next heading. Blank lines and ``(parenthetical guidance)`` are not
+    topics: the shipped template guides without scheduling or denying
+    anything."""
     out = []
     inside = False
     for line in (text or "").splitlines():
         stripped = line.strip()
         if stripped.startswith("#"):
-            inside = stripped.casefold().startswith(
-                "## never tell me about")
+            inside = stripped.casefold().startswith(heading)
             continue
         if not inside or not stripped:
             continue
         if stripped.startswith("(") and stripped.endswith(")"):
             continue
-        out.append(stripped.casefold())
+        out.append(stripped)
     return out
+
+
+def prefs_never(text):
+    """Topics the consent file lists under its Never section (gh #67),
+    casefolded."""
+    return [t.casefold() for t in _prefs_lines(text, "## never tell me about")]
+
+
+def prefs_tell(text):
+    """What the owner wrote under "Tell me about", as written: the topics the
+    Feed is to research first."""
+    return _prefs_lines(text, "## tell me about")
 
 
 def never_list(store, user_id):

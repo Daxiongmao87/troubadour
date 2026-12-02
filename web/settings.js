@@ -166,6 +166,22 @@ async function drawSettings(root) {
   cb.onchange = () => setTheme(cb.checked);
   sw.append(cb, el('span', 'toggle'), el('span', 'switch__label', 'Dark mode'));
   g2.appendChild(sw);
+  const tickerSwitch = el('label', 'switch');
+  const tickerCheck = el('input'); tickerCheck.type = 'checkbox';
+  tickerCheck.checked = !!s.scrolling_headlines;
+  tickerCheck.onchange = async () => {
+    tickerCheck.disabled = true;
+    try { await setFeedTickerEnabled(tickerCheck.checked); }
+    catch (error) {
+      tickerCheck.checked = !tickerCheck.checked;
+      toast(error.message, { error: true });
+    } finally {
+      tickerCheck.disabled = false;
+    }
+  };
+  tickerSwitch.append(tickerCheck, el('span', 'toggle'),
+    el('span', 'switch__label', 'Scrolling headlines'));
+  g2.appendChild(tickerSwitch);
   /* gh #1: host-side secret vault. The API exposes names only, and
      this UI follows: values are typed into password fields, sent once,
      and never re-rendered. Rotate replaces the value; delete revokes. */
@@ -395,6 +411,55 @@ async function drawSettings(root) {
   };
   sub.appendChild(ssave);
   gag.appendChild(sub);
+  /* Who gets the model first when your chat and background work (projects,
+     scheduled tasks, check-ins) share it, and how many requests an endpoint
+     takes at once. Contention is a property of the server, so the limits are
+     per endpoint address (agentcore/llm_gate.py owns the rule). */
+  const pri = el('div', 'settings-priority');
+  pri.appendChild(el('h4', null, 'Sharing the model'));
+  const ufw = el('label', 'switch');
+  const ufcb = el('input');
+  ufcb.type = 'checkbox';
+  ufcb.checked = s.user_first !== 'off';
+  ufcb.setAttribute('aria-label', 'Your chat comes first');
+  ufw.append(ufcb, el('span', 'toggle'),
+    document.createTextNode(' Your chat comes first'));
+  pri.appendChild(ufw);
+  pri.appendChild(el('div', 'field__hint',
+    'While you are in the middle of a turn, background work that uses the same '
+    + 'model waits for its next request and carries on when you are done. A '
+    + 'request already running is never cut off.'));
+  const mkNum = (label, val, hint) => {
+    const f = el('div', 'field');
+    const id = 'set-' + (++n);
+    const lab = el('label', null, label);
+    lab.htmlFor = id;
+    const i = el('input');
+    i.id = id; i.type = 'number'; i.min = '0'; i.step = '1';
+    i.value = val ? String(val) : '';
+    i.placeholder = 'no limit';
+    f.append(lab, i, el('div', 'field__hint', hint));
+    pri.appendChild(f);
+    return i;
+  };
+  const lim = mkNum('Requests at once: main model', s.llm_concurrency,
+    'How many requests your main model takes at the same time (blank = no limit). '
+    + 'A local server with one or two slots should say so here.');
+  const slim = mkNum('Requests at once: subagent model', s.subagent_concurrency,
+    'The same for the subagent model. If it is the same address as the main '
+    + 'model, the smaller number applies to both.');
+  const psave = el('button', 'btn btn--primary btn--sm settings-save', 'Save');
+  psave.onclick = async () => {
+    const num = (i) => (i.value.trim() === '' ? 0 : Number(i.value));
+    try {
+      await api('/api/settings', { method: 'PUT', body: {
+        user_first: ufcb.checked ? 'pause' : 'off',
+        llm_concurrency: num(lim), subagent_concurrency: num(slim) } });
+      toast('saved');
+    } catch (e) { toast(String(e.message || e), { error: true }); }
+  };
+  pri.appendChild(psave);
+  gag.appendChild(pri);
   /* gh #46: Skills — the desktop directory is the source of truth
      (GET syncs the DB view first), so a SKILL.md the agent authored
      with fs.write appears here and in its prompt unprompted. The
@@ -404,9 +469,9 @@ async function drawSettings(root) {
   const skList = el('div', 'skill-list');
   sks.appendChild(skList);
   sks.appendChild(el('div', 'field__hint',
-    'The agent can author a skill by writing '
-    + '.troubadour/skills/<id>/SKILL.md on its desktop; it appears '
-    + 'here and in the agent catalog automatically.'));
+    'Skills are know-how your agent reuses. Ask it to make one (it saves '
+    + 'it in /config/.troubadour/skills/<id>/ on its desktop) and it appears '
+    + 'here. A skill you turn off is not used.'));
   const renderSkills = async () => {
     skList.textContent = '';
     let rows = [];
@@ -513,10 +578,16 @@ async function drawSettings(root) {
       const mainEl = el('div', 'g__main');
       const abs = c.next_run ? new Date(c.next_run * 1000).toLocaleString() : '';
       const next = c.next_run ? relFuture(c.next_run) : '';
-      const sub = el('div', 'g__sub', `every ${c.cron} · next ${next}`);
+      const sub = el('div', 'g__sub', `${c.once ? 'once, after' : 'every'} ${c.cron} · next ${next}`);
       if (c.next_run) sub.title = abs;
       const titleEl = el('div', 'g__title', c.prompt);
       mainEl.append(titleEl, sub);
+      /* gh #12: a failing task says so here, not only in its history */
+      if (c.failures > 0) {
+        mainEl.appendChild(el('div', 'cron-failing', !c.active
+          ? `Turned off after ${c.failures} failures in a row (last: ${c.last_status}). Fix the cause, then turn it back on.`
+          : `Failing: ${c.failures} in a row (last: ${c.last_status}). Retrying less often.`));
+      }
       const toggle = el('input'); toggle.type = 'checkbox';
       toggle.setAttribute('aria-label', `Run this task: ${c.prompt}`.slice(0, 120));
       toggle.checked = (c.active !== 0);
@@ -740,7 +811,8 @@ async function drawSettings(root) {
   /* a section rail: the form is long, so each group is one click away and
      the rail follows the scroll (a sticky column on desktop, a scrolling
      chip row on a phone). */
-  const groups = [g1, gag, gpro, gint, g3, gsec, g2];
+  const gapp = androidSettingsGroup();
+  const groups = [g1, gag, gpro, gint, g3, gsec, gapp, g2];
   const layout = el('div', 'settings-layout');
   const rail = el('nav', 'settings-nav');
   rail.setAttribute('aria-label', 'Settings sections');

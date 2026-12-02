@@ -1,0 +1,312 @@
+package org.troubadour.app;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.CookieManager;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+/**
+ * The whole app: one WebView showing this instance's web UI.
+ *
+ * Features live in web/ only; this class carries just what a browser tab
+ * cannot do: serve the UI from the APK ({@link WebBundle}),
+ * pick files, download, open notifications at the right tab, hand the
+ * session to the background check, and notice when the server's UI has
+ * moved past the bundled one.
+ */
+public class MainActivity extends Activity {
+    /** True while the UI is on screen: the background check stays quiet. */
+    static volatile boolean foreground;
+
+    private static final int FILE_REQUEST = 1;
+    private static final int NOTIFY_REQUEST = 2;
+
+    /** Writes the WebView's cookies to disk every few seconds while in front
+     *  (see {@link #onResume}): a sign-in is a single-page action, so nothing
+     *  else would flush it before a crash or a kill. */
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable flusher = new Runnable() {
+        @Override
+        public void run() {
+            CookieManager.getInstance().flush();
+            handler.postDelayed(this, 3000);
+        }
+    };
+
+    private WebView web;
+    private Instance inst;
+    private ValueCallback<Uri[]> fileCallback;
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        if (Instance.server(this) == null) {
+            /* first run: no server yet. Ask for one (J13 V01). */
+            startActivity(new Intent(this, SetupActivity.class));
+            finish();
+            return;
+        }
+        inst = Instance.load(this);
+        if (inst.webviewDebug) WebView.setWebContentsDebuggingEnabled(true);
+        web = new WebView(this);
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        /* The web UI reads this to know it runs in the app, which UI build
+           the app carries, and which key signed it -- so it offers an update
+           only when one can install over this app (web/android.js; J13 V13,
+           V14). */
+        s.setUserAgentString(s.getUserAgentString()
+                + " TroubadourAndroid/" + inst.webBuild
+                + " TroubadourSigner/" + Signer.id(this));
+        CookieManager.getInstance().setAcceptCookie(true);
+
+        web.setWebViewClient(new Client());
+        web.setWebChromeClient(new Chrome());
+        web.setDownloadListener(this::download);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            /* the service worker's own fetches get the same bundle */
+            ServiceWorkerController.getInstance().setServiceWorkerClient(
+                    new ServiceWorkerClient() {
+                        @Override
+                        public WebResourceResponse shouldInterceptRequest(
+                                WebResourceRequest request) {
+                            return WebBundle.serve(
+                                    MainActivity.this, inst, request);
+                        }
+                    });
+        }
+
+        if (saved != null) {
+            web.restoreState(saved);
+        } else {
+            web.loadUrl(target(getIntent()));
+        }
+        Notify.schedule(this);
+        askNotifyPermission();
+        checkServerBuild();
+    }
+
+    /** The server address, opened at the tab a notification asked for. */
+    private String target(Intent intent) {
+        String view = intent == null ? null : intent.getStringExtra("view");
+        return Instance.server(this) + "/" + (view == null ? "" : "#" + view);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String view = intent.getStringExtra("view");
+        if (view != null && web != null) {
+            /* the UI listens for hashchange; no reload, no lost draft */
+            web.evaluateJavascript(
+                    "location.hash = " + JSONObject.quote(view), null);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        foreground = true;
+        handler.postDelayed(flusher, 3000);
+    }
+
+    @Override
+    protected void onPause() {
+        foreground = false;
+        handler.removeCallbacks(flusher);
+        /* Hand the session to the background check, which runs without a
+           WebView. Taken on every pause, so a fresh sign-in is picked up. */
+        CookieManager cm = CookieManager.getInstance();
+        cm.flush();
+        String cookie = cm.getCookie(Instance.server(this));
+        SharedPreferences.Editor e = getSharedPreferences(Notify.PREFS, MODE_PRIVATE).edit();
+        if (cookie != null) e.putString(Notify.COOKIE, cookie);
+        e.apply();
+        super.onPause();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        web.saveState(out);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    private void askNotifyPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {
+                    Manifest.permission.POST_NOTIFICATIONS}, NOTIFY_REQUEST);
+        }
+    }
+
+    /**
+     * Ask the server which web UI it serves. When it is not the one in this
+     * APK, stop serving the bundle and reload from the network: the app must
+     * never run an older UI against a newer server. The web UI then offers
+     * the newer APK if the server has built one. Offline, the bundle stays.
+     */
+    private void checkServerBuild() {
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(
+                        Instance.server(this) + "/api/android").openConnection();
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(5000);
+                if (c.getResponseCode() != 200) return;
+                String served;
+                try (InputStream in = c.getInputStream()) {
+                    served = new JSONObject(Instance.readAll(in))
+                            .optString("web_build", "");
+                }
+                if (!served.isEmpty() && !served.equals(inst.webBuild)) {
+                    WebBundle.enabled = false;
+                    runOnUiThread(() -> web.reload());
+                }
+            } catch (Exception ignored) {
+                /* offline or unreachable: the bundled UI is the right one */
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }, "tb-build-check").start();
+    }
+
+    private void download(String url, String userAgent, String disposition,
+                          String mime, long length) {
+        Uri u = Uri.parse(url);
+        if (url.endsWith(".apk")) {
+            /* An app update: the browser downloads it and hands it to the
+               installer, which this shell has no business doing itself. */
+            openOutside(u);
+            return;
+        }
+        if (!"http".equals(u.getScheme()) && !"https".equals(u.getScheme())) {
+            Toast.makeText(this, "This file can only be saved from a browser.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        String name = URLUtil.guessFileName(url, disposition, mime);
+        DownloadManager.Request r = new DownloadManager.Request(u)
+                .setMimeType(mime)
+                .addRequestHeader("User-Agent", userAgent)
+                .setTitle(name)
+                .setNotificationVisibility(
+                        DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(
+                        Environment.DIRECTORY_DOWNLOADS, name);
+        String cookie = CookieManager.getInstance().getCookie(url);
+        if (cookie != null && Instance.sameOrigin(this, u)) r.addRequestHeader("Cookie", cookie);
+        ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+        Toast.makeText(this, "Downloading " + name, Toast.LENGTH_SHORT).show();
+    }
+
+    private void openOutside(Uri u) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, u));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, u.toString(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request == FILE_REQUEST && fileCallback != null) {
+            fileCallback.onReceiveValue(
+                    WebChromeClient.FileChooserParams.parseResult(result, data));
+            fileCallback = null;
+            return;
+        }
+        super.onActivityResult(request, result, data);
+    }
+
+    private class Client extends WebViewClient {
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            /* The session cookie is written to disk only when flushed. It used
+               to be flushed only on pause, so a process killed while the app
+               was in front (low memory, a crash, a force-stop soon after
+               signing in) lost the sign-in. Flushing here is cheap. */
+            CookieManager.getInstance().flush();
+        }
+
+        @Override
+        public WebResourceResponse shouldInterceptRequest(
+                WebView view, WebResourceRequest request) {
+            return WebBundle.serve(MainActivity.this, inst, request);
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view,
+                                                WebResourceRequest request) {
+            Uri u = request.getUrl();
+            if ("troubadour".equals(u.getScheme())) {
+                /* troubadour://setup (Change server) or troubadour://connect
+                   (an address handed over): both are the setup screen. */
+                startActivity(new Intent(Intent.ACTION_VIEW, u,
+                        MainActivity.this, SetupActivity.class));
+                return true;
+            }
+            if (Instance.sameOrigin(MainActivity.this, u)
+                    && !u.getPath().endsWith(".apk")) return false;
+            openOutside(u);         /* other sites belong in the browser */
+            return true;
+        }
+    }
+
+    private class Chrome extends WebChromeClient {
+        @Override
+        public boolean onShowFileChooser(WebView view,
+                                         ValueCallback<Uri[]> callback,
+                                         FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            try {
+                startActivityForResult(params.createIntent(), FILE_REQUEST);
+            } catch (ActivityNotFoundException e) {
+                fileCallback = null;
+                Toast.makeText(MainActivity.this, R.string.no_chooser,
+                        Toast.LENGTH_LONG).show();
+                return false;
+            }
+            return true;
+        }
+    }
+}

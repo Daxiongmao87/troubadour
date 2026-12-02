@@ -116,6 +116,7 @@ def main() -> int:
     srv_env = dict(os.environ, PATH=base_dir + "/bin:" + os.environ["PATH"],
                    TROUBADOUR_ENV_FILE="", TROUBADOUR_DISK_FLOOR_GB="1", DISK_FLOOR_GB="1",
                    TROUBADOUR_PORT=str(base_port), TROUBADOUR_DB_PATH=base_dir + "/d.db",
+                   TROUBADOUR_SEARCH="off",       # no suite reaches real search engines
                    TROUBADOUR_SANDBOX_ROOT=base_dir + "/sand", TROUBADOUR_CRON_ENABLED="false",
                    TROUBADOUR_NIGHTLY_ENABLED="false", TROUBADOUR_SANDBOX_MODE="elastic",
                    TMPDIR=tmp)
@@ -139,6 +140,7 @@ def main() -> int:
         wants_base = bool(re.search(r"^\s*(from|import) _tbbase", open(path).read(), re.M))
         env = {k: v for k, v in os.environ.items() if not k.startswith("TROUBADOUR_")}
         env["TROUBADOUR_ENV_FILE"] = ""      # a developer's .env must not leak into a suite
+        env["TROUBADOUR_SEARCH"] = "off"     # suites that test search turn it on in-process
         # the default 30 GB floor refuses a small CI disk (the manager reads the bare name)
         env["TROUBADOUR_DISK_FLOOR_GB"] = env["DISK_FLOOR_GB"] = "1"
         # Private state by default: a suite that forgets to set its own paths

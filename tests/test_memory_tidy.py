@@ -189,10 +189,11 @@ def part_c() -> None:
         from server import nightly
         labels = [label for label, _, _ in
                   nightly._jobs(None, None, 1, {}, 0)]
+        # the Feed has its own pass (nightly.feed_refresh), not a nightly job
         check("C1 nightly job list carries the memory tidy",
               labels == ["Interest distillation", "Public watch checks",
                          "Browser watch checks", "Open thread checks",
-                         "Memory tidy", "Feed generation"], str(labels))
+                         "Memory tidy"], str(labels))
     except Exception as exc:  # noqa: BLE001 - red before the refactor
         check("C1 nightly job list carries the memory tidy", False,
               repr(exc))

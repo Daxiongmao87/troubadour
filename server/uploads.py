@@ -14,6 +14,9 @@ from . import config
 
 #: Hard per-file cap in bytes, derived from the env-tunable MB value.
 _MAX_BYTES = config.MAX_UPLOAD_MB * 1024 * 1024
+#: The per-file cap in bytes, for callers outside the upload stream (the
+#: agent's artifact.save from a sandbox file).
+MAX_BYTES = _MAX_BYTES
 
 #: Stream chunk size: one MiB at a time, matching the cap check granularity.
 _CHUNK = 1 << 20

@@ -52,6 +52,11 @@ async def ws_chat(ws: WebSocket, chat_id: int, hub, engine) -> None:
     try:
         for row in engine.events_after(user["id"], chat_id, _after(ws)):
             await ws.send_text(json.dumps(row))
+        if hasattr(engine, "streams"):
+            await ws.send_text(json.dumps({
+                "chat_id": chat_id, "type": "stream_snapshot", "seq": None,
+                "payload": engine.streams.snapshot(chat_id),
+            }))
         pump = asyncio.create_task(_pump(ws, q))
         try:
             while True:

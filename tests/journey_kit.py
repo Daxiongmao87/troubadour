@@ -103,10 +103,8 @@ class Env:
                    TROUBADOUR_HEARTBEAT_ENABLED="false",
                    TROUBADOUR_SANDBOX_MODE="elastic",
                    SANDBOX_STATUS_TTL_S="0")
-        log = open(self.tmp / "server.log", "w")
-        self.procs.append(subprocess.Popen(
-            [sys.executable, "-m", "server.main"], cwd=str(ROOT), env=env,
-            stdout=log, stderr=subprocess.STDOUT))
+        self._srv_env = env
+        self.procs.append(self._spawn_server())
         for _ in range(120):
             time.sleep(0.25)
             try:
@@ -116,6 +114,30 @@ class Env:
                 pass
         self.stop()
         raise SystemExit("journey server did not boot")
+
+    def _spawn_server(self) -> subprocess.Popen:
+        log = open(self.tmp / "server.log", "a")
+        return subprocess.Popen(
+            [sys.executable, "-m", "server.main"], cwd=str(ROOT),
+            env=self._srv_env, stdout=log, stderr=subprocess.STDOUT)
+
+    def outage(self) -> None:
+        """Take the server away (a real outage: connections are refused)."""
+        srv = self.procs.pop()
+        srv.terminate()
+        srv.wait(timeout=10)
+
+    def recover(self) -> None:
+        """Bring the server back on the same port, database and settings."""
+        self.procs.append(self._spawn_server())
+        for _ in range(120):
+            time.sleep(0.25)
+            try:
+                if requests.get(self.base + "/", timeout=1).ok:
+                    return
+            except requests.RequestException:
+                pass
+        raise SystemExit("journey server did not come back")
 
     def reset_llm(self) -> None:
         requests.post(f"http://127.0.0.1:{self.fake_port}/v1/chat/"
@@ -162,8 +184,11 @@ class Ctx:
     def page(self, signed_in: bool = True, dark: bool = False,
              init: str = "", clock: bool = False, reduced: bool = False,
              size=None, scale: float = 1.0):
+        # service_workers="block": these journeys inject failures with
+        # page.route, which cannot see a service worker's fetches (Playwright's
+        # documented limit). The worker itself is tested in test_offline_web.
         ctx = self.browser.new_context(
-            bypass_csp=True,
+            bypass_csp=True, service_workers="block",
             viewport=size or self.size, has_touch=(self.vp == "m"),
             color_scheme="dark" if dark else "light",
             reduced_motion="reduce" if reduced else "no-preference",

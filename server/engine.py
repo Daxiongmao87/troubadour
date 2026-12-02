@@ -6,37 +6,41 @@ threads because the agent loop is blocking (requests + docker). Events
 append to the Store and fan out through the hub.
 """
 import base64
-import json
 import logging
-import re
 import shlex
 import threading
 import time
 
+from agentcore import llm_gate
+from .storage.base import MAX_SETTING
+
 from . import config
+from . import research
 from . import uploads
-from .db import StoreError
+from .db import StoreError, TERMINAL_EVENT_TYPES
+from .streams import BLOCK_TYPES, ChatStreams
 from .feed import feed_post
+from .notify_verdict import NOTE as _NOTIFY_NOTE
+from .notify_verdict import parse as _parse_notify
+from .supervisor import ProjectSupervisor
 
 log = logging.getLogger("troubadour.engine")
 
 # UI-only event frames: published live, never stored (gh #23, #24).
-_TRANSIENT = {"assistant_delta", "queued", "unqueued"}
+_TRANSIENT = BLOCK_TYPES | {"queued", "unqueued"}
 
 #: Seconds between the approval gate's looks at the turn's Stop signal
 #: (audit E-2). Short enough that Stop feels immediate, long enough that
 #: a parked gate costs nothing; the decision itself wakes the wait at once.
 _GATE_POLL_S = 0.25
 
-#: gh #72: the machine verdict line a project supervision turn ends on.
-_VERDICT = re.compile(r"\[project:\s*(done|needs-input|continue)\]")
 
-
-class Engine:
+class Engine(ProjectSupervisor):
     def __init__(self, store, manager, hub, vault=None):
         self.store = store
         self.manager = manager
         self.hub = hub
+        self.streams = ChatStreams()
         self.vault = vault
         self._pending: dict[int, dict] = {}
         self._busy: set[int] = set()
@@ -58,11 +62,15 @@ class Engine:
             # gh #23/#24: UI-only frames. Never stored — deltas would
             # flood the log, and queued rows live in the engine plus
             # the snapshot endpoint; stored rows stay the transcript.
+            if type in BLOCK_TYPES:
+                payload = self.streams.frame(chat_id, type, payload)
             self.hub.publish(chat_id, {"id": None, "chat_id": chat_id,
                                        "seq": None, "type": type,
                                        "payload": payload,
                                        "created_at": time.time()})
             return {}
+        self.streams.settled(chat_id, payload,
+                             terminal=type in TERMINAL_EVENT_TYPES)
         row = self.store.events_append(chat_id, type, payload)
         self.hub.publish(chat_id, row)
         return row
@@ -175,6 +183,11 @@ class Engine:
             payload["source"] = source
         if label:
             payload["label"] = label
+        if source == "engine" and label != "Project report" and "[notify:" not in text:
+            # What the model is told about ending a background turn rides
+            # beside the prompt, not inside it: the stored text stays the
+            # prompt (the slim row, the cron history), replay adds the note.
+            payload["note"] = _NOTIFY_NOTE
         if qid is not None:
             payload["qid"] = qid
         if attachments:
@@ -192,7 +205,7 @@ class Engine:
                                                      first)
         threading.Thread(target=self._run_turn, daemon=True,
                          args=(user_id, chat_id, text, source,
-                               attachments)).start()
+                               attachments, label)).start()
 
     def _cfg(self, user_id: int) -> dict:
         cfg = dict(self.store.settings_get(user_id))
@@ -204,6 +217,19 @@ class Engine:
         cfg["timeout"] = config.LLM_TIMEOUT_S
         cfg["sandbox_root"] = config.SANDBOX_ROOT
         cfg["subagent_max"] = config.SUBAGENT_MAX
+        # Requests allowed at once, per endpoint address (0 = no limit).
+        # When the subagent runs on the same address as the main model the
+        # stricter positive limit applies to both.
+        limits: dict = {}
+        for url, n in ((cfg.get("base_url"), cfg.get("llm_concurrency")),
+                       (cfg.get("subagent_base_url") or cfg.get("base_url"),
+                        cfg.get("subagent_concurrency"))):
+            k = str(url or "").rstrip("/")
+            n = int(n or 0)
+            if k:
+                have = limits.get(k, 0)
+                limits[k] = min(have, n) if have and n else (have or n)
+        cfg["_llm_limits"] = limits
         # gh #72: the project ceilings travel on the same cfg rail;
         # config owns the numbers, the tools read them from here.
         cfg["project_max_turns"] = config.PROJECT_MAX_TURNS
@@ -226,6 +252,8 @@ class Engine:
         # the gate inside it stays the single owner of the dial.
         cfg["_feed_post"] = feed_post
         cfg["_uploads"] = uploads  # gh #45: attach stores through it
+        # web.search / web.read: offered only when this server can search
+        cfg["_web"] = research if research.enabled() else None
         # gh #72: the project tools need live turn machinery (note
         # rows, stop), so the engine travels by reference like the
         # vault. Only the project handlers reach through it.
@@ -272,10 +300,15 @@ class Engine:
 
     def _run_turn(self, user_id: int, chat_id: int, text: str,
                   source: str = "user",
-                  attachments: list | None = None) -> None:
+                  attachments: list | None = None,
+                  label: str | None = None) -> None:
         from agentcore.loop import run_turn
         cfg = self._cfg(user_id)
         cfg["_stop"] = self._stops.get(chat_id)
+        # A turn the person started has the model first; everything the
+        # engine starts on its own (a scheduled task, a check-in, a project
+        # report) yields to it. Subagents inherit this through the cfg.
+        cfg["_priority"] = "user" if source == "user" else "background"
         if not cfg["base_url"] or not cfg["model"]:
             self.emit(chat_id, "error",
                       {"text": "set the LLM base URL and model in Settings"})
@@ -291,6 +324,8 @@ class Engine:
         if attachments:
             self._copy_to_sandbox(user_id, chat_id, attachments)
         seq0 = self.store.events_last_seq(chat_id)
+        if source == "user":
+            llm_gate.turn_begin(("chat", chat_id), cfg["base_url"])
         try:
             run_turn(user_id, chat_id, text, store=self.store,
                      sandbox=self.manager, cfg=cfg,
@@ -298,6 +333,8 @@ class Engine:
                      gate=lambda tool, cls, args, purpose: self.gate(
                          user_id, chat_id, tool, cls, args, purpose))
             self._surface_done(user_id, chat_id, source, seq0)
+            if source == "engine":
+                self._after_engine_turn(user_id, chat_id, label, seq0)
         except Exception as exc:  # noqa: BLE001 - report every failure
             from agentcore import errtext
             from agentcore.client import LLMError
@@ -307,9 +344,18 @@ class Engine:
                 log.warning("turn failed: %s", exc)
             else:
                 log.exception("turn failed")
-            self.emit(chat_id, "error",
-                      {"text": errtext.explain(exc, cfg.get("base_url"))})
+            said = errtext.explain(exc, cfg.get("base_url"))
+            self.emit(chat_id, "error", {"text": said})
+            if source == "engine":
+                # nobody is watching a background turn: a failure that
+                # raised must tell them as surely as one the loop recorded
+                try:
+                    self.notify_human(user_id, f"{label or 'Background task'} failed",
+                                      said[:300], chat_id=chat_id)
+                except Exception:  # noqa: BLE001 - never mask the turn's own error
+                    log.exception("could not tell the user about a failed turn")
         finally:
+            llm_gate.turn_end(("chat", chat_id))
             self._release(chat_id)
 
     def _copy_to_sandbox(self, user_id: int, chat_id: int,
@@ -530,11 +576,39 @@ class Engine:
         feed_post(user_id, "work_done", "Work done", body[:200],
                   chat_id=chat_id, important=important)
 
+    def _after_engine_turn(self, user_id: int, chat_id: int,
+                           label: str | None, seq0: int) -> None:
+        """Decide what a finished background turn tells the person.
+
+        The agent that did the work decides, through its ``[notify: ...]``
+        line (:mod:`server.notify_verdict`), and a failure always tells them.
+        A scheduled task's digest is posted by its run watcher and the
+        nightly review's by the nightly pass (both honour the same line), and
+        a project's deterministic events are announced by the supervisor, so
+        none of those is repeated here.
+        """
+        from .nightly import _digest_text
+        tail = self.store.events_after(chat_id, seq0)
+        title = label or "Background task"
+        err = next((ev for ev in reversed(tail) if ev.get("type") == "error"),
+                   None)
+        if err is not None:
+            self.notify_human(user_id, f"{title} failed",
+                              ((err.get("payload") or {}).get("text") or "")[:300],
+                              chat_id=chat_id)
+            return
+        verdict, text = _parse_notify(_digest_text(tail))
+        if label in ("Nightly review", "Scheduled task", "Project report") or not text:
+            return
+        if verdict in ("feed", "urgent"):
+            self.notify_human(user_id, title, text[:200], chat_id=chat_id,
+                              important=verdict == "urgent", kind="digest")
+
     # -- approval gate ---------------------------------------------------------------
 
     def gate(self, user_id: int, chat_id: int, tool: str, class_: str,
-             args: dict, purpose: str) -> str:
-        """Blocking approval request; returns allow_once|always|deny.
+             args: dict, purpose: str) -> str | dict:
+        """Wait for a decision, with ephemeral input for credential approval.
 
         Two audit fixes live here. E-4: the gate keeps a reference to
         its own slot and reads the answer from it -- it used to pop the
@@ -555,6 +629,9 @@ class Engine:
         self.emit(chat_id, "approval_request",
                   {"approval_id": approval_id, "tool": tool,
                    "class": class_, "args": args, "purpose": purpose})
+        # waiting on the person is not using the model: background work
+        # must not stay paused behind a card nobody has answered yet
+        llm_gate.turn_hold(("chat", chat_id))
         try:
             while not slot["event"].wait(_GATE_POLL_S):
                 if stop_ev is not None and stop_ev.is_set():
@@ -566,14 +643,28 @@ class Engine:
         finally:
             with self._lock:
                 self._pending.pop(approval_id, None)
+            llm_gate.turn_resume(("chat", chat_id))
         return slot["decision"] or "deny"
 
     def resolve_approval(self, user_id: int, approval_id,
-                         decision: str) -> None:
+                         decision: str, *, secret=None) -> None:
+        """Resolve an owner-scoped approval without persisting credential input."""
         approval_id = int(approval_id)
         row = self.store.approvals_get(approval_id)
         if row is None or row["user_id"] != user_id:
             raise LookupError("approval not found")
+        fresh_settings = row["tool"] == "settings.set" and row["class"] == "sensitive-write"
+        capture = fresh_settings and row["args"].get("capture_key")
+        if fresh_settings and decision == "always":
+            raise StoreError("this settings change needs one-time approval")
+        if secret is not None or (capture and decision == "allow_once"):
+            with self._lock:
+                waiting = approval_id in self._pending
+            if not capture or not waiting or decision != "allow_once":
+                raise StoreError("this approval cannot accept a credential")
+            if (not isinstance(secret, str) or not secret.strip()
+                    or len(secret) > MAX_SETTING or secret.startswith("****")):
+                raise StoreError("enter a valid API key in the approval")
         proj = None
         if row["chat_id"]:
             with self._lock:
@@ -600,34 +691,10 @@ class Engine:
             self.emit(row["chat_id"], "approval_resolved",
                       {"approval_id": approval_id, "decision": decision})
         if slot:
-            slot["decision"] = decision
+            slot["decision"] = {"secret": secret} if capture and secret else decision
             slot["event"].set()
         if proj is not None:
             self._tell_project(proj, row, decision)
-
-    def _tell_project(self, proj: dict, row: dict, decision: str) -> None:
-        """Put a person's answer where the parked project will read it.
-
-        The unattended gate denied the call and parked the project; the
-        decision arrives later with nobody waiting. It lands in the
-        project's own transcript as an engine note (the project.note
-        shape) and a waiting project is queued to check again.
-        """
-        tool = row["tool"]
-        if decision == "deny":
-            text = (f"The user denied {tool} (approval #{row['id']}). Do "
-                    "not retry it: choose another approach, or report "
-                    "[project: needs-input].")
-        else:
-            text = (f"The user approved {tool} (approval #{row['id']}) as "
-                    "a standing permission. Retry it now.")
-        self.emit(proj["chat_id"], "user_message",
-                  {"text": text, "source": "engine",
-                   "label": "Approval decision"})
-        if proj["status"] == "waiting":
-            self.store.project_set(proj["id"], {"status": "queued",
-                                                "next_check_at":
-                                                time.time()})
 
     # -- cron loop ---------------------------------------------------------------------
 
@@ -643,15 +710,48 @@ class Engine:
         # stores - capture the tip before submitting.
         seq0 = self.store.events_last_seq(chat_id)
         run_id = self.store.cron_run_start(cron["id"], uid, triggered_by)
+        settings = self.store.settings_get(uid)
+        if not settings.get("base_url") or not settings.get("model"):
+            # gh #12: no model, no turn. Submitting anyway wrote the same
+            # error into the chat every hour for days; this is one outcome.
+            self.store.cron_run_finish(run_id, "misconfigured")
+            self._cron_outcome(uid, cron, "misconfigured")
+            return chat_id
         self.submit_user_message(uid, chat_id, cron["prompt"],
                                  source="engine",
                                  label="Scheduled task")
         threading.Thread(target=self._watch_cron_run,
-                         args=(uid, chat_id, seq0, run_id),
+                         args=(uid, chat_id, seq0, run_id, cron),
                          daemon=True).start()
         return chat_id
 
-    def _watch_cron_run(self, uid, chat_id, seq0, run_id):
+    _CRON_WHY = {"misconfigured": "this account has no model set (Settings)",
+                 "timeout": "its turn was still running when its time ran out",
+                 "error": "its turn ended in an error"}
+
+    def _cron_outcome(self, uid, cron, status):
+        """gh #12: record a run's outcome on the task (backoff, auto-off) and
+        tell its owner once on the first failure and once when it turns off."""
+        if cron is None:
+            return
+        r = self.store.cron_outcome(cron["id"], status, limit=config.CRON_FAIL_LIMIT,
+                                    backoff_max=config.CRON_BACKOFF_MAX_S)
+        if not r or status not in self._CRON_WHY:
+            return
+        name = " ".join(str(cron.get("prompt") or "").split())[:80]
+        why = self._CRON_WHY[status]
+        if r["disabled"]:
+            self.notify_human(uid, "Scheduled task turned off",
+                              f"\u201c{name}\u201d failed {r['failures']} times in a row "
+                              f"({why}), so it is off now. Turn it back on in Settings "
+                              "under Scheduled once that is fixed.")
+        elif r["failures"] == 1:
+            self.notify_human(uid, "Scheduled task failed",
+                              f"\u201c{name}\u201d failed ({why}). It will try again, "
+                              "waiting longer after each failure, and turns itself off "
+                              f"after {config.CRON_FAIL_LIMIT} failures in a row.")
+
+    def _watch_cron_run(self, uid, chat_id, seq0, run_id, cron=None):
         """Close one cron run row when its turn ends (gh #69).
 
         The status is the honest outcome: timeout (still busy when
@@ -664,19 +764,27 @@ class Engine:
             time.sleep(0.2)
         if self.is_busy(chat_id):
             self.store.cron_run_finish(run_id, "timeout")
+            self._cron_outcome(uid, cron, "timeout")
             return
         evs = self.store.events_after(chat_id, seq0)
         if any(e.get("type") == "error" for e in evs):
             self.store.cron_run_finish(run_id, "error")
+            self._cron_outcome(uid, cron, "error")
             return
         from .nightly import _digest_text
-        text = _digest_text(evs)
+        verdict, text = _parse_notify(_digest_text(evs))
         if not text:
             self.store.cron_run_finish(run_id, "silent")
+            self._cron_outcome(uid, cron, "silent")
             return
         self.store.cron_run_finish(run_id, "ok")
+        self._cron_outcome(uid, cron, "ok")
+        if verdict == "none":
+            return                     # the turn said nothing is worth a card
+        # "urgent" survives the dial's "only important"; otherwise the quiet
+        # digest it always was.
         feed_post(uid, "digest", "Cron summary", text[:200],
-                  chat_id=chat_id, important=False)
+                  chat_id=chat_id, important=verdict == "urgent")
 
     def cron_loop(self, stop: threading.Event) -> None:
         while not stop.wait(config.CRON_TICK_S):
@@ -688,6 +796,11 @@ class Engine:
                     # (next_run still advances, so unpausing does not
                     # replay a backlog of missed runs at once).
                     self.store.cron_mark_run(cron["id"], cron["cron"])
+                    if cron.get("once"):
+                        # gh #11: a one-off fires this once (also when it
+                        # came due while the server was down), then is off
+                        self.store.cron_update(cron["user_id"], cron["id"],
+                                               active=False)
                     if self.store.paused(cron["user_id"]):
                         continue
                     self.fire_cron(cron["user_id"], cron)
@@ -719,236 +832,3 @@ class Engine:
                 self.manager.ensure(uid)
             except Exception:  # noqa: BLE001 - per-account isolation
                 log.exception("warm start failed for user %s", uid)
-
-    # -- project supervision (gh #72) ---------------------------------------------
-
-    def project_loop(self, stop: threading.Event) -> None:
-        """Wake every PROJECT_TICK_S and launch due supervision checks.
-
-        The loop never runs a turn itself: a due project gets one
-        tick, and a tick launches and returns (blocker B1 -- one
-        long project cannot starve the scheduler or the other
-        projects).
-        """
-        while not stop.wait(config.PROJECT_TICK_S):
-            if not config.PROJECT_ENABLED:
-                continue
-            try:
-                for row in self.store.project_due(time.time()):
-                    self._project_tick(row)
-            except Exception:  # noqa: BLE001 - loop must not die
-                log.exception("project supervision pass failed")
-
-    def _project_backoff(self, checks: int) -> float:
-        """Ladder rung for the next check; checks counts the
-        supervision turns taken so far (1 = the turn that just ran).
-        The last rung is terminal."""
-        ladder = config.PROJECT_BACKOFF
-        return float(ladder[min(max(int(checks), 1) - 1,
-                                len(ladder) - 1)])
-
-    def _project_tick(self, row: dict) -> None:
-        """Launch one supervision check for a due project, return.
-
-        At the ceiling (subagent_max) the project queues instead of
-        failing: its next check simply advances by the same ladder.
-        The chat's turn slot is claimed synchronously here, so "the
-        tick submitted" is a fact the instant the tick returns, not a
-        race against the thread scheduler.
-        """
-        pid = row["id"]
-        backoff = self._project_backoff(row["checks"] or 1)
-        if self.store.paused(row["user_id"]):
-            # gh #39: a paused account's due check is deferred.
-            self.store.project_set(
-                pid, {"next_check_at": time.time() + backoff})
-            return
-        with self._project_lock:
-            if pid in self._project_live:
-                return
-            if not self._project_sem.acquire(blocking=False):
-                self.store.project_set(
-                    pid, {"next_check_at": time.time() + backoff})
-                return
-            self._project_live.add(pid)
-        chat_id = row["chat_id"]
-        with self._lock:
-            self._busy.add(chat_id)
-            self._stops[chat_id] = threading.Event()
-        seq0 = self.store.events_last_seq(chat_id)
-        threading.Thread(target=self._project_turn,
-                         args=(row, seq0, threading.Event()),
-                         daemon=True).start()
-
-    def _project_prompt(self, p: dict, checks: int) -> str:
-        """The supervision instruction for one project turn."""
-        return (
-            f"Supervision check {checks} of {p['max_turns']} for your "
-            f"project (id {p['id']}).\n"
-            f"Title: {p['title']}\nSpec: {p['spec']}\n"
-            f"Output spent: {p['spent_chars']} of {p['budget_chars']} "
-            "characters.\n"
-            "Continue the work toward the spec with your tools. If a "
-            "step needs an approval nobody can give right now, say "
-            "what you need instead of retrying it.\n"
-            "End your reply with exactly one line, chosen from:\n"
-            "[project: done] the spec is fully satisfied\n"
-            "[project: continue] keep supervising later\n"
-            "[project: needs-input] you cannot proceed without the "
-            "user")
-
-    def _project_gate(self, user_id, chat_id, tool, class_, args,
-                      purpose, blocked: threading.Event) -> str:
-        """Unattended approval: record, tell, deny (blocker B4).
-
-        Nobody watches a project transcript at 3am. The request is
-        stored as an approval and pushed to the Feed exactly like the
-        attended gate, but the turn is never parked on an event no
-        one will resolve: the model is denied, and the supervision
-        instruction has told it to ask instead of retrying.
-        """
-        blocked.set()
-        approval_id = self.store.approvals_create(
-            user_id, chat_id, tool, class_, args, purpose)
-        feed_post(user_id, "needs_you", f"Approval needed: {tool}",
-                  purpose, chat_id=chat_id, important=True,
-                  ref_id=approval_id)
-        self.emit(chat_id, "approval_request",
-                  {"approval_id": approval_id, "tool": tool,
-                   "class": class_, "args": args, "purpose": purpose})
-        return "deny"
-
-    def _project_turn(self, row: dict, seq0: int,
-                      blocked: threading.Event) -> None:
-        """Run one supervision turn for one project, then classify it.
-
-        The ceilings are checked before anything runs: a project out
-        of turns or budget never spends a model call, and a late
-        verdict cannot overwrite a failed or cancelled ledger.
-        """
-        pid, uid, chat_id = row["id"], row["user_id"], row["chat_id"]
-        p = self.store.project_get(pid)
-        checks = (p or row)["checks"]
-        try:
-            if p is None or p["status"] == "cancelled":
-                return
-            if p["checks"] >= p["max_turns"]:
-                self._project_fail(p, "max supervision turns reached")
-                return
-            if p["spent_chars"] >= p["budget_chars"]:
-                self._project_fail(p, "project output budget exhausted")
-                return
-            cfg = self._cfg(uid)
-            if not cfg["base_url"] or not cfg["model"]:
-                self._project_fail(p, "set the LLM base URL and model "
-                                      "in Settings")
-                return
-            try:
-                self.manager.ensure(uid)
-            except Exception as ensure_exc:  # noqa: BLE001
-                self._project_fail(
-                    p, f"The sandbox could not start: {ensure_exc}"[:300])
-                return
-            checks = p["checks"] + 1
-            if not self.store.project_begin_turn(
-                    pid, checks, p["started_at"] or time.time()):
-                # gh #72: the stop landed between the tick and this
-                # launch; cancelled wins and the turn never starts.
-                return
-            prompt = self._project_prompt(p, checks)
-            self.emit(chat_id, "user_message",
-                      {"text": prompt, "source": "engine",
-                       "label": "Project supervision",
-                       # gh #72: this row is the project chat's turn
-                       # boundary -- the fold cuts its supervision
-                       # arcs here, the one machine turn that owns
-                       # its chat.
-                       "turn_boundary": True})
-            from agentcore.loop import run_turn
-            run_turn(uid, chat_id, prompt, store=self.store,
-                     sandbox=self.manager, cfg=cfg,
-                     emit=lambda t, pl: self.emit(chat_id, t, pl),
-                     gate=lambda tool, cls, args, purpose:
-                     self._project_gate(uid, chat_id, tool, cls, args,
-                                        purpose, blocked))
-        except Exception as exc:  # noqa: BLE001 - report every failure
-            log.exception("project turn failed")
-            try:
-                self.emit(chat_id, "error", {"text": repr(exc)[:400]})
-            except Exception:  # noqa: BLE001
-                pass
-        finally:
-            try:
-                self._finish_project(row, checks, seq0, blocked)
-            finally:
-                self._release(chat_id)
-                with self._project_lock:
-                    self._project_live.discard(pid)
-                self._project_sem.release()
-
-    def _project_fail(self, p: dict, error: str) -> None:
-        """A ceiling is a failure, never a completion (gh #72).
-
-        ``done`` belongs to the verdict channel alone: a project
-        that ran out of turns or budget has not finished its spec.
-        """
-        self.store.project_set(
-            p["id"], {"status": "failed", "error": error,
-                      "next_check_at": 0, "finished_at": time.time()})
-        feed_post(p["user_id"], "needs_you",
-                  f"Project stopped: {p['title']}", error[:200],
-                  chat_id=p["chat_id"], important=True, ref_id=None)
-        log.info("project %s failed: %s", p["id"], error)
-
-    def _finish_project(self, p0: dict, checks: int, seq0: int,
-                        blocked: threading.Event) -> None:
-        """Classify one supervision turn into the ledger.
-
-        The verdict line decides done/needs-input/continue; spent is
-        measured from what the turn stored (assistant text plus tool
-        frames), so the budget tracks work, not wall clock. A blocked
-        approval always parks the project: the user has something to
-        decide, and ticking again cannot decide it. A cancelled or
-        failed ledger outvotes any late verdict (gh #72: stop wins).
-        """
-        pid = p0["id"]
-        cur = self.store.project_get(pid)
-        if cur is None or cur["status"] in ("cancelled", "failed",
-                                            "done"):
-            return
-        uid, chat_id = p0["user_id"], p0["chat_id"]
-        spent, final = 0, ""
-        for ev in self.store.events_after(chat_id, seq0):
-            pl = ev["payload"] or {}
-            if ev["type"] == "assistant_message":
-                text = str(pl.get("text") or "")
-                spent += len(text)
-                final = text or final
-            elif ev["type"] in ("tool_call", "tool_result"):
-                spent += len(json.dumps(pl, default=str))
-        m = _VERDICT.search(final)
-        verdict = m.group(1) if m else "continue"
-        now = time.time()
-        report = final or cur["last_report"] or ""
-        fields: dict = {"spent_chars": cur["spent_chars"] + spent,
-                        "last_report": report[:500]}
-        if verdict == "done":
-            fields.update({"status": "done", "next_check_at": 0,
-                           "finished_at": now})
-            self.store.project_set(pid, fields)
-            feed_post(uid, "digest", f"Project done: {cur['title']}",
-                      report[:200], chat_id=chat_id, important=False)
-            return
-        if verdict == "needs-input" or blocked.is_set():
-            fields.update({"status": "waiting", "next_check_at": 0})
-            self.store.project_set(pid, fields)
-            if not blocked.is_set():
-                feed_post(uid, "needs_you",
-                          f"Project needs you: {cur['title']}",
-                          (final or cur["spec"])[:200],
-                          chat_id=chat_id, important=True, ref_id=None)
-            return
-        fields.update({"status": "running",
-                       "next_check_at": now
-                       + self._project_backoff(checks)})
-        self.store.project_set(pid, fields)

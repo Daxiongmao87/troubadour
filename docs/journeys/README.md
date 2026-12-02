@@ -20,6 +20,11 @@ The test plan for the web UI, written as data before the checks existed.
   `shots/journeys/` (git-ignored) and records a verdict.
 - `tests/journey_report.py` folds the recorded verdicts over these files and
   prints the matrix.
+- `J13-android-app.json` — the Android app (first-run address, connection
+  errors, `http`, offline on both schemes, the outbox, notifications, updates,
+  changing server, keyboard and TalkBack). Its checks run the real APK in an
+  Android emulator (`android/qa/`), because a desktop browser cannot show what
+  the app does.
 
 ## Verdicts
 

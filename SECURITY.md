@@ -26,6 +26,31 @@ Troubadour is designed for **one household or team on a network they trust**.
 **Not** in scope: an anonymous visitor on the public internet, a hostile account
 holder on the same server, and a compromised host.
 
+## Feed research
+
+If you configure `TROUBADOUR_SEARCH_URL`, the server fetches pages that search
+results name. Those addresses are untrusted, and the fetch runs from inside your
+network, so `server/research.py` treats it as an SSRF surface: it speaks only
+http(s), refuses any address that is not public **after the socket connects**
+(a name that resolves to a public address when checked and a private one when
+used is caught), re-checks every redirect, ignores proxy variables, reads a
+bounded amount of text and keeps only plain text. The search endpoint itself is
+yours and may be private. Cards the model writes can link only to a page it was
+shown; any other link is removed.
+
+A card's picture is the source page's own `og:image`, fetched by the same
+guarded fetcher, then treated as hostile bytes: image types only, 5 MB read
+cap, a 40-megapixel decode limit (a decompression bomb is refused, not decoded),
+a minimum size (no logos or tracking pixels), and re-encoded to a plain JPEG so
+no metadata or appended payload survives. It is served inline only as an image
+with the sandbox CSP. Set `TROUBADOUR_RESEARCH_IMAGES_MAX=0` for no pictures.
+
+Web search is built in (the ddgs library, in this process; no service listens).
+It sends the Feed's topic words and the assistant's `web.search` queries to
+public search engines (Bing, Yahoo and others) from this server's address.
+`web.read` and the Feed's page reads go through the guarded fetcher above.
+`TROUBADOUR_SEARCH=off` turns all of it off.
+
 ## Known limits (read these before exposing it)
 
 - **The agent runs untrusted code.** It reads web pages and files, so a prompt

@@ -166,6 +166,14 @@ class FakeStore:
         self.finished.append((run_id, status))
         return True
 
+    def settings_get(self, uid):
+        # gh #12: a task runs only for an account with a model set
+        return {"base_url": "http://127.0.0.1:9/v1", "model": "fake"}
+
+    def cron_outcome(self, cron_id, status, **kw):
+        # gh #12 bookkeeping, pinned in tests/test_cron_failures.py
+        return {"failures": 0, "disabled": False, "previous": None}
+
 
 def loop_engine(store, busy):
     from server.engine import Engine
@@ -291,6 +299,14 @@ def login(s, base, email):
     r = s.post(f"{base}/api/register",
                json={"email": email, "password": "pass-123"}, timeout=10)
     assert r.status_code == 201, r.text
+    _with_model(s, base)
+
+
+def _with_model(s, base):
+    """gh #12: a scheduled task runs only for an account with a model set."""
+    r = s.put(f"{base}/api/settings", json={"base_url": "http://127.0.0.1:9/v1",
+                                           "model": "fake"}, timeout=10)
+    assert r.status_code == 200, r.text
 
 
 def routes_part():
@@ -457,6 +473,7 @@ def ui_part():
                    json={"email": f"c69ui{int(time.time())}@x.io",
                          "password": "pass-123"}, timeout=10)
         assert r.status_code == 201, r.text
+        _with_model(s, base)
         cookie = s.cookies.get("tb_session")
         cid = s.post(f"{base}/api/crons", timeout=10,
                      json={"prompt": "69UI run", "cron": "3600",

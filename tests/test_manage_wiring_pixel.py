@@ -130,10 +130,10 @@ def seed(store, tmp, uid):
     # Feature 2: cron rows with distinct, deterministic next_run deltas.
     for spec in CRON_EXPECTED:
         store.cron_add(uid, f"PIXELCRON {spec}", spec)
-    # Feature 4: one feed row (kind is restricted to the 5 feed kinds;
-    # there is no cron feed kind and no ref_id param, so this is the
-    # no-ref_id control).
-    store.feed_add(uid, "needs_you", FEED_TITLE, FEED_BODY, important=True)
+    # Feature 4: one Feed post (the Feed tab holds posts only; a needs_you
+    # row is a notification and lives in chat). No ref_id: the control.
+    store.feed_add(uid, "post", FEED_TITLE, FEED_BODY, important=True,
+                   sources=[{"title": FEED_TITLE, "url": "https://news.example/wiring"}])
     # Feature 3: a .txt artifact with known multi-line content on disk.
     art_path = tmp / "sand" / str(uid) / "config" / LIB_FILENAME
     art_path.parent.mkdir(parents=True, exist_ok=True)
@@ -317,7 +317,7 @@ def main():
         shots = []
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            pg = browser.new_page(bypass_csp=True, viewport={"width": 1280, "height": 900})
+            pg = browser.new_page(bypass_csp=True, service_workers="block", viewport={"width": 1280, "height": 900})
             pg.goto(BASE, wait_until="domcontentloaded")
             pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",
                         cookie)

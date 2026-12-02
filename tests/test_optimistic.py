@@ -124,7 +124,7 @@ def main():
 
         pr = sync_playwright().start()
         b = pr.chromium.launch()
-        ctx = b.new_context(bypass_csp=True, viewport={"width": 1280, "height": 900})
+        ctx = b.new_context(bypass_csp=True, service_workers="block", viewport={"width": 1280, "height": 900})
         pg = ctx.new_page()
         pg.add_init_script(INIT)
         reqs = []
@@ -184,32 +184,26 @@ def main():
         check("Retry re-sends the failed message exactly once",
               got == 1 and left2 == 0, f"got={got} left={left2}")
 
-        # -- 4: socket down: banner + draft held ---------------------------
+        # -- 4: socket down: never a silent no-op -------------------------
+        # (gh #74 held the draft in the composer behind a "reconnecting"
+        # banner; the outbox replaces that: the message is kept on the device
+        # as a pending row and sent by itself, once, when a socket opens --
+        # nothing for the person to re-send. Here the server is reachable, so
+        # the app reconnects at once; the offline half, with the server really
+        # down, is pinned in test_offline_web.py.)
         pg.evaluate("() => { if (state.ws) { state.ws.onclose = null; "
                     "state.ws.close(); } }")
         pg.wait_for_timeout(400)
         send("offline draft")
-        pg.wait_for_timeout(500)
+        pg.wait_for_timeout(3500)
         held = pg.locator(".composer__ta").input_value()
-        banner = pg.locator("#conn-banner")
-        bvis = banner.count() >= 1 and banner.is_visible()
-        btxt = banner.text_content() if banner.count() else ""
-        check("gh #74: send with the socket down shows a reconnecting "
-              "banner and keeps the draft (no silent no-op)",
-              held == "offline draft" and bvis and "reconnect" in btxt,
-              f"held={held!r} banner={btxt!r}")
-        pg.evaluate("() => connectWs()")
-        pg.wait_for_function(
-            "() => state.ws && state.ws.readyState === 1", timeout=8000)
-        pg.wait_for_timeout(300)
-        hidden = (banner.count() == 0) or (not banner.is_visible())
-        pg.locator(".composer__ta").press("Enter")
-        pg.wait_for_timeout(2500)
-        got3 = pg.locator(".bubble--user",
-                          has_text="offline draft").count()
-        check("after reconnect the held draft sends once and the "
-              "banner clears", got3 == 1 and hidden,
-              f"got={got3} hidden={hidden}")
+        got3 = pg.locator(".bubble--user", has_text="offline draft").count()
+        left = pg.evaluate("localStorage.getItem('tb-outbox') || '[]'")
+        check("gh #74: a send while the socket is down is never lost or "
+              "duplicated: it is delivered by itself, once, and the outbox "
+              "empties",
+              got3 == 1 and held == "" and left in ("[]", ""),
+              f"got={got3} held={held!r} outbox={left[:60]!r}")
 
         # -- 5: goals: optimistic toggle, no refetch, rollback -------------
         gr = s.post(f"{BASE}/api/goals", json={"title": "OPT74 goal",
@@ -323,7 +317,7 @@ def main():
               f"sendnow={sendnow} cls={qcls!r} i=({i1},{i2})")
 
         # -- 9: mobile width: the pending row fits 390 ------------------------
-        m = b.new_context(bypass_csp=True, viewport={"width": 390, "height": 780})
+        m = b.new_context(bypass_csp=True, service_workers="block", viewport={"width": 390, "height": 780})
         mpg = m.new_page()
         mpg.add_init_script(INIT)
         mpg.goto(BASE, wait_until="domcontentloaded")

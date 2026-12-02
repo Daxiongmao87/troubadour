@@ -5,6 +5,8 @@ of its own and reaches the connection, the lock and the other mixins' methods
 through ``self``.
 """
 
+import json
+import re
 import time
 
 from .base import (
@@ -14,15 +16,36 @@ from .base import (
 )
 
 
+def _with_sources(row) -> dict:
+    """A feed row as a dict, its stored sources parsed to a list (never None)."""
+    d = dict(row)
+    try:
+        parsed = json.loads(d.get("sources") or "[]")
+    except (TypeError, ValueError):
+        parsed = []
+    d["sources"] = parsed if isinstance(parsed, list) else []
+    return d
+
+
 class FeedMixin:
     """Rows of the Feed tab, and the grades the reader gives them."""
 
     # -- feed items -----------------------------------------------------------
 
+    def feed_title_since(self, user_id, title, since):
+        """True when this account already has a card with exactly this title
+        created after ``since`` (epoch seconds): the check that keeps a
+        project's status card from being posted again every stint."""
+        return self._conn.execute(
+            "SELECT 1 FROM feed_items WHERE user_id = ? AND title = ? "
+            "AND created_at > ? LIMIT 1",
+            (int(user_id), str(title), float(since))).fetchone() is not None
+
     @_rolls_back
     def feed_add(self, user_id, kind, title, body, chat_id=None,
                  important=False, ref_id=None, actionable=False,
-                 deliver_at=None, seen=False):
+                 deliver_at=None, seen=False, sources=None, batch_notice=False,
+                 watch_id=None):
         """Add a feed event or authored post to an account.
 
         gh #61: ``actionable`` is its own flag. It used to be written as
@@ -38,23 +61,54 @@ class FeedMixin:
                         "needs_you", "post"):
             raise StoreError("invalid feed kind")
         now = time.time()
+        cited = json.dumps([
+            {"title": str(s.get("title") or "")[:200],
+             "url": str(s["url"])[:600],
+             "published": str(s.get("published") or "")[:40],
+             "image": int(s["image"]) if str(s.get("image") or "").isdigit() else None}
+            for s in (sources or [])[:5]
+            if isinstance(s, dict) and re.match(r"https?://", str(s.get("url") or ""))
+        ]) if sources else None
         with self._lock:
+            if batch_notice and watch_id is not None and self.feed_watch_reported(user_id, watch_id):
+                return None
             cur = self._conn.execute(
                 "INSERT INTO feed_items (user_id, chat_id, title, body, "
                 "kind, important, created_at, seen_at, ref_id, actionable, "
-                "deliver_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "deliver_at, sources) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, chat_id, title, body or "", kind,
                  1 if important else 0, now, now if seen else None, ref_id,
                  1 if actionable else 0,
-                 float(deliver_at) if deliver_at is not None else None))
+                 float(deliver_at) if deliver_at is not None else None,
+                 cited if cited and cited != "[]" else None))
+            if batch_notice and not seen and kind == "post" and cited and cited != "[]":
+                self._conn.execute(
+                    "INSERT INTO feed_notice_items(item_id, user_id, watch_id) VALUES (?, ?, ?)",
+                    (cur.lastrowid, user_id, watch_id))
             self._conn.commit()
             row = self._conn.execute(
                 f"SELECT {_FEED_COLS} FROM feed_items WHERE id = ?",  # _FEED_COLS is a module constant  # nosec B608
                 (cur.lastrowid,)).fetchone()
-            return dict(row) if row else {"id": cur.lastrowid}
+            return _with_sources(row) if row else {"id": cur.lastrowid}
+
+    def _content_clause(self):
+        """SQL that keeps only what the Feed TAB shows: posts (the writer now
+        writes only researched ones, each citing its source) and the welcome
+        cards a new account opens onto. Everything else in this table --
+        approvals, project status, digests, cron summaries, "work done",
+        heartbeat notes -- is a notification: it reaches the person through
+        chat and the phone, never the Feed. So are the old first-person
+        "I can ..." offers (actionable posts), which the owner rejected: the
+        reference, muse.ai, has researched posts in its Feed and nothing else.
+        """
+        from ..onboarding import CARDS
+        titles = [c[0] for c in CARDS]
+        clause = ("kind = 'post' AND (actionable = 0 OR title IN ("
+                  + ", ".join("?" * len(titles)) + "))")
+        return clause, titles
 
     def feed_list(self, user_id, after_id=0, limit=None, before_id=None,
-                  now=None):
+                  now=None, content_only=False, unread_only=False):
         """One account's live feed rows, oldest first.
 
         gh #61: a dismissed row is dead and never returned; ``limit``
@@ -71,6 +125,12 @@ class FeedMixin:
                "AND id > ? AND dismissed_at IS NULL "
                "AND (deliver_at IS NULL OR deliver_at <= ?)")
         vals = [user_id, after_id, float(now)]
+        if content_only:
+            clause, args = self._content_clause()
+            sql += " AND " + clause
+            vals += args
+        if unread_only:
+            sql += " AND seen_at IS NULL"
         if before_id is not None:
             sql += " AND id < ?"
             vals.append(int(before_id))
@@ -79,19 +139,113 @@ class FeedMixin:
             sql += " LIMIT ?"
             vals.append(int(limit))
         rows = self._conn.execute(sql, vals).fetchall()
-        return [dict(r) for r in reversed(rows)]
+        return [_with_sources(r) for r in reversed(rows)]
 
-    def feed_unseen(self, user_id):
+    def feed_source_urls(self, user_id, limit=300):
+        """URLs the account's recent posts already cite, so the same story is
+        not written up twice."""
+        rows = self._conn.execute(
+            "SELECT sources FROM feed_items WHERE user_id = ? AND "
+            "sources IS NOT NULL ORDER BY id DESC LIMIT ?",
+            (user_id, int(limit))).fetchall()
+        urls = set()
+        for r in rows:
+            try:
+                for src in json.loads(r["sources"]):
+                    if isinstance(src, dict) and src.get("url"):
+                        urls.add(src["url"])
+            except (TypeError, ValueError):
+                continue
+        return urls
+
+    def feed_watch_reported(self, user_id, interest_id):
+        """Dedupe a source watch while its discovery waits for the batch."""
+        row = self._conn.execute(
+            "SELECT 1 FROM feed_notice_items WHERE user_id = ? AND watch_id = ?",
+            (user_id, interest_id)).fetchone()
+        return row is not None
+
+    def feed_notice_due(self, user_id, now, delay):
+        """Return one mature window of live, newly published posts."""
+        first = self._conn.execute(
+            "SELECT MIN(created_at) AS start "
+            "FROM feed_items JOIN feed_notice_items ON id = item_id "
+            "WHERE feed_notice_items.user_id = ? AND settled = 0",
+            (user_id,)).fetchone()["start"]
+        if first is None or first + delay > now:
+            return []
+        rows = self._conn.execute(
+            "SELECT id, title, body, sources, dismissed_at, important, deliver_at "
+            "FROM feed_items JOIN feed_notice_items ON id = item_id "
+            "WHERE feed_notice_items.user_id = ? AND settled = 0 "
+            "AND created_at <= ? ORDER BY created_at, id",
+            (user_id, first + delay)).fetchall()
+        return [_with_sources(row) for row in rows]
+
+    @_rolls_back
+    def feed_notice_settle(self, user_id, item_ids, body, now, deliver_at, important=False):
+        """Commit a window and its optional phone notification together."""
+        with self._lock:
+            # Claim and verify the exact batch in the same SQLite transaction
+            # as its summary. A competing flush or restart cannot double-send.
+            updated = self._conn.executemany(
+                "UPDATE feed_notice_items SET settled = 1 "
+                "WHERE user_id = ? AND item_id = ? AND settled = 0",
+                ((user_id, item_id) for item_id in item_ids))
+            if updated.rowcount != len(item_ids):
+                self._conn.rollback()
+                return None
+            summary_id = None
+            if body:
+                summary = self._conn.execute(
+                    "INSERT INTO feed_items(user_id, title, body, kind, created_at, deliver_at, important) "
+                    "VALUES (?, 'New in your Feed', ?, 'digest', ?, ?, ?)",
+                    (user_id, body, now, deliver_at, int(important)))
+                summary_id = summary.lastrowid
+                self._conn.executemany(
+                    "UPDATE feed_notice_items SET summary_id = ? WHERE user_id = ? AND item_id = ?",
+                    ((summary_id, user_id, item_id) for item_id in item_ids))
+            self._conn.commit()
+            return summary_id
+
+    def feed_since(self, user_id, since, now=None, limit=50):
+        """Rows that became visible after ``since`` and by ``now``.
+
+        A notification cursor must follow *delivery*, not row ids: a row
+        composed inside quiet hours gets its id early and is revealed
+        when the window ends (gh #67), so an id cursor would skip it. The
+        moment a row became visible is ``deliver_at`` when it was held,
+        else ``created_at``. Oldest first; dismissed rows never count.
+        """
+        if now is None:
+            now = time.time()
+        rows = self._conn.execute(
+            f"SELECT {_FEED_COLS}, EXISTS (SELECT 1 FROM feed_notice_items "  # constant columns  # nosec B608
+            "WHERE summary_id = feed_items.id) AS feed_summary "
+            "FROM feed_items WHERE user_id = ? AND dismissed_at IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM feed_notice_items WHERE item_id = feed_items.id) "
+            "AND COALESCE(deliver_at, created_at) > ? "
+            "AND COALESCE(deliver_at, created_at) <= ? "
+            "ORDER BY COALESCE(deliver_at, created_at), id LIMIT ?",
+            (user_id, float(since), float(now), int(limit))).fetchall()
+        return [dict(r) for r in rows]
+
+    def feed_unseen(self, user_id, content_only=False):
         """Rows this account has never opened (gh #61).
 
         ``GET /feed`` used to read the entire table a second time per
         poll and count in Python; this is the same number off the index,
         and it does not grow with the table.
         """
-        row = self._conn.execute(
-            "SELECT COUNT(*) AS n FROM feed_items WHERE user_id = ? "
-            "AND seen_at IS NULL AND dismissed_at IS NULL",
-            (user_id,)).fetchone()
+        sql = ("SELECT COUNT(*) AS n FROM feed_items WHERE user_id = ? "
+               "AND seen_at IS NULL AND dismissed_at IS NULL "
+               "AND (deliver_at IS NULL OR deliver_at <= ?)")
+        vals: list = [user_id, time.time()]
+        if content_only:
+            clause, args = self._content_clause()
+            sql += " AND " + clause
+            vals += args
+        row = self._conn.execute(sql, vals).fetchone()
         return int(row["n"])
 
     @_rolls_back

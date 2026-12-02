@@ -191,15 +191,33 @@ function libPreview(title, text) {
 
 /* ---------------- projects (background agent runs) ---------------- */
 
-const PROJECT_ORDER = ['running', 'waiting', 'queued', 'done', 'failed', 'cancelled'];
-const PROJECT_LIVE = ['queued', 'running', 'waiting'];
+const PROJECT_ORDER = ['stakeholder_review', 'review', 'running', 'waiting', 'queued', 'done', 'failed', 'cancelled'];
+const PROJECT_LIVE = ['queued', 'running', 'waiting', 'review'];
 const PROJECT_REPORT_MAX = 160;
+const PROJECT_FINISHED = ['done', 'cancelled', 'failed'];
+/* an overrun is a stint that wrote this many times its budget (server:
+   supervisor.OVERRUN_FACTOR) */
+const PROJECT_OVERRUN = 2;
+/* review = the worker's stint ended and the main agent has to decide; waiting
+   = a person has to (an approval). The words say whose move it is. */
+const PROJECT_LABEL = { review: 'Needs your agent', waiting: 'Waiting on you',
+  stakeholder_review: 'Needs you to review' };
+const PROJECT_REVIEW_WHY = {
+  'done-claimed': 'The worker says it is done; your agent is checking.',
+  'needs-input': 'The worker needs input; your agent is deciding.',
+  cap: 'The worker reached its stint cap; your agent is deciding what next.',
+  'changes-requested': 'You asked for changes; your agent is working on them.',
+};
 
 /* Transcript rows go through the chat's own renderEvent, one row per
    event. The chat's grouping layer (ingestRun/actFlush) is deliberately
    not used: it keeps module-level run buffers that belong to the open
    chat, and a transcript must not disturb them. */
 function renderTranscriptRows(host, events) {
+  withFreshAttachments(() => renderTranscriptRowsInner(host, events));
+}
+
+function renderTranscriptRowsInner(host, events) {
   events.forEach((ev, i) => {
     try {
       /* the contract carries ts and no seq; renderEvent reads created_at
@@ -220,16 +238,45 @@ function renderTranscriptRows(host, events) {
 /* Read-only modal (libPreview precedent). Never navigates and never adds
    the agent chat to state.chats, which would surface it in the sidebar. */
 async function openProjectTranscript(project) {
+  await openTranscript(project.title,
+    () => api(`/api/projects/${project.id}/events`),
+    async () => {
+      const rows = (await api('/api/projects')) || [];
+      return !rows.some((p) => p.id === project.id);
+    },
+    (data) => PROJECT_LIVE.includes(data.status));
+}
+
+async function openProjectChecks(project) {
+  await openTranscript(`Manager's checks for ${project.title}`,
+    () => api(`/api/projects/${project.id}/checks`));
+}
+
+/* A subagent's hidden chat, opened from the tool row that spawned it. */
+async function openChatTranscript(chatId) {
+  await openTranscript('Subagent transcript', async () => {
+    const d = await api(`/api/chats/${chatId}/events?after=0`);
+    const evs = Array.isArray(d) ? d : (d.events || []);
+    return { title: 'Subagent transcript',
+      events: evs.map((e) => ({ type: e.type, payload: e.payload, ts: e.created_at })) };
+  });
+}
+
+/* load() -> {title, status?, events}; isGone() says a removed project closes
+   quietly; live(data) says whether to keep refreshing: a running worker's
+   transcript used to be a one-shot read, so its previews and progress only
+   appeared if you closed and reopened it. */
+async function openTranscript(title, load, isGone, live) {
   let data;
+  const project = { title };
   try {
-    data = await api(`/api/projects/${project.id}/events`);
+    data = await load();
   } catch (error) {
     /* A project removed since the list was drawn closes silently and the
        list catches up, so the click never dead-ends (gh #36 guard). */
     let gone = false;
     try {
-      const rows = (await api('/api/projects')) || [];
-      gone = !rows.some((p) => p.id === project.id);
+      gone = isGone ? await isGone() : false;
     } catch (e) { /* list unreachable: report the original failure */ }
     if (gone) {
       if (state.view === 'projects') draw();
@@ -244,7 +291,7 @@ async function openProjectTranscript(project) {
   card.appendChild(el('h3', null, data.title || project.title));
   const body = el('div', 'lib-preview__body');
   const events = data.events || [];
-  if (!events.length) body.appendChild(el('p', 'field__hint', 'No events yet.'));
+  if (!events.length) body.appendChild(el('p', 'field__hint', data.empty || 'No events yet.'));
   renderTranscriptRows(body, events);
   const close = el('button', 'btn btn--ghost btn--sm', 'Close');
   close.onclick = () => ov.remove();
@@ -252,6 +299,116 @@ async function openProjectTranscript(project) {
   ov.appendChild(card);
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
   mountModal(ov, card, data.title || project.title, close);
+  if (live && live(data)) {
+    let shown = events.length;
+    const timer = setInterval(async () => {
+      if (!document.body.contains(ov)) { clearInterval(timer); return; }
+      let next;
+      try { next = await load(); } catch (e) { return; }
+      const evs = next.events || [];
+      if (evs.length !== shown) {
+        const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+        body.textContent = '';
+        renderTranscriptRows(body, evs);
+        if (atEnd) body.scrollTop = body.scrollHeight;
+        shown = evs.length;
+      }
+      if (!live(next)) clearInterval(timer);
+    }, 4000);
+  }
+}
+
+async function decideProject(p, decision, btn, note) {
+  btn.disabled = true;
+  try {
+    await api(`/api/projects/${p.id}/decision`, { method: 'POST', body: { decision, note } });
+  } catch (e) {
+    btn.disabled = false;
+    toast(String(e.message || e), { error: true });
+    return;
+  }
+  if (state.view === 'projects') draw();
+}
+
+/* The stakeholder's own words for what should change: resolves to the text,
+   or null when they cancel. */
+function askForChanges(p) {
+  return new Promise((resolve) => {
+    const ov = el('div', 'overlay');
+    const card = el('div', 'modal__card');
+    card.appendChild(el('h3', null, `Request changes: ${p.title}`));
+    card.appendChild(el('p', 'field__hint',
+      'Your agent gets your words as written and picks the project back up.'));
+    const ta = el('textarea', 'memory__ta');
+    ta.rows = 5;
+    ta.setAttribute('aria-label', 'What should change');
+    ta.placeholder = 'What should be different, or added?';
+    const send = el('button', 'btn btn--primary btn--sm', 'Send back');
+    const cancel = el('button', 'btn btn--ghost btn--sm', 'Cancel');
+    const acts = el('div', 'approval__actions');
+    acts.append(send, cancel);
+    card.append(ta, acts);
+    ov.appendChild(card);
+    let settled = false;
+    const finish = (v) => { if (settled) return; settled = true; ov.remove(); resolve(v); };
+    send.onclick = () => {
+      const v = ta.value.trim();
+      if (!v) { ta.focus(); return; }
+      finish(v);
+    };
+    cancel.onclick = () => finish(null);
+    ov.onclick = (e) => { if (e.target === ov) finish(null); };
+    new MutationObserver(() => { if (!ov.isConnected) finish(null); })
+      .observe(document.body, { childList: true });
+    mountModal(ov, card, 'Request changes', ta);
+  });
+}
+
+/** Read the worker's briefing and any separate update it proposed. */
+async function openProjectBrief(project) {
+  try {
+    const { brief, proposal } = await api(`/api/projects/${project.id}/brief`);
+    let text = brief.text || 'The worker has not written a briefing yet.';
+    if (brief.truncated) text += '\n\nBriefing truncated.';
+    if (proposal.text) text += '\n\nProposed update\n\n' + proposal.text;
+    if (proposal.truncated) text += '\n\nProposal truncated.';
+    libPreview(`Briefing for ${project.title}`, text);
+  } catch (error) {
+    toast(error.message, { error: true });
+  }
+}
+
+function appendSubmissionEvidence(box, proposal) {
+  if (proposal.verdicts?.length) {
+    const list = el('ul', 'project-verdicts');
+    for (const item of proposal.verdicts) {
+      const li = el('li');
+      const verdict = item.verdict === 'met' ? 'Met' : 'Unmet';
+      const origin = item.origin === 'owner' ? 'You asked' : 'Agent chose';
+      li.append(el('strong', null, `${verdict} · ${origin}: ${item.text}`),
+        el('div', 'list-item__sub', item.how || 'No supporting check was recorded.'));
+      list.appendChild(li);
+    }
+    box.appendChild(list);
+  } else {
+    box.appendChild(el('div', 'list-item__meta', 'No verdicts were recorded for this submission.'));
+  }
+  if (proposal.evidence?.length) {
+    box.appendChild(el('div', 'list-item__meta', `Checks it ran: ${proposal.evidence.join('; ')}`));
+  }
+  if (!proposal.evidence_detail?.length) {
+    box.appendChild(el('div', 'list-item__meta', 'No check output was recorded for this submission.'));
+    return;
+  }
+  const disclosure = el('details', 'project-evidence');
+  disclosure.appendChild(el('summary', null, 'Check output'));
+  for (const check of proposal.evidence_detail) {
+    const heading = check.ok === false ? `${check.cmd} (failed)` : check.cmd;
+    disclosure.append(el('div', 'project-evidence__command', heading),
+      el('pre', null, check.out || (check.ok === null ? 'No output was recorded.' : 'No output.')));
+    if (check.truncated) disclosure.appendChild(el('div', 'list-item__meta', 'Output excerpt reached its limit.'));
+  }
+  box.appendChild(disclosure);
 }
 
 function projectRow(p) {
@@ -265,19 +422,73 @@ function projectRow(p) {
   reportEl.title = p.last_report || '';
   mainEl.append(el('div', 'list-item__tool', p.title),
     reportEl,
-    el('div', 'list-item__meta', `check ${p.checks} of ${p.max_turns}`),
-    el('div', 'list-item__meta',
-      `${p.spent_chars} of ${p.budget_chars} chars`));
+    ...(p.status === 'stakeholder_review' ? [] : [
+      el('div', 'list-item__meta',
+        `Worker, stint ${p.stint}: check ${p.stint_checks} of ${p.max_turns}, `
+        + `${p.stint_chars} of ${p.budget_chars} chars`),
+      el('div', 'list-item__meta',
+        'A worker limit hands the project back to your agent; it never ends it.')]));
   if ((p.status === 'failed' || p.status === 'cancelled') && p.error) {
     mainEl.appendChild(el('div', 'list-item__sub', p.error));
   }
-  const chip = el('span', 'chip', p.status);
+  if (p.status === 'review' && PROJECT_REVIEW_WHY[p.review_reason]) {
+    mainEl.appendChild(el('div', 'list-item__sub',
+      PROJECT_REVIEW_WHY[p.review_reason]));
+  }
+  if (p.llm_wait) {
+    mainEl.appendChild(el('div', 'list-item__sub', p.llm_wait === 'pause'
+      ? 'Paused while you are chatting; it carries on when you are done.'
+      : 'Waiting for the model, which is busy with another request.'));
+  }
+  /* what a person would otherwise have to dig out of the ledger */
+  if (p.stall_count > 0 && PROJECT_LIVE.includes(p.status)) {
+    mainEl.appendChild(el('div', 'list-item__sub',
+      `Stalled: ${p.stall_count + 1} stints in a row ended on the same report.`));
+  }
+  if (p.budget_chars && p.stint_chars >= PROJECT_OVERRUN * p.budget_chars) {
+    mainEl.appendChild(el('div', 'list-item__sub',
+      `Overran its budget: ${p.stint_chars} of ${p.budget_chars} characters `
+      + `(${(p.stint_chars / p.budget_chars).toFixed(1)}\u00d7).`));
+  }
+  if (p.status === 'stakeholder_review' && p.proposal) {
+    /* the submission, in the owner's words to decide on: what was made, what
+       is NOT done, whose rubric it was held to, and what the agent ran */
+    const box = el('div', 'list-item__proposal');
+    box.appendChild(el('div', 'list-item__sub', 'Your agent submitted this for your review.'));
+    if (p.proposal.summary) box.appendChild(el('div', 'list-item__sub', p.proposal.summary));
+    box.appendChild(el('div', 'list-item__sub', `Not done: ${p.proposal.not_done}`));
+    (p.proposal.notes || []).forEach((n) => box.appendChild(el('div', 'list-item__meta', n)));
+    appendSubmissionEvidence(box, p.proposal);
+    mainEl.appendChild(box);
+  }
+  /* the checklist the agent committed to, whose words each clause is, and the
+     owner's verdict on the accept: the ledger a scrutiny rate is read from */
+  if ((p.criteria || []).length && (PROJECT_FINISHED.includes(p.status)
+      || p.status === 'stakeholder_review')) {
+    const det = el('details', 'list-item__meta');
+    det.appendChild(el('summary', null, `Checklist (${p.criteria.length})`));
+    p.criteria.forEach((c) => det.appendChild(el('div', 'list-item__sub',
+      `${c.origin === 'owner' ? 'You asked' : 'Agent chose'}: ${c.text}`)));
+    mainEl.appendChild(det);
+  }
+  if (p.review_rounds > 0) {
+    mainEl.appendChild(el('div', 'list-item__meta',
+      `You have sent this back ${p.review_rounds} time${p.review_rounds === 1 ? '' : 's'}.`));
+  }
+  const chip = el('span', 'chip', (PROJECT_LABEL[p.status] || p.status).toLowerCase());
   chip.dataset.status = p.status;
   item.append(mainEl, chip);
   const acts = el('div', 'approval__actions');
   const transcript = el('button', 'btn btn--sm btn--ghost', 'Transcript');
   transcript.onclick = () => openProjectTranscript(p);
-  acts.appendChild(transcript);
+  const brief = el('button', 'btn btn--sm btn--ghost', 'Briefing');
+  brief.onclick = () => openProjectBrief(p);
+  acts.append(transcript, brief);
+  if (p.proposal) {
+    const checks = el('button', 'btn btn--sm btn--ghost', "Manager's checks");
+    checks.onclick = () => openProjectChecks(p);
+    acts.appendChild(checks);
+  }
   if (PROJECT_LIVE.includes(p.status)) {
     const stop = el('button', 'btn btn--sm btn--danger-ghost', 'Stop');
     stop.onclick = async () => {
@@ -300,20 +511,80 @@ function projectRow(p) {
     };
     acts.appendChild(stop);
   }
+  /* the stakeholder decides: accept a submission, or send it back (also
+     after accepting: they may change their mind, or want more) */
+  if (p.status === 'stakeholder_review') {
+    const ok = el('button', 'btn btn--sm btn--primary', 'Accept as done');
+    ok.dataset.decision = 'accept';
+    ok.onclick = () => decideProject(p, 'accept', ok);
+    acts.appendChild(ok);
+  }
+  if (p.status === 'stakeholder_review' || p.status === 'done') {
+    const back = el('button', 'btn btn--sm btn--ghost', 'Request changes');
+    back.dataset.decision = 'changes';
+    back.title = 'Send it back to your agent, in your own words';
+    back.onclick = async () => {
+      const note = await askForChanges(p);
+      if (note) decideProject(p, 'changes', back, note);
+    };
+    acts.appendChild(back);
+  }
+  if (p.status === 'stakeholder_review') {
+    const stop = el('button', 'btn btn--sm btn--danger-ghost', 'Stop');
+    stop.onclick = async () => {
+      stop.disabled = true;
+      try { await api(`/api/projects/${p.id}/stop`, { method: 'POST' }); } catch (e) {
+        stop.disabled = false; toast(String(e.message || e), { error: true }); return;
+      }
+      if (state.view === 'projects') draw();
+    };
+    acts.appendChild(stop);
+  }
+  if (PROJECT_FINISHED.includes(p.status) || p.archived > 0) {
+    const archived = p.archived > 0;
+    const btn = el('button', 'btn btn--sm btn--ghost', archived ? 'Restore' : 'Archive');
+    btn.title = archived ? 'Put this back on the list'
+      : 'Move it off the list; its verdict and transcript are kept';
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/projects/${p.id}/${archived ? 'restore' : 'archive'}`,
+          { method: 'POST' });
+      } catch (e) {
+        btn.disabled = false;
+        toast(String(e.message || e), { error: true });
+        return;
+      }
+      if (state.view === 'projects') draw();
+    };
+    acts.appendChild(btn);
+  }
   item.appendChild(acts);
   return item;
 }
 
 async function drawProjects(root) {
   const generation = draw.gen;
-  const rows = (await api('/api/projects')) || [];
+  const [projects, led, archive] = await Promise.all([
+    api('/api/projects'), api('/api/projects/ledger'), api('/api/projects?archived=1'),
+  ]);
   if (generation !== draw.gen) return;
+  const rows = projects || [];
+  const archivedRows = archive || [];
   const sec = el('section', 'section');
   sec.appendChild(pageHead('Projects',
     'Long-running work your agent supervises on its own.'));
-  if (!rows.length) {
+  if (!rows.length && !archivedRows.length) {
     sec.appendChild(emptyState('layers', 'No projects yet',
       'Ask your agent to take on something big and it will run as a project you can follow here.'));
+  }
+  if (led && (led.manager_review || led.awaiting || led.accepted || led.needed_changes)) {
+    const counts = [];
+    if (led.manager_review) counts.push(`${led.manager_review} your agent is deciding on`);
+    if (led.awaiting) counts.push(`${led.awaiting} waiting for your review`);
+    counts.push(`${led.accepted} accepted (${led.as_submitted} as submitted)`,
+      `${led.needed_changes} sent back for changes`);
+    sec.appendChild(el('div', 'field__hint project-ledger', `${counts.join(', ')}.`));
   }
   /* an unknown status still gets a group rather than vanishing */
   const extra = [...new Set(rows.map((r) => r.status))]
@@ -321,11 +592,21 @@ async function drawProjects(root) {
   [...PROJECT_ORDER, ...extra].forEach((status) => {
     const group = rows.filter((r) => r.status === status);
     if (!group.length) return;
-    const gt = el('div', 'group-title', status[0].toUpperCase() + status.slice(1));
+    const gt = el('div', 'group-title', PROJECT_LABEL[status]
+      || status[0].toUpperCase() + status.slice(1));
     gt.appendChild(el('span', 'group-title__count', String(group.length)));
     sec.appendChild(gt);
     group.forEach((p) => sec.appendChild(projectRow(p)));
   });
+  /* archived projects are one click away, never gone */
+  if (archivedRows.length) {
+    const open = !!state.showArchivedProjects;
+    const toggle = el('button', 'btn btn--sm btn--ghost',
+      `${open ? 'Hide' : 'Show'} archived (${archivedRows.length})`);
+    toggle.onclick = () => { state.showArchivedProjects = !open; draw(); };
+    sec.appendChild(el('div', 'group-title')).appendChild(toggle);
+    if (open) archivedRows.forEach((p) => sec.appendChild(projectRow(p)));
+  }
   root.appendChild(sec);
 }
 
@@ -342,10 +623,25 @@ async function drawLibrary(root) {
   (arts || []).forEach((a) => {
     const card = el('a', 'lib-card');
     card.href = `/api/artifacts/${a.id}/raw`;
+    const isImage = /^(png|jpe?g|gif|webp)$/i.test(String(a.kind || '').replace(/^\./, ''));
+    if (isImage) {
+      const thumb = el('img', 'lib-card__thumb');
+      thumb.src = `/api/artifacts/${a.id}/raw?inline=1`;
+      thumb.alt = a.title;
+      thumb.loading = 'lazy';
+      card.appendChild(thumb);
+    }
     card.append(
       el('div', 'lib-card__label', `Artifact • ${new Date(a.created_at * 1000)
         .toLocaleDateString()}`),
       el('div', 'lib-card__name', a.title));
+    if (isImage) {
+      /* the lightbox the chat's images use */
+      card.onclick = (e) => {
+        e.preventDefault();
+        openLightbox(`/api/artifacts/${a.id}/raw?inline=1`, a.title, card.href);
+      };
+    }
     if (/\.(md|markdown|txt|text|csv|json|log)$/i.test(a.title || '')) {
       card.onclick = async (e) => {
         e.preventDefault();
@@ -390,9 +686,14 @@ async function drawApprovals(root) {
          releasable wherever its request is visible, not only from the
          source chat's inline card. */
       const acts = el('div', 'approval__actions');
+      const secret = a.unattended ? null : approvalSecret(a.tool, a.args);
+      if (secret) acts.appendChild(secret);
       const decide = async (decision) => {
+        const body = approvalDecision(decision, secret);
+        if (!body) return;
         try {
-          await api(`/api/approvals/${a.id}`, { body: { decision } });
+          await api(`/api/approvals/${a.id}`, { body });
+          if (secret) secret.value = '';
           acts.remove();
           chip.className = chipCls(false, decision);
           chip.textContent = DECISION_LABEL[decision] || decision;
@@ -402,7 +703,10 @@ async function drawApprovals(root) {
       const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
       deny.onclick = () => decide('deny');
       acts.append(deny);
-      if (a.unattended) {
+      if (a.unattended && a.tool === 'settings.set' && a.class === 'sensitive-write') {
+        mainEl.appendChild(el('div', 'list-item__meta',
+          'Ask in a chat to approve this settings change.'));
+      } else if (a.unattended) {
         /* a project runs unattended: only a standing permission can be
            honoured, so that is the one way to say yes */
         const standing = el('button', 'btn btn--sm btn--primary', 'Allow always');
@@ -443,10 +747,45 @@ const INTEREST_SHOWN = 6;
    evidence folded away under "From N messages" as quoted lines you can
    click through to, and Remove. A long list shows the newest few first. */
 async function drawInterests(group) {
+  /* what you want to hear about, in your own words: the Feed researches
+     these first (the topics your chats suggest come after) */
+  const addForm = el('form', 'interest-add');
+  const addLabel = el('label', null, 'Add something you want to hear about');
+  const addId = 'interest-add-input';
+  addLabel.htmlFor = addId;
+  const addInput = el('input');
+  addInput.id = addId;
+  addInput.maxLength = 120;
+  addInput.autocomplete = 'off';
+  addInput.placeholder = 'e.g. new open-weight language models';
+  const addBtn = el('button', 'btn btn--primary btn--sm', 'Add');
+  addBtn.type = 'submit';
+  const addRow = el('div', 'field__row');
+  addRow.append(addInput, addBtn);
+  addForm.append(addLabel, addRow, el('div', 'field__hint',
+    'Your Feed looks these up on the web and writes about what is new, with the source. '
+    + 'Topics from your chats are researched after yours.'));
+  addForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const topic = addInput.value.trim();
+    if (!topic) { addInput.focus(); return; }
+    addBtn.disabled = true;
+    try {
+      await api('/api/interests', { method: 'POST', body: { topic } });
+    } catch (error) {
+      addBtn.disabled = false;
+      toast(error.message, { error: true });
+      return;
+    }
+    addForm.remove();
+    list.remove();
+    await drawInterests(group);
+  };
+  group.appendChild(addForm);
   const list = el('div', 'interest-list');
   group.appendChild(list);
   const empty = () => el('p', 'field__hint',
-    'No interests yet. They appear after your agent has read a few of your chats overnight.');
+    'No interests yet. Add one above, or they appear after your agent has read a few of your chats overnight.');
   try {
     const rows = await api('/api/interests');
     if (!rows.length) list.appendChild(empty());
@@ -462,7 +801,8 @@ async function drawInterests(group) {
       if (dormant) {
         status.title = 'Seen once so far. It becomes active when it comes up on another day.';
       }
-      meta.append(el('span', 'chip', INTEREST_KIND[row.kind] || row.kind), status);
+      meta.append(el('span', 'chip', row.source === 'owner' ? 'You asked for this'
+        : (INTEREST_KIND[row.kind] || row.kind)), status);
       const last = Math.max(0, ...row.evidence.map((e) => e.created_at));
       if (last) {
         meta.appendChild(el('span', 'interest-row__when', `last mentioned ${ago(last)}`));

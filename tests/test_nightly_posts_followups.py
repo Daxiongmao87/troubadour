@@ -21,6 +21,8 @@ def test_nightly_posts_followups():
         store = Store(path)
         uid = store.create_user('first@example.test', 'password123')
         other = store.create_user('other@example.test', 'password123')
+        # A pre-post database also predates the discovery queue.
+        store._conn.execute('DROP TABLE feed_notice_items')
         store._conn.execute('DROP TABLE feed_items')
         store._conn.execute(_FEED_SCHEMA.replace(",'post'", ''))
         old = store.feed_add(uid, 'needs_you', 'Approval', '', ref_id=77)
@@ -43,8 +45,15 @@ def test_nightly_posts_followups():
         record, = store.interest_list(uid, now)
         assert record['evidence'][0]['seq'] == event['seq']
         assert not store.interest_list(other, now)
+        # the Feed writes researched posts: a search is configured and the
+        # card cites the item it was shown
+        import sys as _sys
+        from pathlib import Path as _P
+        _sys.path.insert(0, str(_P(__file__).resolve().parent))
+        from _feedkit import research_on
+        item = research_on(feed_posts.config, feed_posts.research, store, uid, topic='hiking trails')
         with patch.object(feed_posts.client, 'chat', return_value={'content': json.dumps([
-            {'title': 'Plan the hike', 'body': 'I can help plan your hike.', 'actionable': True}
+            {'title': 'Trail reopens', 'body': 'The ridge trail reopened.', 'source_url': item}
         ])}) as complete:
             feed_posts.generate(store, uid, settings)
             feed_posts.generate(store, uid, settings)
@@ -59,14 +68,14 @@ def test_nightly_posts_followups():
         # 'post' AND ref_id = 1`), so a fresh seed must not re-create what the
         # migration deletes: one state for one logical row, not one per
         # install path.
-        # The account had no feed, so the nightly pass filed the onboarding
-        # set (server/onboarding.py, oldest-first here) once, then the one
-        # generated card; the repeated 'Plan the hike' was refused.
+        # The account had no feed, so the pass filed the onboarding set
+        # (server/onboarding.py, oldest-first here) once, then the one
+        # researched card; the second pass found nothing new and wrote nothing.
         seeded = [bool(a) for _t, _b, a in reversed(onboarding.CARDS)]
         assert len(posts) == len(seeded) + 1, posts
         assert [row['ref_id'] for row in posts] == [None] * len(posts), posts
-        assert [bool(row['actionable']) for row in posts] == seeded + [True], posts
-        assert posts[-1]['title'] == 'Plan the hike', posts
+        assert [bool(row['actionable']) for row in posts] == seeded + [False], posts
+        assert posts[-1]['title'] == 'Trail reopens', posts
         rows_expected = len(posts) + 1   # the posts plus the old approval row
         engine = Engine(store, manager=None, hub=Hub())
         with patch.object(interests.client, 'chat', return_value={'content': json.dumps({
@@ -83,7 +92,8 @@ def test_nightly_posts_followups():
         assert len(store.feed_list(uid)) == rows_expected
         assert not store.interest_retire(other, record['id'])
         assert store.interest_retire(uid, record['id'])
-        assert not Store(path).interest_list(uid, now)
+        # only the topic the test stated for the Feed's research is left
+        assert [r['topic'] for r in Store(path).interest_list(uid, now)] == ['hiking trails']
         store.interest_record(uid, 'Portal 2', 'watch', 'active', record['evidence'], now, 'steam')
         search = Mock(status_code=200)
         search.json.return_value = {"items": [{"id": 620, "name": "Portal 2"}]}
@@ -102,9 +112,12 @@ def test_nightly_posts_followups():
                 interests.check_external(store, engine, uid, store.settings_get(uid), now)
                 interests.check_external(store, engine, uid, store.settings_get(uid), now)
             assert fetch.call_count == 2
-        last = store.events_after(chat)[-1]
-        assert last["type"] == "assistant_message" and "50% off" in last["payload"]["text"]
-        assert len(store.feed_list(uid)) == rows_expected
+        # #16 changes the delivery contract: a grounded sale is now a
+        # sourced Feed discovery with a queued digest, not its own chat ping.
+        rows = store.feed_list(uid)
+        assert "50% off" in rows[-1]["title"] and len(rows) == rows_expected + 1
+        assert "50% off" not in str(store.events_after(chat)[-1]["payload"])
+        assert not any("50% off" in item["title"] for item in store.feed_since(uid, 0))
         print("PASS migration, scoping, authored posts, ledger, gated check-in and Steam sale")
 
 

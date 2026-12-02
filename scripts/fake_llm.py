@@ -79,16 +79,29 @@ async def _sse(message: dict[str, Any]):
     streams in FAKE_STREAM_CHUNK pieces spaced by FAKE_STREAM_DELAY_S;
     tool_calls arrive whole in one delta (arguments not fragmented)."""
     delay = float(os.environ.get("FAKE_STREAM_DELAY_S", "0"))
-    content = message.get("content") or ""
-    for piece in (_chunks(content) if content else []):
-        yield "data: " + json.dumps(
-            {"choices": [{"delta": {"content": piece}}]}) + "\n\n"
-        if delay:
-            await asyncio.sleep(delay)
+    for channel in ("reasoning_content", "content"):
+        text = message.get(channel) or ""
+        for piece in (_chunks(text) if text else []):
+            yield "data: " + json.dumps(
+                {"choices": [{"delta": {channel: piece}}]}) + "\n\n"
+            if delay:
+                await asyncio.sleep(delay)
     calls = message.get("tool_calls")
     if calls:
-        yield "data: " + json.dumps({"choices": [{"delta": {"tool_calls":
-            [_tc(c, i) for i, c in enumerate(calls)]}}]}) + "\n\n"
+        for i, spec in enumerate(calls):
+            rendered = _tc(spec, i)
+            if not spec.get("fragment_arguments"):
+                frames = [rendered]
+            else:
+                args = rendered["function"]["arguments"]
+                rendered["function"]["arguments"] = ""
+                frames = [rendered] + [
+                    {"index": i, "function": {"arguments": part}} for part in _chunks(args)]
+            for frame in frames:
+                yield "data: " + json.dumps({"choices": [{"delta": {"tool_calls":
+                    [frame]}}]}) + "\n\n"
+                if spec.get("fragment_arguments") and delay:
+                    await asyncio.sleep(delay)
     yield "data: [DONE]\n\n"
 
 

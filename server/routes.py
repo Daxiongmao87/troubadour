@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from agentcore import prompts, skills as skills_mod
-from . import config, security, uploads
+from . import config, feed_posts, research, security, uploads
 from .auth import user_from_request
 from .deps import engine, manager, store, vault
 from .db import StoreError
@@ -21,7 +21,13 @@ log = logging.getLogger("troubadour.routes")
 
 KIND_TYPES = {"md": "text/markdown", "txt": "text/plain",
               "html": "text/html", "json": "application/json",
-              "py": "text/x-python", "sh": "text/x-shellscript"}
+              "py": "text/x-python", "sh": "text/x-shellscript",
+              "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+              "gif": "image/gif", "webp": "image/webp"}
+#: Types a tab or dialog may render in place (``?inline=1``). Images only:
+#: inline same-origin SVG or HTML would run script against the session, so
+#: they stay downloads, as on the attachment route.
+INLINE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 
 def _err(status: int, detail: str):
@@ -124,6 +130,18 @@ def interests_list(request: Request):
     return rows
 
 
+@router.post("/interests")
+def interest_add(body: dict, request: Request):
+    """The owner says what they want to hear about; the Feed researches it."""
+    user = user_from_request(request)
+    try:
+        rid = store.interest_state(user["id"], (body or {}).get("topic"),
+                                   int(time.time()))
+    except StoreError as exc:
+        return _err(400, str(exc))
+    return {"ok": True, "id": rid}
+
+
 @router.delete("/interests/{interest_id}")
 def interest_delete(interest_id: int, request: Request):
     """Remove an inferred interest from future scheduled work."""
@@ -131,46 +149,6 @@ def interest_delete(interest_id: int, request: Request):
     if not store.interest_retire(user["id"], interest_id):
         return _err(404, "interest not found")
     return {"ok": True}
-
-
-@router.get("/projects")
-def projects_list(request: Request):
-    """The signed-in account's projects and their supervision ledger.
-
-    A bare array, the same listing shape as ideas and artifacts:
-    app.js consumes /api/projects with rows.length/rows.map, and a
-    wrapper object here made the Projects tab draw "No projects
-    yet." over live rows (gh #72, caught by the pixel suite).
-    """
-    user = user_from_request(request)
-    return store.project_list(user["id"])
-
-
-@router.post("/projects/{project_id}/stop")
-def project_stop(project_id: int, request: Request):
-    """Stop a project; cancelled wins over any late verdict."""
-    user = user_from_request(request)
-    row = store.project_get_for(user["id"], project_id)
-    if row is None:
-        return _err(404, "project not found")
-    store.project_set(project_id, {"status": "cancelled",
-                                   "next_check_at": 0,
-                                   "finished_at": time.time()})
-    engine.stop(user["id"], row["chat_id"])
-    return {"ok": True}
-
-
-@router.get("/projects/{project_id}/events")
-def project_events(project_id: int, request: Request):
-    """A project's transcript, for the Projects tab's viewer."""
-    user = user_from_request(request)
-    row = store.project_get_for(user["id"], project_id)
-    if row is None:
-        return _err(404, "project not found")
-    return {"title": row["title"], "status": row["status"],
-            "events": [{"type": e["type"], "payload": e["payload"],
-                        "ts": e["created_at"]}
-                       for e in store.events_after(row["chat_id"], 0)]}
 
 
 @router.put("/settings")
@@ -188,7 +166,10 @@ def settings_put(body: dict, request: Request):
                             "cross_chat_reads", "context_window",
                             # gh #75: the optional subagent endpoint.
                             "subagent_base_url", "subagent_api_key",
-                            "subagent_model")
+                            "subagent_model",
+                            # who gets the model first; requests at once
+                            "user_first", "llm_concurrency",
+                            "subagent_concurrency", "scrolling_headlines")
                            if k in body})
     except StoreError as exc:
         return _err(400, str(exc))
@@ -405,7 +386,7 @@ def ideas_list(request: Request):
 
 @router.get("/feed")
 def feed_list_route(request: Request, after: int = 0,
-                    before: int = 0, limit: int = 0):
+                    before: int = 0, limit: int = 0, unread: bool = False, focus: int = 0):
     """The newest page of the feed, newest-first, plus its unread count.
 
     gh #61: one read of the page and one COUNT off the index, where the
@@ -419,7 +400,8 @@ def feed_list_route(request: Request, after: int = 0,
     # One row more than the page: the extra is what proves there is an
     # older page, without a second query to ask the question.
     rows = store.feed_list(user["id"], after_id=after, limit=size + 1,
-                           before_id=before or None)
+                           before_id=before or None, content_only=True,
+                           unread_only=unread)
     has_more = len(rows) > size
     if has_more:
         rows = rows[1:]
@@ -427,10 +409,17 @@ def feed_list_route(request: Request, after: int = 0,
     # sees which hearts are already filled without a read per card.
     liked = set(store.feed_liked_ids(user["id"]))
     items = [dict(r, liked=r["id"] in liked) for r in reversed(rows)]
+    focused = (store.feed_list(user["id"], after_id=focus - 1, before_id=focus + 1,
+                               limit=1, content_only=True) if focus > 0 else [])
     return {"items": items,
-            "unseen": store.feed_unseen(user["id"]),
+            "focused": dict(focused[0], liked=focus in liked) if focused else None,
+            "unseen": store.feed_unseen(user["id"], content_only=True),
             "prompt": store.feed_prompt_get(user["id"]),
             "has_more": has_more,
+            # what the Feed researches, so the page can say so (and say when
+            # the server has no search to research with)
+            "research": research.enabled(),
+            "topics": feed_posts.research_topics(store, user["id"]),
             "next_before_id": rows[0]["id"] if has_more and rows else None}
 
 
@@ -604,7 +593,9 @@ def cron_add(body: dict, request: Request):
     try:
         return {"id": store.cron_add(user["id"], body.get("prompt", ""),
                                      body.get("cron", ""),
-                                     active=body.get("active", True))}
+                                     expires=body.get("expires"),
+                                     active=body.get("active", True),
+                                     once=bool(body.get("once")))}
     except Exception as exc:
         return _err(400, str(exc))
 
@@ -670,7 +661,7 @@ def artifacts_list(request: Request):
 
 
 @router.get("/artifacts/{artifact_id}/raw")
-def artifact_raw(artifact_id: int, request: Request):
+def artifact_raw(artifact_id: int, request: Request, inline: int = 0):
     user = user_from_request(request)
     row = store.artifact_get(artifact_id)
     if row is None or row["user_id"] != user["id"]:
@@ -679,8 +670,10 @@ def artifact_raw(artifact_id: int, request: Request):
     if not path.is_file():
         return _err(404, "file missing")
     kind = (row["kind"] or "").lstrip(".").lower()
-    return FileResponse(path, media_type=KIND_TYPES.get(
-        kind, "application/octet-stream"), filename=row["title"],
+    media = KIND_TYPES.get(kind, "application/octet-stream")
+    return FileResponse(path, media_type=media, filename=row["title"],
+        content_disposition_type=("inline" if inline and media in INLINE_TYPES
+                                  else "attachment"),
         headers={"X-Content-Type-Options": "nosniff",
                  "Content-Security-Policy": security.RAW_CSP})
 
@@ -773,19 +766,15 @@ def skill_get(skill_id: str, request: Request):
 @router.post("/skills")
 def skill_add(body: dict, request: Request):
     user = user_from_request(request)
-    sid = (body.get("skill_id") or "").strip()
-    if not sid or any(c in sid for c in "/\\.") or ".." in sid:
-        return _err(400, "invalid skill_id")
-    # gh #46: the description is interpolated into front matter; a
-    # newline would smuggle extra keys -- flatten it to one line.
-    desc = ((body.get("description") or "")
-            .replace("\r", " ").replace("\n", " "))
-    skills_dir = Path(config.SANDBOX_ROOT) / str(user["id"]) / "config" \
-        / ".troubadour" / "skills" / sid
-    skills_dir.mkdir(parents=True, exist_ok=True)
-    (skills_dir / "SKILL.md").write_text(
-        f"---\nname: {sid}\ndescription: {desc}\n"
-        f"---\n{body.get('body', '')}\n")
+    # the same writer the agent's skill.write uses (agentcore/skills.py):
+    # a folder-name id, the description flattened to one line (gh #46: a
+    # newline in front matter would smuggle keys)
+    try:
+        skills_mod.write_skill(config.SANDBOX_ROOT, user["id"],
+                               (body.get("skill_id") or "").strip(),
+                               body.get("description"), body.get("body"))
+    except ValueError as exc:
+        return _err(400, f"invalid skill: {exc}")
     skills_mod.sync(store, config.SANDBOX_ROOT, user["id"])
     return {"ok": True}
 
@@ -819,6 +808,16 @@ def skill_delete(skill_id: str, request: Request):
     return {"ok": True}
 
 
+@router.get("/chats/{chat_id}/streaming")
+def chat_streaming(chat_id: int, request: Request):
+    """Return the signed-in chat's current provisional blocks."""
+    user = user_from_request(request)
+    if store.chat_get(user["id"], chat_id) is None:
+        return _err(404, "chat not found")
+    return JSONResponse(engine.streams.snapshot(chat_id),
+                        headers={"Cache-Control": "no-store"})
+
+
 @router.get("/approvals")
 def approvals_list(request: Request):
     user = user_from_request(request)
@@ -829,8 +828,11 @@ def approvals_list(request: Request):
 def approval_resolve(approval_id: int, body: dict, request: Request):
     user = user_from_request(request)
     try:
-        engine.resolve_approval(user["id"], approval_id,
-                                body.get("decision", "deny"))
+        decision = body.get("decision", "deny")
+        if "secret" in body:
+            engine.resolve_approval(user["id"], approval_id, decision, secret=body["secret"])
+        else:
+            engine.resolve_approval(user["id"], approval_id, decision)
     except LookupError:
         return _err(404, "approval not found")
     except Exception as exc:

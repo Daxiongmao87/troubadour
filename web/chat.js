@@ -130,13 +130,12 @@ function drawChat(root) {
   const submit = () => {
     const text = ta.value.trim();
     if (!text && !pending.length) return;
-    /* gh #74: never a silent no-op. With the socket down the draft
-       stays exactly where it is and the banner says what is wrong. */
+    /* gh #74: never a silent no-op. With the socket down the message
+       goes to the outbox: kept on this device, shown as waiting, and
+       sent by itself, in order, when the connection returns. */
     if (!sendFrame(text, pending.slice())) {
-      setConn('reconnecting…');
-      toast('not sent — reconnecting; your draft is still here',
-        { error: true });
-      return;
+      outboxAdd(state.chatId, text, pending.slice());
+      reconnectNow();      /* the row says it is waiting; the line, the socket */
     }
     ta.value = '';
     pending.length = 0;
@@ -172,7 +171,7 @@ function drawChat(root) {
   state.events = state.events.filter((e) => e.chat_id !== state.chatId);
   /* gh #74: rows the server has never seen ride across redraws; the
      engine's queue is refetched below and owns the rest. */
-  state.queued = state.queued.filter((e) => e.sending || e.failed);
+  state.queued = state.queued.filter((e) => e.sending || e.failed || e.offline);
   const qcid = state.chatId;
   const evidenceSeq = state.evidenceSeq;
   state.evidenceSeq = null;
@@ -255,10 +254,9 @@ function pinOrPill(sc, wasBottom) {
    chat-13-shaped rows). The fill is chunked across rAF tasks: append
    rows up to RENDER_CHUNK_MS per frame, continue on the next frame.
    fillGen cancels a stale fill when a newer render takes over;
-   appendEvent/streamAppend see `filling` and re-enter renderChat so a
-   live row can never splice into a half-filled list (the provisional
-   stream bubble is then rebuilt by the next delta - same loss contract
-   as a mid-turn reload, see streamAppend). renderQueued defers to fill
+   appendEvent sees `filling` and restarts rendering. Provisional blocks
+   wait for the finish of the fill before restoring their live position.
+   renderQueued defers to fill
    end; done (boot scroll restore) fires after the last row. A row whose
    render throws becomes a visible placeholder - one bad event cannot
    stop the fill or wedge the filling guard. */
@@ -306,6 +304,7 @@ function renderChat(done) {
     actFlush((node) => inner.appendChild(node));
     if (wasBottom) pinOrPill(sc, true);
     filling = false;
+    renderStreamBlocks();
     renderQueued();
     pinOrPill(sc, wasBottom);
     markStalePictures();
@@ -464,6 +463,7 @@ function renderQueued() {
        module-level list; only the owning chat paints them. */
     if (item.chat && item.chat !== state.chatId) continue;
     const cls = 'queued-row'
+      + (item.offline ? ' queued-row--offline' : '')
       + (item.sending ? ' queued-row--sending' : '')
       + (item.failed ? ' queued-row--failed' : '');
     const row = el('div', cls);
@@ -475,7 +475,13 @@ function renderQueued() {
         item.attachments.map((a) => a.name).join(', ')));
     }
     const acts = el('div', 'queued-row__acts');
-    if (item.sending) {
+    if (item.offline) {
+      acts.append(el('span', 'queued-row__meta', 'waiting for a connection'));
+      const drop = el('button', 'queued-row__btn', '✕');
+      drop.title = 'Do not send this message';
+      drop.onclick = () => outboxDrop(item.qid);
+      acts.append(drop);
+    } else if (item.sending) {
       acts.append(el('span', 'queued-row__meta', 'sending…'));
     } else if (item.failed) {
       acts.append(el('span', 'queued-row__meta', 'not delivered'));
@@ -513,6 +519,106 @@ function renderQueued() {
     inner.appendChild(row);
   }
   if (pinned && sc) sc.scrollTop = sc.scrollHeight;
+}
+
+/* The outbox: messages written with no connection. They live in
+   localStorage (so a reload or a closed app keeps them), belong to the
+   account that wrote them (by email: /api/me carries no id), show as "waiting for a connection" rows, and
+   are sent in order the moment a socket opens -- the open chat's over its
+   own socket, any other chat's over a short side socket. An item leaves
+   storage before it is sent and returns if the send cannot happen, so a
+   crash mid-flush can lose the send attempt, never duplicate it. */
+function outboxRead() {
+  try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); }
+  catch (e) { return []; }
+}
+
+function outboxWrite(list) {
+  try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(list)); }
+  catch (e) { /* storage full or private mode: the rows stay in memory */ }
+}
+
+function outboxAdd(chat, text, atts) {
+  outboxWrite([...outboxRead(), {
+    oid: Date.now() * 100 + Math.floor(Math.random() * 100), chat, text,
+    attachments: (atts || []).map((a) => ({ id: a.id, name: a.name })),
+    who: state.user && state.user.email }]);
+  outboxPaint();
+}
+
+function outboxDrop(oid) {
+  outboxWrite(outboxRead().filter((o) => o.oid !== oid));
+  outboxPaint();
+}
+
+function outboxPaint() {
+  state.queued = state.queued.filter((x) => !x.offline);
+  const who = state.user && state.user.email;
+  for (const o of outboxRead()) {
+    if (!who || o.who !== who) continue;
+    state.queued.push({ qid: o.oid, text: o.text, chat: o.chat,
+      attachments: o.attachments || [], offline: true });
+  }
+  renderQueued();
+}
+
+function outboxFrame(o) {
+  const f = { type: 'user_message', text: o.text };
+  if (o.attachments && o.attachments.length) {
+    f.attachments = o.attachments.map((a) => a.id);
+  }
+  return f;
+}
+
+/* Send one other chat's waiting messages over a socket of its own; after=
+   the far future, so the server replays nothing back. */
+function outboxSide(chat, items) {
+  return new Promise((resolve) => {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    let ws;
+    try {
+      ws = new WebSocket(`${proto}://${location.host}/ws/chat/${chat}`
+        + `?after=${Number.MAX_SAFE_INTEGER}`);
+    } catch (e) { resolve(false); return; }
+    let settled = false;
+    const end = (ok) => { if (!settled) { settled = true; resolve(ok); } };
+    const timer = setTimeout(() => { end(false); try { ws.close(); } catch (e) { /* gone */ } }, 8000);
+    ws.onopen = () => {
+      clearTimeout(timer);
+      items.forEach((o) => ws.send(JSON.stringify(outboxFrame(o))));
+      end(true);
+      setTimeout(() => ws.close(), 1500);
+    };
+    ws.onerror = () => { clearTimeout(timer); end(false); };
+  });
+}
+
+let outboxBusy = false;
+async function outboxFlush() {
+  if (outboxBusy || !state.user) return;
+  const all = outboxRead();
+  const mine = all.filter((o) => o.who === state.user.email);
+  if (!mine.length) return;
+  outboxBusy = true;
+  outboxWrite(all.filter((o) => o.who !== state.user.email));
+  const back = [];
+  try {
+    const chats = [...new Set(mine.map((o) => o.chat))];
+    for (const chat of chats) {
+      const items = mine.filter((o) => o.chat === chat);
+      if (chat === state.chatId && state.ws && state.ws.readyState === 1) {
+        for (const o of items) {
+          if (!sendFrame(o.text, o.attachments || [])) back.push(o);
+        }
+      } else if (!(await outboxSide(chat, items))) {
+        back.push(...items);
+      }
+    }
+  } finally {
+    if (back.length) outboxWrite([...outboxRead(), ...back]);
+    outboxBusy = false;
+    outboxPaint();
+  }
 }
 
 /* gh #20: placeholder rows painted synchronously; draw() removes them

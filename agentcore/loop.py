@@ -14,13 +14,15 @@ import shlex
 import tempfile
 import time
 
-from . import client, prompts, skills as skills_mod, tools, vision
+from . import account_settings, cards, client, llm_gate, prompts, skills as skills_mod, tools, vision
 from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _ratio, _request_chars, _RECALIBRATE, _RETRY_SLACK,
                       _window)
+from .streaming import StreamRound
 from .summary import _summary_head
 from .fit import _fit, _FIT_STATUS
 from .fold import _is_image, _maybe_compact, _replay
+from server.storage.base import StoreError
 
 log = logging.getLogger("troubadour.agent")
 
@@ -258,6 +260,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     cfg = dict(cfg)
     cfg["_gate"] = gate
     cfg["_depth"] = depth
+    cfg["_card_emit"] = emit
     # gh #46: refresh the skills view before the prompt is built, so
     # a SKILL.md the agent wrote last turn -- by fs.write, shell, any
     # tool -- is in this turn's catalog. Sync failure is visible, not
@@ -269,7 +272,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             emit("status", {"text": f"skill sync failed: {exc}"})
     policy = cfg.get("policy", "standard")
     system = {"role": "system",
-              "content": prompts.system(user_id, store)}
+              "content": prompts.system(user_id, store,
+                                        vision=_vision_mode(cfg),
+                                        web=cfg.get("_web") is not None,
+                                        capabilities=cfg.get("_engine") is not None)}
+    if cfg.get("_project_brief"):
+        system["content"] += "\n\n" + cfg["_project_brief"]
     replayed, t_turns, summary = _replay(store, chat_id)
     head = [system] + _summary_head(summary)
     messages = head + replayed
@@ -313,36 +321,15 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # again and again.
     fit_told: set = set()
 
-    # gh #38: per-call reasoning accumulator. on_delta runs only
-    # inside client.chat(), so rebinding think at the top of each
-    # loop pass gives every LLM call its own thinking event.
-    def _new_think():
-        return {"text": "", "t0": None, "t1": None}
-    think = _new_think()
-    def on_delta(piece, channel="content"):
-        """Stream one chunk on its channel; abort the call if Stop
-        fired (gh #23: pre-fix, stop was only checked between whole
-        calls). gh #38: reasoning chunks carry channel="reasoning"
-        and never join the content bubble; content frames keep the
-        old payload (absent channel = content, back-compatible)."""
+    def check_stream_stop():
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
             raise _StopStream()
-        if channel == "reasoning":
-            think["text"] += piece
-            now = time.monotonic()
-            if think["t0"] is None:
-                think["t0"] = now
-            think["t1"] = now
-            emit("assistant_delta", {"text": piece,
-                                     "channel": "reasoning"})
-        else:
-            emit("assistant_delta", {"text": piece})
 
     while True:
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
-            emit("assistant_message", {"text": "Stopped."})
+            emit("assistant_message", {"text": "Stopped.", "harness": True})
             return
         if not depth and cfg.get("compact_enabled", True):
             # gh #58: the gate #49 never had. Every tool round appends
@@ -373,11 +360,17 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 if kind not in fit_told:
                     fit_told.add(kind)
                     emit("status", {"text": _FIT_STATUS[kind]})
-        think = _new_think()
+        blocks = StreamRound(emit, check_stream_stop)
+        # the gate may make this call wait (the person's own turn, a busy
+        # model); say so in the transcript, once per wait
+        cfg["_chat_id"] = chat_id
+        cfg["_wait_note"] = lambda why: emit("status", {"text": why})
         try:
             resp = client.chat(cfg, messages, schemas,
-                               on_delta=on_delta)
+                               on_delta=blocks)
+            check_stream_stop()
         except client.LLMError as exc:
+            blocks.end(discard=True)
             if (_vision_mode(cfg) == "auto" and not img_stripped
                     and _has_img_parts(messages)
                     and "LLM HTTP 4" in str(exc)
@@ -387,6 +380,19 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 img_stripped = True
                 emit("status", {"text": "model rejected images — "
                                         "sent text only"})
+                # The user was told; the model was not, and replay will not
+                # bring the images back, so the chat would stay silently text
+                # only. Tell the model now, and keep it in this chat's context
+                # (an engine row flagged keep, which replay retains).
+                note = ("[harness note] Images were removed from this request "
+                        "because the model endpoint rejected them; from here "
+                        "on this chat is text-only. Do not claim to see any "
+                        "image or screenshot.")
+                messages.append({"role": "user", "content": note})
+                emit("user_message", {
+                    "text": note, "source": "engine", "keep": True,
+                    "row": "Images removed: this model endpoint does not "
+                           "accept them"})
                 continue
             if (cfg.get("_fallback") and not fell_back
                     and not tools_ran and _fallback_eligible(exc)):
@@ -452,9 +458,16 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # resend, so this cannot loop.
                 continue
             raise
-        except _StopStream:
-            emit("assistant_message", {"text": "Stopped."})
+        except (_StopStream, llm_gate.Stopped):
+            blocks.end()
+            for kind in ("thinking", "text"):
+                if blocks.text(kind):
+                    emit("thinking" if kind == "thinking" else "assistant_partial",
+                         {"text": blocks.text(kind), "block_id": blocks.id(kind),
+                          **blocks.stats(kind)})
+            emit("assistant_message", {"text": "Stopped.", "harness": True})
             return
+        blocks.end()
         if schemas:
             # gh #58: one calibration sample per call, measured
             # against the exact array that was sent -- before the
@@ -464,12 +477,10 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         # gh #38: one thinking event per LLM call, above the reply it
         # precedes. ms is the observed reasoning-delta window; a
         # non-stream endpoint gives no timing, so ms is 0 there.
-        rtext = think["text"] or (resp.get("reasoning") or "")
+        rtext = blocks.text("thinking") or (resp.get("reasoning") or "")
         if rtext:
-            ms = (int((think["t1"] - think["t0"]) * 1000)
-                  if think["t0"] is not None else 0)
-            emit("thinking", {"text": rtext, "ms": ms,
-                              "words": len(rtext.split())})
+            emit("thinking", {"text": rtext, "block_id": blocks.id("thinking"),
+                              "ms": 0, "words": len(rtext.split()), **blocks.stats("thinking")})
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
         if not calls:
@@ -493,23 +504,38 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                + (f" (finish_reason={fr})"
                                   if fr else "")})
                 return
-            payload = {"text": content}
+            payload = {"text": content, "block_id": blocks.id("text")}
             if turn_atts:
                 payload["attachments"] = turn_atts
             emit("assistant_message", payload)
             return
+        if blocks.id("text"):
+            emit("block_end", {"block_id": blocks.id("text"), "kind": "text", "discard": True})
         messages.append({"role": "assistant", "content": content,
                          "tool_calls": [
                              {"id": c["id"], "type": "function",
                               "function": {"name": c["name"],
-                                           "arguments": c["arguments"]}}
+                                           "arguments": (json.dumps(cards.REPLAY_ARGS)
+                                                         if c["name"] == cards.NAME
+                                                         else c["arguments"])}}
                              for c in calls]})
-        for c in calls:
+        for index, c in enumerate(calls):
             name = c["name"]
+            block_id = blocks.id(index)
+            raw = c["arguments"] or "{}"
             try:
-                args = json.loads(c["arguments"] or "{}")
-            except json.JSONDecodeError:
-                args = {}
+                args = json.loads(raw)
+            except (TypeError, ValueError):
+                args = None
+            if not isinstance(args, dict):
+                result = "Tool arguments must be a JSON object. Correct them and try again."
+                emit("tool_call", {"call_id": c["id"], "name": name,
+                                   "args": {}, "invalid_arguments": (
+                                       "[invalid card schema]" if name == cards.NAME else raw[:4000]),
+                                   "block_id": block_id})
+                emit("tool_result", {"call_id": c["id"], "ok": False, "output": result})
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+                continue
             while sandbox.get_takeover(user_id):
                 if not takeover_notified:
                     # gh #59: the row is persisted, so it has to
@@ -521,17 +547,33 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     takeover_notified = True
                 time.sleep(10)
             takeover_notified = False
-            cls = tools.TOOL_CLASS.get(name, "write")
+            try:
+                cls = tools.tool_class(name, args)
+            except (StoreError, ValueError):
+                emit("tool_call", {"call_id": c["id"], "name": name, "args": {},
+                                   "block_id": block_id})
+                result = "Invalid settings proposal. Use only fields in the tool schema."
+                emit("tool_result", {"call_id": c["id"], "ok": False, "output": result})
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+                continue
+            fresh = name == "settings.set" and cls == "sensitive-write"
             decision = "allow"
-            if cls != "read" and not store.grant_check(user_id, name):
+            if cls != "read" and (fresh or not store.grant_check(user_id, name)):
                 if cls == "sensitive-write" or policy == "cautious":
                     purpose = tools.approval_purpose(user_id, name,
-                                                     args, store)
-                    decision = gate(name, cls, args, purpose)
+                                                     cards.REPLAY_ARGS if name == cards.NAME
+                                                     else args, store)
+                    decision = gate(name, cls,
+                                    cards.REPLAY_ARGS if name == cards.NAME else args,
+                                    purpose)
                     if decision == "always":
-                        store.grant_add(user_id, name)
+                        if fresh:
+                            decision = "deny"
+                        else:
+                            store.grant_add(user_id, name)
             emit("tool_call", {"call_id": c["id"], "name": name,
-                               "args": args})
+                               "args": cards.REPLAY_ARGS if name == cards.NAME else args,
+                               "block_id": block_id})
             try:
                 # gh #49: an exception between the tool_call event
                 # and its result used to escape run_turn and leave
@@ -542,14 +584,30 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # sees the failure and the log replays well-formed.
                 if decision == "deny":
                     ok, out = False, "user denied"
+                elif fresh:
+                    secret = decision["secret"] if isinstance(decision, dict) else None
+                    try:
+                        ok = True
+                        out = json.dumps(account_settings.apply(
+                            store, user_id, args, secret=secret, approved=True))
+                    except (StoreError, ValueError) as exc:
+                        ok, out = False, str(exc)
+                    finally:
+                        secret = None
+                        decision = None
                 else:
                     ok, out = tools.execute(user_id, name, args,
                                             store, sandbox, cfg,
                                             chat_id)
             except Exception as exc:  # noqa: BLE001
                 ok, out = False, f"no result: {exc!r}"
-            emit("tool_result", {"call_id": c["id"], "ok": bool(ok),
-                                 "output": str(out)[:4000]})
+            raw_out = str(out)
+            result_pl = {"call_id": c["id"], "ok": bool(ok),
+                         "output": raw_out[:4000]}
+            if len(raw_out) > 4000:
+                result_pl["truncated"] = True
+                result_pl["output_chars"] = len(raw_out)
+            emit("tool_result", result_pl)
             tools_ran = True
             if ok and name in ("chat.list", "chat.read"):
                 # gh #47: chat reads are read-class (gate-free), so
@@ -569,10 +627,28 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                              "content": f"ok={ok} {out}"[:6000]})
             if ok and name == "message.attach":
                 try:
-                    turn_atts.append(json.loads(str(out)))
+                    row = json.loads(str(out))
                 except ValueError:
-                    pass
+                    row = None
+                if row:
+                    turn_atts.append(row)
+                    # Show it now, not when the turn ends: a worker that
+                    # hits its cap, or a long task, would otherwise show
+                    # nothing (the final message still carries it too).
+                    emit("attachment", {
+                        "attachments": [row],
+                        "caption": str(args.get("caption") or "")[:200]})
             shot = _capture_path(out) if ok else None
             if shot and _vision_mode(cfg) != "off":
                 shot_idx = _attach_shot(messages, sandbox, user_id, shot,
                                         name, shot_idx, emit)
+            if shot and name == "desktop.screenshot":
+                # The caption in _attach_shot tells the model the user sees
+                # this frame; for an explicit screenshot it is now true. (Not
+                # every action's auto-frame: that would store hundreds.)
+                shown, frame = tools.publish_file(
+                    user_id, sandbox, store, cfg, chat_id, shot,
+                    shot.rsplit("/", 1)[-1])
+                if shown:
+                    emit("attachment", {"attachments": [frame],
+                                        "kind": "frame"})

@@ -31,6 +31,9 @@ class ScheduleMixin:
             new_next = self._next_run(cron)
         if active is not None:
             sets.append("active = ?"); vals.append(1 if active else 0)
+            if active:
+                # gh #12: turning a task back on is a fresh start
+                sets.append("failures = 0")
             if active and new_next is None:
                 # re-enable must not replay the missed backlog: an inactive
                 # cron's next_run was never advanced (#39 skip-advance rule)
@@ -55,15 +58,25 @@ class ScheduleMixin:
     # -- crons ------------------------------------------------------------------------
 
     @_rolls_back
-    def cron_add(self, user_id, prompt, cron, expires=None, active=True):
+    def cron_add(self, user_id, prompt, cron, expires=None, active=True, once=False):
+        """``expires`` (epoch seconds) ends the task: it never fires after it.
+        gh #11: the route and the agent's tool could not set it, so a one-off
+        wake-up task fired forever."""
         _text(prompt, "cron prompt", MAX_TEXT, required=True)
         cron = str(cron)
+        if expires is not None:
+            try:
+                expires = float(expires)
+            except (TypeError, ValueError):
+                raise StoreError("expires must be a time (epoch seconds)") from None
+            if expires <= self._now():
+                raise StoreError("expires must be in the future")
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO crons (user_id, prompt, cron, next_run, "
-                "expires, created_at, active) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "expires, created_at, active, once) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, prompt, cron, self._next_run(cron), expires,
-                 self._now(), 1 if active else 0))
+                 self._now(), 1 if active else 0, 1 if once else 0))
             self._conn.commit()
             return cur.lastrowid
 
@@ -87,7 +100,8 @@ class ScheduleMixin:
     def cron_list(self, user_id):
         rows = self._conn.execute(
             "SELECT id, prompt, cron, next_run, expires, created_at, "
-            "active FROM crons WHERE user_id = ? ORDER BY next_run",
+            "active, failures, last_status, once FROM crons WHERE user_id = ? "
+            "ORDER BY next_run",
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
@@ -109,7 +123,7 @@ class ScheduleMixin:
     def crons_due(self, now=None):
         now = now or time.time()
         rows = self._conn.execute(
-            "SELECT id, user_id, prompt, cron, next_run, expires "
+            "SELECT id, user_id, prompt, cron, next_run, expires, once "
             "FROM crons WHERE next_run <= ? AND active = 1 AND "
             "(expires IS NULL OR expires > ?)",
             (now, now)).fetchall()
@@ -151,6 +165,40 @@ class ScheduleMixin:
                 "WHERE id = ?", (status, self._now(), run_id))
             self._conn.commit()
             return cur.rowcount > 0
+
+    @_rolls_back
+    def cron_outcome(self, cron_id, status, *, limit, backoff_max):
+        """gh #12: record how a run ended and return what that means.
+
+        ok/silent reset the failure count. error/timeout/misconfigured add one;
+        the next run is pushed out to the interval doubled per failure (up to
+        ``backoff_max``), and at ``limit`` failures in a row the task is turned
+        off. Returns {"failures", "disabled", "previous"} (previous: the last
+        status before this one), or None when the cron is gone."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT cron, failures, last_status, active FROM crons WHERE id = ?",
+                (cron_id,)).fetchone()
+            if row is None:
+                return None
+            if status in ("ok", "silent"):
+                self._conn.execute(
+                    "UPDATE crons SET failures = 0, last_status = ? WHERE id = ?",
+                    (status, cron_id))
+                self._conn.commit()
+                return {"failures": 0, "disabled": False, "previous": row["last_status"]}
+            fails = int(row["failures"] or 0) + 1
+            spec = str(row["cron"]).strip()
+            interval = int(spec) if spec.isdigit() else 86400
+            delay = min(interval * (2 ** (fails - 1)), max(backoff_max, interval))
+            disabled = fails >= limit
+            self._conn.execute(
+                "UPDATE crons SET failures = ?, last_status = ?, next_run = "
+                "MAX(next_run, ?), active = CASE WHEN ? THEN 0 ELSE active END "
+                "WHERE id = ?",
+                (fails, status, self._now() + delay, 1 if disabled else 0, cron_id))
+            self._conn.commit()
+            return {"failures": fails, "disabled": disabled, "previous": row["last_status"]}
 
     def cron_runs(self, user_id, cron_id, limit=20):
         """Run history for one cron, newest first (gh #69)."""

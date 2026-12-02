@@ -81,6 +81,38 @@ FEED_PAGE = int(_env("TROUBADOUR_FEED_PAGE", "100"))
 #: is a politeness, this is the bound on what one request may demand.
 FEED_MAX_PAGE = int(_env("TROUBADOUR_FEED_MAX_PAGE", "500"))
 
+#: Web search, for the Feed's research and the assistant's web.search and
+#: web.read tools. Built in: ddgs, a metasearch library that runs inside this
+#: process (Bing, Yahoo and others; nothing to install beside Troubadour).
+#: "off" turns search off: the Feed then writes nothing and the assistant is
+#: not offered the web tools.
+SEARCH = _env("TROUBADOUR_SEARCH", "ddgs").strip().lower()
+#: An operator's own SearXNG-compatible endpoint (its base URL with the JSON
+#: format enabled), searched instead of the built-in one. Trusted: it may be on
+#: a private address. The pages results name are not (server/research.py).
+SEARCH_URL = _env("TROUBADOUR_SEARCH_URL", "").strip().rstrip("/")
+#: The built-in search's region and language (ddgs codes: us-en, uk-en, de-de,
+#: wt-wt for no region).
+SEARCH_REGION = _env("TROUBADOUR_SEARCH_REGION", "us-en").strip()
+#: Let the research fetcher read private addresses. Off, and it should stay
+#: off: a search result must not be able to point the server at its own
+#: network. For a closed lab where the "internet" is internal.
+RESEARCH_ALLOW_PRIVATE = _env("TROUBADOUR_RESEARCH_ALLOW_PRIVATE", "false") == "true"
+#: Interests researched per Feed pass, pages fetched per pass, seconds each
+#: fetch may take, and the most of a page that is read (KB).
+RESEARCH_TOPICS = int(_env("TROUBADOUR_RESEARCH_TOPICS", "4"))
+RESEARCH_FETCH_MAX = int(_env("TROUBADOUR_RESEARCH_FETCH_MAX", "16"))
+#: A result is offered to the Feed writer only when its page could be read to
+#: at least this many characters: a search snippet alone carries no facts, and
+#: the posts written from one said nothing (a "trending list" with no names).
+RESEARCH_EXCERPT_MIN_CHARS = int(_env("TROUBADOUR_RESEARCH_EXCERPT_MIN_CHARS", "400"))
+RESEARCH_TIMEOUT_S = int(_env("TROUBADOUR_RESEARCH_TIMEOUT_S", "10"))
+RESEARCH_PAGE_MAX_KB = int(_env("TROUBADOUR_RESEARCH_PAGE_MAX_KB", "1024"))
+#: Source-page images kept per Feed pass (the page's own og:image, re-encoded
+#: as a bounded JPEG and shown as the card's picture, like a link preview). 0
+#: shows no pictures. Nothing is generated.
+RESEARCH_IMAGES_MAX = int(_env("TROUBADOUR_RESEARCH_IMAGES_MAX", "3"))
+
 # --- Vision -----------------------------------------------------------------
 #: The newest N human turns whose image attachments ride the request as
 #: image content parts (gh #76). Image tokens are paid on every call, so
@@ -119,6 +151,12 @@ SANDBOX_ROOT = str(Path(_env("TROUBADOUR_SANDBOX_ROOT",
 #: beneath UPLOAD_ROOT. The default sits under the sandbox parent so the
 #: sandbox's own state root stays clean; the test suite overrides it to a
 #: private temp dir.
+#: Where the instance keeps its own Android app: the signed APK, its
+#: build record (build.json) and the signing key it was made with
+#: (scripts/build_android.sh). The key never leaves this directory, and
+#: it must be kept: Android installs an update only over an app signed
+#: with the same key.
+ANDROID_DIR = _env("TROUBADOUR_ANDROID_DIR", "./data/android")
 UPLOAD_ROOT = _env("TROUBADOUR_UPLOAD_ROOT",
                    str(Path(SANDBOX_ROOT).parent / "uploads"))
 #: Per-file upload cap in MB. Enforced while streaming: the instant a body
@@ -207,6 +245,11 @@ ENABLE_MESSAGE_ECHO = _env("TROUBADOUR_ENABLE_MESSAGE_ECHO", "true") == "true"
 CRON_ENABLED = _env("TROUBADOUR_CRON_ENABLED", "true") == "true"
 #: Seconds between cron runner passes.
 CRON_TICK_S = int(_env("TROUBADOUR_CRON_TICK_S", "30"))
+#: gh #12: a scheduled task that keeps failing waits longer each time (its
+#: interval doubling, up to CRON_BACKOFF_MAX_S) and is turned off after this
+#: many failures in a row, with one notice to its owner.
+CRON_FAIL_LIMIT = int(_env("TROUBADOUR_CRON_FAIL_LIMIT", "5"))
+CRON_BACKOFF_MAX_S = int(_env("TROUBADOUR_CRON_BACKOFF_MAX_S", "86400"))
 #: Per-LLM-call timeout in seconds.
 LLM_TIMEOUT_S = int(_env("TROUBADOUR_LLM_TIMEOUT_S", "300"))
 #: Advanced char floor on the history a request may carry (gh #49,
@@ -267,8 +310,36 @@ HEARTBEAT_TICK_S = int(_env("TROUBADOUR_HEARTBEAT_TICK_S", "1800"))
 HEARTBEAT_ENABLED = _env("TROUBADOUR_HEARTBEAT_ENABLED", "true") == "true"
 #: Seconds the nightly digest waits for its own turn to finish before
 #: harvesting it (gh #53). A turn still running at the deadline posts
-#: no digest row at all; cadence advances regardless.
-NIGHTLY_WAIT_S = int(_env("TROUBADOUR_NIGHTLY_WAIT_S", "120"))
+#: no digest row at all; cadence advances regardless. Background turns have
+#: no wall-clock cap and retry with backoff (BACKGROUND_*), so this is a
+#: last-resort bound, not a budget: two hours, waited off the loop thread.
+NIGHTLY_WAIT_S = int(_env("TROUBADOUR_NIGHTLY_WAIT_S", "7200"))
+#: How often the Feed researches the account's interests and writes posts
+#: (seconds). The Feed is a news feed: once a day left it empty for a day.
+#: Hold discovery notifications to group posts published close together.
+FEED_NOTIFY_BATCH_S = max(0, int(_env("TROUBADOUR_FEED_NOTIFY_BATCH_S", "120")))
+FEED_REFRESH_S = int(_env("TROUBADOUR_FEED_REFRESH_S", str(4 * 3600)))
+#: A Feed pass that failed (after its model calls' own retries) is due again
+#: this many seconds later, instead of waiting out FEED_REFRESH_S.
+FEED_RETRY_S = int(_env("TROUBADOUR_FEED_RETRY_S", "1800"))
+#: Background model calls (the Feed, the nightly review, interests, the
+#: heartbeat, project workers, scheduled tasks): nobody is waiting, so there is
+#: no wall-clock cap. They stream, and are abandoned only after this many
+#: seconds with no byte at all (every streamed token resets it).
+BACKGROUND_IDLE_S = int(_env("TROUBADOUR_BACKGROUND_IDLE_S", "1800"))
+#: ...and a transient failure (network, timeout, 408/409/425/429/5xx) is
+#: retried this many times, first after BACKGROUND_BACKOFF_S, doubling each
+#: time up to BACKGROUND_BACKOFF_MAX_S (15, 30, 60, 120 s): a reachable server
+#: that struggles. Longer outages are the cool-down below, not a sleeping thread.
+BACKGROUND_RETRIES = int(_env("TROUBADOUR_BACKGROUND_RETRIES", "4"))
+BACKGROUND_BACKOFF_S = int(_env("TROUBADOUR_BACKGROUND_BACKOFF_S", "15"))
+BACKGROUND_BACKOFF_MAX_S = int(_env("TROUBADOUR_BACKGROUND_BACKOFF_MAX_S", "120"))
+#: An endpoint where nothing answers (or still failing after those retries) is
+#: left alone by background work for a cool-down that doubles each time, from
+#: ENDPOINT_COOLDOWN_S up to ENDPOINT_COOLDOWN_MAX_S; the loops try it again
+#: after, so a dead endpoint never holds a thread.
+ENDPOINT_COOLDOWN_S = int(_env("TROUBADOUR_ENDPOINT_COOLDOWN_S", "60"))
+ENDPOINT_COOLDOWN_MAX_S = int(_env("TROUBADOUR_ENDPOINT_COOLDOWN_MAX_S", "1800"))
 #: gh #68: the nightly memory-tidy pass. A file shorter than the
 #: floor gets no LLM call at all; a reply outside
 #: [MIN_RATIO, MAX_RATIO] of the file's current size is discarded -
@@ -279,8 +350,9 @@ MEMORY_TIDY_MIN_RATIO = float(
 MEMORY_TIDY_MAX_RATIO = float(
     _env("TROUBADOUR_MEMORY_TIDY_MAX_RATIO", "1.2"))
 #: Seconds a cron digest waits for its own turn before harvesting
-#: (gh #53); same no-post-while-busy rule.
-CRON_WAIT_S = int(_env("TROUBADOUR_CRON_WAIT_S", "60"))
+#: (gh #53); same no-post-while-busy rule, same two-hour last resort (the
+#: watcher has its own thread).
+CRON_WAIT_S = int(_env("TROUBADOUR_CRON_WAIT_S", "7200"))
 #: How long a page watch the user created by hand (gh #69 graduation)
 #: stays current. A distilled interest expires on its chat evidence;
 #: a manual watch has none, so it carries its own fixed horizon.
@@ -290,16 +362,21 @@ WATCH_TTL_S = int(_env("TROUBADOUR_WATCH_TTL_S", str(365 * 86400)))
 SUBAGENT_ENABLED = _env("TROUBADOUR_SUBAGENT_ENABLED", "false") == "true"
 #: gh #72: how often the project supervision scheduler wakes. Each
 #: due project gets one supervision launch per wake.
+PROJECT_BRIEF_MAX_BYTES = max(1024, int(_env("TROUBADOUR_PROJECT_BRIEF_MAX_BYTES", "12000")))
 PROJECT_TICK_S = int(_env("TROUBADOUR_PROJECT_TICK_S", "15"))
 #: gh #72: backoff ladder (seconds) between supervision checks of a
-#: running project. The last rung is terminal: work that is not
-#: finished gets looked at less often, never abandoned.
+#: running project, restarted by each new stint. The last rung is
+#: terminal: work that is not finished gets looked at less often,
+#: never abandoned.
 PROJECT_BACKOFF = [int(x) for x in
                    _env("TROUBADOUR_PROJECT_BACKOFF", "60,300,1200")
                    .split(",") if x.strip()]
-#: gh #72: per-project ceilings: how many supervision checks a
-#: project may ever receive, and how many characters of
-#: assistant/tool output it may consume in total. Default and cap.
+#: gh #72: the worker's caps *per stint*: how many supervision checks
+#: it may take, and how many characters of assistant/tool output it may
+#: spend, before the project goes back to its manager. These are the
+#: defaults a project starts with; the manager (the main agent) may
+#: widen them for a stint. They bound the worker, never the project:
+#: the manager is told when a stint ends and decides what happens next.
 PROJECT_MAX_TURNS = int(_env("TROUBADOUR_PROJECT_MAX_TURNS", "40"))
 PROJECT_BUDGET_CHARS = int(_env("TROUBADOUR_PROJECT_BUDGET_CHARS",
                                 "200000"))

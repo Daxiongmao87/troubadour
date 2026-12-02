@@ -142,7 +142,7 @@
    "from": "J02-V02",
    "to": "J02-V02",
    "trigger": "send while the socket is down",
-   "expected_before_capture": "not sent; draft stays; toast says so",
+   "expected_before_capture": "the message is kept on the device: a pending row reads \"waiting for a connection\" (it sends by itself when the socket returns), and the composer is cleared for the next message",
    "oracle": [
     "structural"
    ],

@@ -35,7 +35,7 @@ def _ask(settings, prompt):
     """One toolless completion over the file (interests.distill's
     transport; injected in tests so no endpoint is needed)."""
     result = client.chat(
-        dict(settings, timeout=config.NIGHTLY_WAIT_S),
+        dict(settings),
         [{"role": "system", "content": SYSTEM},
          {"role": "user", "content": prompt}])
     return result.get("content") or ""

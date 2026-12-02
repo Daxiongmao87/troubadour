@@ -30,9 +30,10 @@ NAMES_JS = """() => { const out = [];
 
 def seed_rich(store, uid, anchor):
     store.events_append(anchor, "assistant_message", {"text": "hello"})
+    # the Feed tab holds researched posts: more than one page of them
     for i in range(130):
-        store.feed_add(uid, "post" if i % 3 else "found", f"Post {i}", f"body {i}", chat_id=None,
-                       actionable=(i % 5 == 0))
+        store.feed_add(uid, "post", f"Post {i}", f"body {i}", chat_id=None,
+                       sources=[{"title": f"src {i}", "url": f"https://news.example/{i}"}])
     side = store.chat_create(uid, "Deep target", "side")["id"]
     store.events_append(side, "user_message", {"text": "q"})
     store.feed_add(uid, "work_done", "Linked post", "see chat", chat_id=side)
@@ -200,10 +201,12 @@ def j05_e08(ctx):
 
 @edge("J05-E09", vps=("d",))
 def j05_e09(ctx):
+    # a notification from background work (the seeded "work done" row) is not
+    # Feed content: it never shows in the Feed
     pg = ctx.page(); go(ctx, pg, "feed")
-    pg.locator(".feed-row:has-text('Linked post')").click(); pg.wait_for_timeout(900)
-    act = pg.text_content(".thread.is-active .thread__title")
-    return act == "Deep target", act
+    pg.wait_for_selector(".feed-row", timeout=15000)
+    n = pg.locator(".feed-row:has-text('Linked post')").count()
+    return n == 0, f"notification rows in the Feed: {n}"
 
 
 @edge("J05-E10", vps=("m",))
@@ -551,7 +554,7 @@ def j09_e12(ctx):
                gap: next.top - save.bottom,
                sameRow: Math.abs(key.getBoundingClientRect().top - row.querySelector('input').getBoundingClientRect().top) < 4,
                over: document.documentElement.scrollWidth - innerWidth }; }""")
-    want = ["LLM endpoint", "Agent", "Proactive", "Interests", "Memory files", "Secrets", "Appearance"]
+    want = ["LLM endpoint", "Agent", "Proactive", "Interests", "Memory files", "Secrets", "Android app", "Appearance"]
     ctx.shot(pg)
     ok = m["order"] == want and m["rail"] == want and m["ledes"] and m["gap"] >= 24 and m["sameRow"] and m["over"] <= 0
     return ok, json.dumps({k: v for k, v in m.items() if k != "rail"})

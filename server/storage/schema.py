@@ -52,7 +52,16 @@ class SchemaMixin:
                 subagent_base_url TEXT NOT NULL DEFAULT '',
                 subagent_api_key TEXT NOT NULL DEFAULT '',
                 subagent_model TEXT NOT NULL DEFAULT '',
+                user_first TEXT NOT NULL DEFAULT 'pause',
+                feed_research_last REAL NOT NULL DEFAULT 0,
+                llm_concurrency INTEGER NOT NULL DEFAULT 0,
+                subagent_concurrency INTEGER NOT NULL DEFAULT 0,
+                scrolling_headlines INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS heartbeat_observations (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                observations TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS chats (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -198,6 +207,21 @@ class SchemaMixin:
                 created_at REAL NOT NULL,
                 started_at REAL,
                 finished_at REAL,
+                manager_chat_id INTEGER,
+                stint INTEGER NOT NULL DEFAULT 1,
+                stint_checks INTEGER NOT NULL DEFAULT 0,
+                stint_chars INTEGER NOT NULL DEFAULT 0,
+                review_reason TEXT,
+                notified_at REAL NOT NULL DEFAULT 0,
+                prev_report TEXT,
+                ask TEXT,
+                archived REAL NOT NULL DEFAULT 0,
+                stall_count INTEGER NOT NULL DEFAULT 0,
+                audit_objection TEXT,
+                criteria TEXT,
+                proposal TEXT,
+                stakeholder_note TEXT,
+                review_rounds INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
             """
@@ -217,6 +241,27 @@ class SchemaMixin:
             "FOREIGN KEY (item_id) REFERENCES feed_items(id) "
             "ON DELETE CASCADE)")
         self._migrate_feed_posts()
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS feed_notice_items (
+                item_id INTEGER PRIMARY KEY REFERENCES feed_items(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                watch_id INTEGER,
+                settled INTEGER NOT NULL DEFAULT 0,
+                summary_id INTEGER REFERENCES feed_items(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS feed_notice_waiting
+                ON feed_notice_items(user_id, settled);
+            CREATE INDEX IF NOT EXISTS feed_notice_summary
+                ON feed_notice_items(summary_id);
+            """
+        )
+        columns = {row["name"] for row in self._conn.execute(
+            "PRAGMA table_info(feed_notice_items)")}
+        if "watch_id" not in columns:
+            self._conn.execute("ALTER TABLE feed_notice_items ADD COLUMN watch_id INTEGER")
+        self._conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS feed_notice_watch "
+                           "ON feed_notice_items(user_id, watch_id)")
         # gh #38: first additive migration in this store (sqlite has
         # no ADD COLUMN IF NOT EXISTS): the duplicate-column try/
         # except guard is the convention future columns follow.
@@ -283,6 +328,10 @@ class SchemaMixin:
             # ends and stays hidden until then; the nightly pass keeps
             # a second cadence for the compose half.
             "ALTER TABLE feed_items ADD COLUMN deliver_at REAL",
+            # Where a researched card's facts came from: a JSON list of
+            # {title, url, published}. A card the writer could not source
+            # has none, and the UI shows no source line for it.
+            "ALTER TABLE feed_items ADD COLUMN sources TEXT",
             "ALTER TABLE settings ADD COLUMN nightly_compose_last "
             "REAL NOT NULL DEFAULT 0",
             # gh #75: optional endpoint for subagents only. Blank =
@@ -294,6 +343,61 @@ class SchemaMixin:
             "TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE settings ADD COLUMN subagent_model "
             "TEXT NOT NULL DEFAULT ''",
+            # Who gets the model first when a chat and background work share
+            # it, and how many requests each endpoint takes at once
+            # (0 = no limit). See agentcore/llm_gate.py.
+            "ALTER TABLE settings ADD COLUMN user_first "
+            "TEXT NOT NULL DEFAULT 'pause'",
+            # when the Feed last researched and wrote (its own cadence)
+            "ALTER TABLE settings ADD COLUMN feed_research_last "
+            "REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE settings ADD COLUMN llm_concurrency "
+            "INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE settings ADD COLUMN scrolling_headlines "
+            "INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE settings ADD COLUMN subagent_concurrency "
+            "INTEGER NOT NULL DEFAULT 0",
+            # A project's worker is capped per stint and reports to the
+            # manager (the chat that created it). A stint ending in a
+            # done claim, a request for input or its cap parks the
+            # project in review until the manager decides.
+            "ALTER TABLE projects ADD COLUMN manager_chat_id INTEGER",
+            "ALTER TABLE projects ADD COLUMN stint INTEGER NOT NULL "
+            "DEFAULT 1",
+            "ALTER TABLE projects ADD COLUMN stint_checks INTEGER NOT "
+            "NULL DEFAULT 0",
+            "ALTER TABLE projects ADD COLUMN stint_chars INTEGER NOT "
+            "NULL DEFAULT 0",
+            "ALTER TABLE projects ADD COLUMN review_reason TEXT",
+            "ALTER TABLE projects ADD COLUMN notified_at REAL NOT NULL "
+            "DEFAULT 0",
+            "ALTER TABLE projects ADD COLUMN prev_report TEXT",
+            # The owner's own words for what they asked (the spec is the
+            # manager's reading of it), whether the project is archived
+            # (when), how many stints in a row ended with the same report,
+            # and the independent reader's objection to an accept.
+            "ALTER TABLE projects ADD COLUMN ask TEXT",
+            "ALTER TABLE projects ADD COLUMN archived REAL NOT NULL "
+            "DEFAULT 0",
+            "ALTER TABLE projects ADD COLUMN stall_count INTEGER NOT NULL "
+            "DEFAULT 0",
+            "ALTER TABLE projects ADD COLUMN audit_objection TEXT",
+            # The checklist the manager committed to at the start (JSON:
+            # [{text, origin}]); what the manager submitted for stakeholder
+            # review (JSON); the stakeholder's words when they asked for
+            # changes; and how many times they have.
+            "ALTER TABLE projects ADD COLUMN criteria TEXT",
+            "ALTER TABLE projects ADD COLUMN proposal TEXT",
+            "ALTER TABLE projects ADD COLUMN stakeholder_note TEXT",
+            "ALTER TABLE projects ADD COLUMN review_rounds INTEGER NOT NULL "
+            "DEFAULT 0",
+            # gh #12: a cron's consecutive failures (reset by a success) and
+            # its last run's outcome, so it backs off, stops, and shows it.
+            "ALTER TABLE crons ADD COLUMN failures INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE crons ADD COLUMN last_status TEXT",
+            # gh #11: a one-off task (a wake-up after a restart): it fires the
+            # first time it is due -- also late, after downtime -- then turns off
+            "ALTER TABLE crons ADD COLUMN once INTEGER NOT NULL DEFAULT 0",
         ):
             try:
                 self._conn.execute(stmt)

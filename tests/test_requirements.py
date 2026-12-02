@@ -30,7 +30,7 @@ RESULTS: list[tuple[str, bool]] = []
 #: import name -> the requirement that provides it
 PROVIDES = {"fastapi": "fastapi", "starlette": "starlette", "uvicorn": "uvicorn",
             "websockets": "websockets", "requests": "requests", "PIL": "pillow",
-            "multipart": "python-multipart"}
+            "multipart": "python-multipart", "ddgs": "ddgs"}
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:

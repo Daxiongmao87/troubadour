@@ -123,8 +123,11 @@ class FakeStore:
         # alone - prefs_never("") is the empty section.
         return ""
 
-    def feed_list(self, user_id, after_id=0, limit=None, before_id=None):
+    def feed_list(self, user_id, after_id=0, limit=None, before_id=None, **kw):
         return [{"id": 1, "kind": "post", "title": "seed card", "body": ""}]
+
+    def feed_source_urls(self, user_id, limit=300):
+        return set()
 
     def feed_prompt_get(self, user_id):
         return "be concise"
@@ -155,7 +158,9 @@ class FakeStore:
         return []
 
     def interest_list(self, user_id, now):
-        return []
+        # one topic the owner stated, so the Feed has something to research
+        return [{"id": 9, "topic": "astronomy", "kind": "interest", "state": "active",
+                 "source": "owner", "created_at": 1, "evidence": []}]
 
     def paused(self, user_id):
         return False
@@ -200,20 +205,29 @@ def suppression_parts():
     fake2 = FakeStore(never)
     seen = {}
 
+    item = "https://news.example/sky"
+
     def generate_chat(settings, messages, **kw):
         seen["user"] = messages[-1]["content"]
         return {"content": json.dumps([
             {"title": "Night sky photography", "body": "clear skies this week",
-             "actionable": False},
+             "source_url": item},
             {"title": "Best hiking boots", "body": "for the trails",
-             "actionable": True},
+             "source_url": item},
         ])}
 
+    from server import config, research
+    saved = (config.SEARCH, config.SEARCH_URL, research.search, research.fetch_excerpt)
+    config.SEARCH, config.SEARCH_URL = "ddgs", "http://search.invalid"
+    research.search = lambda q, limit=6: [{"title": "Sky", "url": item,
+                                           "snippet": "clear skies", "published": ""}]
+    research.fetch_excerpt = lambda u: {"title": "Sky", "text": "clear skies. " + "The forecast holds dry and bright for the week ahead. " * 9, "image": ""}
     client.chat = generate_chat
     try:
         feed_posts.generate(fake2, 1, {})
     finally:
         client.chat = real_chat
+        config.SEARCH, config.SEARCH_URL, research.search, research.fetch_excerpt = saved
     check("generate context carries the Never list",
           "Hiking" in seen.get("user", ""),
           f"user={str(seen.get('user', ''))[:80]}")
@@ -400,7 +414,7 @@ def ui_part():
         pg.wait_for_selector(".modal__card", timeout=4000)
         note = pg.locator(".field__note").first.inner_text()
         check("the modal says what each kind creates",
-              "Feed" in note and "Goals" in note, f"note={note[:80]}")
+              "main chat" in note and "Goals" in note, f"note={note[:80]}")
         pg.screenshot(path="/tmp/tb69_spec_modal.png")
         pg.select_option(".modal__card select", "cron")
         pg.locator(".modal__card .field:has-text('Every') input").fill(

@@ -31,6 +31,11 @@ network except the calls you configure.
   messages queued behind a running turn, markdown and code rendering, image
   attachments (downscaled before they reach the model), replay-exact resume
   after a reload or a dropped connection.
+- **Web search built in.** The assistant searches the web and reads pages with
+  its own `web.search` and `web.read` tools, and the *Feed* researches what is
+  new in your interests, every post citing its source. It runs inside Troubadour
+  (the [ddgs](https://github.com/deedy5/ddgs) library): no search service to set
+  up, no API key.
 - **Your agent works while you are away.** A *Feed* of posts written for you, an
   *Ideas* tab, a *Goals* tab, scheduled tasks, long-running *Projects*, a
   nightly review, and a *Proactive* dial (off, important only, all) with quiet
@@ -44,6 +49,13 @@ network except the calls you configure.
 - **Bring your own model.** Base URL, key and model are set per account in
   Settings; an optional separate endpoint for sub-agents; automatic history
   compaction sized to your context window.
+- **Works on a bad connection.** The interface and the last data you saw stay
+  usable when the server is slow or unreachable, and messages you send meanwhile
+  wait in an outbox and go out by themselves.
+- **Its own Android app.** Your server builds, signs and serves an Android app
+  (`scripts/build_android.sh`): the same interface, opening at once even
+  offline, with notifications from your Feed. No app store, no push service,
+  no GitHub involved. See [`android/README.md`](android/README.md).
 - **No build step.** The front end is vanilla HTML, CSS and JavaScript served
   from `web/`.
 
@@ -101,6 +113,8 @@ win). Copy `.env.example` to `.env` and edit. Every variable is documented in
 | `TROUBADOUR_DB_PATH` | `./data/troubadour.db` | The SQLite database (kept `0600`). |
 | `TROUBADOUR_SANDBOX_ROOT` | `./data/sandboxes` | Where each account's desktop files live. |
 | `TROUBADOUR_SANDBOX_MODE` | `always-on` | `elastic` starts sandboxes lazily and stops idle ones. |
+| `TROUBADOUR_SEARCH` | `ddgs` | Built-in web search for the Feed and the assistant; `off` turns it off. Queries go to public search engines from this server. |
+| `TROUBADOUR_SEARCH_URL` | none | Search your own SearXNG-compatible endpoint instead of the built-in search. |
 
 ### Running it as a service behind HTTPS
 
@@ -115,13 +129,38 @@ TROUBADOUR_REGISTRATION=closed        # or keep it open on a trusted LAN
 A minimal systemd unit:
 
 ```ini
+[Unit]
+# a version that cannot start gives up after 5 tries in 5 minutes instead of
+# restarting every few seconds forever (systemctl reset-failed to try again)
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
 [Service]
 User=troubadour
 WorkingDirectory=/opt/troubadour
 EnvironmentFile=/etc/troubadour.env
 ExecStart=/opt/troubadour/.venv/bin/python -m server.main
 Restart=always
+RestartSec=5
 ```
+
+`GET /healthz` answers 200 when the server and its database are up, for a
+monitor or a reverse proxy health check.
+
+### The Android app
+
+Build the app on the server (Docker required):
+
+```bash
+scripts/build_android.sh
+```
+
+Android visitors are then offered it, and Settings has a download. The app asks
+for the server address on first launch (whatever address you reach the server
+at: LAN, VPN or a domain, http or https), or takes it from the server's page. Back up
+`data/android/`: it holds the key every future update must be signed with.
+Re-run the script after updating Troubadour. Details in
+[`android/README.md`](android/README.md).
 
 ## Security in one paragraph
 

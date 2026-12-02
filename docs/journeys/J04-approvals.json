@@ -155,8 +155,8 @@
    "id": "J04-E09",
    "from": "J04-V01",
    "to": "J04-V04",
-   "trigger": "decide from the Feed needs_you row",
-   "expected_before_capture": "Feed row and chat card both resolve",
+   "trigger": "a card is waiting; open the Feed",
+   "expected_before_capture": "the approval is not in the Feed (it lives in its chat and the Approvals tab); the Feed badge does not count it",
    "oracle": [
     "structural"
    ],

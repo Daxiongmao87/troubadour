@@ -1,9 +1,15 @@
 """OpenAI-compatible chat client. Plain requests, streaming optional."""
 import json
+import logging
+import re
 import threading
 import time
 
 import requests
+
+from . import llm_gate
+
+log = logging.getLogger("troubadour.client")
 
 
 class LLMError(RuntimeError):
@@ -81,7 +87,7 @@ def _post(cfg, messages, tools, stream, want_usage=True, max_tokens=None):
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     timeout = cfg.get("timeout", 300)
     last = None
-    for _ in range(2):
+    for _ in range(1 if cfg.get("_single_attempt") else 2):
         try:
             return requests.post(
                 url,
@@ -224,6 +230,9 @@ def _collect_stream(resp, on_delta):
                     slot["name"] = fn["name"]
                 if fn.get("arguments"):
                     slot["arguments"] += fn["arguments"]
+                tool_delta = getattr(on_delta, "tool_delta", None)
+                if tool_delta and (fn.get("name") or fn.get("arguments")):
+                    tool_delta(tc.get("index", 0), slot["name"], fn.get("arguments") or "")
     tool_calls = [calls[k] for k in sorted(calls)]
     return {"content": content or None,
             "reasoning": reason or None,
@@ -236,6 +245,137 @@ def _collect_stream(resp, on_delta):
 
 
 def chat(cfg, messages, tools=None, on_delta=None, max_tokens=None):
+    """One chat completion, through the gate (see :mod:`agentcore.llm_gate`):
+    it may wait for the person's own turn or for a free slot first, and holds
+    its slot until the whole reply (stream included) has been read.
+
+    A request the person is waiting on (``_priority`` "user") fails fast, as
+    it always did: they see the error and can retry. Optional decisions
+    can also request a single attempt with their caller's timeout. Other
+    background work is held to a different rule
+    (:func:`_chat_background`): no wall-clock cap, and a transient failure is
+    retried with exponential backoff instead of ending the job.
+    """
+    if cfg.get("_priority") == "user" or cfg.get("_single_attempt"):
+        with llm_gate.slot(cfg):
+            return _chat_request(cfg, messages, tools, on_delta, max_tokens)
+    return _chat_background(cfg, messages, tools, on_delta, max_tokens)
+
+
+def _background_policy():
+    """(idle seconds, retries, first delay, delay ceiling, cool-down first,
+    cool-down ceiling) from the server's config when it is there, else the
+    same defaults."""
+    try:
+        from server import config as c
+        return (c.BACKGROUND_IDLE_S, c.BACKGROUND_RETRIES,
+                c.BACKGROUND_BACKOFF_S, c.BACKGROUND_BACKOFF_MAX_S,
+                c.ENDPOINT_COOLDOWN_S, c.ENDPOINT_COOLDOWN_MAX_S)
+    except Exception:  # noqa: BLE001 - agentcore used on its own
+        return 1800, 4, 15, 120, 60, 1800
+
+
+# Endpoints that background work found down: base url -> (failures, until).
+# While cooling off, a background call fails at once (its job ends and the
+# loop tries again later) instead of a thread sleeping in backoff for each of
+# them: live, 264 accounts pointed at endpoints that no longer exist, and
+# in-thread backoff held every job slot.
+_down: dict = {}
+_down_lock = threading.Lock()
+
+
+def _unreachable(exc) -> bool:
+    """Nothing answered at all (refused, no such host, no connection)."""
+    s = str(exc)
+    return any(k in s for k in ("Connection refused", "NewConnectionError",
+                                "NameResolutionError", "Failed to resolve",
+                                "Name or service not known", "ConnectTimeout",
+                                "No route to host"))
+
+
+def endpoint_cooling(url) -> float:
+    """Seconds until a background call may try this endpoint again (0 = now)."""
+    with _down_lock:
+        entry = _down.get(_bkey({"base_url": url}))
+    return max(0.0, entry[1] - time.time()) if entry else 0.0
+
+
+def _mark_down(cfg, first, ceiling):
+    k = _bkey(cfg)
+    with _down_lock:
+        fails = (_down.get(k) or (0, 0))[0] + 1
+        wait = min(first * (2 ** (fails - 1)), ceiling)
+        _down[k] = (fails, time.time() + wait)
+    return wait
+
+
+def _mark_up(cfg):
+    with _down_lock:
+        _down.pop(_bkey(cfg), None)
+
+
+def transient(exc) -> bool:
+    """True for a failure another attempt may not meet: the network, a
+    timeout, a cut-off stream, the server busy or failing (408, 409, 425,
+    429, 5xx). A refusal of the request itself (other 4xx: bad request,
+    context too long, bad key) is the same on every attempt."""
+    s = str(exc)
+    if s.startswith("network error") or "timed out" in s.lower():
+        return True
+    m = re.search(r"LLM HTTP (\d{3})", s)
+    return bool(m) and (m.group(1) in ("408", "409", "425", "429")
+                        or m.group(1).startswith("5"))
+
+
+def _chat_background(cfg, messages, tools, on_delta, max_tokens):
+    """A background request: streamed, so the only time limit is SILENCE
+    (no byte for ``idle`` seconds; every streamed token resets it), whatever
+    timeout the caller passed.
+
+    Failures back off at two levels. A server that answers but struggles
+    (timeout, 429, 5xx) is retried within the call: first delay, doubling, to
+    the ceiling (minutes, not an hour). An endpoint where nothing answers, or
+    one still failing after those retries, is marked down for a cool-down that
+    doubles each time (a minute, up to 30): until it ends, background calls to
+    it fail at once, their jobs end, and the loops try again later. Backoff,
+    without parking a thread per job on a dead endpoint. Stop, when the caller
+    has one, ends a wait between attempts."""
+    idle, retries, first, ceiling, cool, cool_max = _background_policy()
+    left = endpoint_cooling(cfg.get("base_url"))
+    if left > 0:
+        raise LLMError(f"network error: endpoint down, cooling off ({left:.0f}s left)")
+    c = dict(cfg, timeout=idle)
+    sink = on_delta or (lambda *_: None)
+    stop = cfg.get("_stop")
+    for attempt in range(retries + 1):
+        try:
+            with llm_gate.slot(cfg):
+                out = _chat_request(c, messages, tools, sink, max_tokens)
+            _mark_up(cfg)
+            return out
+        except (LLMError, requests.RequestException, ValueError) as exc:
+            err = exc if isinstance(exc, LLMError) else \
+                LLMError(f"network error: {exc}")
+            if transient(err) and (_unreachable(err) or attempt >= retries):
+                wait = _mark_down(cfg, cool, cool_max)
+                log.warning("background model endpoint %s down (%s); background "
+                            "calls to it pause %ds", cfg.get("base_url"),
+                            str(err)[:120], wait)
+                raise err from exc
+            if attempt >= retries or not transient(err):
+                raise err from exc
+            delay = min(first * (2 ** attempt), ceiling)
+            log.warning("background model call failed (%s); retry %d of %d "
+                        "in %ds", str(err)[:160], attempt + 1, retries, delay)
+            if stop is not None:
+                if stop.wait(delay):
+                    raise llm_gate.Stopped() from exc
+            else:
+                time.sleep(delay)
+    raise LLMError("unreachable")  # the loop returns or raises
+
+
+def _chat_request(cfg, messages, tools=None, on_delta=None, max_tokens=None):
     """One chat completion. Returns {content, reasoning, tool_calls:
     [{id,name,arguments}]}: reasoning is the model's thinking channel,
     None when the endpoint has none (#38). Streams SSE when on_delta is

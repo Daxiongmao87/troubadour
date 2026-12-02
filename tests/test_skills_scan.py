@@ -3,7 +3,7 @@
 The skills foundation shipped unwired: skills.scan() had zero callers
 (agent-authored SKILL.md never reaches the catalog), no Settings UI,
 no enable toggle path, POST interpolates description into front matter
-unescaped (a description carrying "\\n---\\n" smuggles keys), read_skill
+unescaped (a description carrying "\\n---\\n" smuggles keys), skill.read
 returns the body unbounded, and DELETE unlinks the DB row but not the
 directory (so any sync resurrects it).
 
@@ -13,7 +13,7 @@ Checks:
  3. sync drops rows whose directory is gone.
  4. POST escapes description: newlines stripped, no smuggled
     front-matter keys in the written file.
- 5. read_skill caps the body (~32 KB) with a truncation notice.
+ 5. skill.read caps the body (~32 KB) with a truncation notice.
  6. GET /api/skills returns every skill incl. disabled, with
     `enabled` flags (UI list source).
  7. PUT /api/skills/{id} {enabled:false} persists; catalog (prompt)
@@ -172,7 +172,7 @@ def main():
                   keys <= {"name", "description"},
                   repr(fm[:120]))
 
-        # 5: read_skill body cap
+        # 5: skill.read body cap
         sid = "bigskill"
         d = sand / str(uid) / "config" / ".troubadour" / "skills" / sid
         d.mkdir(parents=True, exist_ok=True)
@@ -180,9 +180,9 @@ def main():
             f"---\nname: {sid}\ndescription: big\n---\n"
             + ("x" * 70) * 700)   # ~49 KB body
         cfg = {"sandbox_root": str(sand)}
-        ok5, out5 = tools.execute(uid, "read_skill", {"skill_id": sid},
+        ok5, out5 = tools.execute(uid, "skill.read", {"skill_id": sid},
                                   store, None, cfg, 0)
-        check("5 read_skill caps body",
+        check("5 skill.read caps body",
               ok5 and len(out5) <= 40000
               and "truncat" in out5.lower(), f"len={len(out5)}")
 

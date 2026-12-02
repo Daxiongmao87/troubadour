@@ -488,7 +488,7 @@ try:
         max_output_tokens=1000, compact_margin_tokens=500)
     check("8a the summariser is asked for a bounded answer",
           bool(ep.summarizer_kw)
-          and ep.summarizer_kw[0].get("max_tokens") == 2000,
+          and ep.summarizer_kw[0].get("max_tokens") == 2400 + 4096,
           f"kw={ep.summarizer_kw[:1]}")
 
     #    8b the endpoint that ignores max_tokens still cannot write a
@@ -507,7 +507,7 @@ try:
     stored = len(sm[-1]["payload"]["text"]) if sm else None
     sts = [str(p.get("text", "")) for t, p in evs if t == "status"]
     check("8b a runaway summary is clamped and the fold still fits",
-          bool(sm) and stored is not None and stored <= 6400
+          bool(sm) and stored is not None and stored <= 7680
           and any(s.startswith("Compacted the earlier conversation to "
                                "fit") for s in sts)
           and not any("still over budget" in s for s in sts)
@@ -515,27 +515,25 @@ try:
           f"stored={stored} sts={sts[:1]}")
 
     #    8c the fold goes deeper when the contract depth cannot fit: the
-    #    recent turns are giants, so keeping two of them busts the
-    #    budget and keeping one clears it. 10500 - 1500 = 9000 tokens at
-    #    ratio 4.0: two giants measure ~12.4k, one ~7.4k.
+    #    first tail is the newest ~20% (here about four turns), which busts the
+    #    budget; the next is ~10% (two turns), which clears it.
     uid8c = new_user("escalate@x.io")
     ep = ToolEndpoint(rounds=0)
     client.chat = ep.chat
     cid = store.chat_create(uid8c, "escalate")["id"]
-    seed(cid, 2, size=60)
-    seed(cid, 3, start=3, size=10000)
+    seed(cid, 20, size=1500)
     LOGS.lines.clear()
-    evs = run(uid8c, cid, "keep going", ep, context_window=10500,
+    evs = run(uid8c, cid, "keep going", ep, context_window=7000,
               token_ratio=4.0, max_output_tokens=1000,
               compact_margin_tokens=500)
     sm = summaries(cid)
     last = ep.turn_calls[-1] if ep.turn_calls else []
     flat = " ".join(str(m.get("content") or "") for m in last)
     sts = [str(p.get("text", "")) for t, p in evs if t == "status"]
-    check("8c the fold goes deeper when deeper reaches the budget",
-          len(sm) == 1 and any("keep=1" in line for line in LOGS.lines)
+    check("8c the fold goes deeper when the 20% tail cannot fit and the 10% tail can",
+          len(sm) == 1 and any("tail_share=0.10" in line for line in LOGS.lines)
           and any("folding deeper" in line for line in LOGS.lines)
-          and "turn 4 question" not in flat and "turn 5 question" in flat
+          and "turn 20 question" in flat and "turn 17 question" not in flat
           and "keep going" in flat
           and not any("still over budget" in s for s in sts),
           f"summaries={len(sm)} sts={sts[:1]} "

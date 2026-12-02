@@ -1,0 +1,205 @@
+/* The phone side of the web UI: the offline layer's switches, deep links,
+   and the Android app, offered.
+
+   One UI, several shells: the Android app is this same web/ bundled into an
+   APK (android/README.md), so features never live here or in the shell --
+   only what differs by where the UI runs. Who this is for, and every path,
+   are written down first: docs/personas.md ("The Android app") and
+   docs/journeys/J13-android-app.json.
+
+   - registerOffline(): the service worker (sw.js) that keeps the UI and the
+     last data seen usable on a bad connection, in browsers on https. (The app
+     keeps its own copy, on http too: android/.../ApiCache.java.)
+   - forgetLocal(): sign-out leaves none of the account's data on the device.
+   - #feed, #chat, ... open that tab (the app's notifications use it).
+   - offerApp(): on an Android phone in the browser, offer this server's APK
+     once it has built one; inside the app, offer a newer build only when it
+     can install (same signing key).
+   - In the app: "Change server" (troubadour://setup). In the browser: "Open
+     in the app" (troubadour://connect?server=...), which hands this address
+     to the app so nobody has to type it.
+
+   The app names itself in its user agent: "TroubadourAndroid/<web build>
+   TroubadourSigner/<key id>". */
+const APP_UA = /TroubadourAndroid\/([0-9a-f]+)/;
+const SIGNER_UA = /TroubadourSigner\/([0-9a-z]+)/;
+const OFFER_DISMISSED = 'tb-app-offer-dismissed';
+const OUTBOX_KEY = 'tb-outbox';
+const DATA_CACHE = 'tb-data-v1';
+
+function inAndroidApp() {
+  const m = navigator.userAgent.match(APP_UA);
+  return m ? m[1] : null;
+}
+
+function appSigner() {
+  const m = navigator.userAgent.match(SIGNER_UA);
+  return m ? m[1] : null;
+}
+
+/* The link that opens the app with this server's address filled in. */
+function connectLink() {
+  return `troubadour://connect?server=${encodeURIComponent(location.origin)}`;
+}
+
+function registerOffline() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  navigator.serviceWorker.register('/sw.js').catch(() => {
+    /* no service worker: the UI still works, online only */
+  });
+}
+
+async function forgetLocal() {
+  try { localStorage.removeItem(OUTBOX_KEY); } catch (e) { /* private mode */ }
+  try {
+    const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
+    if (sw) sw.postMessage('tb-forget');
+    if (window.caches) await caches.delete(DATA_CACHE);
+  } catch (e) { /* nothing cached */ }
+}
+
+function viewFromHash() {
+  const v = decodeURIComponent(location.hash.slice(1));
+  return (TABS.includes(v) || v === 'settings') ? v : null;
+}
+
+function clearHash() {
+  if (location.hash) history.replaceState(null, '', location.pathname);
+}
+
+window.addEventListener('hashchange', () => {
+  const v = viewFromHash();
+  if (v && state.user) { clearHash(); nav(v); }
+});
+
+async function appInfo() {
+  try { return await api('/api/android'); } catch (e) { return null; }
+}
+
+/* Inside the app: can the server's APK install over this one? Only when it
+   is newer AND signed with the same key (J13 V13, V14). */
+function updateState(info) {
+  const inApp = inAndroidApp();
+  if (!inApp || !info || !info.available) return 'none';
+  if (info.app_build === inApp) return 'current';
+  if (info.signer && appSigner() && info.signer !== appSigner()) return 'foreign';
+  return 'newer';
+}
+
+async function offerApp() {
+  const inApp = inAndroidApp();
+  const phone = /Android/i.test(navigator.userAgent)
+    && window.matchMedia('(max-width: 767px)').matches;
+  if (!inApp && (!phone || localStorage.getItem(OFFER_DISMISSED))) return;
+  const info = await appInfo();
+  if (!info || !info.available) return;
+  if (inApp) {
+    if (updateState(info) !== 'newer' || sessionStorage.getItem(OFFER_DISMISSED)) return;
+    showOffer('A newer version of the app is ready.', 'Update', info.url,
+      () => sessionStorage.setItem(OFFER_DISMISSED, '1'));
+    return;
+  }
+  showOffer('Get this server’s Android app: notifications, and it opens '
+    + 'even on a bad connection.', 'Get the app', info.url,
+  () => localStorage.setItem(OFFER_DISMISSED, '1'), true);
+}
+
+/* withOpen: after the download starts, the same bar offers to open the app
+   with this server's address, so the person never types it (J13 E22). */
+function showOffer(text, label, href, dismiss, withOpen = false) {
+  if (document.querySelector('.app-offer')) return;
+  const bar = el('div', 'app-offer');
+  bar.setAttribute('role', 'status');
+  const msg = el('span', 'app-offer__text', text);
+  const get = el('a', 'btn btn--primary btn--sm', label);
+  get.href = href;
+  if (withOpen) {
+    get.addEventListener('click', () => {
+      setTimeout(() => {
+        msg.textContent = 'Installed it? Open the app, and it connects to this '
+          + 'server for you.';
+        get.textContent = 'Open the app';
+        get.href = connectLink();
+      }, 0);
+    }, { once: true });
+  }
+  const close = el('button', 'app-offer__close', '✕');
+  close.setAttribute('aria-label', 'Not now');
+  close.onclick = () => { dismiss(); bar.remove(); };
+  bar.append(msg, get, close);
+  document.body.appendChild(bar);
+}
+
+/* Inside the app, the sign-in card also offers to change server: an address
+   that was right last week may not be the one in use now (J13 E14). */
+function appAuthExtras(card) {
+  if (!inAndroidApp() || !card) return;
+  const a = el('a', 'auth__alt', `Connected to ${location.host} · Change server`);
+  a.href = 'troubadour://setup';
+  card.appendChild(a);
+}
+
+/* Settings -> Android app. */
+function androidSettingsGroup() {
+  const g = el('div', 'settings-group settings-android');
+  g.appendChild(el('h3', null, 'Android app'));
+  g.appendChild(groupLede('An Android app for this server: the same interface, '
+    + 'opening at once even offline, with notifications from your Feed. It is '
+    + 'downloaded from here, not from a store, and works with any address you '
+    + 'reach this server at.'));
+  const body = el('div', 'android-app');
+  body.appendChild(el('p', 'field__hint', 'Checking…'));
+  g.appendChild(body);
+  appInfo().then((info) => {
+    body.textContent = '';
+    const inApp = inAndroidApp();
+    if (inApp) {
+      body.appendChild(el('p', null, `This app is connected to ${location.host}.`));
+      const change = el('a', 'btn btn--sm', 'Change server');
+      change.href = 'troubadour://setup';
+      body.appendChild(change);
+    }
+    if (info && info.available) {
+      const when = info.built_at
+        ? new Date(info.built_at * 1000).toLocaleDateString() : '';
+      const mb = !info.size ? '' : info.size < 1048576
+        ? `${Math.max(1, Math.round(info.size / 1024))} KB`
+        : `${(info.size / 1048576).toFixed(1)} MB`;
+      body.appendChild(el('p', null,
+        `This server offers version ${info.version}`
+        + `${when ? `, built ${when}` : ''}${mb ? `, ${mb}` : ''}.`));
+      const up = updateState(info);
+      if (inApp) {
+        body.appendChild(el('p', 'field__hint', {
+          current: 'Your app is up to date.',
+          newer: 'A newer build is ready.',
+          foreign: 'Your app was installed from a different server, so this '
+            + 'server’s build cannot install over it. To use this server’s '
+            + 'build, uninstall the app and install it from here.',
+        }[up] || ''));
+      }
+      if (!inApp || up === 'newer') {
+        const a = el('a', 'btn btn--primary btn--sm',
+          inApp ? 'Update the app' : 'Download the app');
+        a.href = info.url;
+        body.appendChild(a);
+      }
+      if (!inApp) {
+        const open = el('a', 'btn btn--sm', 'Open the app');
+        open.href = connectLink();
+        body.append(' ', open);
+        body.appendChild(el('p', 'field__hint', 'Already installed? Open the '
+          + 'app from here and it connects to this server for you. Android asks '
+          + 'once to allow installs from your browser. Notifications arrive within '
+          + 'about 15 minutes: the app asks this server, so no push service is '
+          + 'involved.'));
+      }
+    } else {
+      body.appendChild(el('p', null, 'This server has not built its app yet.'));
+    }
+    const how = el('p', 'field__hint', 'To build or refresh it, run this on '
+      + 'the server (Docker required; rerun after updating Troubadour):');
+    body.append(how, el('code', 'android-app__cmd', 'scripts/build_android.sh'));
+  });
+  return g;
+}

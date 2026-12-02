@@ -3,17 +3,14 @@
 Expected values, written before measuring anything (cite: gh #61):
 
 1. G3 tile - every feed card leads with a ``div.feed-tile`` carrying a
-   per-kind icon (an inline SVG; emoji rendered differently on every
-   platform): work_done check, found search, alert alert, digest file,
-   needs_you hand; a post takes a glyph from its subject / a stable hash
-   of its title (web/feed.js feedGlyph), so its ``data-icon`` must be one
-   of the post glyphs, not one fixed icon. Six seeded rows -> six tiles,
+   glyph (an inline SVG; emoji rendered differently on every platform).
+   The Feed holds posts only, and a post takes a glyph from its subject / a
+   stable hash of its title (web/feed.js feedGlyph), so its ``data-icon``
+   must be one of the post glyphs. Six seeded posts -> six tiles,
    each carrying exactly one <svg> and its own ``data-icon`` (measured
    per row, not counted in aggregate). Every tile also names a hue.
-2. G8 chips - the word chip is gone from post/work_done/found/digest/
-   alert: the glyph says it already. Exactly ONE ``.feed-kind`` element
-   may exist and it must be the needs_you card's ``Needs you`` -
-   actionable urgency deserves a word, a label of ``Found`` does not.
+2. G8 chips - no word chip: the Feed holds posts only (approvals and
+   other notifications live in chat), so no ``.feed-kind`` element exists.
 3. G2-UI heart - every card carries a ``button.feed-react``: ``♥`` on a
    liked row, ``♡`` on an unliked one. Clicking ♡ posts
    ``POST /api/feed/{id}/react {"kind":"like"}`` (server/routes.py:451),
@@ -66,14 +63,15 @@ RESULTS: list[tuple[str, bool, str]] = []
 
 POST_GLYPHS = {"sparkle", "bulb", "target", "folder", "chat", "layers",
                "feed", "monitor", "settings"}
-GLYPH = {"post": POST_GLYPHS, "work_done": "check", "found": "search",
-         "alert": "alert", "digest": "file", "needs_you": "hand"}
-SEED = [("post", "pres post", GLYPH["post"]),
-        ("work_done", "pres work", GLYPH["work_done"]),
-        ("found", "pres found", GLYPH["found"]),
-        ("alert", "pres alert", GLYPH["alert"]),
-        ("digest", "pres digest", GLYPH["digest"]),
-        ("needs_you", "pres needs", GLYPH["needs_you"])]
+# The Feed tab holds posts only (notifications live in chat and on the
+# phone), so the six seeded cards are six researched posts; the keys stay
+# distinct names for the cards, not kinds.
+SEED = [("post", "pres post", POST_GLYPHS),
+        ("work_done", "pres work", POST_GLYPHS),
+        ("found", "pres found", POST_GLYPHS),
+        ("alert", "pres alert", POST_GLYPHS),
+        ("digest", "pres digest", POST_GLYPHS),
+        ("needs_you", "pres needs", POST_GLYPHS)]
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
@@ -171,8 +169,8 @@ def main() -> int:
         for kind, title, _g in SEED:
             body = ("**bold claim**\n\n- first bullet\n- second bullet"
                     if kind == "post" else f"body of {title}")
-            row = store.feed_add(uid, kind, title, body,
-                                 actionable=(kind == "post"))
+            row = store.feed_add(uid, "post", title, body,
+                                 sources=[{"title": title, "url": f"https://news.example/{kind}"}])
             ids[kind] = row["id"]
         store.feed_react(uid, ids["found"], "like")
 
@@ -204,10 +202,8 @@ def main() -> int:
             chips = pg.locator(".feed-kind")
             chip_texts = [chips.nth(k).text_content() or ""
                           for k in range(chips.count())]
-            check("G8 exactly one kind chip remains", chips.count() == 1,
+            check("G8 no kind chip: the Feed has posts only", chips.count() == 0,
                   f"texts={chip_texts}")
-            check("G8 the survivor is the needs_you word",
-                  chip_texts == ["Needs you"], f"texts={chip_texts}")
 
             react = pg.locator(".feed-react")
             check("G2-UI one heart per card", react.count() == 6,
