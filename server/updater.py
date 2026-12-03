@@ -149,11 +149,19 @@ def _pid_alive(pid: int | None) -> bool:
         return False
     try:
         os.kill(int(pid), 0)
-        return True
     except PermissionError:
-        return True
+        pass
     except OSError:
         return False
+    proc_cmd = Path(f"/proc/{int(pid)}/cmdline")
+    if proc_cmd.is_file():
+        try:
+            raw = proc_cmd.read_bytes().decode("utf-8", errors="ignore")
+            if raw and "apply_update.py" not in raw:
+                return False
+        except OSError:
+            pass
+    return True
 
 
 def is_lock_held() -> bool:
@@ -466,12 +474,12 @@ def detect_install_method(root: Path | None = None) -> dict:
             "supported": False,
             "reason": (
                 "Running inside a systemd service (KillMode=control-group) without "
-                "TROUBADOUR_UPDATE_LAUNCHER_CMD. Configure an external scope launcher "
-                "(for example 'sudo systemd-run --collect --no-block') so restarting "
-                "the service does not terminate the updater mid-rollback."
+                "TROUBADOUR_UPDATE_LAUNCHER_CMD. Configure an unprivileged external scope "
+                "launcher (for example 'sudo systemd-run --uid=<service-user> --collect --no-block') "
+                "so restarting the service does not terminate the updater mid-rollback."
             ),
             "manual_guidance": [
-                "Set TROUBADOUR_UPDATE_LAUNCHER_CMD (e.g. 'sudo systemd-run --collect --no-block') so the updater runs in an independent transient systemd unit.",
+                "Set TROUBADOUR_UPDATE_LAUNCHER_CMD (e.g. 'sudo systemd-run --uid=<service-user> --collect --no-block') so the updater runs as the unprivileged service user in an independent transient unit.",
                 *manual,
             ],
         }
