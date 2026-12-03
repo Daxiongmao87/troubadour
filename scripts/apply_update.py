@@ -69,6 +69,48 @@ def _wait_health(url: str, timeout_s: float) -> bool:
     return False
 
 
+
+def _require_signed_tags() -> bool:
+    """Release policy (#43): reject unsigned/invalid/untrusted release tags.
+
+    Signed annotated Git tags are REQUIRED when enabled (distinct from release-*artifact*
+    signing). Fail-closed; production key provisioning + rotation + revocation live in
+    troubadour-ops, not committed. ``TROUBADOUR_UPDATE_ALLOWED_SIGNERS_FILE``
+    is an allowed-signers file (git ``gpg.ssh.allowedSignersFile`` format).
+    """
+    return os.environ.get("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS", "false").lower() \
+        not in ("0", "false", "no")
+
+
+def _allowed_signers_file() -> str | None:
+    v = os.environ.get("TROUBADOUR_UPDATE_ALLOWED_SIGNERS_FILE", "").strip()
+    return v or None
+
+
+def _verify_tag_signature(repo: Path, tag: str) -> None:
+    """Verify the release tag is signed and signed by a trusted signer.
+
+    Uses git ``verify-tag``. Rejects unsigned tags, invalid signatures and
+    untrusted signers. Release tag signing key is separate from Android APK
+    signing and release-artifact signing. Private key never read here; only
+    trusted PUBLIC signer material is used.
+    """
+    allowed = _allowed_signers_file()
+    # git tag -s signing format; SSH signing avoids GPG keyring management.
+    cmd = ["git", "-C", str(repo),
+           "-c", "gpg.format=ssh",
+           "-c", f"gpg.ssh.allowedSignersFile={allowed}" if allowed else "gpg.ssh.allowedSignersFile=",
+           "verify-tag", tag]
+    r = _run_cmd(cmd, repo, timeout=15)
+    if r.returncode != 0:
+        # Distinguish 'not signed' vs 'bad signature' vs 'untrusted signer'
+        # for a clearer rejection; never proceed on failure.
+        out = ((r.stderr or "") + (r.stdout or "")).strip()[:200]
+        raise RuntimeError(
+            f"Release tag {tag!r} failed signature verification "
+            f"(unsigned / invalid signature / untrusted signer): {out}")
+
+
 def _run_migrations(db_path: Path, repo: Path) -> None:
     """Validate schema creation/migrations against the target checkout without
     expiring live approvals or interrupting active turns (#43)."""
@@ -79,7 +121,18 @@ def _run_migrations(db_path: Path, repo: Path) -> None:
         "s = Store(sys.argv[2], migrate_only=True) if 'migrate_only' in params else Store(sys.argv[2]); "
         "s._conn.execute('SELECT 1').fetchone()"
     )
-    res = _run_cmd([sys.executable, "-B", "-c", code, str(repo), str(db_path)], repo, timeout=120)
+    cmd = [sys.executable, "-B", "-c", code, str(repo), str(db_path)]
+    res = _run_cmd(cmd, repo, timeout=120)
+    # SQLite WAL + a still-shutting-down old process can transiently lock the
+    # DB; retry briefly with backoff before treating it as a failed migration.
+    for attempt in range(5):
+        if res.returncode == 0:
+            break
+        out = ((res.stderr or "") + (res.stdout or "")).lower()
+        if "database is locked" not in out and "database table is locked" not in out:
+            break
+        time.sleep(0.4 * (attempt + 1))
+        res = _run_cmd(cmd, repo, timeout=120)
     if res.returncode != 0:
         detail = (res.stderr or res.stdout).strip()
         raise RuntimeError(f"database migration failed: {detail[-240:]}")
@@ -173,6 +226,11 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
             raise RuntimeError(f"Verified commit for tag {tag} not found.")
         target_rev = verify.stdout.strip()
         state["target_rev"] = target_rev
+
+        # 3b. Verify release tag signature against trusted signer (reject
+        # unsigned/invalid/untrusted) BEFORE checking out + executing it.
+        if _require_signed_tags() or _allowed_signers_file():
+            _verify_tag_signature(repo, tag)
 
         # 4. Checkout verified tag
         step("checkout", 55, f"Checking out {tag}…",
