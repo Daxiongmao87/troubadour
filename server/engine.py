@@ -656,8 +656,11 @@ class Engine(ProjectSupervisor):
         err = next((ev for ev in reversed(tail) if ev.get("type") == "error"),
                    None)
         if err is not None:
-            if not self._is_internal_chat(user_id, chat_id) \
-                    and label != "Scheduled task":
+            # #38: a scheduled task's failure is actionable; scheduled tasks
+            # run on internal channels, which _is_internal_chat already
+            # silences. Don't suppress notifications for a scheduled task
+            # running in a user-visible chat.
+            if not self._is_internal_chat(user_id, chat_id):
                 self.notify_human(
                     user_id, f"{title} failed",
                     ((err.get("payload") or {}).get("text") or "")[:300],

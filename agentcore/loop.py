@@ -833,6 +833,15 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if round_progressed:
             progress.record_progress()
         elif round_failures and progress.record_failure_round(round_failures):
+            # gh #42/PR#50: preserve accumulated length-truncated output before
+            # halting a stalled loop -- cancellation/transport-error paths
+            # flush partial_parts; this one must not silently drop them.
+            if partial_parts:
+                payload = {"text": "".join(partial_parts),
+                           "block_id": blocks.id("text")}
+                if turn_atts:
+                    payload["attachments"] = turn_atts
+                emit("assistant_message", payload)
             emit("error", {
                 "text": "Stopped repeating a non-progressing tool failure "
                         "loop after multiple identical attempts."})
