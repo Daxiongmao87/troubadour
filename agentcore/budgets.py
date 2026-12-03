@@ -20,7 +20,7 @@ import json
 import logging
 from dataclasses import dataclass
 
-from .context import _estimate, _ratio, _window
+from .context import _DEFAULT_MARGIN, _cfg_tokens, _estimate, _window
 
 log = logging.getLogger("troubadour.agent")
 
@@ -231,11 +231,14 @@ def plan_empty_length_recovery(diag: CompletionDiagnosis, cfg: dict, *,
     rem = diag.remaining_context
 
     # 1. If a restrictive caller/config max_tokens was sent, lift it within
-    #    supported capacity (or clear it when provider capacity is unknown).
+    #    supported capacity while leaving compact_margin_tokens headroom so
+    #    _fit() on the retry never trims the prompt or drops tool schemas.
     if req and not budget_lifted:
         upper = cap
         if rem is not None:
-            upper = min(upper, rem) if upper else rem
+            margin = _cfg_tokens(cfg, "compact_margin_tokens", _DEFAULT_MARGIN)
+            fit_headroom = max(0, rem - margin)
+            upper = min(upper, fit_headroom) if upper else fit_headroom
         if upper is None:
             return {"action": "raise_budget", "next_max_tokens": None}
         if upper > req:

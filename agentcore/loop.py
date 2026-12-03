@@ -676,7 +676,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 result = budgets.incomplete_tool_feedback(
                     name, resp.get("finish_reason"))
                 round_failures.append(
-                    f"invalid:{name}:{resp.get('finish_reason') or ''}")
+                    f"invalid:{name}:{resp.get('finish_reason') or ''}:{raw}")
                 emit("tool_call", {"call_id": c["id"], "name": name,
                                    "args": {}, "invalid_arguments": (
                                        "[invalid card schema]" if name == cards.NAME else raw[:4000]),

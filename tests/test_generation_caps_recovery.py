@@ -733,6 +733,53 @@ def test_review_regressions():
           any("Chunk one already received." in txt for txt in partials),
           f"partials={partials}")
 
+    # 13e: Lifted budget leaves compact_margin_tokens headroom so _fit() does not trim prompt/tools
+    from agentcore.loop import _fit
+    diag_margin = budgets.CompletionDiagnosis(
+        finish_reason="length", cause="length_reasoning_exhausted",
+        prompt_tokens=500, completion_tokens=4096, reasoning_tokens=4096,
+        requested_max_tokens=4096, remaining_context=32768 - 500,
+        incomplete_tool_count=0, has_reasoning=True,
+        has_content=False, has_tool_calls=False,
+    )
+    cfg_margin = {"context_window": 32768, "compact_margin_tokens": 1024, "token_ratio": 2.0}
+    plan_margin = budgets.plan_empty_length_recovery(
+        diag_margin, cfg_margin, can_compact=True,
+        compacted_for_length=False, budget_lifted=False, steered=False,
+    )
+    lifted = plan_margin.get("next_max_tokens")
+    sample_msgs = [{"role": "system", "content": "sys " * 40}, {"role": "user", "content": "hi " * 40}]
+    _, fit_kinds = _fit({**cfg_margin, "max_output_tokens": lifted}, sample_msgs, 400, 1.0)
+    check("13e lifted budget reserves compact_margin_tokens so _fit() keeps prompt and tools",
+          plan_margin["action"] == "raise_budget" and lifted == 32768 - 500 - 1024 and not fit_kinds,
+          f"plan={plan_margin} fit_kinds={fit_kinds}")
+
+    # 13f PR#50: invalid-call stall signature must include raw arguments --
+    # successive DIFFERENT malformed calls are not a non-progressing loop;
+    # identical malformed calls still halt.
+    sb13f = StubSandbox()
+    cid13f = store.chat_create(uid, "invalid-raw-args")["id"]
+    raw_rounds = [0]
+
+    def fake_invalid_varying(cfg, messages, tools=None, on_delta=None, max_tokens=None):
+        raw_rounds[0] += 1
+        if raw_rounds[0] > 12:
+            return {"content": "SPIN_GUARD", "reasoning": None, "tool_calls": [],
+                    "finish_reason": "stop", "usage": {}}
+        return {
+            "content": None, "reasoning": None,
+            "tool_calls": [{"id": f"inv-{raw_rounds[0]}", "name": "fs.write",
+                            "arguments": '{"path": "x", "content": "trunc' + str(raw_rounds[0])}],
+            "finish_reason": "length",
+            "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+        }
+
+    evs13f = run_chat_turn(store, uid, cid13f, "Spin invalid", fake_invalid_varying, sandbox=sb13f)
+    errs13f = [p["text"] for t, p in evs13f if t == "error"]
+    check("13f distinct malformed tool calls are not a stall; raw args in signature",
+          not any("non-progressing tool failure loop" in e for e in errs13f) and "SPIN_GUARD" not in str(errs13f),
+          f"rounds={raw_rounds[0]} errs={errs13f}")
+
 
 def main() -> int:
     test_capability_discovery()
