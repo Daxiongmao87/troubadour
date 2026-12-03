@@ -7,6 +7,14 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+- **Idle automatic chat naming (`#41`):** added an asynchronous idle background
+  chore (`server/chat_titles.py`) that gives eligible visible side chats a
+  concise context-based title at most once once sufficient conversation context
+  exists, persists explicit title provenance (`title_source`, `auto_titled_at`,
+  backoff state) with conservative handling of legacy chats, enforces atomic
+  write-time precedence for manual renames (including mid-flight races), stays
+  completely silent under `#38`, and updates open sidebars live via transient
+  `chat_renamed` WebSocket frames without disrupting active conversations.
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`):** added
   outbound authenticated WebSocket multiplexed RPC (`/ws/nodes`),
   instance-branded signed package downloads (`GET /api/nodes/package`) with

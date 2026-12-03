@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import concurrent.futures
-import os
 import posixpath
 import threading
 import time

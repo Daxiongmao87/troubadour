@@ -341,7 +341,6 @@ def test_live_server_and_daemon_e2e():
 def test_inprocess_live_rpc_and_cancellation():
     """Run an in-process uvicorn server + real NodeDaemon to exercise live broker RPC,
     permissions, file transfer, command cancellation, and expired credentials."""
-    import asyncio
     import uvicorn
     from server import app as app_mod, deps
 

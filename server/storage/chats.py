@@ -25,6 +25,8 @@ class ChatsMixin:
         vis = "" if include_internal else " AND COALESCE(c.internal, 0) = 0"
         rows = self._conn.execute(
             "SELECT c.id, c.title, c.kind, COALESCE(c.internal, 0) AS internal, "
+            "COALESCE(c.title_source, 'legacy') AS title_source, "
+            "COALESCE(c.auto_titled_at, 0) AS auto_titled_at, "
             "c.updated_at, c.last_read_at, c.last_read_seq, "
             "COALESCE(a.last_agent_at, 0) AS last_agent_at, "
             "COALESCE(a.last_agent_seq, 0) AS last_agent_seq "
@@ -82,12 +84,24 @@ class ChatsMixin:
     def _insert_chat(self, user_id, title, kind, internal=False):
         now = self._now()
         now_f = time.time()
+        clean = (title or "").strip()
+        final_title = clean or "New chat"
+        if kind == "assistant":
+            source = "anchor"
+        elif internal or kind == "agent":
+            source = "system"
+        elif final_title == "New chat":
+            source = "default"
+        else:
+            source = "manual"
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO chats (user_id, title, kind, internal, created_at, "
+                "INSERT INTO chats (user_id, title, kind, internal, title_source, "
+                "auto_titled_at, title_retry_after, title_failures, created_at, "
                 "updated_at, last_read_at, last_read_seq) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
-                (user_id, title or "New chat", kind, 1 if internal else 0, now, now, now_f))
+                "VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, 0)",
+                (user_id, final_title, kind, 1 if internal else 0, source,
+                 now, now, now_f))
             self._conn.commit()
         return self.chat_get(user_id, cur.lastrowid)
 
@@ -122,6 +136,10 @@ class ChatsMixin:
     def chat_get(self, user_id, chat_id):
         row = self._conn.execute(
             "SELECT id, user_id, title, kind, COALESCE(internal, 0) AS internal, "
+            "COALESCE(title_source, 'legacy') AS title_source, "
+            "COALESCE(auto_titled_at, 0) AS auto_titled_at, "
+            "COALESCE(title_retry_after, 0) AS title_retry_after, "
+            "COALESCE(title_failures, 0) AS title_failures, "
             "created_at, updated_at FROM chats WHERE id = ? AND user_id = ?",
             (chat_id, user_id)).fetchone()
         if row is None:
@@ -167,8 +185,10 @@ class ChatsMixin:
         self._guard_assistant(user_id, chat_id, "renamed")
         with self._lock:
             cur = self._conn.execute(
-                "UPDATE chats SET title = ?, updated_at = ? WHERE id = ? "
-                "AND user_id = ?", (title, self._now(), chat_id, user_id))
+                "UPDATE chats SET title = ?, title_source = 'manual', "
+                "title_failures = 0, title_retry_after = 0, updated_at = ? "
+                "WHERE id = ? AND user_id = ?",
+                (title, self._now(), chat_id, user_id))
             self._conn.commit()
             if cur.rowcount == 0:
                 raise StoreError("chat not found")
@@ -178,10 +198,93 @@ class ChatsMixin:
     def chat_set_title_if_default(self, user_id, chat_id, title):
         with self._lock:
             self._conn.execute(
-                "UPDATE chats SET title = ?, updated_at = ? WHERE id = ? "
-                "AND user_id = ? AND title = 'New chat'",
+                "UPDATE chats SET title = ?, title_source = 'first_message', "
+                "updated_at = ? WHERE id = ? AND user_id = ? "
+                "AND title = 'New chat' AND title_source = 'default'",
                 (title, self._now(), chat_id, user_id))
             self._conn.commit()
+
+    def chats_pending_auto_title(self, user_id, now, *, max_failures=4,
+                                 limit=5, offset=0):
+        """Visible side chats eligible for one contextual auto-title (#41)."""
+        rows = self._conn.execute(
+            "SELECT id, user_id, title, title_source, auto_titled_at, "
+            "title_failures, title_retry_after, updated_at "
+            "FROM chats WHERE user_id = ? AND kind = 'side' "
+            "AND COALESCE(internal, 0) = 0 "
+            "AND title_source IN ('default', 'first_message') "
+            "AND auto_titled_at = 0 "
+            "AND title_failures < ? AND title_retry_after <= ? "
+            "ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+            (user_id, int(max_failures), float(now), int(limit),
+             max(0, int(offset)))).fetchall()
+        return [dict(r) for r in rows]
+
+    def chat_conversation_messages(self, chat_id, limit=24):
+        """Earliest user/assistant messages in a chat, ignoring tool chatter (#41)."""
+        rows = self._conn.execute(
+            "SELECT seq, type, payload, created_at FROM events "
+            "WHERE chat_id = ? AND type IN ('user_message', 'assistant_message') "
+            "ORDER BY seq ASC LIMIT ?",
+            (chat_id, int(limit))).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["payload"] = json.loads(d["payload"]) if d["payload"] else {}
+            except ValueError:
+                d["payload"] = {}
+            out.append(d)
+        return out
+
+    @_rolls_back
+    def chat_apply_auto_title(self, user_id, chat_id, title, now=None):
+        """Atomically apply one background auto-title if still eligible (#41).
+
+        Returns True only when the row was updated. A concurrent worker or an
+        in-flight manual rename changes title_source/auto_titled_at and makes
+        this conditional UPDATE a clean no-op (rowcount == 0).
+        """
+        ts = float(time.time() if now is None else now)
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE chats SET title = ?, title_source = 'auto', "
+                "auto_titled_at = ?, title_failures = 0, title_retry_after = 0 "
+                "WHERE id = ? AND user_id = ? AND kind = 'side' "
+                "AND COALESCE(internal, 0) = 0 "
+                "AND title_source IN ('default', 'first_message') "
+                "AND auto_titled_at = 0",
+                (title, ts, chat_id, user_id))
+            self._conn.commit()
+            return cur.rowcount == 1
+
+    @_rolls_back
+    def chat_record_auto_title_failure(self, user_id, chat_id, now=None, *,
+                                       base_backoff_s=300, max_backoff_s=86400):
+        """Record a failed auto-title attempt with exponential backoff (#41).
+
+        Never modifies title, title_source, or auto_titled_at.
+        """
+        ts = float(time.time() if now is None else now)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT title_failures FROM chats WHERE id = ? AND user_id = ? "
+                "AND title_source IN ('default', 'first_message') "
+                "AND auto_titled_at = 0",
+                (chat_id, user_id)).fetchone()
+            if row is None:
+                return False
+            fails = int(row["title_failures"] or 0) + 1
+            delay = min(float(base_backoff_s) * (2 ** (fails - 1)),
+                        float(max_backoff_s))
+            self._conn.execute(
+                "UPDATE chats SET title_failures = ?, title_retry_after = ? "
+                "WHERE id = ? AND user_id = ? "
+                "AND title_source IN ('default', 'first_message') "
+                "AND auto_titled_at = 0",
+                (fails, ts + delay, chat_id, user_id))
+            self._conn.commit()
+            return True
 
     def assistant_chat(self, user_id):
         """The anchored main chat (gh #48). One per user; created on

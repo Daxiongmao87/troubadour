@@ -151,6 +151,15 @@ account.
   a different endpoint is never paused.
 - **The nightly review** distils interests from recent chats, writes Feed posts
   and tidies memory.
+- **Idle automatic chat naming (`server/chat_titles.py`):** an asynchronous
+  background chore identifies visible side chats with default or
+  first-message-derived titles (`title_source IN ('default', 'first_message')`)
+  once sufficient conversation context exists, generates a concise contextual
+  title at most once without adding interactive latency, enforces manual-rename
+  precedence atomically at write time, handles legacy chats conservatively
+  (`title_source = 'legacy'`), stays invisible/silent under `#38`, and pushes a
+  transient `chat_renamed` WebSocket frame so open sidebars update in place
+  without reload.
 - **The heartbeat** runs the checks listed in the account's `HEARTBEAT` file.
 - **Invisible background & inter-agent channels:** scheduled tasks, routine
   heartbeats, autonomous project stints, and spawned subagent conversations run
