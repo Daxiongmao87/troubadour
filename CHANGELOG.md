@@ -15,6 +15,17 @@ fix bumps the patch.
   write-time precedence for manual renames (including mid-flight races), stays
   completely silent under `#38`, and updates open sidebars live via transient
   `chat_renamed` WebSocket frames without disrupting active conversations.
+- **Capability-aware generation budgets & `finish_reason=length` recovery (`#42`):**
+  extended `/models` capability discovery to read output limits alongside
+  context windows without fabricating unknown caps (`agentcore/client.py`),
+  added `agentcore/budgets.py` for telemetry-based `finish_reason=length`
+  recovery (budget lift, tight-context compaction, partial-output continuation,
+  non-executing incomplete tool-call handling preserving side effects, concise
+  reasoning recovery, and progress-based stall detection), removed arbitrary
+  hardcoded caps in background callers (`server/project_attention.py`,
+  `server/feed_notifications.py`, `server/acceptance.py`), kept internal
+  background failures silent under `#38`, and added the canonical cap inventory
+  in `docs/generation-caps.md` and `CONTRIBUTING.md`.
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`):** added
   outbound authenticated WebSocket multiplexed RPC (`/ws/nodes`),
   instance-branded signed package downloads (`GET /api/nodes/package`) with

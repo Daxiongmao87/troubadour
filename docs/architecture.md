@@ -39,6 +39,13 @@ container per account.
    Compaction splits the history by size: the newest ~20% stays word for word
    and only the older ~80% is summarised, into a structured memory that later
    folds update rather than rewrite (`agentcore/fold.py`, `agentcore/summary.py`).
+   Capability discovery (`agentcore/client.py:discover_capabilities`) probes
+   `/models` for both context windows and output limits without fabricating
+   unknown ceilings, and `agentcore/budgets.py` handles `finish_reason=length`
+   recovery (raising restrictive budgets, compacting tight context, continuing
+   partial outputs, rejecting incomplete tool arguments without executing them
+   or replaying completed side effects, and halting repeated non-progressing
+   failure loops via progress detection; see `docs/generation-caps.md`).
 4. A tool call goes through the **approval gate**: reads run, anything that
    changes state raises an approval card and waits for *Allow once*, *Allow
    always* or *Deny*. The `cautious` policy asks for more than `standard`.

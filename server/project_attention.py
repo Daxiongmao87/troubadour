@@ -4,13 +4,20 @@ import json
 
 from agentcore import client
 from agentcore.loop import subagent_cfg
+from . import config
 
 
 def decide(cfg, project):
     """Return a validated update for the originating chat, or stay silent."""
     if cfg.get("proactive") == "off" or cfg.get("paused"):
         return None
-    settings = dict(subagent_cfg(cfg), _single_attempt=True, timeout=10)
+    # #42: do not impose an arbitrary low max_tokens or 10s wall-clock cap
+    # here — reasoning models exhaust small output caps before emitting JSON.
+    # Inherit the configured LLM timeout and let the endpoint apply its own
+    # supported output capacity; strict schema validation below bounds output.
+    settings = dict(subagent_cfg(cfg), _single_attempt=True)
+    if not settings.get("timeout"):
+        settings["timeout"] = config.LLM_TIMEOUT_S
     context = {key: project[key] for key in
                ("review_reason", "last_report", "prev_report", "stint")}
     try:
@@ -23,7 +30,7 @@ def decide(cfg, project):
              '{"notify":true,"target":"manager","important":false,"text":"brief update"} '
              'or {"notify":false}. Mark important only if it needs attention soon.'},
             {"role": "user", "content": json.dumps(context)},
-        ], max_tokens=150)
+        ])
         result = json.loads(response.get("content") or "")
     except (client.LLMError, KeyError, TypeError, ValueError):
         return None

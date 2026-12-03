@@ -341,7 +341,9 @@ wait_for(lambda: not account_jobs.running(f"project-attention:{milestone['id']}"
 c = cards()
 call = ATTENTION["calls"][0] if ATTENTION["calls"] else None
 check("9e. a tool-free decision can send a milestone to the unwatched originating chat",
-      call and call[0]["_single_attempt"] and not call[2] and call[3]["max_tokens"] == 150
+      # #42: replaced the old hardcoded max_tokens==150 assertion; arbitrary low
+      # output caps starved reasoning models before emitting JSON.
+      call and call[0]["_single_attempt"] and not call[2] and call[3].get("max_tokens") is None
       and "40 records" in call[1][1]["content"]
       and len(c) == 1 and c[0]["important"] == 1 and c[0]["chat_id"] == main
       and c[0]["body"] == "The 40-record browser import passed.", str(c)[:160])

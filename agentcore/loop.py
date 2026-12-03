@@ -14,7 +14,7 @@ import shlex
 import tempfile
 import time
 
-from . import account_settings, cards, client, llm_gate, prompts, skills as skills_mod, tools, vision
+from . import account_settings, budgets, cards, client, llm_gate, prompts, skills as skills_mod, tools, vision
 from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _ratio, _request_chars, _RECALIBRATE, _RETRY_SLACK,
                       _window)
@@ -299,10 +299,17 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # that asked for them.
     fell_back = False
     tools_ran = False
-    # gh #55: a contentless completion retries exactly once; the
-    # second blank ends the turn with a named error, never a third
-    # upstream call.
+    # gh #55: a non-length contentless completion retries once; gh #42:
+    # finish_reason=length uses cause-specific recovery (lift cap, compact,
+    # continue partial output, or steer concise completion) instead of blind
+    # identical retries, and progress detection halts runaway failure loops.
     blank_retried = False
+    req_max_tokens = budgets.initial_max_tokens(cfg)
+    budget_lifted = False
+    compacted_for_length = False
+    steered_length = False
+    partial_parts: list[str] = []
+    progress = budgets.LoopProgressTracker(budgets.stall_limit(cfg))
     # gh #45: rows attached during tool rounds ride the final emit.
     turn_atts: list = []
     # gh #58: the tool schemas ride every real request while
@@ -367,8 +374,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         cfg["_chat_id"] = chat_id
         cfg["_wait_note"] = lambda why: emit("status", {"text": why})
         try:
-            resp = client.chat(cfg, messages, schemas,
-                               on_delta=blocks)
+            if req_max_tokens is not None:
+                resp = client.chat(cfg, messages, schemas,
+                                   on_delta=blocks, max_tokens=req_max_tokens)
+            else:
+                resp = client.chat(cfg, messages, schemas,
+                                   on_delta=blocks)
             check_stream_stop()
         except client.LLMError as exc:
             blocks.end(discard=True)
@@ -484,6 +495,18 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                               "ms": 0, "words": len(rtext.split()), **blocks.stats("thinking")})
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
+        diag = budgets.inspect_completion(resp, cfg, messages, schema_chars,
+                                          req_max_tokens)
+        if diag.finish_reason == "length":
+            log.warning(
+                "chat=%s finish_reason=length cause=%s prompt_tokens=%d "
+                "completion_tokens=%d reasoning_tokens=%d req_max_tokens=%s "
+                "rem_ctx=%s incomplete_tools=%d",
+                chat_id, diag.cause, diag.prompt_tokens,
+                diag.completion_tokens, diag.reasoning_tokens,
+                diag.requested_max_tokens, diag.remaining_context,
+                diag.incomplete_tool_count,
+            )
         if not calls:
             text = (content or "").strip()
             if text and _PSEUDO_TC.search(text):
@@ -492,10 +515,85 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 emit("status", {"text": "model emitted a tool call "
                                         "as plain text - not run"})
                 return
+            if diag.cause == "length_partial_output":
+                partial_parts.append(content or "")
+                stop = cfg.get("_stop")
+                if stop is not None and stop.is_set():
+                    emit("assistant_message", {"text": "Stopped.", "harness": True})
+                    return
+                if progress.continuations < progress.max_continuations:
+                    progress.record_progress()
+                    progress.continuations += 1
+                    if req_max_tokens is not None and not budget_lifted:
+                        lift = budgets.plan_empty_length_recovery(
+                            diag, cfg, can_compact=False,
+                            compacted_for_length=True,
+                            budget_lifted=budget_lifted, steered=True)
+                        if lift["action"] == "raise_budget":
+                            req_max_tokens = lift["next_max_tokens"]
+                            budget_lifted = True
+                    messages.append({"role": "assistant", "content": content})
+                    messages.append({"role": "user",
+                                     "content": budgets.continuation_prompt()})
+                    continue
+                payload = {"text": "".join(partial_parts),
+                           "block_id": blocks.id("text")}
+                if turn_atts:
+                    payload["attachments"] = turn_atts
+                emit("assistant_message", payload)
+                return
             if not text:
-                # gh #55: a blank completion does not end the turn
-                # with an empty bubble; retry once on an unchanged
-                # message list, then fail loudly with the cause.
+                if diag.finish_reason == "length":
+                    can_compact = (not depth
+                                   and bool(cfg.get("compact_enabled", True)))
+                    plan = budgets.plan_empty_length_recovery(
+                        diag, cfg,
+                        can_compact=can_compact,
+                        compacted_for_length=compacted_for_length,
+                        budget_lifted=budget_lifted,
+                        steered=steered_length,
+                    )
+                    act = plan["action"]
+                    if partial_parts and act not in ("raise_budget",
+                                                     "compact_context"):
+                        payload = {"text": "".join(partial_parts),
+                                   "block_id": blocks.id("text")}
+                        if turn_atts:
+                            payload["attachments"] = turn_atts
+                        emit("status", {
+                            "text": "Response reached the model's output "
+                                    "limit during continuation; preserved "
+                                    "output received so far."})
+                        emit("assistant_message", payload)
+                        return
+                    if act == "raise_budget":
+                        req_max_tokens = plan["next_max_tokens"]
+                        budget_lifted = True
+                        continue
+                    if act == "compact_context":
+                        compacted_for_length = True
+                        if _maybe_compact(store, chat_id, cfg, emit, system,
+                                          messages, schema_chars, force=True):
+                            messages, shot_idx = _rebuild_messages(
+                                store, chat_id, cfg, emit, system, user_id,
+                                with_images=not img_stripped)
+                        else:
+                            fit_slack = _RETRY_SLACK
+                            if not steered_length:
+                                steered_length = True
+                                messages.append({
+                                    "role": "user",
+                                    "content": budgets._STEER_CONCISE})
+                        continue
+                    if act == "steer_concise":
+                        steered_length = True
+                        messages.append({"role": "user",
+                                         "content": plan["guidance"]})
+                        continue
+                    emit("error", {"text": budgets.safe_length_error(diag)})
+                    return
+                # gh #55: a non-length blank completion retries once on an
+                # unchanged message list, then fails loudly with the cause.
                 if not blank_retried:
                     blank_retried = True
                     continue
@@ -505,7 +603,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                + (f" (finish_reason={fr})"
                                   if fr else "")})
                 return
-            payload = {"text": content, "block_id": blocks.id("text")}
+            final_text = ("".join(partial_parts) + (content or "")
+                          if partial_parts else content)
+            payload = {"text": final_text, "block_id": blocks.id("text")}
             if turn_atts:
                 payload["attachments"] = turn_atts
             emit("assistant_message", payload)
@@ -520,6 +620,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                                          if c["name"] == cards.NAME
                                                          else c["arguments"])}}
                              for c in calls]})
+        round_progressed = False
+        round_failures: list[str] = []
         for index, c in enumerate(calls):
             name = c["name"]
             block_id = blocks.id(index)
@@ -529,7 +631,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             except (TypeError, ValueError):
                 args = None
             if not isinstance(args, dict):
-                result = "Tool arguments must be a JSON object. Correct them and try again."
+                result = budgets.incomplete_tool_feedback(
+                    name, resp.get("finish_reason"))
+                round_failures.append(f"invalid:{name}:{raw[:200]}")
                 emit("tool_call", {"call_id": c["id"], "name": name,
                                    "args": {}, "invalid_arguments": (
                                        "[invalid card schema]" if name == cards.NAME else raw[:4000]),
@@ -618,6 +722,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     emit(card_type, card_payload)
                 pending_cards.clear()
             tools_ran = True
+            if ok:
+                round_progressed = True
+            else:
+                round_failures.append(
+                    f"err:{name}:{json.dumps(args, sort_keys=True)[:200]}:"
+                    f"{raw_out[:120]}")
             if ok and name in ("identity.set", "persona.write"):
                 try:
                     s_now = store.settings_get(user_id)
@@ -670,3 +780,18 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 if shown:
                     emit("attachment", {"attachments": [frame],
                                         "kind": "frame"})
+        if diag.finish_reason == "length" and diag.incomplete_tool_count > 0:
+            if req_max_tokens is not None and not budget_lifted:
+                lift = budgets.plan_empty_length_recovery(
+                    diag, cfg, can_compact=False, compacted_for_length=True,
+                    budget_lifted=budget_lifted, steered=True)
+                if lift["action"] == "raise_budget":
+                    req_max_tokens = lift["next_max_tokens"]
+                    budget_lifted = True
+        if round_progressed:
+            progress.record_progress()
+        elif round_failures and progress.record_failure_round(round_failures):
+            emit("error", {
+                "text": "Stopped repeating a non-progressing tool failure "
+                        "loop after multiple identical attempts."})
+            return

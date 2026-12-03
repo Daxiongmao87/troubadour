@@ -238,7 +238,8 @@ def read(chat, cfg: dict, row: dict, detail: list[dict]) -> str | None:
     """The reader's objection, "" for NONE, or None when it could not run
     (an unreachable endpoint must not make projects impossible to close)."""
     try:
-        reply = chat(dict(cfg, timeout=120), reader_messages(row, detail))
+        # #42: inherit configured/background timeout rather than hardcoding 120s.
+        reply = chat(dict(cfg), reader_messages(row, detail))
     except Exception:  # noqa: BLE001 - fail open, and say so
         return None
     text = str((reply or {}).get("content") or "").strip()
