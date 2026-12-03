@@ -101,9 +101,6 @@ function compareApkUpdate(info) {
   if (meta.version && info.version && _parseSemver(meta.version) && _parseSemver(info.version)) {
     return _semverGt(info.version, meta.version) ? 'newer' : 'current';
   }
-  if (info.app_build && meta.webBuild) {
-    return info.app_build !== meta.webBuild ? 'newer' : 'current';
-  }
   return 'current';
 }
 
