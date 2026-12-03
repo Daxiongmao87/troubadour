@@ -356,6 +356,12 @@ SUBAGENT_MAX = int(_env("TROUBADOUR_SUBAGENT_MAX", "4"))
 
 #: When true, the nightly pass thread starts with the app.
 NIGHTLY_ENABLED = _env("TROUBADOUR_NIGHTLY_ENABLED", "true") == "true"
+#: #41: idle background chore that gives eligible side chats a concise
+#: context-based title once without adding interactive latency.
+AUTO_TITLE_ENABLED = _env("TROUBADOUR_AUTO_TITLE_ENABLED", "true") == "true"
+AUTO_TITLE_MIN_CHARS = max(1, int(_env("TROUBADOUR_AUTO_TITLE_MIN_CHARS", "40")))
+AUTO_TITLE_MAX_FAILURES = max(1, int(_env("TROUBADOUR_AUTO_TITLE_MAX_FAILURES", "4")))
+AUTO_TITLE_BACKOFF_S = max(1, int(_env("TROUBADOUR_AUTO_TITLE_BACKOFF_S", "300")))
 #: gh #67: the heartbeat's clock belongs to the server (HEARTBEAT.md
 #: owns only the content). A note found inside the quiet window
 #: queues for the window end instead of speaking into the silence.

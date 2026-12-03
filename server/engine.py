@@ -26,8 +26,8 @@ from .supervisor import ProjectSupervisor
 
 log = logging.getLogger("troubadour.engine")
 
-# UI-only event frames: published live, never stored (gh #23, #24, #28).
-_TRANSIENT = BLOCK_TYPES | {"queued", "unqueued", "identity_updated"}
+# UI-only event frames: published live, never stored (gh #23, #24, #28, #41).
+_TRANSIENT = BLOCK_TYPES | {"queued", "unqueued", "identity_updated", "chat_renamed"}
 
 #: Seconds between the approval gate's looks at the turn's Stop signal
 #: (audit E-2). Short enough that Stop feels immediate, long enough that
@@ -79,6 +79,23 @@ class Engine(ProjectSupervisor):
         if self.store.chat_get(user_id, chat_id) is None:
             return []
         return self.store.events_after(chat_id, after)
+
+    def broadcast_chat_renamed(self, user_id: int, chat_id: int, title: str) -> None:
+        """Notify open tabs for ``user_id`` of a silent title update (#41).
+
+        Published as a transient WS frame only: never stored in the event log,
+        never bumps unread counts, and never creates a Feed/notification row.
+        """
+        frame = {
+            "id": None, "chat_id": chat_id, "seq": None,
+            "type": "chat_renamed",
+            "payload": {"chat_id": int(chat_id), "title": str(title)},
+            "created_at": time.time(),
+        }
+        for c in self.store.chats_list(user_id, include_internal=True):
+            cid = c["id"]
+            if self.hub.count(cid) > 0:
+                self.hub.publish(cid, {**frame, "chat_id": cid})
 
     # -- turns --------------------------------------------------------------------
 

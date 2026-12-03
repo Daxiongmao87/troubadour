@@ -494,6 +494,20 @@ async function maybeGreet() {
   catch (e) { greetTried = false; }
 }
 
+function updateChatTitleInSidebar(chatId, newTitle) {
+  const id = Number(chatId);
+  const title = String(newTitle || '').trim();
+  if (!id || !title) return;
+  const c = state.chats.find((x) => x.id === id);
+  if (c && c.kind !== 'assistant') c.title = title;
+  const list = draw._list;
+  if (!list) return;
+  const row = list.querySelector(`.thread[data-chat-id="${id}"]`);
+  if (!row) return;
+  const btn = row.querySelector('.thread__title');
+  if (btn && (!c || c.kind !== 'assistant')) btn.textContent = title;
+}
+
 async function loadChats() {
   state.chats = await api('/api/chats');
   state.busy = Object.fromEntries(state.chats.map((c) => [c.id, !!c.busy]));

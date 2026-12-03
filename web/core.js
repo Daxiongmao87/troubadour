@@ -647,6 +647,12 @@ function handleEvent(ev) {
     }
     return;
   }
+  if (ev.type === 'chat_renamed') {
+    if (typeof updateChatTitleInSidebar === 'function') {
+      updateChatTitleInSidebar(ev.payload?.chat_id, ev.payload?.title);
+    }
+    return;
+  }
   const key = `${ev.chat_id}:${ev.seq}`;
   if (handleEvent.seen.has(key)) return;
   handleEvent.seen.add(key);

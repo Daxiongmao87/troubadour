@@ -103,6 +103,10 @@ class SchemaMixin:
                 title TEXT NOT NULL,
                 kind TEXT NOT NULL DEFAULT 'side',
                 internal INTEGER NOT NULL DEFAULT 0,
+                title_source TEXT NOT NULL DEFAULT 'legacy',
+                auto_titled_at REAL NOT NULL DEFAULT 0,
+                title_retry_after REAL NOT NULL DEFAULT 0,
+                title_failures INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 last_read_at REAL NOT NULL DEFAULT 0,
@@ -504,6 +508,33 @@ class SchemaMixin:
                 "last_read_seq = COALESCE((SELECT MAX(seq) FROM events e "
                 "WHERE e.chat_id = chats.id), 0) "
                 "WHERE last_read_at = 0 AND last_read_seq = 0")
+            self._conn.commit()
+        chat_title_migrated = False
+        for col_stmt in (
+            "ALTER TABLE chats ADD COLUMN title_source TEXT NOT NULL DEFAULT 'legacy'",
+            "ALTER TABLE chats ADD COLUMN auto_titled_at REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE chats ADD COLUMN title_retry_after REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE chats ADD COLUMN title_failures INTEGER NOT NULL DEFAULT 0",
+        ):
+            try:
+                self._conn.execute(col_stmt)
+                self._conn.commit()
+                chat_title_migrated = True
+            except sqlite3.OperationalError:
+                pass
+        if chat_title_migrated:
+            # #41: conservative legacy backfill. Only unambiguous generic
+            # 'New chat' side chats become 'default'; any pre-existing custom
+            # title stays 'legacy' so unknown manual renames are never clobbered.
+            self._conn.execute(
+                "UPDATE chats SET title_source = 'anchor' WHERE kind = 'assistant'")
+            self._conn.execute(
+                "UPDATE chats SET title_source = 'system' "
+                "WHERE kind = 'agent' OR COALESCE(internal, 0) = 1")
+            self._conn.execute(
+                "UPDATE chats SET title_source = 'default' "
+                "WHERE kind = 'side' AND COALESCE(internal, 0) = 0 "
+                "AND title = 'New chat'")
             self._conn.commit()
         for stmt in (
             "ALTER TABLE settings ADD COLUMN proactive TEXT NOT NULL DEFAULT 'only-important'",

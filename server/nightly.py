@@ -3,7 +3,7 @@ import logging
 import time
 
 from . import config
-from . import account_jobs, deps, feed_notifications, feed_posts, interests, quiet, research, tidy
+from . import account_jobs, chat_titles, deps, feed_notifications, feed_posts, interests, quiet, research, tidy
 
 log = logging.getLogger(__name__)
 
@@ -269,6 +269,9 @@ def nightly_loop(stop):
                     if deps.store.feed_notice_due(uid, time.time(), config.FEED_NOTIFY_BATCH_S):
                         account_jobs.spawn("feed-notify", uid, feed_notifications.flush,
                                            deps.store, uid)
+                    if config.AUTO_TITLE_ENABLED and not deps.engine.user_busy_human(uid):
+                        account_jobs.spawn("chat-titles", uid, chat_titles.run_for_user,
+                                           deps.store, deps.engine, uid)
                 except Exception:
                     pass
         except Exception:
