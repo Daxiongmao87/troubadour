@@ -615,7 +615,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                 steered_length = True
                                 messages.append({
                                     "role": "user",
-                                    "content": budgets._STEER_CONCISE})
+                                    "content": budgets.STEER_CONCISE})
                         continue
                     if act == "steer_concise":
                         steered_length = True

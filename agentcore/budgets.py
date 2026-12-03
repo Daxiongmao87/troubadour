@@ -37,7 +37,7 @@ _DEFAULT_CONTINUATION_LIMIT = 8
 #: Bounds broken failure loops without capping productive multi-step tasks.
 DEFAULT_STALL_LIMIT = 4
 
-_STEER_CONCISE = (
+STEER_CONCISE = (
     "[harness recovery] Your previous response hit the output length limit "
     "(finish_reason=length) before producing a final message or complete tool "
     "call. Do not repeat completed reasoning or re-run already-completed tools; "
@@ -251,7 +251,7 @@ def plan_empty_length_recovery(diag: CompletionDiagnosis, cfg: dict, *,
 
     # 3. Otherwise change conditions via concise-completion guidance (once).
     if not steered:
-        return {"action": "steer_concise", "guidance": _STEER_CONCISE}
+        return {"action": "steer_concise", "guidance": STEER_CONCISE}
 
     return {"action": "escalate"}
 
