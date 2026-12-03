@@ -16,13 +16,19 @@ const _updState = {
   androidInfo: null,
   pollTimer: null,
   nativeModalSync: null,
+  nativeModalDismissed: false,
   nativeJob: null,
 };
 
 window.__troubadourAppUpdateState = function __troubadourAppUpdateState(st) {
   if (!st || typeof st !== 'object') return;
   _updState.nativeJob = st;
-  if (typeof _updState.nativeModalSync !== 'function' && st.status && st.status !== 'idle') {
+  if (st.status === 'idle' || st.status === 'succeeded') {
+    _updState.nativeModalDismissed = false;
+  }
+  if (typeof _updState.nativeModalSync !== 'function'
+      && !_updState.nativeModalDismissed
+      && st.status && st.status !== 'idle') {
     openNativeUpdateModal(_updState.androidInfo || { url: '/android/troubadour.apk' });
   }
   if (typeof _updState.nativeModalSync === 'function') {
@@ -216,7 +222,7 @@ async function refreshUpdateIndicators() {
   _applyIndicatorDom();
 }
 
-function _openUpdateModal(titleText, bodyNodes, actions) {
+function _openUpdateModal(titleText, bodyNodes, actions, onClose) {
   const closeExisting = document.querySelector('.modal.update-modal-overlay');
   if (closeExisting) closeExisting.remove();
   const prevFocus = document.activeElement;
@@ -230,9 +236,13 @@ function _openUpdateModal(titleText, bodyNodes, actions) {
   card.appendChild(heading);
   (bodyNodes || []).forEach((n) => card.appendChild(n));
   const actWrap = el('div', 'update-modal__actions');
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     document.removeEventListener('keydown', onKey);
     overlay.remove();
+    if (typeof onClose === 'function') onClose();
     if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
   };
   const onKey = (ev) => { if (ev.key === 'Escape') close(); };
@@ -262,6 +272,7 @@ function _triggerApkDownload(url) {
 }
 
 function openNativeUpdateModal(info) {
+  _updState.nativeModalDismissed = false;
   const copy = el('p', 'update-modal__copy',
     'A newer version is available from your server.');
 
@@ -331,19 +342,29 @@ function openNativeUpdateModal(info) {
       label: 'Install',
       cls: 'btn btn--primary update-modal__btn',
       onClick: () => {
+        _updState.nativeModalDismissed = false;
         const bridge = window.TroubadourApp;
         if (bridge && typeof bridge.installUpdate === 'function') {
           try {
             applyNativeState({ status: 'downloading', message: 'Downloading update…', percent: 0 });
+            let started = true;
             if (bridge.installUpdate.length >= 4 || typeof bridge.canInstallUpdates === 'function') {
-              bridge.installUpdate(
+              started = bridge.installUpdate(
                 info.url,
                 String(info.sha256 || ''),
                 String(info.signer || ''),
                 Number(info.version_code || 0),
               );
             } else {
-              bridge.installUpdate(info.url);
+              started = bridge.installUpdate(info.url);
+            }
+            if (started === false) {
+              applyNativeState({
+                status: 'install_failed',
+                message: 'Could not start update installer. Tap Retry install to try again.',
+                percent: -1,
+                retryable: true,
+              });
             }
           } catch (e) {
             applyNativeState({
@@ -372,11 +393,13 @@ function openNativeUpdateModal(info) {
       cls: 'btn btn--ghost update-modal__btn',
       onClick: (closeFn) => {
         /* Close NEVER dismisses the native update badge (#43). */
-        _updState.nativeModalSync = null;
         closeFn();
       },
     },
-  ]);
+  ], () => {
+    _updState.nativeModalSync = null;
+    _updState.nativeModalDismissed = true;
+  });
 
   const card = document.querySelector('.modal.update-modal-overlay .update-modal');
   if (card) {

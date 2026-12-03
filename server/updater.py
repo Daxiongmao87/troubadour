@@ -47,6 +47,7 @@ _SECRET_PATTERNS = (
 )
 
 _CACHE_LOCK = threading.Lock()
+_START_LOCK = threading.Lock()
 _release_cache: dict | None = None
 
 _SAFE_ERROR_CODES = {
@@ -138,6 +139,10 @@ def state_path() -> Path:
 
 def lock_path() -> Path:
     return update_dir() / "updater.lock"
+
+
+def start_lock_path() -> Path:
+    return update_dir() / "start.lock"
 
 
 def cache_path() -> Path:
@@ -550,10 +555,6 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
     if not compat["supported"]:
         raise UpdateError(compat["reason"], code="unsupported")
 
-    cur_job = read_state()
-    if is_lock_held() or cur_job.get("status") in ("starting", "running", "rolling_back"):
-        raise UpdateConflictError("An update is already in progress.")
-
     rel_info = check_latest_release(force=False, root=base)
     rel = rel_info.get("release")
     if not rel or not rel_info.get("update_available"):
@@ -569,78 +570,104 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
                 code="version_mismatch",
             )
 
-    job_id = f"upd-{int(time.time())}-{uuid.uuid4().hex[:8]}"
-    initial = write_state({
-        "job_id": job_id,
-        "status": "starting",
-        "phase": "preflight",
-        "progress": 5,
-        "from_version": rel_info["installed_version"],
-        "target_version": rel["version"],
-        "target_tag": rel["tag"],
-        "started_at": time.time(),
-        "finished_at": None,
-        "pid": None,
-        "backup_path": None,
-        "message": f"Starting update to v{rel['version']}…",
-        "error": None,
-        "logs": [f"Queued update {job_id}: v{rel_info['installed_version']} -> {rel['tag']}"],
-    })
-
-    script = base / "scripts" / "apply_update.py"
-    env = dict(os.environ)
-    upd_dir_str = str(update_dir())
-    db_path_str = str(Path(config.DB_PATH).resolve())
-    android_dir_str = str(Path(config.ANDROID_DIR).resolve())
-    health_url_str = os.environ.get(
-        "TROUBADOUR_UPDATE_HEALTH_URL", f"http://127.0.0.1:{config.PORT}/healthz"
-    ).strip()
-    restart_cmd_str = os.environ.get("TROUBADOUR_UPDATE_RESTART_CMD", "").strip()
-    update_repo_str = os.environ.get("TROUBADOUR_UPDATE_REPO", config.UPDATE_REPO).strip()
-    env.setdefault("TROUBADOUR_UPDATE_DIR", upd_dir_str)
-    env.setdefault("TROUBADOUR_DB_PATH", db_path_str)
-    env.setdefault("TROUBADOUR_ANDROID_DIR", android_dir_str)
-    env.setdefault("TROUBADOUR_UPDATE_HEALTH_URL", health_url_str)
-
-    launcher_cmd = os.environ.get("TROUBADOUR_UPDATE_LAUNCHER_CMD", "").strip()
-    # Pass runtime paths and restart config explicitly as CLI args so an external
-    # launcher such as `sudo systemd-run` never drops required environment state.
-    cmd = [
-        sys.executable, str(script),
-        "--repo", str(base),
-        "--tag", rel["tag"],
-        "--job-id", job_id,
-        "--update-dir", upd_dir_str,
-        "--db-path", db_path_str,
-        "--android-dir", android_dir_str,
-        "--health-url", health_url_str,
-        "--update-repo", update_repo_str,
-    ]
-    if restart_cmd_str:
-        cmd.extend(["--restart-cmd", restart_cmd_str])
-    if launcher_cmd:
-        prefix = shlex.split(launcher_cmd)
-        if any(os.path.basename(tok) == "systemd-run" for tok in prefix):
-            if not any(tok.startswith("--working-directory") for tok in prefix):
-                prefix.append(f"--working-directory={base}")
-            prefix.append("--")
-        cmd = [*prefix, *cmd]
-
+    if not _START_LOCK.acquire(blocking=False):
+        raise UpdateConflictError("An update is already in progress.")
+    start_fd: int | None = None
     try:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(base),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-        )
-    except OSError:
-        write_state({**initial, "status": "failed", "phase": "launch",
-                     "error": "Could not start the detached updater process."})
-        raise UpdateError("Could not start the detached updater process.", code="launch_failed")
-    # Hand off state.json ownership cleanly to the detached child (do not rewrite
-    # state.json here so we never race with or clobber child progress writes).
-    return {**initial, "pid": proc.pid}
+        slp = start_lock_path()
+        try:
+            start_fd = os.open(str(slp), os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(start_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise UpdateConflictError("An update is already in progress.")
+
+        cur_job = read_state()
+        if is_lock_held() or cur_job.get("status") in ("starting", "running", "rolling_back"):
+            raise UpdateConflictError("An update is already in progress.")
+
+        job_id = f"upd-{int(time.time())}-{uuid.uuid4().hex[:8]}"
+        initial = write_state({
+            "job_id": job_id,
+            "status": "starting",
+            "phase": "preflight",
+            "progress": 5,
+            "from_version": rel_info["installed_version"],
+            "target_version": rel["version"],
+            "target_tag": rel["tag"],
+            "started_at": time.time(),
+            "finished_at": None,
+            "pid": None,
+            "backup_path": None,
+            "message": f"Starting update to v{rel['version']}…",
+            "error": None,
+            "logs": [f"Queued update {job_id}: v{rel_info['installed_version']} -> {rel['tag']}"],
+        })
+
+        script = base / "scripts" / "apply_update.py"
+        env = dict(os.environ)
+        upd_dir_str = str(update_dir())
+        db_path_str = str(Path(config.DB_PATH).resolve())
+        android_dir_str = str(Path(config.ANDROID_DIR).resolve())
+        health_url_str = os.environ.get(
+            "TROUBADOUR_UPDATE_HEALTH_URL", f"http://127.0.0.1:{config.PORT}/healthz"
+        ).strip()
+        restart_cmd_str = os.environ.get("TROUBADOUR_UPDATE_RESTART_CMD", "").strip()
+        update_repo_str = os.environ.get("TROUBADOUR_UPDATE_REPO", config.UPDATE_REPO).strip()
+        env.setdefault("TROUBADOUR_UPDATE_DIR", upd_dir_str)
+        env.setdefault("TROUBADOUR_DB_PATH", db_path_str)
+        env.setdefault("TROUBADOUR_ANDROID_DIR", android_dir_str)
+        env.setdefault("TROUBADOUR_UPDATE_HEALTH_URL", health_url_str)
+
+        launcher_cmd = os.environ.get("TROUBADOUR_UPDATE_LAUNCHER_CMD", "").strip()
+        # Pass runtime paths and restart config explicitly as CLI args so an external
+        # launcher such as `sudo systemd-run` never drops required environment state.
+        cmd = [
+            sys.executable, str(script),
+            "--repo", str(base),
+            "--tag", rel["tag"],
+            "--job-id", job_id,
+            "--update-dir", upd_dir_str,
+            "--db-path", db_path_str,
+            "--android-dir", android_dir_str,
+            "--health-url", health_url_str,
+            "--update-repo", update_repo_str,
+        ]
+        if restart_cmd_str:
+            cmd.extend(["--restart-cmd", restart_cmd_str])
+        if launcher_cmd:
+            prefix = shlex.split(launcher_cmd)
+            if any(os.path.basename(tok) == "systemd-run" for tok in prefix):
+                if not any(tok.startswith("--working-directory") for tok in prefix):
+                    prefix.append(f"--working-directory={base}")
+                prefix.append("--")
+            cmd = [*prefix, *cmd]
+
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(base),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError:
+            write_state({**initial, "status": "failed", "phase": "launch",
+                         "error": "Could not start the detached updater process."})
+            raise UpdateError("Could not start the detached updater process.", code="launch_failed")
+        # Hand off state.json ownership cleanly to the detached child (do not rewrite
+        # state.json here so we never race with or clobber child progress writes).
+        return {**initial, "pid": proc.pid}
+    finally:
+        if start_fd is not None:
+            try:
+                fcntl.flock(start_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(start_fd)
+            except OSError:
+                pass
+        _START_LOCK.release()

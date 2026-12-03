@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -68,6 +69,8 @@ public class MainActivity extends Activity {
     private AppUpdater appUpdater;
     private ValueCallback<Uri[]> fileCallback;
     private String pendingView;
+    /** Last page URL loaded in the WebView, readable from JavascriptInterface threads. */
+    private volatile String currentPageUrl;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -133,13 +136,16 @@ public class MainActivity extends Activity {
 
         if (saved != null) {
             web.restoreState(saved);
+            currentPageUrl = web.getUrl();
             String launchView = getIntent() == null ? null : getIntent().getStringExtra("view");
             if (launchView != null && !launchView.isEmpty()) {
                 pendingView = launchView;
                 navigateTo(launchView);
             }
         } else {
-            web.loadUrl(target(getIntent()));
+            String initialUrl = target(getIntent());
+            currentPageUrl = initialUrl;
+            web.loadUrl(initialUrl);
         }
         Notify.schedule(this);
         askNotifyPermission();
@@ -319,7 +325,14 @@ public class MainActivity extends Activity {
 
     private class Client extends WebViewClient {
         @Override
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            currentPageUrl = url;
+            super.onPageStarted(view, url, favicon);
+        }
+
+        @Override
         public void onPageFinished(WebView view, String url) {
+            currentPageUrl = url;
             /* The session cookie is written to disk only when flushed. It used
                to be flushed only on pause, so a process killed while the app
                was in front (low memory, a crash, a force-stop soon after
@@ -502,17 +515,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean installUpdate(String relativeOrFullUrl, String expectedSha256,
                                      String expectedSigner, long expectedVersionCode) {
-            runOnUiThread(() -> {
-                String current = web == null ? null : web.getUrl();
-                if (current == null || !Instance.sameOrigin(MainActivity.this, Uri.parse(current))) {
-                    return;
-                }
-                if (appUpdater != null) {
-                    appUpdater.start(relativeOrFullUrl, expectedSha256,
-                            expectedSigner, expectedVersionCode);
-                }
-            });
-            return true;
+            String current = currentPageUrl;
+            if (current == null || !Instance.sameOrigin(MainActivity.this, Uri.parse(current))) {
+                return false;
+            }
+            if (appUpdater == null) {
+                return false;
+            }
+            return appUpdater.start(relativeOrFullUrl, expectedSha256,
+                    expectedSigner, expectedVersionCode);
         }
     }
 }

@@ -420,7 +420,53 @@ def test_android_native_contract() -> None:
           "AppUpdater.INSTALL_PERM_REQUEST" in main_act
           and "appUpdater.onPermissionReturn()" in main_act
           and "appUpdater.onActivityResumed()" in main_act
-          and "__troubadourAppUpdateState" in main_act)
+          and "__troubadourAppUpdateState" in main_act
+          and "return appUpdater.start(" in main_act
+          and "currentPageUrl" in main_act)
+
+    # Verify start_update serializes concurrent launches via start.lock (TOCTOU guard)
+    tmp_lock = Path(tempfile.mkdtemp(prefix="tbupd-startlock-"))
+    prev_upd = os.environ.get("TROUBADOUR_UPDATE_DIR")
+    prev_no_rst = os.environ.get("TROUBADOUR_UPDATE_ALLOW_NO_RESTART")
+    prev_local = os.environ.get("TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE")
+    try:
+        os.environ["TROUBADOUR_UPDATE_DIR"] = str(tmp_lock)
+        os.environ["TROUBADOUR_UPDATE_ALLOW_NO_RESTART"] = "1"
+        os.environ["TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE"] = "1"
+        slp = updater.start_lock_path()
+        fd = os.open(str(slp), os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        orig_check = updater.check_latest_release
+        orig_compat = updater.detect_install_method
+        updater.check_latest_release = lambda force=False, root=None: {
+            "installed_version": "1.0.0",
+            "update_available": True,
+            "release": {"version": "1.4.0", "tag": "v1.4.0"},
+        }
+        updater.detect_install_method = lambda root=None: {"supported": True, "reason": ""}
+        try:
+            got_conflict = False
+            try:
+                updater.start_update(target_version="1.4.0")
+            except updater.UpdateConflictError:
+                got_conflict = True
+            check("start_update rejects concurrent launch while start.lock is held", got_conflict)
+        finally:
+            updater.check_latest_release = orig_check
+            updater.detect_install_method = orig_compat
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+    finally:
+        for k, v in (
+            ("TROUBADOUR_UPDATE_DIR", prev_upd),
+            ("TROUBADOUR_UPDATE_ALLOW_NO_RESTART", prev_no_rst),
+            ("TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE", prev_local),
+        ):
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(tmp_lock, ignore_errors=True)
 
 
 def test_live_api_and_ui() -> None:
@@ -727,6 +773,18 @@ def test_live_api_and_ui() -> None:
                       p3.locator(".update-modal__bar").is_visible()
                       and "62%" in p3.locator(".update-modal__status-text").inner_text())
                 p3.screenshot(path=str(SHOTS / "05-portrait-phone-native-downloading.png"))
+
+                # Dismissing modal during download MUST stay closed on subsequent progress ticks,
+                # while keeping the navbar badge live and reopenable on click!
+                p3.locator(".update-modal button:has-text('Close')").click()
+                p3.wait_for_timeout(150)
+                p3.evaluate("() => window.__troubadourAppUpdateState({status:'downloading', message:'Downloading update… 78%', percent:78})")
+                p3.wait_for_timeout(150)
+                check("native modal stays closed on progress callbacks after explicit Close",
+                      p3.locator(".update-modal").count() == 0
+                      and p3.locator('.header__update-btn[data-update-kind="app"]').is_visible())
+                p3.locator('.header__update-btn[data-update-kind="app"]').click()
+                p3.wait_for_selector(".update-modal", timeout=4000)
 
                 p3.evaluate("() => window.__troubadourAppUpdateState({status:'permission_denied', message:'Install permission was not granted.', percent:-1, retryable:true})")
                 p3.wait_for_timeout(150)
