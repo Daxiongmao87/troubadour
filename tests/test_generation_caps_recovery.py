@@ -708,6 +708,31 @@ def test_review_regressions():
     check("13c budget lift clamps to remaining_context and falls through to compaction",
           plan_tight["action"] == "compact_context", str(plan_tight))
 
+    # 13d: Stop during continuation flushes accumulated partial_parts as assistant_partial
+    store2, uid2 = make_store("review50stop")
+    cid2 = store2.chat_create(uid2, "review50stop")["id"]
+    stop_ev = threading.Event()
+    calls2 = [0]
+
+    def stop_on_second(cfg, messages, tools=None, on_delta=None, **kw):
+        calls2[0] += 1
+        if calls2[0] == 1:
+            return {"content": "Chunk one already received. ", "reasoning": None,
+                    "tool_calls": [], "finish_reason": "length",
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 200}}
+        stop_ev.set()
+        if on_delta:
+            on_delta("Chunk two started")
+        return {"content": "Chunk two started", "reasoning": None,
+                "tool_calls": [], "finish_reason": "stop", "usage": {}}
+
+    evs2 = run_chat_turn(store2, uid2, cid2, "Long write", stop_on_second,
+                         cfg_extra={"compact_enabled": False}, stop_ev=stop_ev)
+    partials = [p["text"] for t, p in evs2 if t == "assistant_partial"]
+    check("13d Stop during continuation preserves accumulated partial_parts",
+          any("Chunk one already received." in txt for txt in partials),
+          f"partials={partials}")
+
 
 def main() -> int:
     test_capability_discovery()

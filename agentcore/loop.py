@@ -337,6 +337,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     while True:
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
+            if partial_parts:
+                emit("assistant_partial", {"text": "".join(partial_parts)})
             emit("assistant_message", {"text": "Stopped.", "harness": True})
             return
         if not depth and cfg.get("compact_enabled", True):
@@ -475,14 +477,20 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # fold landed. ctx_recovery_used still allows exactly one
                 # resend, so this cannot loop.
                 continue
+            if partial_parts:
+                emit("assistant_partial", {"text": "".join(partial_parts)})
             raise
         except (_StopStream, llm_gate.Stopped):
             blocks.end()
-            for kind in ("thinking", "text"):
-                if blocks.text(kind):
-                    emit("thinking" if kind == "thinking" else "assistant_partial",
-                         {"text": blocks.text(kind), "block_id": blocks.id(kind),
-                          **blocks.stats(kind)})
+            if blocks.text("thinking"):
+                emit("thinking",
+                     {"text": blocks.text("thinking"), "block_id": blocks.id("thinking"),
+                      **blocks.stats("thinking")})
+            combined_partial = "".join(partial_parts) + blocks.text("text")
+            if combined_partial:
+                emit("assistant_partial",
+                     {"text": combined_partial, "block_id": blocks.id("text"),
+                      **blocks.stats("text")})
             emit("assistant_message", {"text": "Stopped.", "harness": True})
             return
         blocks.end()
@@ -525,6 +533,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 partial_parts.append(content or "")
                 stop = cfg.get("_stop")
                 if stop is not None and stop.is_set():
+                    if partial_parts:
+                        emit("assistant_partial",
+                             {"text": "".join(partial_parts), "block_id": blocks.id("text")})
                     emit("assistant_message", {"text": "Stopped.", "harness": True})
                     return
                 if progress.continuations < progress.max_continuations:
@@ -652,7 +663,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if not isinstance(args, dict):
                 result = budgets.incomplete_tool_feedback(
                     name, resp.get("finish_reason"))
-                round_failures.append(f"invalid:{name}:{raw[:200]}")
+                round_failures.append(
+                    f"invalid:{name}:{resp.get('finish_reason') or ''}")
                 emit("tool_call", {"call_id": c["id"], "name": name,
                                    "args": {}, "invalid_arguments": (
                                        "[invalid card schema]" if name == cards.NAME else raw[:4000]),
