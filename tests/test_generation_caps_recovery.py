@@ -661,6 +661,38 @@ def test_background_failures_stay_internal():
           f"internal_errs={len(internal_errs)} main_notices={main_notices} notified={notified}")
 
 
+def test_review_regressions():
+    """PR #50 review regressions: blank continuation checkpoint, full failure hash."""
+    from agentcore import budgets
+    store, uid = make_store("review50")
+    cid = store.chat_create(uid, "review50")["id"]
+    calls = [0]
+
+    def partial_then_blank(cfg, messages, tools=None, on_delta=None, **kw):
+        calls[0] += 1
+        if calls[0] == 1:
+            return {"content": "Section 1: Important preserved content.", "reasoning": None,
+                    "tool_calls": [], "finish_reason": "length", "usage": {"prompt_tokens": 50, "completion_tokens": 200}}
+        return {"content": "", "reasoning": None, "tool_calls": [], "finish_reason": "stop",
+                "usage": {"prompt_tokens": 80, "completion_tokens": 0}}
+
+    evs = run_chat_turn(store, uid, cid, "Write a detailed guide", partial_then_blank,
+                        cfg_extra={"compact_enabled": False})
+    msgs = [p["text"] for t, p in evs if t == "assistant_message"]
+    check("13a blank continuation preserves accumulated partial output",
+          len(msgs) == 1 and "Section 1: Important preserved content." in msgs[0],
+          f"msgs={msgs}")
+
+    tracker = budgets.LoopProgressTracker(limit=3)
+    prefix = "x" * 240
+    stalled = False
+    for i in range(5):
+        if tracker.record_failure_round([f"err:shell:{prefix}-attempt-{i}:traceback-prefix-same-{i}"]):
+            stalled = True
+    check("13b complete failure signature distinguishes distinct attempts sharing >200-char prefix",
+          not stalled)
+
+
 def main() -> int:
     test_capability_discovery()
     test_background_callers_no_arbitrary_caps()
@@ -674,6 +706,7 @@ def main() -> int:
     test_long_task_and_runaway_loop()
     test_cancellation_during_recovery()
     test_background_failures_stay_internal()
+    test_review_regressions()
     failed = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")
     return 1 if failed else 0

@@ -350,6 +350,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 messages, shot_idx = _rebuild_messages(
                     store, chat_id, cfg, emit, system, user_id,
                     with_images=not img_stripped)
+                if partial_parts:
+                    messages.append({"role": "assistant", "content": "".join(partial_parts)})
+                    messages.append({"role": "user", "content": budgets.continuation_prompt()})
         if cfg.get("compact_enabled", True):
             # gh #62: the guarantee lives at the send site, so every
             # tool round and every depth is covered and not only the
@@ -464,6 +467,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     messages, shot_idx = _rebuild_messages(
                         store, chat_id, cfg, emit, system, user_id,
                         with_images=not img_stripped)
+                    if partial_parts:
+                        messages.append({"role": "assistant", "content": "".join(partial_parts)})
+                        messages.append({"role": "user", "content": budgets.continuation_prompt()})
                 # The next pass re-measures with the adopted bound, so
                 # the body that goes out is smaller whether or not the
                 # fold landed. ctx_recovery_used still allows exactly one
@@ -577,6 +583,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                             messages, shot_idx = _rebuild_messages(
                                 store, chat_id, cfg, emit, system, user_id,
                                 with_images=not img_stripped)
+                            if partial_parts:
+                                messages.append({"role": "assistant", "content": "".join(partial_parts)})
+                                messages.append({"role": "user", "content": budgets.continuation_prompt()})
                         else:
                             fit_slack = _RETRY_SLACK
                             if not steered_length:
@@ -597,6 +606,16 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 if not blank_retried:
                     blank_retried = True
                     continue
+                if partial_parts:
+                    payload = {"text": "".join(partial_parts),
+                               "block_id": blocks.id("text")}
+                    if turn_atts:
+                        payload["attachments"] = turn_atts
+                    emit("status", {
+                        "text": "Continuation returned no additional content; "
+                                "preserved output received so far."})
+                    emit("assistant_message", payload)
+                    return
                 fr = resp.get("finish_reason")
                 emit("error", {"text": "model returned no content "
                                        "after retry"
@@ -726,8 +745,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 round_progressed = True
             else:
                 round_failures.append(
-                    f"err:{name}:{json.dumps(args, sort_keys=True)[:200]}:"
-                    f"{raw_out[:120]}")
+                    f"err:{name}:{json.dumps(args, sort_keys=True)}:{raw_out}")
             if ok and name in ("identity.set", "persona.write"):
                 try:
                     s_now = store.settings_get(user_id)
