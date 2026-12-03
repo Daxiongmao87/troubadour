@@ -692,6 +692,22 @@ def test_review_regressions():
     check("13b complete failure signature distinguishes distinct attempts sharing >200-char prefix",
           not stalled)
 
+    # 13c: Budget lift clamps to remaining_context even when rem < req -> falls through to compaction
+    diag_tight = budgets.CompletionDiagnosis(
+        finish_reason="length", cause="length_context_tight",
+        prompt_tokens=32256, completion_tokens=512, reasoning_tokens=0,
+        requested_max_tokens=8192, remaining_context=512,
+        incomplete_tool_count=0, has_reasoning=False,
+        has_content=False, has_tool_calls=False,
+    )
+    plan_tight = budgets.plan_empty_length_recovery(
+        diag_tight, {"max_output_tokens": 32768, "context_window": 32768},
+        can_compact=True, compacted_for_length=False,
+        budget_lifted=False, steered=False,
+    )
+    check("13c budget lift clamps to remaining_context and falls through to compaction",
+          plan_tight["action"] == "compact_context", str(plan_tight))
+
 
 def main() -> int:
     test_capability_discovery()

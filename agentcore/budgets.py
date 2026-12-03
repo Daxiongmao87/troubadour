@@ -234,7 +234,7 @@ def plan_empty_length_recovery(diag: CompletionDiagnosis, cfg: dict, *,
     #    supported capacity (or clear it when provider capacity is unknown).
     if req and not budget_lifted:
         upper = cap
-        if rem is not None and rem > req:
+        if rem is not None:
             upper = min(upper, rem) if upper else rem
         if upper is None:
             return {"action": "raise_budget", "next_max_tokens": None}
