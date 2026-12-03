@@ -125,6 +125,7 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
     prev_rev = ""
     backup_file: Path | None = None
     checked_out = False
+    deps_updated = False
     db_mutated = False
     restarted = False
     keystore_path = android_dir / "release.jks"
@@ -182,6 +183,7 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
         if not skip_deps and (repo / "requirements.txt").is_file():
             step("dependencies", 68, "Updating Python dependencies…",
                  log_line="Installing pinned requirements.txt")
+            deps_updated = True
             dep = _run_cmd(
                 [sys.executable, "-m", "pip", "install", "-q", "-r", str(repo / "requirements.txt")],
                 repo, timeout=300,
@@ -257,6 +259,15 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
                 rollback_errors.append(f"git rollback failed: {rb_git.stderr.strip()[:120]}")
             else:
                 state.setdefault("logs", []).append(f"Restored checkout to {prev_rev[:12]}")
+                if deps_updated and not skip_deps and (repo / "requirements.txt").is_file():
+                    rb_dep = _run_cmd(
+                        [sys.executable, "-m", "pip", "install", "-q", "-r", str(repo / "requirements.txt")],
+                        repo, timeout=300,
+                    )
+                    if rb_dep.returncode != 0:
+                        rollback_errors.append("failed to restore previous Python dependencies")
+                    else:
+                        state.setdefault("logs", []).append("Restored previous pinned Python dependencies")
         if db_mutated and backup_file is not None and backup_file.is_file() and db_path.parent.exists():
             try:
                 updater.restore_database(backup_file, db_path)

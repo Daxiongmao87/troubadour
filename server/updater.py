@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -257,7 +258,7 @@ def _parse_release_payload(data: dict | list) -> dict | None:
     if html_url and not html_url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
         html_url = ""
     return {
-        "tag": tag if tag.startswith("v") else f"v{normalized}",
+        "tag": tag,
         "version": normalized,
         "name": str(data.get("name") or f"Troubadour v{normalized}")[:120],
         "notes": str(data.get("body") or "")[:8000],
@@ -338,6 +339,23 @@ def check_latest_release(*, force: bool = False, root: Path | None = None) -> di
     return result
 
 
+def _origin_matches_repo(remote_url: str, repo: str) -> bool:
+    """True when ``remote_url`` points to canonical GitHub ``owner/repo``."""
+    raw = str(remote_url or "").strip().rstrip("/")
+    if raw.endswith(".git"):
+        raw = raw[:-4]
+    target = str(repo or "").strip().strip("/").lower()
+    if not target or "/" not in target:
+        return False
+    accepted = {
+        f"https://github.com/{target}",
+        f"http://github.com/{target}",
+        f"git@github.com:{target}",
+        f"ssh://git@github.com/{target}",
+    }
+    return raw.lower() in accepted
+
+
 def detect_install_method(root: Path | None = None) -> dict:
     """Validate whether this installation supports automated self-update."""
     base = (Path(root) if root is not None else REPO_ROOT).resolve()
@@ -406,6 +424,18 @@ def detect_install_method(root: Path | None = None) -> dict:
                 "reason": "No canonical git origin remote is configured.",
                 "manual_guidance": manual,
             }
+        allow_local = os.environ.get("TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE", "").lower() in ("1", "true", "yes")
+        configured_repo = os.environ.get("TROUBADOUR_UPDATE_REPO", config.UPDATE_REPO).strip()
+        if not allow_local and not _origin_matches_repo(rem.stdout.strip(), configured_repo):
+            return {
+                "method": "unsupported",
+                "supported": False,
+                "reason": (
+                    f"Git origin remote does not match configured release repository "
+                    f"({configured_repo}); refusing to fetch tags from an unverified remote."
+                ),
+                "manual_guidance": manual,
+            }
     except (OSError, subprocess.SubprocessError):
         return {
             "method": "unsupported",
@@ -429,10 +459,26 @@ def detect_install_method(root: Path | None = None) -> dict:
                 *manual,
             ],
         }
+    launcher_cmd = os.environ.get("TROUBADOUR_UPDATE_LAUNCHER_CMD", "").strip()
+    if os.environ.get("INVOCATION_ID") and not launcher_cmd and not allow_no_restart:
+        return {
+            "method": "git",
+            "supported": False,
+            "reason": (
+                "Running inside a systemd service (KillMode=control-group) without "
+                "TROUBADOUR_UPDATE_LAUNCHER_CMD. Configure an external scope launcher "
+                "(for example 'sudo systemd-run --collect --no-block') so restarting "
+                "the service does not terminate the updater mid-rollback."
+            ),
+            "manual_guidance": [
+                "Set TROUBADOUR_UPDATE_LAUNCHER_CMD (e.g. 'sudo systemd-run --collect --no-block') so the updater runs in an independent transient systemd unit.",
+                *manual,
+            ],
+        }
     return {
         "method": "git",
         "supported": True,
-        "reason": "Git checkout with verified origin remote and configured restart command.",
+        "reason": "Git checkout with verified canonical origin remote and restart configuration.",
         "manual_guidance": manual,
     }
 
@@ -540,12 +586,19 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
     env.setdefault("TROUBADOUR_ANDROID_DIR", str(Path(config.ANDROID_DIR).resolve()))
     env.setdefault("TROUBADOUR_UPDATE_HEALTH_URL", f"http://127.0.0.1:{config.PORT}/healthz")
 
+    launcher_cmd = os.environ.get("TROUBADOUR_UPDATE_LAUNCHER_CMD", "").strip()
+    cmd = [
+        sys.executable, str(script),
+        "--repo", str(base),
+        "--tag", rel["tag"],
+        "--job-id", job_id,
+    ]
+    if launcher_cmd:
+        cmd = [*shlex.split(launcher_cmd), *cmd]
+
     try:
         proc = subprocess.Popen(
-            [sys.executable, str(script),
-             "--repo", str(base),
-             "--tag", rel["tag"],
-             "--job-id", job_id],
+            cmd,
             cwd=str(base),
             env=env,
             stdin=subprocess.DEVNULL,

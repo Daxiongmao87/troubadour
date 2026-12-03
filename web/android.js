@@ -208,10 +208,17 @@ function androidSettingsGroup() {
         }[up] || ''));
       }
       if (!inApp || up === 'newer') {
-        const a = el('a', 'btn btn--primary btn--sm',
-          inApp ? 'Update the app' : 'Download the app');
-        a.href = info.url;
-        body.appendChild(a);
+        if (inApp && typeof openNativeUpdateModal === 'function') {
+          const btn = el('button', 'btn btn--primary btn--sm', 'Update the app');
+          btn.type = 'button';
+          btn.onclick = () => openNativeUpdateModal(info);
+          body.appendChild(btn);
+        } else {
+          const a = el('a', 'btn btn--primary btn--sm',
+            inApp ? 'Update the app' : 'Download the app');
+          a.href = info.url;
+          body.appendChild(a);
+        }
       }
       if (!inApp) {
         const open = el('a', 'btn btn--sm', 'Open the app');

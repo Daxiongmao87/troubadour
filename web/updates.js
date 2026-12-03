@@ -22,6 +22,9 @@ const _updState = {
 window.__troubadourAppUpdateState = function __troubadourAppUpdateState(st) {
   if (!st || typeof st !== 'object') return;
   _updState.nativeJob = st;
+  if (typeof _updState.nativeModalSync !== 'function' && st.status && st.status !== 'idle') {
+    openNativeUpdateModal(_updState.androidInfo || { url: '/android/troubadour.apk' });
+  }
   if (typeof _updState.nativeModalSync === 'function') {
     _updState.nativeModalSync(st);
   }

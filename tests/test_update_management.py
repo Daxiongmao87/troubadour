@@ -133,6 +133,15 @@ def test_unit_helpers() -> None:
     check("semver comparison newer", updater.is_newer_version("1.1.0", "1.0.0") is True)
     check("semver comparison equal", updater.is_newer_version("1.0.0", "1.0.0") is False)
     check("semver comparison older", updater.is_newer_version("0.9.9", "1.0.0") is False)
+    parsed_nov = updater._parse_release_payload({"tag_name": "1.2.3", "draft": False, "prerelease": False})
+    parsed_v = updater._parse_release_payload({"tag_name": "v1.2.3", "draft": False, "prerelease": False})
+    check("release parser preserves exact tag string ('1.2.3' vs 'v1.2.3')",
+          parsed_nov is not None and parsed_nov["tag"] == "1.2.3" and parsed_nov["version"] == "1.2.3"
+          and parsed_v is not None and parsed_v["tag"] == "v1.2.3")
+    check("origin remote verifier accepts canonical repo and rejects forks",
+          updater._origin_matches_repo("https://github.com/Daxiongmao87/troubadour.git", "Daxiongmao87/troubadour")
+          and updater._origin_matches_repo("git@github.com:Daxiongmao87/troubadour.git", "Daxiongmao87/troubadour")
+          and not updater._origin_matches_repo("https://github.com/other/troubadour.git", "Daxiongmao87/troubadour"))
 
     raw = "Authorization: Bearer ghp_1234567890abcdef1234 api_key=sk-secretvalue123456 password=hunter2 token_count=1024 next_token=abc"
     red = updater.redact_secrets(raw)
@@ -246,7 +255,35 @@ def test_out_of_process_updater() -> None:
             "TROUBADOUR_UPDATE_HEALTH_TIMEOUT_S": "3",
             "TROUBADOUR_UPDATE_SKIP_DEPS": "1",
             "TROUBADOUR_UPDATE_ALLOW_NO_RESTART": "1",
+            "TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE": "1",
         })
+
+        # 0a. Unverified fork/local remote rejected when ALLOW_LOCAL_REMOTE is unset
+        no_local_env = {k: v for k, v in base_env.items() if k != "TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE"}
+        r_rem = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
+             "--repo", str(work), "--tag", "v1.1.0", "--job-id", "job-badremote"],
+            env=no_local_env, capture_output=True, text=True, timeout=30,
+        )
+        st_rem = json.loads((upd_dir / "state.json").read_text())
+        check("unverified non-canonical git origin remote rejected safely",
+              r_rem.returncode == 1 and "does not match configured release repository" in (st_rem.get("error") or ""),
+              f"rc={r_rem.returncode} err={st_rem.get('error')}")
+
+        # 0a2. Running under systemd without TROUBADOUR_UPDATE_LAUNCHER_CMD rejected safely
+        sd_env = {k: v for k, v in base_env.items()
+                  if k not in ("TROUBADOUR_UPDATE_ALLOW_NO_RESTART", "TROUBADOUR_UPDATE_LAUNCHER_CMD")}
+        sd_env["TROUBADOUR_UPDATE_RESTART_CMD"] = "true"
+        sd_env["INVOCATION_ID"] = "test-systemd-unit-invocation"
+        r_sd = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
+             "--repo", str(work), "--tag", "v1.1.0", "--job-id", "job-systemd"],
+            env=sd_env, capture_output=True, text=True, timeout=30,
+        )
+        st_sd = json.loads((upd_dir / "state.json").read_text())
+        check("systemd service without TROUBADOUR_UPDATE_LAUNCHER_CMD rejected safely",
+              r_sd.returncode == 1 and "TROUBADOUR_UPDATE_LAUNCHER_CMD" in (st_sd.get("error") or ""),
+              f"rc={r_sd.returncode} err={st_sd.get('error')}")
 
         # 0. Missing restart command blocks automated update with safe guidance
         no_restart_env = {k: v for k, v in base_env.items()
