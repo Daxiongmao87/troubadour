@@ -355,11 +355,13 @@ function openNativeUpdateModal(info) {
           }
           return;
         }
-        /* Native WebView without the updated bridge should not silently claim success;
-           surface retryable feedback and retain the badge (#43). */
+        /* Fallback for previously installed pre-#43 APKs that do not yet expose
+           TroubadourApp.installUpdate: trigger the existing APK download URL so
+           users can upgrade to the new APK carrying the native PackageInstaller. */
+        _triggerApkDownload(info.url);
         applyNativeState({
-          status: 'install_failed',
-          message: 'This app build does not expose the native installer bridge. Update manually from Settings → Android app.',
+          status: 'installing',
+          message: 'Downloading APK update… open it when finished to upgrade.',
           percent: -1,
           retryable: true,
         });

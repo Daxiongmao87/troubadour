@@ -208,7 +208,9 @@ function androidSettingsGroup() {
         }[up] || ''));
       }
       if (!inApp || up === 'newer') {
-        if (inApp && typeof openNativeUpdateModal === 'function') {
+        const hasNativeBridge = !!(window.TroubadourApp
+          && typeof window.TroubadourApp.installUpdate === 'function');
+        if (inApp && hasNativeBridge && typeof openNativeUpdateModal === 'function') {
           const btn = el('button', 'btn btn--primary btn--sm', 'Update the app');
           btn.type = 'button';
           btn.onclick = () => openNativeUpdateModal(info);

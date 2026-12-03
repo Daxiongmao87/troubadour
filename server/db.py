@@ -53,7 +53,7 @@ class Store(SchemaMixin, AccountsMixin, InvitesMixin, SettingsMixin, ChatsMixin,
             NodesMixin, ApprovalsMixin):
     """Owns all persistent state for the Troubadour server."""
 
-    def __init__(self, db_path):
+    def __init__(self, db_path, *, migrate_only: bool = False):
         self._lock = threading.RLock()
         path = Path(db_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,7 +65,7 @@ class Store(SchemaMixin, AccountsMixin, InvitesMixin, SettingsMixin, ChatsMixin,
         # the dead thread's connection.
         self._conns: list = []
         self._conns_lock = threading.Lock()
-        self._create_schema()
+        self._create_schema(migrate_only=migrate_only)
         self._restrict_files()
 
     def _restrict_files(self):

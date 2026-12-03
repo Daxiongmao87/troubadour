@@ -7,7 +7,6 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
-<<<<<<< HEAD
 - **Idle automatic chat naming (`#41`):** added an asynchronous idle background
   chore (`server/chat_titles.py`) that gives eligible visible side chats a
   concise context-based title at most once once sufficient conversation context
@@ -27,7 +26,6 @@ fix bumps the patch.
   `server/feed_notifications.py`, `server/acceptance.py`), kept internal
   background failures silent under `#38`, and added the canonical cap inventory
   in `docs/generation-caps.md` and `CONTRIBUTING.md`.
-=======
 - **Integrated server & Android update management (`#43`):**
   - Replaced floating Android update banners/toasts with conditional top-navbar
     glyphs (`serverStack` and `phoneDownload` with amber dots immediately before
@@ -60,7 +58,6 @@ fix bumps the patch.
 ## [1.0.0] - 2026-12-02
 
 ### Added
->>>>>>> a052884 (feat: integrated server and Android update management (#43))
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`):** added
   outbound authenticated WebSocket multiplexed RPC (`/ws/nodes`),
   instance-branded signed package downloads (`GET /api/nodes/package`) with

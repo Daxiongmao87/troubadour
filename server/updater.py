@@ -589,20 +589,42 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
 
     script = base / "scripts" / "apply_update.py"
     env = dict(os.environ)
-    env.setdefault("TROUBADOUR_UPDATE_DIR", str(update_dir()))
-    env.setdefault("TROUBADOUR_DB_PATH", str(Path(config.DB_PATH).resolve()))
-    env.setdefault("TROUBADOUR_ANDROID_DIR", str(Path(config.ANDROID_DIR).resolve()))
-    env.setdefault("TROUBADOUR_UPDATE_HEALTH_URL", f"http://127.0.0.1:{config.PORT}/healthz")
+    upd_dir_str = str(update_dir())
+    db_path_str = str(Path(config.DB_PATH).resolve())
+    android_dir_str = str(Path(config.ANDROID_DIR).resolve())
+    health_url_str = os.environ.get(
+        "TROUBADOUR_UPDATE_HEALTH_URL", f"http://127.0.0.1:{config.PORT}/healthz"
+    ).strip()
+    restart_cmd_str = os.environ.get("TROUBADOUR_UPDATE_RESTART_CMD", "").strip()
+    update_repo_str = os.environ.get("TROUBADOUR_UPDATE_REPO", config.UPDATE_REPO).strip()
+    env.setdefault("TROUBADOUR_UPDATE_DIR", upd_dir_str)
+    env.setdefault("TROUBADOUR_DB_PATH", db_path_str)
+    env.setdefault("TROUBADOUR_ANDROID_DIR", android_dir_str)
+    env.setdefault("TROUBADOUR_UPDATE_HEALTH_URL", health_url_str)
 
     launcher_cmd = os.environ.get("TROUBADOUR_UPDATE_LAUNCHER_CMD", "").strip()
+    # Pass runtime paths and restart config explicitly as CLI args so an external
+    # launcher such as `sudo systemd-run` never drops required environment state.
     cmd = [
         sys.executable, str(script),
         "--repo", str(base),
         "--tag", rel["tag"],
         "--job-id", job_id,
+        "--update-dir", upd_dir_str,
+        "--db-path", db_path_str,
+        "--android-dir", android_dir_str,
+        "--health-url", health_url_str,
+        "--update-repo", update_repo_str,
     ]
+    if restart_cmd_str:
+        cmd.extend(["--restart-cmd", restart_cmd_str])
     if launcher_cmd:
-        cmd = [*shlex.split(launcher_cmd), *cmd]
+        prefix = shlex.split(launcher_cmd)
+        if any(os.path.basename(tok) == "systemd-run" for tok in prefix):
+            if not any(tok.startswith("--working-directory") for tok in prefix):
+                prefix.append(f"--working-directory={base}")
+            prefix.append("--")
+        cmd = [*prefix, *cmd]
 
     try:
         proc = subprocess.Popen(

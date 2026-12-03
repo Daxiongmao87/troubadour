@@ -70,11 +70,14 @@ def _wait_health(url: str, timeout_s: float) -> bool:
 
 
 def _run_migrations(db_path: Path, repo: Path) -> None:
-    """Validate schema creation/migrations against the target checkout."""
+    """Validate schema creation/migrations against the target checkout without
+    expiring live approvals or interrupting active turns (#43)."""
     code = (
-        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "import inspect, sys; sys.path.insert(0, sys.argv[1]); "
         "from server.db import Store; "
-        "s = Store(sys.argv[2]); s._conn.execute('SELECT 1').fetchone()"
+        "params = inspect.signature(Store.__init__).parameters; "
+        "s = Store(sys.argv[2], migrate_only=True) if 'migrate_only' in params else Store(sys.argv[2]); "
+        "s._conn.execute('SELECT 1').fetchone()"
     )
     res = _run_cmd([sys.executable, "-B", "-c", code, str(repo), str(db_path)], repo, timeout=120)
     if res.returncode != 0:
@@ -254,20 +257,26 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
 
         rollback_errors: list[str] = []
         if checked_out and prev_rev:
-            rb_git = _run_cmd(["git", "-C", str(repo), "checkout", "--detach", prev_rev], repo, timeout=60)
-            if rb_git.returncode != 0:
-                rollback_errors.append(f"git rollback failed: {rb_git.stderr.strip()[:120]}")
-            else:
-                state.setdefault("logs", []).append(f"Restored checkout to {prev_rev[:12]}")
-                if deps_updated and not skip_deps and (repo / "requirements.txt").is_file():
-                    rb_dep = _run_cmd(
-                        [sys.executable, "-m", "pip", "install", "-q", "-r", str(repo / "requirements.txt")],
-                        repo, timeout=300,
-                    )
-                    if rb_dep.returncode != 0:
-                        rollback_errors.append("failed to restore previous Python dependencies")
-                    else:
-                        state.setdefault("logs", []).append("Restored previous pinned Python dependencies")
+            try:
+                rb_git = _run_cmd(["git", "-C", str(repo), "checkout", "--detach", prev_rev], repo, timeout=60)
+                if rb_git.returncode != 0:
+                    rollback_errors.append(f"git rollback failed: {rb_git.stderr.strip()[:120]}")
+                else:
+                    state.setdefault("logs", []).append(f"Restored checkout to {prev_rev[:12]}")
+                    if deps_updated and not skip_deps and (repo / "requirements.txt").is_file():
+                        try:
+                            rb_dep = _run_cmd(
+                                [sys.executable, "-m", "pip", "install", "-q", "-r", str(repo / "requirements.txt")],
+                                repo, timeout=300,
+                            )
+                            if rb_dep.returncode != 0:
+                                rollback_errors.append("failed to restore previous Python dependencies")
+                            else:
+                                state.setdefault("logs", []).append("Restored previous pinned Python dependencies")
+                        except Exception as rb_dep_exc:  # noqa: BLE001
+                            rollback_errors.append(f"dependency rollback failed: {rb_dep_exc}")
+            except Exception as rb_git_exc:  # noqa: BLE001
+                rollback_errors.append(f"git rollback error: {rb_git_exc}")
         if db_mutated and backup_file is not None and backup_file.is_file() and db_path.parent.exists():
             try:
                 updater.restore_database(backup_file, db_path)
@@ -275,11 +284,14 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
             except Exception as rb_exc:  # noqa: BLE001
                 rollback_errors.append(f"DB restore failed: {rb_exc}")
         if (restarted or db_mutated) and restart_cmd:
-            rb_rc = _run_cmd(shlex.split(restart_cmd), repo, timeout=60)
-            if rb_rc.returncode != 0:
-                rollback_errors.append("service restart after rollback failed")
-            elif not skip_health and health_url and not _wait_health(health_url, health_timeout):
-                rollback_errors.append("rolled-back service did not pass health check")
+            try:
+                rb_rc = _run_cmd(shlex.split(restart_cmd), repo, timeout=60)
+                if rb_rc.returncode != 0:
+                    rollback_errors.append("service restart after rollback failed")
+                elif not skip_health and health_url and not _wait_health(health_url, health_timeout):
+                    rollback_errors.append("rolled-back service did not pass health check")
+            except Exception as rb_srv_exc:  # noqa: BLE001
+                rollback_errors.append(f"rollback service restart error: {rb_srv_exc}")
 
         state["finished_at"] = time.time()
         if rollback_errors:
@@ -308,7 +320,25 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--tag", required=True)
     ap.add_argument("--job-id", required=True)
+    ap.add_argument("--update-dir", default="")
+    ap.add_argument("--db-path", default="")
+    ap.add_argument("--android-dir", default="")
+    ap.add_argument("--health-url", default="")
+    ap.add_argument("--restart-cmd", default="")
+    ap.add_argument("--update-repo", default="")
     ns = ap.parse_args(argv)
+    if ns.update_dir:
+        os.environ["TROUBADOUR_UPDATE_DIR"] = ns.update_dir
+    if ns.db_path:
+        os.environ["TROUBADOUR_DB_PATH"] = ns.db_path
+    if ns.android_dir:
+        os.environ["TROUBADOUR_ANDROID_DIR"] = ns.android_dir
+    if ns.health_url:
+        os.environ["TROUBADOUR_UPDATE_HEALTH_URL"] = ns.health_url
+    if ns.restart_cmd:
+        os.environ["TROUBADOUR_UPDATE_RESTART_CMD"] = ns.restart_cmd
+    if ns.update_repo:
+        os.environ["TROUBADOUR_UPDATE_REPO"] = ns.update_repo
     return apply_update(Path(ns.repo), ns.tag, ns.job_id)
 
 
