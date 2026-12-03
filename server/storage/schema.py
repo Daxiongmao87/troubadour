@@ -522,20 +522,6 @@ class SchemaMixin:
                 chat_title_migrated = True
             except sqlite3.OperationalError:
                 pass
-        if chat_title_migrated:
-            # #41: conservative legacy backfill. Only unambiguous generic
-            # 'New chat' side chats become 'default'; any pre-existing custom
-            # title stays 'legacy' so unknown manual renames are never clobbered.
-            self._conn.execute(
-                "UPDATE chats SET title_source = 'anchor' WHERE kind = 'assistant'")
-            self._conn.execute(
-                "UPDATE chats SET title_source = 'system' "
-                "WHERE kind = 'agent' OR COALESCE(internal, 0) = 1")
-            self._conn.execute(
-                "UPDATE chats SET title_source = 'default' "
-                "WHERE kind = 'side' AND COALESCE(internal, 0) = 0 "
-                "AND title = 'New chat'")
-            self._conn.commit()
         for stmt in (
             "ALTER TABLE settings ADD COLUMN proactive TEXT NOT NULL DEFAULT 'only-important'",
             "ALTER TABLE settings ADD COLUMN quiet_hours TEXT NOT NULL DEFAULT '{\"on\":false,\"start\":\"01:00\",\"end\":\"05:00\"}'",
@@ -710,6 +696,20 @@ class SchemaMixin:
             (ANCHOR_TITLE, now, now))
         self._conn.commit()
         self._migrate_chat_kinds()
+        if chat_title_migrated:
+            # #41: run conservative provenance backfill AFTER kind normalization
+            # so legacy kind='main' generic 'New chat' threads normalized to
+            # 'side' become eligible ('default') while custom titles stay 'legacy'.
+            self._conn.execute(
+                "UPDATE chats SET title_source = 'anchor' WHERE kind = 'assistant'")
+            self._conn.execute(
+                "UPDATE chats SET title_source = 'system' "
+                "WHERE kind = 'agent' OR COALESCE(internal, 0) = 1")
+            self._conn.execute(
+                "UPDATE chats SET title_source = 'default' "
+                "WHERE kind = 'side' AND COALESCE(internal, 0) = 0 "
+                "AND title = 'New chat'")
+            self._conn.commit()
         self._expire_orphan_approvals()
         self._heal_interrupted_turns()
 

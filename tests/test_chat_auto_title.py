@@ -478,6 +478,50 @@ def test_review_regressions():
           and bool(seen_cfgs and seen_cfgs[0].get("_using_shared_llm")),
           f"n={n_mem} title={st.chat_get(member_id, mcid)['title']!r}")
 
+    # 11d: Early short small-talk (3x hi/hello) does not block later substantive messages
+    ch_late = st.chat_create(uid, "New chat")["id"]
+    for _ in range(3):
+        st.events_append(ch_late, "user_message", {"text": "hi"})
+        st.events_append(ch_late, "assistant_message", {"text": "hello"})
+    st.events_append(ch_late, "user_message", {"text": "How do I tune PostgreSQL autovacuum freeze settings on large tables?"})
+    st.events_append(ch_late, "assistant_message", {"text": "Raise autovacuum_freeze_max_age and tune cost_limit per table."})
+    ex_late = chat_titles.eligible_context(st, ch_late)
+    check("11d later substantive messages satisfy eligibility after short greetings",
+          bool(ex_late) and any("PostgreSQL" in m["text"] for m in ex_late),
+          f"ex_late={ex_late}")
+
+    # 11e: Legacy kind='main' generic 'New chat' normalizes to kind='side' + title_source='default'
+    import sqlite3 as _sq
+    tmp_leg = Path(tempfile.mkdtemp(prefix="tb41-legmain-"))
+    leg_db = str(tmp_leg / "leg.db")
+    c0 = _sq.connect(leg_db)
+    c0.executescript("""
+        CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE, password_hash TEXT,
+            salt TEXT, created_at REAL, last_seen REAL, role TEXT DEFAULT 'owner');
+        CREATE TABLE settings (user_id INTEGER PRIMARY KEY, base_url TEXT DEFAULT '',
+            api_key TEXT DEFAULT '', model TEXT DEFAULT '', policy TEXT DEFAULT 'standard',
+            updated_at REAL DEFAULT 0);
+        CREATE TABLE chats (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT,
+            kind TEXT DEFAULT 'main', internal INTEGER DEFAULT 0,
+            created_at REAL, updated_at REAL);
+        INSERT INTO users (id, email, password_hash, salt, created_at, last_seen, role)
+            VALUES (1, 'u@x.test', 'h', 's', 1, 1, 'owner');
+        INSERT INTO settings (user_id) VALUES (1);
+        INSERT INTO chats (id, user_id, title, kind, internal, created_at, updated_at)
+            VALUES (1, 1, 'Main Chat', 'assistant', 0, 1, 1),
+                   (2, 1, 'New chat', 'main', 0, 2, 2);
+    """)
+    c0.commit()
+    c0.close()
+    st_leg = Store(leg_db)
+    row_main = st_leg.chat_get(1, 2)
+    check("11e legacy kind='main' New chat migrates to side + default",
+          row_main is not None and row_main["kind"] == "side"
+          and row_main["title_source"] == "default",
+          str(row_main))
+    import shutil as _sh
+    _sh.rmtree(tmp_leg, ignore_errors=True)
+
 
 def main() -> int:
     test_lifecycle_races_and_restart()

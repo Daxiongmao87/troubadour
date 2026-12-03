@@ -59,13 +59,12 @@ def eligible_context(store, chat_id: int, *,
     threshold = (config.AUTO_TITLE_MIN_CHARS if min_chars is None
                  else max(1, int(min_chars)))
     if hasattr(store, "chat_conversation_messages"):
-        events = store.chat_conversation_messages(chat_id, limit=24)
+        events = store.chat_conversation_messages(chat_id, limit=48)
     else:
         events = store.events_after(chat_id, 0, limit=80)
-    picked: list[dict] = []
+    all_msgs: list[dict] = []
     human_count = 0
     assistant_count = 0
-    total_chars = 0
 
     for ev in events:
         etype = ev.get("type")
@@ -88,15 +87,28 @@ def eligible_context(store, chat_id: int, *,
             role = "assistant"
         else:
             continue
-        snippet = txt[:_MAX_MSG_CHARS]
-        if len(picked) < _MAX_MESSAGES and total_chars < _MAX_TOTAL_CHARS:
-            remaining = _MAX_TOTAL_CHARS - total_chars
-            snippet = snippet[:remaining]
-            picked.append({"role": role, "text": snippet})
-            total_chars += len(snippet)
+        all_msgs.append({"role": role, "text": txt[:_MAX_MSG_CHARS]})
 
     has_exchange = (human_count >= 1 and assistant_count >= 1) or human_count >= 2
-    if not has_exchange or total_chars < threshold:
+    if not has_exchange:
+        return None
+
+    def _bound(seq: list[dict]) -> tuple[list[dict], int]:
+        out: list[dict] = []
+        used = 0
+        for item in seq[:_MAX_MESSAGES]:
+            if used >= _MAX_TOTAL_CHARS:
+                break
+            part = item["text"][:_MAX_TOTAL_CHARS - used]
+            out.append({"role": item["role"], "text": part})
+            used += len(part)
+        return out, used
+
+    picked, total_chars = _bound(all_msgs)
+    if total_chars < threshold and len(all_msgs) > _MAX_MESSAGES:
+        # Early small-talk exchanges must not lock out later substantive turns.
+        picked, total_chars = _bound(all_msgs[-_MAX_MESSAGES:])
+    if total_chars < threshold:
         return None
     return picked
 
