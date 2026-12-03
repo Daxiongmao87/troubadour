@@ -358,10 +358,13 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if cfg.get("compact_enabled", True):
             # gh #62: the guarantee lives at the send site, so every
             # tool round and every depth is covered and not only the
-            # turn-start fold. The fold decides what history becomes a
-            # summary; this decides that whatever goes out fits -- or
-            # goes out degraded and named, never refused.
-            messages, kinds = _fit(cfg, messages, schema_chars,
+            # turn-start fold. Reserve any lifted req_max_tokens too (#42).
+            fit_cfg = (
+                {**cfg, "max_output_tokens": max(
+                    int(cfg.get("max_output_tokens") or 0), req_max_tokens)}
+                if req_max_tokens is not None else cfg
+            )
+            messages, kinds = _fit(fit_cfg, messages, schema_chars,
                                    fit_slack)
             if "tools" in kinds and schemas:
                 # The schemas left the request; charging them to the
@@ -378,10 +381,19 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         # model); say so in the transcript, once per wait
         cfg["_chat_id"] = chat_id
         cfg["_wait_note"] = lambda why: emit("status", {"text": why})
+        send_max_tokens = req_max_tokens
+        if send_max_tokens is not None:
+            win = _window(cfg)
+            if win:
+                est_prompt = int(_request_chars(cfg, messages, schema_chars)
+                                 / max(_ratio(cfg), 1.0))
+                rem_out = win - est_prompt
+                if rem_out > 0 and send_max_tokens > rem_out:
+                    send_max_tokens = rem_out
         try:
-            if req_max_tokens is not None:
+            if send_max_tokens is not None:
                 resp = client.chat(cfg, messages, schemas,
-                                   on_delta=blocks, max_tokens=req_max_tokens)
+                                   on_delta=blocks, max_tokens=send_max_tokens)
             else:
                 resp = client.chat(cfg, messages, schemas,
                                    on_delta=blocks)
