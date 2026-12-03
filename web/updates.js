@@ -610,15 +610,24 @@ function systemSettingsGroup() {
     if (!body.isConnected) { clearPoll(); return; }
     try {
       const data = await api('/api/system/updates');
+      _updState.pollRetries = 0;
       renderStatus(data);
     } catch (err) {
-      /* During restart, server may momentarily disconnect: keep polling calmly. */
+      /* During restart, server may momentarily disconnect: keep polling calmly,
+         but bound retries with backoff so a permanently-down server doesn't
+         spin an infinite polling loop. */
       const note = body.querySelector('.sys-update__reconnect')
         || el('p', 'field__hint sys-update__reconnect',
           'Server is restarting… waiting for it to come back online.');
       if (!note.parentNode) body.appendChild(note);
+      const retries = (_updState.pollRetries || 0) + 1;
+      _updState.pollRetries = retries;
       clearPoll();
-      _updState.pollTimer = setTimeout(pollOnce, 2000);
+      if (retries <= 15) {
+        _updState.pollTimer = setTimeout(pollOnce, Math.min(2000 * retries, 30000));
+      } else {
+        note.textContent = 'Server not responding; click Check for updates to retry.';
+      }
     }
   };
 
