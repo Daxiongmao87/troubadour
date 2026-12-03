@@ -469,13 +469,12 @@ def main():
               cid_due not in due_ids2, str(due_ids2))
         cid_run = store.cron_add(uid, "run-now marker", "999999")
         rr = s.post(f"{BASE}/api/crons/{cid_run}/run", timeout=10)
-        chat_id = store.assistant_chat(uid)
+        run_chat_id = (rr.json() or {}).get("chat_id") if rr.status_code == 200 else None
+        chat_id = run_chat_id or store.assistant_chat(uid)
         seen_prompt = False
         evs, q_rows = [], []
-        # #24 contract: submit runs now or queues. The queued frame is
-        # transient (engine emit: WS-only, never stored), so acceptance
-        # evidence is a stored user_message event OR a queue row — a
-        # no-op ack produces neither.
+        # #38: run-now executes in the cron's internal channel (returned as
+        # chat_id) rather than polluting the visible anchor chat.
         deadline = time.time() + 15
         while time.time() < deadline:
             evs = s.get(f"{BASE}/api/chats/{chat_id}/events", timeout=5).json()
@@ -491,8 +490,9 @@ def main():
                 "post_status": rr.status_code, "post_body": rr.text[:200],
                 "paused": store.paused(uid), "chat_id": chat_id,
                 "events": evs, "queue": q_rows}))
-        check("cron: run-now reaches main chat", seen_prompt,
-              f"post={rr.status_code}")
+        check("cron: run-now reaches internal cron channel (#38)",
+              seen_prompt and run_chat_id != store.assistant_chat(uid),
+              f"post={rr.status_code} chat_id={run_chat_id}")
 
         # sibling suites not run here
     finally:

@@ -321,20 +321,26 @@ def main():
         check("paused user: no nightly turn", (not has_turn) and after2 == before2,
               f"turns={has_turn} feed {before2}->{after2}")
 
-        # --- cron-completion produces digest feed row ---
+        # --- cron runs quietly in an internal channel (#38) ---
         # create cron with 1s cadence
         before_c = len([x for x in store.feed_list(uid, after_id=0) if x["kind"] == "digest"])
         cr = s.post(f"{BASE}/api/crons", json={"prompt": "cron prompt", "cron": "1"}, timeout=10)
         check("cron created", cr.status_code in (200, 201), cr.text[:80])
-        # wait for cron fire + completion
+        # wait for cron fire + completion in its invisible internal channel
         fired_c = False
         for _ in range(40):
-            time.sleep(0.5)
-            if len([x for x in store.feed_list(uid, after_id=0) if x["kind"] == "digest"]) > before_c:
+            time.sleep(0.25)
+            internals = [c for c in store.chats_list(uid, include_internal=True)
+                         if c.get("internal")]
+            if any(any(e.get("type") == "assistant_message"
+                       for e in store.events_after(c["id"], 0))
+                   for c in internals):
                 fired_c = True
                 break
-        check("cron-completion digest feed row", fired_c,
-              f"before={before_c} after={len([x for x in store.feed_list(uid, after_id=0) if x['kind'] == 'digest'])}")
+        after_c = len([x for x in store.feed_list(uid, after_id=0) if x["kind"] == "digest"])
+        check("cron-completion stays quiet in internal channel (#38)",
+              fired_c and after_c == before_c,
+              f"fired={fired_c} feed {before_c}->{after_c}")
 
     finally:
         srv.terminate()

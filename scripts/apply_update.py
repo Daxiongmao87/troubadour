@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Detached out-of-process durable server updater for Troubadour (#43).
+
+Runs outside the restarting application process (launched via
+``start_new_session=True`` from ``server/updater.py``), holding an exclusive
+``fcntl.flock`` concurrency lock so two updates can never race.
+
+Stages:
+  1. preflight       - verify git repo, target tag syntax, writable paths
+  2. backup          - consistent SQLite backup (sqlite3.Connection.backup) + prev git ref
+  3. fetch_verify    - fetch verified release tag from canonical remote
+  4. checkout        - switch checkout to verified release tag
+  5. dependencies    - update Python dependencies (optional/configurable)
+  6. migrations      - verify SQLite schema migrations apply cleanly
+  7. android_rebuild - rebuild signed APK if present and web/android changed (preserving signing key)
+  8. restart         - run configured restart command (shell=False)
+  9. health_check    - verify /healthz returns {"ok": true, "store": "ok"}
+
+On any failure after backup, rolls back the git checkout, restores the
+consistent SQLite backup, preserves config/credentials/user data/Android
+signing keys, restarts the previous version if needed, and records durable
+status in ``<update_dir>/state.json``.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import os
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import requests
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from server import updater  # noqa: E402
+
+
+def _run_cmd(cmd: list[str], cwd: Path, timeout: int = 300) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd, cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def _file_sha256(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _wait_health(url: str, timeout_s: float) -> bool:
+    deadline = time.time() + max(1.0, timeout_s)
+    while time.time() < deadline:
+        try:
+            r = requests.get(url, timeout=3)
+            if r.status_code == 200:
+                body = r.json()
+                if body.get("ok") is True and body.get("store") == "ok":
+                    return True
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.4)
+    return False
+
+
+def _run_migrations(db_path: Path, repo: Path) -> None:
+    """Validate schema creation/migrations against the target checkout."""
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "from server.db import Store; "
+        "s = Store(sys.argv[2]); s._conn.execute('SELECT 1').fetchone()"
+    )
+    res = _run_cmd([sys.executable, "-B", "-c", code, str(repo), str(db_path)], repo, timeout=120)
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip()
+        raise RuntimeError(f"database migration failed: {detail[-240:]}")
+
+
+def apply_update(repo: Path, tag: str, job_id: str) -> int:
+    """Execute one locked, durable, rollback-capable update."""
+    repo = repo.resolve()
+    lp = updater.lock_path()
+    fd = os.open(str(lp), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return 2
+
+    state = updater.read_state()
+    if state.get("job_id") != job_id:
+        state = {
+            "job_id": job_id,
+            "from_version": updater.installed_version(repo),
+            "target_tag": tag,
+            "target_version": tag.lstrip("v"),
+            "started_at": time.time(),
+            "logs": [],
+        }
+    state["pid"] = os.getpid()
+    state["status"] = "running"
+
+    def step(phase: str, progress: int, msg: str, *, log_line: str | None = None):
+        state["phase"] = phase
+        state["progress"] = progress
+        state["message"] = msg
+        if log_line:
+            state.setdefault("logs", []).append(log_line)
+        updater.write_state(state)
+
+    db_path = Path(os.environ.get("TROUBADOUR_DB_PATH", str(repo / "data" / "troubadour.db"))).resolve()
+    android_dir = Path(os.environ.get("TROUBADOUR_ANDROID_DIR", str(repo / "data" / "android"))).resolve()
+    health_url = os.environ.get("TROUBADOUR_UPDATE_HEALTH_URL", "http://127.0.0.1:8123/healthz").strip()
+    health_timeout = float(os.environ.get("TROUBADOUR_UPDATE_HEALTH_TIMEOUT_S", "30"))
+    restart_cmd = os.environ.get("TROUBADOUR_UPDATE_RESTART_CMD", "").strip()
+    skip_deps = os.environ.get("TROUBADOUR_UPDATE_SKIP_DEPS", "").lower() in ("1", "true", "yes")
+    skip_health = os.environ.get("TROUBADOUR_UPDATE_SKIP_HEALTH", "").lower() in ("1", "true", "yes")
+
+    prev_rev = ""
+    backup_file: Path | None = None
+    checked_out = False
+    restarted = False
+    keystore_path = android_dir / "release.jks"
+    keystore_before = _file_sha256(keystore_path)
+
+    try:
+        # 1. Preflight
+        step("preflight", 10, "Running preflight checks…",
+             log_line=f"Preflight on {repo} for verified tag {tag}")
+        if updater.parse_semver(tag) is None:
+            raise RuntimeError(f"Refusing non-SemVer tag {tag!r}")
+        compat = updater.detect_install_method(repo)
+        if not compat["supported"]:
+            raise RuntimeError(compat["reason"])
+        rev = _run_cmd(["git", "-C", str(repo), "rev-parse", "HEAD"], repo, timeout=15)
+        if rev.returncode != 0 or not rev.stdout.strip():
+            raise RuntimeError("Could not determine current git revision.")
+        prev_rev = rev.stdout.strip()
+        state["prev_rev"] = prev_rev
+
+        # 2. Consistent SQLite backup
+        step("backup", 25, "Creating consistent database backup…",
+             log_line=f"Backing up database (prev_rev={prev_rev[:12]})")
+        if db_path.is_file():
+            backup_file = updater.update_dir() / "backups" / job_id / "troubadour.db"
+            updater.backup_database(db_path, backup_file)
+            state["backup_path"] = str(backup_file)
+            step("backup", 32, "Database backup verified.",
+                 log_line=f"Consistent backup saved to {backup_file}")
+
+        # 3. Fetch & verify release tag from canonical remote
+        step("fetch_verify", 40, f"Fetching release {tag}…",
+             log_line=f"Fetching tag {tag} from origin")
+        ft = _run_cmd(
+            ["git", "-C", str(repo), "fetch", "--tags", "--force", "origin", f"refs/tags/{tag}:refs/tags/{tag}"],
+            repo, timeout=120,
+        )
+        if ft.returncode != 0:
+            raise RuntimeError(f"git fetch failed for {tag}: {(ft.stderr or ft.stdout).strip()[:200]}")
+        verify = _run_cmd(["git", "-C", str(repo), "rev-parse", f"refs/tags/{tag}^{{commit}}"], repo, timeout=15)
+        if verify.returncode != 0 or not verify.stdout.strip():
+            raise RuntimeError(f"Verified commit for tag {tag} not found.")
+        target_rev = verify.stdout.strip()
+        state["target_rev"] = target_rev
+
+        # 4. Checkout verified tag
+        step("checkout", 55, f"Checking out {tag}…",
+             log_line=f"Checking out verified commit {target_rev[:12]}")
+        co = _run_cmd(["git", "-C", str(repo), "checkout", "--detach", target_rev], repo, timeout=60)
+        if co.returncode != 0:
+            raise RuntimeError(f"git checkout failed: {(co.stderr or co.stdout).strip()[:200]}")
+        checked_out = True
+
+        # 5. Update pinned dependencies
+        if not skip_deps and (repo / "requirements.txt").is_file():
+            step("dependencies", 68, "Updating Python dependencies…",
+                 log_line="Installing pinned requirements.txt")
+            dep = _run_cmd(
+                [sys.executable, "-m", "pip", "install", "-q", "-r", str(repo / "requirements.txt")],
+                repo, timeout=300,
+            )
+            if dep.returncode != 0:
+                raise RuntimeError(f"dependency update failed: {(dep.stderr or dep.stdout).strip()[:200]}")
+
+        # 6. Database migrations
+        if db_path.is_file():
+            step("migrations", 78, "Running database migrations…",
+                 log_line="Verifying SQLite migrations")
+            _run_migrations(db_path, repo)
+
+        # 7. Conditional Android APK rebuild (preserving signing key!)
+        if (android_dir / "build.json").is_file() and keystore_path.is_file():
+            diff = _run_cmd(
+                ["git", "-C", str(repo), "diff", "--name-only", prev_rev, target_rev, "--", "web", "android"],
+                repo, timeout=30,
+            )
+            if diff.returncode == 0 and diff.stdout.strip():
+                build_script = repo / "scripts" / "build_android.sh"
+                if build_script.is_file() and os.environ.get("TROUBADOUR_UPDATE_SKIP_ANDROID", "").lower() not in ("1", "true"):
+                    step("android_rebuild", 85, "Rebuilding instance Android APK…",
+                         log_line="Rebuilding signed Android APK (preserving signing key)")
+                    ab = _run_cmd([str(build_script)], repo, timeout=600)
+                    if ab.returncode != 0:
+                        raise RuntimeError(f"Android APK rebuild failed: {(ab.stderr or ab.stdout).strip()[:200]}")
+
+        # Verify signing key untouched
+        if keystore_before is not None and _file_sha256(keystore_path) != keystore_before:
+            raise RuntimeError("Android signing key checksum changed unexpectedly.")
+
+        # 8. Service restart
+        if restart_cmd:
+            step("restart", 92, "Restarting Troubadour service…",
+                 log_line="Restarting application service")
+            rc = _run_cmd(shlex.split(restart_cmd), repo, timeout=60)
+            if rc.returncode != 0:
+                raise RuntimeError(f"service restart failed: {(rc.stderr or rc.stdout).strip()[:200]}")
+            restarted = True
+
+        # 9. Health verification
+        if not skip_health and health_url:
+            step("health_check", 96, "Verifying server health…",
+                 log_line=f"Checking health endpoint {health_url}")
+            if not _wait_health(health_url, health_timeout):
+                raise RuntimeError("Updated server failed health check within timeout.")
+
+        state["status"] = "succeeded"
+        state["phase"] = "completed"
+        state["progress"] = 100
+        state["finished_at"] = time.time()
+        state["error"] = None
+        state["message"] = f"Updated cleanly to {tag}."
+        state.setdefault("logs", []).append(f"Update succeeded ({tag})")
+        updater.write_state(state)
+        return 0
+
+    except Exception as exc:  # noqa: BLE001 - rollback on any failure
+        err_msg = updater.redact_secrets(str(exc))
+        state["status"] = "rolling_back"
+        state["phase"] = "rollback"
+        state["error"] = err_msg
+        state["message"] = f"Update failed ({err_msg}); rolling back…"
+        state.setdefault("logs", []).append(f"Failure: {err_msg}; starting rollback")
+        updater.write_state(state)
+
+        rollback_errors: list[str] = []
+        if checked_out and prev_rev:
+            rb_git = _run_cmd(["git", "-C", str(repo), "checkout", "--detach", prev_rev], repo, timeout=60)
+            if rb_git.returncode != 0:
+                rollback_errors.append(f"git rollback failed: {rb_git.stderr.strip()[:120]}")
+            else:
+                state.setdefault("logs", []).append(f"Restored checkout to {prev_rev[:12]}")
+        if backup_file is not None and backup_file.is_file() and db_path.parent.exists():
+            try:
+                updater.restore_database(backup_file, db_path)
+                state.setdefault("logs", []).append("Restored consistent database backup")
+            except Exception as rb_exc:  # noqa: BLE001
+                rollback_errors.append(f"DB restore failed: {rb_exc}")
+        if restarted and restart_cmd:
+            rb_rc = _run_cmd(shlex.split(restart_cmd), repo, timeout=60)
+            if rb_rc.returncode != 0:
+                rollback_errors.append("service restart after rollback failed")
+            elif not skip_health and health_url and not _wait_health(health_url, health_timeout):
+                rollback_errors.append("rolled-back service did not pass health check")
+
+        state["finished_at"] = time.time()
+        if rollback_errors:
+            state["status"] = "failed"
+            state["phase"] = "rollback_failed"
+            state["error"] = f"{err_msg} | Rollback issues: {'; '.join(rollback_errors)}"
+            state["message"] = "Update failed and rollback reported errors; inspect backup and logs."
+        else:
+            state["status"] = "rolled_back"
+            state["phase"] = "rolled_back"
+            state["message"] = (
+                f"Update failed and was cleanly rolled back to v{state.get('from_version')}. "
+                "Your configuration, data, and signing keys were preserved."
+            )
+        updater.write_state(state)
+        return 1
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Troubadour out-of-process updater")
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--tag", required=True)
+    ap.add_argument("--job-id", required=True)
+    ns = ap.parse_args(argv)
+    return apply_update(Path(ns.repo), ns.tag, ns.job_id)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

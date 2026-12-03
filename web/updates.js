@@ -1,0 +1,602 @@
+/* Troubadour SPA - Conditional navbar update indicators, Android update/promo
+   modals, and owner-only Settings -> System server update flow (#43).
+   One classic script in index.html's shared global scope; zero innerHTML. */
+'use strict';
+
+const APP_CODE_UA = /TroubadourAppCode\/(\d+)/;
+const APP_VER_UA = /TroubadourAppVersion\/([^\s+]+)/;
+const PROMO_SESSION_KEY = 'tb-android-promo-session';
+const PROMO_NEVER_KEY = 'tb-android-promo-never';
+
+const _updState = {
+  serverBtn: null,
+  appBtn: null,
+  wrap: null,
+  serverInfo: null,
+  androidInfo: null,
+  pollTimer: null,
+  nativeModalSync: null,
+  nativeJob: null,
+};
+
+window.__troubadourAppUpdateState = function __troubadourAppUpdateState(st) {
+  if (!st || typeof st !== 'object') return;
+  _updState.nativeJob = st;
+  if (typeof _updState.nativeModalSync === 'function') {
+    _updState.nativeModalSync(st);
+  }
+  if (st.status === 'succeeded') {
+    refreshUpdateIndicators();
+  }
+};
+
+function nativeAppMeta() {
+  const bridge = window.TroubadourApp;
+  const ua = navigator.userAgent || '';
+  const uaBuild = (ua.match(/TroubadourAndroid\/([0-9a-f]+)/) || [])[1] || '';
+  const uaSigner = (ua.match(/TroubadourSigner\/([0-9a-z]+)/) || [])[1] || '';
+  const uaCode = Number((ua.match(APP_CODE_UA) || [])[1] || 0);
+  const uaVer = (ua.match(APP_VER_UA) || [])[1] || '';
+  const isNative = !!(bridge || uaBuild);
+  if (!isNative) return null;
+  let code = uaCode;
+  let version = uaVer;
+  let webBuild = uaBuild;
+  let signer = uaSigner;
+  try {
+    if (bridge && typeof bridge.installedVersionCode === 'function') {
+      const bc = Number(bridge.installedVersionCode() || 0);
+      if (bc > 0) code = bc;
+    }
+    if (bridge && typeof bridge.installedVersionName === 'function') {
+      const bv = String(bridge.installedVersionName() || '').split('+')[0].trim();
+      if (bv) version = bv;
+    }
+    if (bridge && typeof bridge.installedWebBuild === 'function') {
+      const bb = String(bridge.installedWebBuild() || '').trim();
+      if (bb) webBuild = bb;
+    }
+    if (bridge && typeof bridge.installedSigner === 'function') {
+      const bs = String(bridge.installedSigner() || '').trim();
+      if (bs) signer = bs;
+    }
+  } catch (e) { /* ignore bridge read errors, fall back to UA */ }
+  return { versionCode: code, version, webBuild, signer };
+}
+
+function _parseSemver(raw) {
+  const m = String(raw || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)$/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function _semverGt(a, b) {
+  const pa = _parseSemver(a);
+  const pb = _parseSemver(b);
+  if (!pa || !pb) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i];
+  }
+  return false;
+}
+
+/* Compare actual APK version/build metadata (never merely an unrelated live
+   web UI edit on info.web_build) and verify signing-key compatibility (#43). */
+function compareApkUpdate(info) {
+  const meta = nativeAppMeta();
+  if (!meta || !info || !info.available) return 'none';
+  if (info.signer && meta.signer && info.signer !== meta.signer) return 'foreign';
+  const srvCode = Number(info.version_code || 0);
+  if (meta.versionCode > 0 && srvCode > 0) {
+    return srvCode > meta.versionCode ? 'newer' : 'current';
+  }
+  if (meta.version && info.version && _parseSemver(meta.version) && _parseSemver(info.version)) {
+    return _semverGt(info.version, meta.version) ? 'newer' : 'current';
+  }
+  if (info.app_build && meta.webBuild) {
+    return info.app_build !== meta.webBuild ? 'newer' : 'current';
+  }
+  return 'current';
+}
+
+function isSupportedAndroidBrowser() {
+  if (nativeAppMeta()) return false;
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod/i.test(ua)) return false;
+  return /Android/i.test(ua);
+}
+
+function isBrowserPromoDismissed() {
+  try {
+    if (localStorage.getItem(PROMO_NEVER_KEY) === '1') return true;
+    if (sessionStorage.getItem(PROMO_SESSION_KEY) === '1') return true;
+  } catch (e) { /* private storage */ }
+  return false;
+}
+
+function hasBrowserPromoNever() {
+  try { return localStorage.getItem(PROMO_NEVER_KEY) === '1'; } catch (e) { return false; }
+}
+
+function resetBrowserPromoDismissal() {
+  try {
+    localStorage.removeItem(PROMO_NEVER_KEY);
+    sessionStorage.removeItem(PROMO_SESSION_KEY);
+  } catch (e) { /* ignore */ }
+  refreshUpdateIndicators();
+}
+
+function createNavbarUpdateIndicators() {
+  const wrap = el('div', 'header__updates');
+  wrap.hidden = true;
+
+  const srvBtn = el('button', 'header__update-btn');
+  srvBtn.type = 'button';
+  srvBtn.dataset.updateKind = 'server';
+  srvBtn.hidden = true;
+  srvBtn.setAttribute('aria-label', 'Server update available');
+  srvBtn.title = 'Server update available — open System settings';
+  srvBtn.append(icon('serverStack', { size: 18 }), el('span', 'header__update-dot'));
+  srvBtn.onclick = () => {
+    state.pendingSettingsSection = 'system';
+    if (typeof applyDeepLink === 'function') applyDeepLink('#settings/system');
+    else nav('settings');
+  };
+
+  const appBtn = el('button', 'header__update-btn');
+  appBtn.type = 'button';
+  appBtn.dataset.updateKind = 'app';
+  appBtn.hidden = true;
+  appBtn.setAttribute('aria-label', 'App update available');
+  appBtn.title = 'App update available';
+  appBtn.append(icon('phoneDownload', { size: 18 }), el('span', 'header__update-dot'));
+  appBtn.onclick = () => {
+    const info = _updState.androidInfo;
+    if (!info || !info.available) return;
+    if (nativeAppMeta()) openNativeUpdateModal(info);
+    else openBrowserAppModal(info);
+  };
+
+  wrap.append(srvBtn, appBtn);
+  _updState.wrap = wrap;
+  _updState.serverBtn = srvBtn;
+  _updState.appBtn = appBtn;
+  return wrap;
+}
+
+function _syncUpdateWrapVisibility() {
+  if (!_updState.wrap) return;
+  const anyVisible = (!_updState.serverBtn?.hidden) || (!_updState.appBtn?.hidden);
+  _updState.wrap.hidden = !anyVisible;
+}
+
+function _applyIndicatorDom() {
+  const srvBtn = _updState.serverBtn;
+  const appBtn = _updState.appBtn;
+  if (!srvBtn || !appBtn) return;
+
+  const isOwner = state.user?.role === 'owner';
+  const srv = _updState.serverInfo;
+  const showServer = !!(isOwner && srv && srv.server_update_available);
+  srvBtn.hidden = !showServer;
+  if (showServer) {
+    const ver = srv.available_version ? ` (v${srv.available_version})` : '';
+    srvBtn.title = `Server update available${ver} — open System settings`;
+    srvBtn.setAttribute('aria-label', `Server update available${ver}`);
+  }
+
+  const aInfo = _updState.androidInfo;
+  const native = !!nativeAppMeta();
+  let showApp = false;
+  if (aInfo && aInfo.available) {
+    if (native) {
+      showApp = compareApkUpdate(aInfo) === 'newer';
+      appBtn.title = 'App update available';
+      appBtn.setAttribute('aria-label', 'App update available');
+    } else if (isSupportedAndroidBrowser() && !isBrowserPromoDismissed()) {
+      showApp = true;
+      appBtn.title = 'Get the Android app';
+      appBtn.setAttribute('aria-label', 'Get the Android app');
+    }
+  }
+  appBtn.hidden = !showApp;
+  _syncUpdateWrapVisibility();
+}
+
+async function refreshUpdateIndicators() {
+  if (!state.user) return;
+  const [srvRes, appRes] = await Promise.allSettled([
+    api('/api/updates/indicators'),
+    api('/api/android'),
+  ]);
+  if (srvRes.status === 'fulfilled') _updState.serverInfo = srvRes.value;
+  if (appRes.status === 'fulfilled') _updState.androidInfo = appRes.value;
+  _applyIndicatorDom();
+}
+
+function _openUpdateModal(titleText, bodyNodes, actions) {
+  const closeExisting = document.querySelector('.modal.update-modal-overlay');
+  if (closeExisting) closeExisting.remove();
+  const prevFocus = document.activeElement;
+  const overlay = el('div', 'modal update-modal-overlay');
+  const card = el('div', 'modal__card update-modal');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  const heading = el('h3', 'update-modal__title', titleText);
+  heading.id = 'update-modal-title';
+  card.setAttribute('aria-labelledby', heading.id);
+  card.appendChild(heading);
+  (bodyNodes || []).forEach((n) => card.appendChild(n));
+  const actWrap = el('div', 'update-modal__actions');
+  const close = () => {
+    document.removeEventListener('keydown', onKey);
+    overlay.remove();
+    if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
+  };
+  const onKey = (ev) => { if (ev.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  overlay.addEventListener('click', (ev) => { if (ev.target === overlay) close(); });
+  actions.forEach((a) => {
+    const btn = el('button', a.cls, a.label);
+    btn.type = 'button';
+    btn.onclick = () => a.onClick(close);
+    actWrap.appendChild(btn);
+  });
+  card.appendChild(actWrap);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+  const firstBtn = actWrap.querySelector('button');
+  if (firstBtn) firstBtn.focus();
+  return close;
+}
+
+function _triggerApkDownload(url) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'troubadour.apk';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function openNativeUpdateModal(info) {
+  const copy = el('p', 'update-modal__copy',
+    'A newer version is available from your server.');
+
+  const statusWrap = el('div', 'update-modal__status');
+  statusWrap.hidden = true;
+  statusWrap.setAttribute('aria-live', 'polite');
+
+  const statusText = el('p', 'update-modal__status-text', '');
+  const barTrack = el('div', 'sys-update__bar update-modal__bar');
+  barTrack.setAttribute('role', 'progressbar');
+  barTrack.setAttribute('aria-valuemin', '0');
+  barTrack.setAttribute('aria-valuemax', '100');
+  const barFill = el('div', 'sys-update__bar-fill');
+  barTrack.appendChild(barFill);
+  statusWrap.append(statusText, barTrack);
+
+  let installBtn = null;
+  let closeBtn = null;
+
+  const applyNativeState = (st) => {
+    if (!st || !st.status || st.status === 'idle') {
+      statusWrap.hidden = true;
+      if (installBtn) {
+        installBtn.disabled = false;
+        installBtn.textContent = 'Install';
+      }
+      return;
+    }
+    statusWrap.hidden = false;
+    const phase = String(st.status);
+    const active = ['downloading', 'verifying', 'installing', 'confirming', 'permission_required'].includes(phase);
+    const isErr = ['download_failed', 'verification_failed', 'signature_mismatch',
+      'package_mismatch', 'version_mismatch', 'permission_denied', 'install_failed'].includes(phase);
+    const isCancel = phase === 'cancelled';
+
+    statusWrap.classList.toggle('is-error', isErr);
+    statusWrap.classList.toggle('is-warn', isCancel || phase === 'permission_required');
+    statusText.textContent = st.message || 'Preparing update…';
+
+    const pct = Number(st.percent);
+    if (active && pct >= 0) {
+      barTrack.hidden = false;
+      const clamped = Math.max(0, Math.min(100, pct));
+      barFill.style.width = `${clamped}%`;
+      barTrack.setAttribute('aria-valuenow', String(clamped));
+    } else if (active) {
+      barTrack.hidden = false;
+      barFill.style.width = '100%';
+      barTrack.removeAttribute('aria-valuenow');
+    } else {
+      barTrack.hidden = true;
+    }
+
+    if (installBtn) {
+      installBtn.disabled = active;
+      if (phase === 'downloading') installBtn.textContent = 'Downloading…';
+      else if (phase === 'verifying') installBtn.textContent = 'Verifying…';
+      else if (phase === 'permission_required') installBtn.textContent = 'Waiting for permission…';
+      else if (phase === 'installing' || phase === 'confirming') installBtn.textContent = 'Installing…';
+      else if (isErr || isCancel) installBtn.textContent = 'Retry install';
+      else installBtn.textContent = 'Install';
+    }
+  };
+
+  const close = _openUpdateModal('App update available', [copy, statusWrap], [
+    {
+      label: 'Install',
+      cls: 'btn btn--primary update-modal__btn',
+      onClick: () => {
+        const bridge = window.TroubadourApp;
+        if (bridge && typeof bridge.installUpdate === 'function') {
+          try {
+            applyNativeState({ status: 'downloading', message: 'Downloading update…', percent: 0 });
+            if (bridge.installUpdate.length >= 4 || typeof bridge.canInstallUpdates === 'function') {
+              bridge.installUpdate(
+                info.url,
+                String(info.sha256 || ''),
+                String(info.signer || ''),
+                Number(info.version_code || 0),
+              );
+            } else {
+              bridge.installUpdate(info.url);
+            }
+          } catch (e) {
+            applyNativeState({
+              status: 'install_failed',
+              message: 'Could not start update installer. Tap Retry install to try again.',
+              percent: -1,
+              retryable: true,
+            });
+          }
+          return;
+        }
+        /* Native WebView without the updated bridge should not silently claim success;
+           surface retryable feedback and retain the badge (#43). */
+        applyNativeState({
+          status: 'install_failed',
+          message: 'This app build does not expose the native installer bridge. Update manually from Settings → Android app.',
+          percent: -1,
+          retryable: true,
+        });
+      },
+    },
+    {
+      label: 'Close',
+      cls: 'btn btn--ghost update-modal__btn',
+      onClick: (closeFn) => {
+        /* Close NEVER dismisses the native update badge (#43). */
+        _updState.nativeModalSync = null;
+        closeFn();
+      },
+    },
+  ]);
+
+  const card = document.querySelector('.modal.update-modal-overlay .update-modal');
+  if (card) {
+    const btns = card.querySelectorAll('.update-modal__actions button');
+    installBtn = btns[0] || null;
+    closeBtn = btns[1] || null;
+  }
+  _updState.nativeModalSync = (st) => {
+    if (!statusWrap.isConnected) {
+      _updState.nativeModalSync = null;
+      return;
+    }
+    applyNativeState(st);
+  };
+
+  /* Rehydrate in-progress or previous retryable state from native bridge. */
+  try {
+    const bridge = window.TroubadourApp;
+    if (bridge && typeof bridge.updateState === 'function') {
+      const raw = bridge.updateState();
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.status && parsed.status !== 'idle') {
+          applyNativeState(parsed);
+        }
+      }
+    } else if (_updState.nativeJob && _updState.nativeJob.status && _updState.nativeJob.status !== 'idle') {
+      applyNativeState(_updState.nativeJob);
+    }
+  } catch (e) { /* ignore malformed bridge state */ }
+  return close;
+}
+
+function openBrowserAppModal(info) {
+  _openUpdateModal('Get the Android app', [], [
+    {
+      label: 'Download',
+      cls: 'btn btn--primary update-modal__btn',
+      onClick: (close) => {
+        _triggerApkDownload(info.url);
+        close();
+      },
+    },
+    {
+      label: 'Dismiss',
+      cls: 'btn btn--ghost update-modal__btn',
+      onClick: (close) => {
+        try { sessionStorage.setItem(PROMO_SESSION_KEY, '1'); } catch (e) { /* ignore */ }
+        _applyIndicatorDom();
+        close();
+      },
+    },
+    {
+      label: 'Never show again',
+      cls: 'btn btn--link update-modal__link',
+      onClick: (close) => {
+        try { localStorage.setItem(PROMO_NEVER_KEY, '1'); } catch (e) { /* ignore */ }
+        _applyIndicatorDom();
+        close();
+      },
+    },
+  ]);
+}
+
+function _confirmServerUpdate(rel, onConfirm) {
+  const p1 = el('p', 'update-modal__copy',
+    `Update this server to v${rel.version}? Troubadour will back up your `
+    + 'database, install the verified release, run migrations, and restart '
+    + 'the service.');
+  const p2 = el('p', 'field__hint',
+    'Expect a brief interruption while the server restarts. If health '
+    + 'verification fails, the updater rolls back automatically while '
+    + 'preserving your configuration, data, and Android signing keys.');
+  _openUpdateModal('Confirm server update', [p1, p2], [
+    {
+      label: `Update to v${rel.version}`,
+      cls: 'btn btn--primary update-modal__btn',
+      onClick: (close) => { close(); onConfirm(); },
+    },
+    {
+      label: 'Cancel',
+      cls: 'btn btn--ghost update-modal__btn',
+      onClick: (close) => close(),
+    },
+  ]);
+}
+
+/* Settings -> System (owner-only server update management, #43). */
+function systemSettingsGroup() {
+  if (state.user?.role !== 'owner') return null;
+  const g = el('div', 'settings-group settings-system');
+  g.appendChild(el('h3', null, 'System'));
+  g.appendChild(groupLede('Manage Troubadour server releases, backups, and '
+    + 'rollbacks. Only the instance owner can initiate updates.'));
+  const body = el('div', 'sys-update');
+  body.appendChild(el('p', 'field__hint', 'Checking server update status…'));
+  g.appendChild(body);
+
+  const clearPoll = () => {
+    if (_updState.pollTimer) {
+      clearTimeout(_updState.pollTimer);
+      _updState.pollTimer = null;
+    }
+  };
+
+  const renderStatus = (data) => {
+    body.textContent = '';
+    const rel = data.release;
+    const compat = data.compatibility || {};
+    const job = data.job || { status: 'idle', phase: 'idle', progress: 0 };
+    const active = ['starting', 'running', 'rolling_back'].includes(job.status);
+
+    const verRow = el('div', 'sys-update__versions');
+    verRow.append(
+      el('div', 'sys-update__kv', `Installed: v${data.installed_version || 'unknown'}`),
+      el('div', 'sys-update__kv', rel
+        ? `Latest stable: v${rel.version}`
+        : 'Latest stable: unavailable'),
+    );
+    body.appendChild(verRow);
+
+    if (data.check_error) {
+      body.appendChild(el('p', 'field__hint', `Release check note: ${data.check_error}`));
+    }
+
+    if (data.update_available && rel && rel.notes) {
+      const notesWrap = el('details', 'sys-update__notes');
+      notesWrap.open = true;
+      notesWrap.appendChild(el('summary', null, `Release notes (v${rel.version})`));
+      const pre = el('pre', 'sys-update__notes-body', rel.notes);
+      notesWrap.appendChild(pre);
+      body.appendChild(notesWrap);
+    }
+
+    if (job.status && job.status !== 'idle') {
+      const box = el('div', `sys-update__progress sys-update__progress--${job.status}`);
+      const head = el('div', 'sys-update__progress-head');
+      const pct = Math.max(0, Math.min(100, Number(job.progress || 0)));
+      head.append(
+        el('strong', null, `Status: ${job.status.replace('_', ' ')} (${job.phase || 'working'})`),
+        el('span', null, `${pct}%`),
+      );
+      const track = el('div', 'sys-update__bar');
+      const fill = el('div', 'sys-update__bar-fill');
+      fill.style.width = `${pct}%`;
+      track.appendChild(fill);
+      box.append(head, track);
+      if (job.message) box.appendChild(el('p', 'field__hint', job.message));
+      if (job.error) {
+        const err = el('p', 'field__hint sys-update__err', job.error);
+        box.appendChild(err);
+      }
+      body.appendChild(box);
+    }
+
+    const row = el('div', 'sys-update__actions');
+    const chkBtn = el('button', 'btn btn--sm btn--ghost', 'Check for updates');
+    chkBtn.type = 'button';
+    chkBtn.disabled = active;
+    chkBtn.onclick = async () => {
+      chkBtn.disabled = true;
+      try {
+        const fresh = await api('/api/system/updates/check', { method: 'POST', body: {} });
+        renderStatus(fresh);
+        refreshUpdateIndicators();
+      } catch (err) {
+        toast(String(err.message || err), { error: true });
+        chkBtn.disabled = false;
+      }
+    };
+    row.appendChild(chkBtn);
+
+    if (data.update_available && rel && compat.supported) {
+      const updBtn = el('button', 'btn btn--sm btn--primary', 'Update server');
+      updBtn.type = 'button';
+      updBtn.disabled = active;
+      updBtn.onclick = () => _confirmServerUpdate(rel, async () => {
+        updBtn.disabled = true;
+        try {
+          await api('/api/system/updates/apply', {
+            method: 'POST',
+            body: { version: rel.version },
+          });
+          pollOnce();
+        } catch (err) {
+          toast(String(err.message || err), { error: true });
+          updBtn.disabled = false;
+        }
+      });
+      row.appendChild(updBtn);
+    }
+    body.appendChild(row);
+
+    if (!compat.supported) {
+      const warn = el('div', 'sys-update__manual');
+      warn.appendChild(el('strong', null, 'Manual update required for this installation'));
+      if (compat.reason) warn.appendChild(el('p', 'field__hint', compat.reason));
+      const ol = el('ol', 'sys-update__steps');
+      (compat.manual_guidance || []).forEach((s) => ol.appendChild(el('li', null, s)));
+      warn.appendChild(ol);
+      body.appendChild(warn);
+    }
+
+    clearPoll();
+    if (active && body.isConnected) {
+      _updState.pollTimer = setTimeout(pollOnce, 1500);
+    }
+  };
+
+  const pollOnce = async () => {
+    if (!body.isConnected) { clearPoll(); return; }
+    try {
+      const data = await api('/api/system/updates');
+      renderStatus(data);
+    } catch (err) {
+      /* During restart, server may momentarily disconnect: keep polling calmly. */
+      const note = body.querySelector('.sys-update__reconnect')
+        || el('p', 'field__hint sys-update__reconnect',
+          'Server is restarting… waiting for it to come back online.');
+      if (!note.parentNode) body.appendChild(note);
+      clearPoll();
+      _updState.pollTimer = setTimeout(pollOnce, 2000);
+    }
+  };
+
+  queueMicrotask(pollOnce);
+  return g;
+}

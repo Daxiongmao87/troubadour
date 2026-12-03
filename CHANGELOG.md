@@ -7,6 +7,7 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+<<<<<<< HEAD
 - **Idle automatic chat naming (`#41`):** added an asynchronous idle background
   chore (`server/chat_titles.py`) that gives eligible visible side chats a
   concise context-based title at most once once sufficient conversation context
@@ -26,6 +27,40 @@ fix bumps the patch.
   `server/feed_notifications.py`, `server/acceptance.py`), kept internal
   background failures silent under `#38`, and added the canonical cap inventory
   in `docs/generation-caps.md` and `CONTRIBUTING.md`.
+=======
+- **Integrated server & Android update management (`#43`):**
+  - Replaced floating Android update banners/toasts with conditional top-navbar
+    glyphs (`serverStack` and `phoneDownload` with amber dots immediately before
+    the avatar and sandbox control) that hide completely when irrelevant without
+    reserving space.
+  - Added owner-only server update management (`server/updater.py`,
+    `server/update_routes.py`, `scripts/apply_update.py`, **Settings → System**)
+    with cached GitHub Releases polling, graceful network failure, installation
+    compatibility checks with safe manual guidance, a detached out-of-process
+    updater with `fcntl.flock` concurrency lock, consistent SQLite backups,
+    verified release checkout, migrations, conditional Android APK rebuild
+    preserving signing keys, health verification, automatic git+DB rollback,
+    and secret redaction.
+  - Added native Android in-app APK updates (`AppUpdater.java`,
+    `UpdateInstallReceiver.java`, `Signer.java`, `TroubadourApp` bridge) that
+    download into app-private cache storage, verify SHA-256, package identity,
+    version monotonicity, and full signing-certificate match, guide/resume
+    `REQUEST_INSTALL_PACKAGES` permission when needed, and hand directly to
+    Android's `PackageInstaller` system confirmation dialog; browser mobile
+    promotion offers **Download / Dismiss / Never show again** with a reset
+    control in **Settings → Android app**.
+
+### Fixed
+- **Release, CI, and Security workflows (`#43`):** added the `1.0.0` changelog
+  section required by `release.yml`, passed `GITLEAKS_CONFIG: .gitleaks.toml`
+  in `security.yml`, resolved Bandit `B108`/`B608` static-analysis findings and
+  `ruff` unused-import/variable warnings, and aligned stale pre-`#38` cron and
+  project manager tests with shipped `v1.0.0` contracts.
+
+## [1.0.0] - 2026-12-02
+
+### Added
+>>>>>>> a052884 (feat: integrated server and Android update management (#43))
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`):** added
   outbound authenticated WebSocket multiplexed RPC (`/ws/nodes`),
   instance-branded signed package downloads (`GET /api/nodes/package`) with

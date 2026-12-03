@@ -57,9 +57,17 @@ It takes no arguments. It:
 3. bundles `web/`, builds and signs the APK, verifies the signature, and
    publishes it at `/android/troubadour.apk`.
 
-From then on the web UI offers the app to anyone who opens your server on an
-Android phone, and Settings has an *Android app* section. **Re-run the script
-after updating Troubadour**; installed apps offer the update themselves.
+From then on the web UI shows a conditional top-navbar smartphone indicator to
+supported Android mobile browsers (with **Download**, **Dismiss** for the
+session, and **Never show again**, resettable in **Settings → Android app**).
+**Re-run the script after updating Troubadour** (or let the server updater
+rebuild it automatically); installed apps compare actual APK metadata and
+signing-key compatibility and surface a conditional navbar update indicator.
+Tapping **Install** downloads the APK into app-private cache storage, verifies
+its SHA-256, package ID, version code, and full signing certificate, guides the
+user through Android's "Install unknown apps" permission screen with automatic
+resume when needed, and opens Android's native `PackageInstaller` confirmation
+dialog directly without a manual Downloads/file-manager step.
 
 The first build downloads about 1 GB of toolchain and takes several minutes;
 later builds take a minute or two. Gradle's cache lives in
@@ -80,16 +88,17 @@ not encrypted. Android 8.0 or newer.
 | File | What it does |
 |---|---|
 | `app/src/main/java/.../SetupActivity.java` | first run and *Change server*: the address, checked, with plain errors and an `http` warning |
-| `.../MainActivity.java` | the WebView, file picker, downloads, opening at a tab, the build check |
+| `.../MainActivity.java` | the WebView, file picker, downloads, opening at a tab, the build check, `TroubadourApp` bridge |
+| `.../AppUpdater.java`, `UpdateInstallReceiver.java` | verified in-app APK download, permission resume, and native `PackageInstaller` handoff |
 | `.../WebBundle.java` | serves the bundled `web/` under the chosen server's origin |
 | `.../ApiCache.java` | the saved copy of the server's answers (offline on `http` and `https`) |
 | `.../Notify.java`, `NotifyJob.java` | the 15-minute Feed check and its notifications |
 | `.../Instance.java` | the `web/` build id and page policy from the build, the address from the person |
-| `.../Signer.java` | this app's signing-key id, so only installable updates are offered |
+| `.../Signer.java` | full SHA-256 signing-certificate matching so only compatible signed APKs can install |
 | `build.Dockerfile` | the pinned toolchain |
 | `../scripts/build_android.sh` | build, sign, publish |
 | `../scripts/android_stamp.py` | writes `assets/instance.json` |
 | `../server/android.py` | `/api/notifications`, `/api/android`, `/android/troubadour.apk` |
-| `../web/android.js`, `../web/sw.js` | the offer, the offline layer |
+| `../web/android.js`, `../web/updates.js`, `../web/sw.js` | conditional update indicators, install/promo modals, offline layer |
 
 The app has no library dependencies: plain Java against the Android SDK.

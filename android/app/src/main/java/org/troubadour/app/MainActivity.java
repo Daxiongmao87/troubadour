@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private Instance inst;
+    private AppUpdater appUpdater;
     private ValueCallback<Uri[]> fileCallback;
     private String pendingView;
 
@@ -86,19 +87,36 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);
-        /* The web UI reads this to know it runs in the app, which UI build
-           the app carries, and which key signed it -- so it offers an update
-           only when one can install over this app (web/android.js; J13 V13,
-           V14). */
+        /* The web UI reads this to know it runs in the app, its installed APK
+           version/build metadata, and which key signed it -- so it offers an
+           update only when a newer compatible APK is available (web/updates.js;
+           #43, J13 V13, V14). */
+        long appVersionCode = 0;
+        String appVersionName = "";
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0);
+            appVersionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? pi.getLongVersionCode() : pi.versionCode;
+            appVersionName = pi.versionName == null ? "" : pi.versionName;
+        } catch (PackageManager.NameNotFoundException ignored) { }
+        final long installedCode = appVersionCode;
+        final String installedName = appVersionName;
+        final String installedSigner = Signer.id(this);
         s.setUserAgentString(s.getUserAgentString()
                 + " TroubadourAndroid/" + inst.webBuild
-                + " TroubadourSigner/" + Signer.id(this));
+                + " TroubadourSigner/" + installedSigner
+                + (installedCode > 0 ? " TroubadourAppCode/" + installedCode : "")
+                + (!installedName.isEmpty() ? " TroubadourAppVersion/" + installedName : ""));
         CookieManager.getInstance().setAcceptCookie(true);
 
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
         web.setDownloadListener(this::download);
+        appUpdater = new AppUpdater(this, installedCode, this::dispatchAppUpdateState);
         web.addJavascriptInterface(new NotifyBridge(), "TroubadourNotify");
+        web.addJavascriptInterface(new AppUpdateBridge(installedCode, installedName, installedSigner),
+                "TroubadourApp");
         Notify.ensureChannels(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             /* the service worker's own fetches get the same bundle */
@@ -161,6 +179,7 @@ public class MainActivity extends Activity {
         super.onResume();
         foreground = true;
         handler.postDelayed(flusher, 3000);
+        if (appUpdater != null) appUpdater.onActivityResumed();
     }
 
     @Override
@@ -235,9 +254,13 @@ public class MainActivity extends Activity {
                           String mime, long length) {
         Uri u = Uri.parse(url);
         if (url.endsWith(".apk")) {
-            /* An app update: the browser downloads it and hands it to the
-               installer, which this shell has no business doing itself. */
-            openOutside(u);
+            /* Same-origin APK downloads use the verified in-app PackageInstaller
+               updater instead of handing off to a browser or public Downloads (#43). */
+            if (Instance.sameOrigin(this, u) && appUpdater != null) {
+                appUpdater.start(url, "", Signer.id(this), 0L);
+            } else {
+                openOutside(u);
+            }
             return;
         }
         if (!"http".equals(u.getScheme()) && !"https".equals(u.getScheme())) {
@@ -270,6 +293,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        if (request == AppUpdater.INSTALL_PERM_REQUEST && appUpdater != null) {
+            appUpdater.onPermissionReturn();
+            return;
+        }
         if (request == FILE_REQUEST && fileCallback != null) {
             fileCallback.onReceiveValue(
                     WebChromeClient.FileChooserParams.parseResult(result, data));
@@ -277,6 +304,17 @@ public class MainActivity extends Activity {
             return;
         }
         super.onActivityResult(request, result, data);
+    }
+
+    private void dispatchAppUpdateState(JSONObject state) {
+        if (web == null || state == null) return;
+        String current = web.getUrl();
+        if (current == null || !Instance.sameOrigin(this, Uri.parse(current))) return;
+        String payload = JSONObject.quote(state.toString());
+        web.evaluateJavascript(
+                "(function(){ if (typeof window.__troubadourAppUpdateState === 'function') {"
+                        + " try { window.__troubadourAppUpdateState(JSON.parse(" + payload + ")); }"
+                        + " catch (e) {} } })()", null);
     }
 
     private class Client extends WebViewClient {
@@ -311,8 +349,15 @@ public class MainActivity extends Activity {
                         MainActivity.this, SetupActivity.class));
                 return true;
             }
-            if (Instance.sameOrigin(MainActivity.this, u)
-                    && !u.getPath().endsWith(".apk")) return false;
+            if (Instance.sameOrigin(MainActivity.this, u)) {
+                if (u.getPath() != null && u.getPath().endsWith(".apk")) {
+                    if (appUpdater != null) {
+                        appUpdater.start(u.toString(), "", Signer.id(MainActivity.this), 0L);
+                    }
+                    return true;
+                }
+                return false;
+            }
             openOutside(u);         /* other sites belong in the browser */
             return true;
         }
@@ -393,6 +438,81 @@ public class MainActivity extends Activity {
                 }
                 Notify.savePrefs(MainActivity.this, json);
             });
+        }
+    }
+
+    /** Native APK metadata & installer handoff bridge for same-origin UI (#43). */
+    private class AppUpdateBridge {
+        private final long versionCode;
+        private final String versionName;
+        private final String signer;
+
+        AppUpdateBridge(long versionCode, String versionName, String signer) {
+            this.versionCode = versionCode;
+            this.versionName = versionName;
+            this.signer = signer;
+        }
+
+        @JavascriptInterface
+        public long installedVersionCode() {
+            return versionCode;
+        }
+
+        @JavascriptInterface
+        public String installedVersionName() {
+            return versionName;
+        }
+
+        @JavascriptInterface
+        public String installedWebBuild() {
+            return inst == null ? "" : inst.webBuild;
+        }
+
+        @JavascriptInterface
+        public String installedSigner() {
+            return signer == null ? "" : signer;
+        }
+
+        @JavascriptInterface
+        public boolean canInstallUpdates() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public String updateState() {
+            return appUpdater == null ? "{}" : appUpdater.currentStateJson();
+        }
+
+        @JavascriptInterface
+        public void cancelUpdate() {
+            runOnUiThread(() -> {
+                String current = web == null ? null : web.getUrl();
+                if (current == null || !Instance.sameOrigin(MainActivity.this, Uri.parse(current))) {
+                    return;
+                }
+                if (appUpdater != null) appUpdater.cancel();
+            });
+        }
+
+        @JavascriptInterface
+        public boolean installUpdate(String relativeOrFullUrl) {
+            return installUpdate(relativeOrFullUrl, "", signer, 0L);
+        }
+
+        @JavascriptInterface
+        public boolean installUpdate(String relativeOrFullUrl, String expectedSha256,
+                                     String expectedSigner, long expectedVersionCode) {
+            runOnUiThread(() -> {
+                String current = web == null ? null : web.getUrl();
+                if (current == null || !Instance.sameOrigin(MainActivity.this, Uri.parse(current))) {
+                    return;
+                }
+                if (appUpdater != null) {
+                    appUpdater.start(relativeOrFullUrl, expectedSha256,
+                            expectedSigner, expectedVersionCode);
+                }
+            });
+            return true;
         }
     }
 }

@@ -1,0 +1,511 @@
+"""Canonical GitHub Releases checking, install compatibility, and durable updates (#43).
+
+Owns:
+- Stable SemVer comparison against installed ``pyproject.toml`` version.
+- Cached canonical GitHub Releases API check with graceful network degradation.
+- Install-method validation (git checkout vs unsupported installation) with safe
+  manual upgrade guidance when automated updates cannot safely proceed.
+- Consistent online SQLite backup (``sqlite3.Connection.backup``) and atomic
+  restoration for rollback.
+- Cross-process lock + durable JSON job state (``state.json``) with secret
+  redaction and interrupted-job reconciliation on server boot.
+- Launching the detached out-of-process updater (``scripts/apply_update.py``).
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+import uuid
+from pathlib import Path
+
+import requests
+
+from . import config
+
+log = logging.getLogger("troubadour.updater")
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+_SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+_SECRET_PATTERNS = (
+    re.compile(r"(?i)(authorization\s*[:=]\s*)(?:bearer\s+)?\S+"),
+    re.compile(r"(?i)(api[_-]?key\s*[:=]\s*)\S+"),
+    re.compile(r"(?i)(token\s*[:=]\s*)\S+"),
+    re.compile(r"(?i)(password\s*[:=]\s*)\S+"),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{12,}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_\-]{12,}\b"),
+)
+
+_CACHE_LOCK = threading.Lock()
+_release_cache: dict | None = None
+
+
+class UpdateError(RuntimeError):
+    """Base error for rejected update requests."""
+
+
+class UpdateConflictError(UpdateError):
+    """Raised when another update job already holds the updater lock."""
+
+
+def installed_version(root: Path | None = None) -> str:
+    """Read the installed package version from ``pyproject.toml``."""
+    base = Path(root) if root is not None else REPO_ROOT
+    try:
+        data = tomllib.loads((base / "pyproject.toml").read_text(encoding="utf-8"))
+        return str((data.get("project") or {}).get("version") or "0.0.0").strip()
+    except (OSError, ValueError):
+        return "0.0.0"
+
+
+def parse_semver(raw: str | None) -> tuple[int, int, int] | None:
+    """Parse a strict stable X.Y.Z SemVer tag; reject prereleases/drafts/junk."""
+    if not isinstance(raw, str):
+        return None
+    m = _SEMVER_RE.match(raw.strip())
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def is_newer_version(candidate: str | None, current: str | None) -> bool:
+    """True iff ``candidate`` is a valid stable SemVer strictly greater than ``current``."""
+    cand = parse_semver(candidate)
+    cur = parse_semver(current)
+    if cand is None or cur is None:
+        return False
+    return cand > cur
+
+
+def redact_secrets(text: str) -> str:
+    """Strip credentials, tokens, and secrets before persisting update logs."""
+    out = str(text or "")
+    for pat in _SECRET_PATTERNS:
+        out = pat.sub(lambda m: (m.group(1) + "[REDACTED]") if m.lastindex else "[REDACTED]", out)
+    return out
+
+
+def update_dir() -> Path:
+    """Durable directory for updater lock, state, cache, and DB backups."""
+    raw = os.environ.get("TROUBADOUR_UPDATE_DIR", "").strip()
+    if raw:
+        d = Path(raw)
+    else:
+        d = Path(config.DB_PATH).resolve().parent / "updates"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def state_path() -> Path:
+    return update_dir() / "state.json"
+
+
+def lock_path() -> Path:
+    return update_dir() / "updater.lock"
+
+
+def cache_path() -> Path:
+    return update_dir() / "release_cache.json"
+
+
+def _pid_alive(pid: int | None) -> bool:
+    if not pid or pid <= 0:
+        return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def is_lock_held() -> bool:
+    """Non-blocking probe of whether an out-of-process updater holds the lock."""
+    lp = lock_path()
+    try:
+        fd = os.open(str(lp), os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+
+
+def write_state(payload: dict) -> dict:
+    """Atomically persist durable update job state with redacted logs."""
+    clean = dict(payload)
+    if "error" in clean and clean["error"]:
+        clean["error"] = redact_secrets(str(clean["error"]))[:500]
+    if "message" in clean and clean["message"]:
+        clean["message"] = redact_secrets(str(clean["message"]))[:500]
+    if isinstance(clean.get("logs"), list):
+        clean["logs"] = [redact_secrets(str(ln))[:400] for ln in clean["logs"][-40:]]
+    clean["updated_at"] = time.time()
+    p = state_path()
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+    return clean
+
+
+def read_state() -> dict:
+    """Read durable job state, reconciling an interrupted job if its PID died."""
+    p = state_path()
+    if not p.is_file():
+        return {"status": "idle", "phase": "idle", "progress": 0}
+    try:
+        st = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"status": "idle", "phase": "idle", "progress": 0}
+    if not isinstance(st, dict):
+        return {"status": "idle", "phase": "idle", "progress": 0}
+    if st.get("status") in ("starting", "running", "rolling_back"):
+        pid = st.get("pid")
+        if not is_lock_held() and not _pid_alive(pid):
+            st["status"] = "interrupted"
+            st["phase"] = "interrupted"
+            st["error"] = (
+                "Previous update process stopped unexpectedly before completing. "
+                "Verify server health and backup state before retrying."
+            )
+            st = write_state(st)
+    return st
+
+
+def reset_cache() -> None:
+    """Clear in-memory release cache (tests)."""
+    global _release_cache
+    with _CACHE_LOCK:
+        _release_cache = None
+
+
+def _release_api_url() -> str:
+    override = os.environ.get("TROUBADOUR_UPDATE_API_URL", "").strip()
+    if override:
+        return override
+    repo = os.environ.get("TROUBADOUR_UPDATE_REPO", config.UPDATE_REPO).strip()
+    return f"https://api.github.com/repos/{repo}/releases/latest"
+
+
+def _parse_release_payload(data: dict | list) -> dict | None:
+    """Validate canonical GitHub Release JSON: stable, non-draft, SemVer only."""
+    if isinstance(data, list):
+        best = None
+        best_ver = None
+        for item in data:
+            parsed = _parse_release_payload(item)
+            if parsed is None:
+                continue
+            pv = parse_semver(parsed["version"])
+            if pv is not None and (best_ver is None or pv > best_ver):
+                best_ver = pv
+                best = parsed
+        return best
+    if not isinstance(data, dict):
+        return None
+    if data.get("draft") or data.get("prerelease"):
+        return None
+    tag = str(data.get("tag_name") or "").strip()
+    ver = parse_semver(tag)
+    if ver is None:
+        return None
+    normalized = f"{ver[0]}.{ver[1]}.{ver[2]}"
+    html_url = str(data.get("html_url") or "").strip()
+    if html_url and not html_url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+        html_url = ""
+    return {
+        "tag": tag if tag.startswith("v") else f"v{normalized}",
+        "version": normalized,
+        "name": str(data.get("name") or f"Troubadour v{normalized}")[:120],
+        "notes": str(data.get("body") or "")[:8000],
+        "published_at": str(data.get("published_at") or ""),
+        "url": html_url,
+    }
+
+
+def check_latest_release(*, force: bool = False, root: Path | None = None) -> dict:
+    """Check canonical GitHub Releases for a newer stable release, with caching."""
+    global _release_cache
+    now = time.time()
+    ttl = max(60, int(os.environ.get("TROUBADOUR_UPDATE_CHECK_TTL_S",
+                                     str(config.UPDATE_CHECK_TTL_S))))
+    cur_ver = installed_version(root)
+
+    with _CACHE_LOCK:
+        cached = _release_cache
+        if cached is None and cache_path().is_file():
+            try:
+                cached = json.loads(cache_path().read_text(encoding="utf-8"))
+                _release_cache = cached
+            except (OSError, ValueError):
+                cached = None
+        if not force and cached and (now - float(cached.get("checked_at") or 0)) < ttl:
+            out = dict(cached)
+            out["installed_version"] = cur_ver
+            rel = out.get("release")
+            out["update_available"] = bool(rel and is_newer_version(rel.get("version"), cur_ver))
+            return out
+
+    url = _release_api_url()
+    rel = None
+    err = ""
+    try:
+        resp = requests.get(
+            url,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"Troubadour/{cur_ver}",
+            },
+            timeout=10,
+            allow_redirects=True,
+        )
+        if resp.status_code == 200:
+            rel = _parse_release_payload(resp.json())
+            if rel is None:
+                err = "Latest release is not a stable semantic version."
+        elif resp.status_code == 404:
+            err = "No published stable release found yet."
+        else:
+            err = f"Release check returned HTTP {resp.status_code}."
+    except requests.RequestException as exc:
+        err = redact_secrets(f"Could not reach release server: {exc}")[:200]
+    except ValueError:
+        err = "Release server returned invalid JSON."
+
+    # On transient error, retain previously known release metadata if present
+    if err and cached and cached.get("release") and rel is None:
+        rel = cached.get("release")
+
+    result = {
+        "installed_version": cur_ver,
+        "release": rel,
+        "update_available": bool(rel and is_newer_version(rel.get("version"), cur_ver)),
+        "checked_at": now,
+        "error": err or None,
+    }
+    with _CACHE_LOCK:
+        _release_cache = dict(result)
+    try:
+        tmp = cache_path().with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        os.replace(tmp, cache_path())
+    except OSError:
+        pass
+    return result
+
+
+def detect_install_method(root: Path | None = None) -> dict:
+    """Validate whether this installation supports automated self-update."""
+    base = (Path(root) if root is not None else REPO_ROOT).resolve()
+    manual = [
+        "Back up your database (TROUBADOUR_DB_PATH) and Android signing key (data/android/release.jks).",
+        "Pull or download the new verified release tag from GitHub Releases.",
+        "Update Python dependencies (pip install -r requirements.txt) and restart the Troubadour service.",
+        "If you distribute the Android app, rebuild it with scripts/build_android.sh.",
+    ]
+    if os.environ.get("TROUBADOUR_UPDATE_FORCE_UNSUPPORTED", "").lower() in ("1", "true", "yes"):
+        return {
+            "method": "unsupported",
+            "supported": False,
+            "reason": "Automated self-update is disabled for this deployment mode.",
+            "manual_guidance": manual,
+        }
+    if not (base / ".git").exists():
+        return {
+            "method": "unsupported",
+            "supported": False,
+            "reason": "This installation is not a git checkout (for example, a container image or unpacked tarball).",
+            "manual_guidance": manual,
+        }
+    if not shutil.which("git"):
+        return {
+            "method": "unsupported",
+            "supported": False,
+            "reason": "The git executable is not available on this host.",
+            "manual_guidance": manual,
+        }
+    if not os.access(str(base), os.W_OK):
+        return {
+            "method": "unsupported",
+            "supported": False,
+            "reason": "The installation directory is read-only for the server process.",
+            "manual_guidance": manual,
+        }
+    try:
+        st = subprocess.run(
+            ["git", "-C", str(base), "status", "--porcelain"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if st.returncode != 0:
+            return {
+                "method": "unsupported",
+                "supported": False,
+                "reason": "Git repository state could not be verified.",
+                "manual_guidance": manual,
+            }
+        dirty = [ln for ln in st.stdout.splitlines() if ln.strip()]
+        if dirty and os.environ.get("TROUBADOUR_UPDATE_ALLOW_DIRTY", "").lower() not in ("1", "true"):
+            return {
+                "method": "git",
+                "supported": False,
+                "reason": "Local uncommitted modifications exist in the installation checkout; resolve them before updating.",
+                "manual_guidance": manual,
+            }
+        rem = subprocess.run(
+            ["git", "-C", str(base), "remote", "get-url", "origin"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if rem.returncode != 0 or not rem.stdout.strip():
+            return {
+                "method": "unsupported",
+                "supported": False,
+                "reason": "No canonical git origin remote is configured.",
+                "manual_guidance": manual,
+            }
+    except (OSError, subprocess.SubprocessError):
+        return {
+            "method": "unsupported",
+            "supported": False,
+            "reason": "Could not inspect git installation state.",
+            "manual_guidance": manual,
+        }
+    return {
+        "method": "git",
+        "supported": True,
+        "reason": "Git checkout with verified origin remote.",
+        "manual_guidance": manual,
+    }
+
+
+def backup_database(db_path: Path, dest_path: Path) -> Path:
+    """Create a consistent online WAL-safe SQLite backup using sqlite3.backup()."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dest = dest_path.with_suffix(".db.tmp")
+    if tmp_dest.exists():
+        tmp_dest.unlink()
+    src = sqlite3.connect(str(db_path), timeout=30.0)
+    dst = sqlite3.connect(str(tmp_dest))
+    try:
+        src.backup(dst)
+        dst.commit()
+    finally:
+        dst.close()
+        src.close()
+    os.chmod(tmp_dest, 0o600)
+    os.replace(tmp_dest, dest_path)
+    return dest_path
+
+
+def restore_database(backup_path: Path, db_path: Path) -> None:
+    """Restore a consistent SQLite backup atomically, clearing stale WAL sidecars."""
+    if not backup_path.is_file():
+        raise UpdateError(f"backup file missing: {backup_path}")
+    tmp_restore = db_path.with_suffix(".db.restore")
+    shutil.copy2(str(backup_path), str(tmp_restore))
+    os.chmod(tmp_restore, 0o600)
+    os.replace(tmp_restore, db_path)
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(db_path) + suffix)
+        if sidecar.exists():
+            try:
+                sidecar.unlink()
+            except OSError:
+                pass
+
+
+def system_status(*, force_check: bool = False, root: Path | None = None) -> dict:
+    """Full owner-facing update status for Settings -> System."""
+    rel_info = check_latest_release(force=force_check, root=root)
+    compat = detect_install_method(root=root)
+    job = read_state()
+    return {
+        "installed_version": rel_info["installed_version"],
+        "update_available": rel_info["update_available"],
+        "release": rel_info["release"],
+        "checked_at": rel_info["checked_at"],
+        "check_error": rel_info["error"],
+        "compatibility": compat,
+        "job": job,
+    }
+
+
+def start_update(*, target_version: str | None = None, root: Path | None = None) -> dict:
+    """Validate and launch the detached out-of-process updater (#43)."""
+    base = (Path(root) if root is not None else REPO_ROOT).resolve()
+    compat = detect_install_method(root=base)
+    if not compat["supported"]:
+        raise UpdateError(compat["reason"])
+
+    cur_job = read_state()
+    if is_lock_held() or cur_job.get("status") in ("starting", "running", "rolling_back"):
+        raise UpdateConflictError("An update is already in progress.")
+
+    rel_info = check_latest_release(force=False, root=base)
+    rel = rel_info.get("release")
+    if not rel or not rel_info.get("update_available"):
+        raise UpdateError("No newer stable release is available to install.")
+
+    if target_version:
+        want = parse_semver(target_version)
+        avail = parse_semver(rel.get("version"))
+        if want is None or want != avail:
+            raise UpdateError(
+                f"Target version {target_version!r} does not match the verified "
+                f"stable release {rel.get('version')}."
+            )
+
+    job_id = f"upd-{int(time.time())}-{uuid.uuid4().hex[:8]}"
+    initial = write_state({
+        "job_id": job_id,
+        "status": "starting",
+        "phase": "preflight",
+        "progress": 5,
+        "from_version": rel_info["installed_version"],
+        "target_version": rel["version"],
+        "target_tag": rel["tag"],
+        "started_at": time.time(),
+        "finished_at": None,
+        "pid": None,
+        "backup_path": None,
+        "message": f"Starting update to v{rel['version']}…",
+        "error": None,
+        "logs": [f"Queued update {job_id}: v{rel_info['installed_version']} -> {rel['tag']}"],
+    })
+
+    script = base / "scripts" / "apply_update.py"
+    env = dict(os.environ)
+    env.setdefault("TROUBADOUR_UPDATE_DIR", str(update_dir()))
+    env.setdefault("TROUBADOUR_DB_PATH", str(Path(config.DB_PATH).resolve()))
+    env.setdefault("TROUBADOUR_ANDROID_DIR", str(Path(config.ANDROID_DIR).resolve()))
+    env.setdefault("TROUBADOUR_UPDATE_HEALTH_URL", f"http://127.0.0.1:{config.PORT}/healthz")
+
+    proc = subprocess.Popen(
+        [sys.executable, str(script),
+         "--repo", str(base),
+         "--tag", rel["tag"],
+         "--job-id", job_id],
+        cwd=str(base),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        close_fds=True,
+    )
+    initial["pid"] = proc.pid
+    return write_state(initial)

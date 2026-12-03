@@ -197,12 +197,38 @@ Android notification settings), file picking, downloads and opening at a tab.
 Each server builds and signs its own APK (`scripts/build_android.sh`) and serves
 it at `/android/troubadour.apk`; `server/webbuild.py` gives `web/` one build id,
 which the app and the server compare so the app never runs an older interface
-against a newer server.
+against a newer server. When an updated APK signed with the same key is
+available (`version_code` / APK metadata comparison, independent of live web UI
+edits), a conditional navbar indicator (`web/updates.js`) opens an **App update
+available** modal that drives the native `AppUpdater` (`TroubadourApp` bridge):
+it downloads the APK into app-private cache storage, verifies SHA-256, package
+identity, version monotonicity, and full signing-certificate match, handles
+`REQUEST_INSTALL_PACKAGES` permission return/resume, and streams directly into
+Android's native `PackageInstaller` system confirmation dialog. Supported
+Android mobile browsers show an independent **Get the Android app** promotion
+glyph with session dismissal and persistent dismissal (resettable in
+**Settings → Android app**).
+
+## Server updates
+
+`server/updater.py` and `server/update_routes.py` check canonical GitHub
+Releases for newer stable versions on a cached schedule (gracefully tolerating
+offline hosts) and expose conditional owner-only indicators
+(`GET /api/updates/indicators`) and owner-only management endpoints
+(`GET /api/system/updates`, `POST /api/system/updates/check`,
+`POST /api/system/updates/apply`, surfaced under **Settings → System**).
+Updates execute outside the restarting server process via
+`scripts/apply_update.py` under an exclusive `fcntl.flock` lock: preflight
+checks, consistent `sqlite3` backup, verified tag fetch/checkout, dependency
+sync, migrations, conditional Android APK rebuild preserving signing keys,
+service restart, `/healthz` verification, and automatic git + database rollback
+on failure with redacted state/logs. Unsupported installations receive safe
+manual update instructions instead of attempting an in-place mutation.
 
 ## Front end
 
 `web/` is a set of classic scripts loaded in order from `index.html` (shell,
-chat, feed, `project-cycle.js`, `project-review.js`, views,
+chat, feed, `project-cycle.js`, `project-review.js`, `updates.js`, views,
 `settings-notifications.js`, settings, sandbox pane with desktop session
 selector) over a design-token stylesheet set in `web/css/`. There is no bundler
 and no framework; the page is served with `Cache-Control: no-cache` and a

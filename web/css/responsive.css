@@ -16,6 +16,11 @@
   .avatar { padding: 0 4px; }
 }
 
+@media (min-width: 768px) and (max-width: 1023px) {
+  .header { padding: 0 var(--s3); gap: 6px; }
+  .tab { padding: 0 8px; gap: 5px; font-size: var(--fs-sm); }
+}
+
 @media (max-width: 1023px) {
   .sidebar { position: fixed; top: 0; left: 0; height: 100%; z-index: 30; transform: translateX(-100%);
     transition: transform 0.2s ease; box-shadow: var(--shadow-3); }
@@ -38,6 +43,8 @@
   .header__takeover__short { display: inline; }
   .header { padding: 0 var(--s2); gap: var(--s1); }
   .header__title { display: block; }
+  .header__updates { gap: 2px; }
+  .header__update-btn { width: 36px; height: 36px; }
   /* seven tabs cannot share a 375 px header, and a half-cut label is
      worse than none: the strip becomes a bottom bar, icon over label, the
      one thumb-reachable place on a phone */
