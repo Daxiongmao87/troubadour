@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agentcore import desktop  # noqa: E402
 from sandboxctl.desktop_sessions import (  # noqa: E402
     DesktopSessionBroker,
-    DesktopSessionError,
     PRIMARY_SESSION_ID,
 )
 

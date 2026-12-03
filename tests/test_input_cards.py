@@ -159,7 +159,6 @@ def test_unit_replay_and_validation():
 
 
 def test_http_and_ui():
-    captured_requests = []
 
     def seed(store, uid, chat):
         store.settings_put(uid, {"context_window": 32768})
