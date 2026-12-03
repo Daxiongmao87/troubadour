@@ -6,6 +6,7 @@ Messages are rebuilt from stored events every turn; the loop is
 unbounded — a turn ends only when the model stops calling tools.
 """
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -675,8 +676,14 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if not isinstance(args, dict):
                 result = budgets.incomplete_tool_feedback(
                     name, resp.get("finish_reason"))
+                # PR#50/review: include raw args so distinct malformed calls
+                # aren't hashed identically, but bound size + add a stable
+                # digest so a huge truncated payload can't collide or blow up.
+                sig_raw = raw if len(raw) <= 4000 else (
+                    raw[:4000] + "…" + hashlib.sha256(
+                        raw.encode("utf-8", "replace")).hexdigest()[:16])
                 round_failures.append(
-                    f"invalid:{name}:{resp.get('finish_reason') or ''}:{raw}")
+                    f"invalid:{name}:{resp.get('finish_reason') or ''}:{sig_raw}")
                 emit("tool_call", {"call_id": c["id"], "name": name,
                                    "args": {}, "invalid_arguments": (
                                        "[invalid card schema]" if name == cards.NAME else raw[:4000]),
