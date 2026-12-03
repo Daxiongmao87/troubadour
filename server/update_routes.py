@@ -67,8 +67,14 @@ def system_updates_apply(body: dict, request: Request):
     target = str((body or {}).get("version") or "").strip() or None
     try:
         job = updater.start_update(target_version=target)
-    except updater.UpdateConflictError as exc:
-        return JSONResponse({"detail": str(exc)}, status_code=409)
+    except updater.UpdateConflictError:
+        return JSONResponse(
+            {"detail": updater.public_error_message("conflict")},
+            status_code=409,
+        )
     except updater.UpdateError as exc:
-        return JSONResponse({"detail": str(exc)}, status_code=400)
+        return JSONResponse(
+            {"detail": updater.public_error_message(getattr(exc, "code", None))},
+            status_code=400,
+        )
     return JSONResponse({"ok": True, "job": job}, status_code=202)

@@ -134,10 +134,11 @@ def test_unit_helpers() -> None:
     check("semver comparison equal", updater.is_newer_version("1.0.0", "1.0.0") is False)
     check("semver comparison older", updater.is_newer_version("0.9.9", "1.0.0") is False)
 
-    raw = "Authorization: Bearer ghp_1234567890abcdef1234 api_key=sk-secretvalue123456 password=hunter2"
+    raw = "Authorization: Bearer ghp_1234567890abcdef1234 api_key=sk-secretvalue123456 password=hunter2 token_count=1024 next_token=abc"
     red = updater.redact_secrets(raw)
-    check("secret redaction strips bearer/tokens/keys/passwords",
-          "ghp_" not in red and "sk-secret" not in red and "hunter2" not in red and "[REDACTED]" in red,
+    check("secret redaction strips secrets while preserving diagnostic token_count/short labels",
+          "ghp_" not in red and "sk-secret" not in red and "hunter2" not in red
+          and "[REDACTED]" in red and "token_count=1024" in red and "next_token=abc" in red,
           red)
 
     tmp = Path(tempfile.mkdtemp(prefix="tbupd-compat-"))
@@ -244,7 +245,32 @@ def test_out_of_process_updater() -> None:
             "TROUBADOUR_UPDATE_HEALTH_URL": health_url,
             "TROUBADOUR_UPDATE_HEALTH_TIMEOUT_S": "3",
             "TROUBADOUR_UPDATE_SKIP_DEPS": "1",
+            "TROUBADOUR_UPDATE_ALLOW_NO_RESTART": "1",
         })
+
+        # 0. Missing restart command blocks automated update with safe guidance
+        no_restart_env = {k: v for k, v in base_env.items()
+                          if k not in ("TROUBADOUR_UPDATE_RESTART_CMD", "TROUBADOUR_UPDATE_ALLOW_NO_RESTART")}
+        r_nr = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
+             "--repo", str(work), "--tag", "v1.1.0", "--job-id", "job-norestart"],
+            env=no_restart_env, capture_output=True, text=True, timeout=30,
+        )
+        st_nr = json.loads((upd_dir / "state.json").read_text())
+        check("missing TROUBADOUR_UPDATE_RESTART_CMD rejects automated update safely",
+              r_nr.returncode == 1 and "TROUBADOUR_UPDATE_RESTART_CMD" in (st_nr.get("error") or ""),
+              f"rc={r_nr.returncode} err={st_nr.get('error')}")
+
+        # 0b. Pre-migration fetch failure does NOT replace live SQLite DB file
+        db_ino_before = db_path.stat().st_ino
+        r_fetch_fail = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
+             "--repo", str(work), "--tag", "v9.9.9", "--job-id", "job-badtag"],
+            env=base_env, capture_output=True, text=True, timeout=30,
+        )
+        check("pre-migration fetch failure leaves live DB inode untouched",
+              r_fetch_fail.returncode == 1 and db_path.stat().st_ino == db_ino_before,
+              f"rc={r_fetch_fail.returncode} ino={db_ino_before}->{db_path.stat().st_ino}")
 
         # 1. Successful update v1.0.0 -> v1.1.0
         r_ok = subprocess.run(

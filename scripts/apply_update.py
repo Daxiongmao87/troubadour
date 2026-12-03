@@ -125,6 +125,7 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
     prev_rev = ""
     backup_file: Path | None = None
     checked_out = False
+    db_mutated = False
     restarted = False
     keystore_path = android_dir / "release.jks"
     keystore_before = _file_sha256(keystore_path)
@@ -192,6 +193,7 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
         if db_path.is_file():
             step("migrations", 78, "Running database migrations…",
                  log_line="Verifying SQLite migrations")
+            db_mutated = True
             _run_migrations(db_path, repo)
 
         # 7. Conditional Android APK rebuild (preserving signing key!)
@@ -213,7 +215,7 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
         if keystore_before is not None and _file_sha256(keystore_path) != keystore_before:
             raise RuntimeError("Android signing key checksum changed unexpectedly.")
 
-        # 8. Service restart
+        # 8. Service restart (executable + literal args, shell=False by design)
         if restart_cmd:
             step("restart", 92, "Restarting Troubadour service…",
                  log_line="Restarting application service")
@@ -255,13 +257,13 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
                 rollback_errors.append(f"git rollback failed: {rb_git.stderr.strip()[:120]}")
             else:
                 state.setdefault("logs", []).append(f"Restored checkout to {prev_rev[:12]}")
-        if backup_file is not None and backup_file.is_file() and db_path.parent.exists():
+        if db_mutated and backup_file is not None and backup_file.is_file() and db_path.parent.exists():
             try:
                 updater.restore_database(backup_file, db_path)
                 state.setdefault("logs", []).append("Restored consistent database backup")
             except Exception as rb_exc:  # noqa: BLE001
                 rollback_errors.append(f"DB restore failed: {rb_exc}")
-        if restarted and restart_cmd:
+        if (restarted or db_mutated) and restart_cmd:
             rb_rc = _run_cmd(shlex.split(restart_cmd), repo, timeout=60)
             if rb_rc.returncode != 0:
                 rollback_errors.append("service restart after rollback failed")

@@ -39,7 +39,7 @@ _SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(authorization\s*[:=]\s*)(?:bearer\s+)?\S+"),
     re.compile(r"(?i)(api[_-]?key\s*[:=]\s*)\S+"),
-    re.compile(r"(?i)(token\s*[:=]\s*)\S+"),
+    re.compile(r"(?i)\b((?:access|auth|refresh|api|session|github|gh)[_-]?token|token)(\s*[:=]\s*)\S{8,}"),
     re.compile(r"(?i)(password\s*[:=]\s*)\S+"),
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{12,}\b"),
     re.compile(r"\bsk-[A-Za-z0-9_\-]{12,}\b"),
@@ -48,13 +48,33 @@ _SECRET_PATTERNS = (
 _CACHE_LOCK = threading.Lock()
 _release_cache: dict | None = None
 
+_SAFE_ERROR_CODES = {
+    "conflict": "An update is already in progress.",
+    "unsupported": "Automated self-update is not supported for this installation; see manual guidance.",
+    "no_update": "No newer stable release is available to install.",
+    "version_mismatch": "Requested version does not match the latest verified stable release.",
+    "launch_failed": "Could not start the detached updater process.",
+}
+
 
 class UpdateError(RuntimeError):
-    """Base error for rejected update requests."""
+    """Base error for rejected update requests with a static safe error code."""
+
+    def __init__(self, message: str, *, code: str = "unsupported"):
+        super().__init__(message)
+        self.code = code if code in _SAFE_ERROR_CODES else "unsupported"
 
 
 class UpdateConflictError(UpdateError):
     """Raised when another update job already holds the updater lock."""
+
+    def __init__(self, message: str = "An update is already in progress."):
+        super().__init__(message, code="conflict")
+
+
+def public_error_message(code: str | None) -> str:
+    """Return a static, non-exception-derived message for API error responses."""
+    return _SAFE_ERROR_CODES.get(str(code or ""), "Update request could not be completed.")
 
 
 def installed_version(root: Path | None = None) -> str:
@@ -90,7 +110,13 @@ def redact_secrets(text: str) -> str:
     """Strip credentials, tokens, and secrets before persisting update logs."""
     out = str(text or "")
     for pat in _SECRET_PATTERNS:
-        out = pat.sub(lambda m: (m.group(1) + "[REDACTED]") if m.lastindex else "[REDACTED]", out)
+        def _sub(m):
+            if m.lastindex and m.lastindex >= 2:
+                return f"{m.group(1)}{m.group(2)}[REDACTED]"
+            if m.lastindex:
+                return f"{m.group(1)}[REDACTED]"
+            return "[REDACTED]"
+        out = pat.sub(_sub, out)
     return out
 
 
@@ -157,7 +183,7 @@ def write_state(payload: dict) -> dict:
         clean["logs"] = [redact_secrets(str(ln))[:400] for ln in clean["logs"][-40:]]
     clean["updated_at"] = time.time()
     p = state_path()
-    tmp = p.with_suffix(".json.tmp")
+    tmp = p.parent / f".{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
     tmp.write_text(json.dumps(clean, indent=2), encoding="utf-8")
     os.replace(tmp, p)
     return clean
@@ -176,7 +202,9 @@ def read_state() -> dict:
         return {"status": "idle", "phase": "idle", "progress": 0}
     if st.get("status") in ("starting", "running", "rolling_back"):
         pid = st.get("pid")
-        if not is_lock_held() and not _pid_alive(pid):
+        age = time.time() - float(st.get("started_at") or 0)
+        starting_grace = st.get("status") == "starting" and pid is None and age < 10.0
+        if not starting_grace and not is_lock_held() and not _pid_alive(pid):
             st["status"] = "interrupted"
             st["phase"] = "interrupted"
             st["error"] = (
@@ -282,8 +310,9 @@ def check_latest_release(*, force: bool = False, root: Path | None = None) -> di
             err = "No published stable release found yet."
         else:
             err = f"Release check returned HTTP {resp.status_code}."
-    except requests.RequestException as exc:
-        err = redact_secrets(f"Could not reach release server: {exc}")[:200]
+    except requests.RequestException:
+        log.warning("release check request failed for %s", url)
+        err = "Could not reach release server."
     except ValueError:
         err = "Release server returned invalid JSON."
 
@@ -384,10 +413,26 @@ def detect_install_method(root: Path | None = None) -> dict:
             "reason": "Could not inspect git installation state.",
             "manual_guidance": manual,
         }
+    restart_cmd = os.environ.get("TROUBADOUR_UPDATE_RESTART_CMD", "").strip()
+    allow_no_restart = os.environ.get("TROUBADOUR_UPDATE_ALLOW_NO_RESTART", "").lower() in ("1", "true", "yes")
+    if not restart_cmd and not allow_no_restart:
+        return {
+            "method": "git",
+            "supported": False,
+            "reason": (
+                "TROUBADOUR_UPDATE_RESTART_CMD is not configured. Configure an explicit "
+                "service restart command (executable + literal arguments, shell=False) "
+                "so updates restart into the new code cleanly, or update manually."
+            ),
+            "manual_guidance": [
+                "Optional: set TROUBADOUR_UPDATE_RESTART_CMD (e.g. 'sudo systemctl restart troubadour.service') to enable in-app automated updates.",
+                *manual,
+            ],
+        }
     return {
         "method": "git",
         "supported": True,
-        "reason": "Git checkout with verified origin remote.",
+        "reason": "Git checkout with verified origin remote and configured restart command.",
         "manual_guidance": manual,
     }
 
@@ -449,7 +494,7 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
     base = (Path(root) if root is not None else REPO_ROOT).resolve()
     compat = detect_install_method(root=base)
     if not compat["supported"]:
-        raise UpdateError(compat["reason"])
+        raise UpdateError(compat["reason"], code="unsupported")
 
     cur_job = read_state()
     if is_lock_held() or cur_job.get("status") in ("starting", "running", "rolling_back"):
@@ -458,7 +503,7 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
     rel_info = check_latest_release(force=False, root=base)
     rel = rel_info.get("release")
     if not rel or not rel_info.get("update_available"):
-        raise UpdateError("No newer stable release is available to install.")
+        raise UpdateError("No newer stable release is available to install.", code="no_update")
 
     if target_version:
         want = parse_semver(target_version)
@@ -466,7 +511,8 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
         if want is None or want != avail:
             raise UpdateError(
                 f"Target version {target_version!r} does not match the verified "
-                f"stable release {rel.get('version')}."
+                f"stable release {rel.get('version')}.",
+                code="version_mismatch",
             )
 
     job_id = f"upd-{int(time.time())}-{uuid.uuid4().hex[:8]}"
@@ -494,18 +540,24 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
     env.setdefault("TROUBADOUR_ANDROID_DIR", str(Path(config.ANDROID_DIR).resolve()))
     env.setdefault("TROUBADOUR_UPDATE_HEALTH_URL", f"http://127.0.0.1:{config.PORT}/healthz")
 
-    proc = subprocess.Popen(
-        [sys.executable, str(script),
-         "--repo", str(base),
-         "--tag", rel["tag"],
-         "--job-id", job_id],
-        cwd=str(base),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-        close_fds=True,
-    )
-    initial["pid"] = proc.pid
-    return write_state(initial)
+    try:
+        proc = subprocess.Popen(
+            [sys.executable, str(script),
+             "--repo", str(base),
+             "--tag", rel["tag"],
+             "--job-id", job_id],
+            cwd=str(base),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except OSError:
+        write_state({**initial, "status": "failed", "phase": "launch",
+                     "error": "Could not start the detached updater process."})
+        raise UpdateError("Could not start the detached updater process.", code="launch_failed")
+    # Hand off state.json ownership cleanly to the detached child (do not rewrite
+    # state.json here so we never race with or clobber child progress writes).
+    return {**initial, "pid": proc.pid}
