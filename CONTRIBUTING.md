@@ -33,6 +33,14 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
 - **Configuration comes from the environment** (`server/config.py`), never from
   a hard-coded path or host. Real values never go in the repository; `.env.example`
   is the template.
+- **No arbitrary generation or execution caps.** Do not add hardcoded fixed
+  token, word, character, turn, iteration, or time ceilings without a
+  demonstrated technical, resource, security, or explicit user-policy
+  justification. Prefer capability-aware budgets (discovered via
+  `agentcore/client.py:discover_capabilities`, derived from remaining context,
+  or configured via `server/config.py`) and progress-based loop guards over
+  magic numbers. Any new limit must document its rationale and evidence in
+  [docs/generation-caps.md](docs/generation-caps.md) and include tests.
 - **Replace, do not accumulate.** When a path is superseded, remove the old
   path, its flag and its tests.
 - **Documentation is part of the definition of done.** Every change must review

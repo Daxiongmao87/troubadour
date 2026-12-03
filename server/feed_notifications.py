@@ -13,6 +13,9 @@ def _compose(settings, rows):
               "sources": [s["url"] for s in row["sources"]]}
              for index, row in enumerate(rows, 1)]
     try:
+        # #42: omit arbitrary max_tokens=220 so reasoning models do not exhaust
+        # output tokens before emitting the grounded JSON object; _grounded_text
+        # enforces the concise output schema deterministically.
         response = client.chat(dict(settings), [
             {"role": "system", "content":
              "Write one short notification about this set of new Feed posts. "
@@ -22,7 +25,7 @@ def _compose(settings, rows):
              '{"sentences":[{"text":"short summary sentence","items":[1,2]}]}. '
              "Every sentence must name the item ids that support it. Do not include URLs."},
             {"role": "user", "content": json.dumps(items)},
-        ], max_tokens=220)
+        ])
         result = json.loads(response.get("content") or "")
         summary = _grounded_text(result, len(items))
     except (client.LLMError, TypeError, ValueError):

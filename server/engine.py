@@ -287,6 +287,7 @@ class Engine(ProjectSupervisor):
         cfg["compact_enabled"] = config.COMPACT_ENABLED
         cfg["max_output_tokens"] = config.MAX_OUTPUT_TOKENS
         cfg["compact_margin_tokens"] = config.COMPACT_MARGIN_TOKENS
+        cfg["loop_stall_limit"] = config.LOOP_STALL_LIMIT
         cfg["token_ratio"] = self.store.settings_token_ratio(
             user_id).get(cfg.get("model") or "")
         cfg["context_window"], cfg["context_window_source"] = \
@@ -326,7 +327,10 @@ class Engine(ProjectSupervisor):
             return int(config.CONTEXT_WINDOW), "env"
         from agentcore import client  # lazy, as with run_turn below
         try:
-            win = client.discover_window(cfg) or 0
+            caps = client.discover_capabilities(cfg) or {}
+            win = int(caps.get("context_window") or 0)
+            if caps.get("max_output_tokens"):
+                cfg["max_output_tokens_detected"] = int(caps["max_output_tokens"])
         except Exception:  # noqa: BLE001 -- resolution never kills a turn
             win = 0
         detected = int(cfg.get("context_window_detected") or 0)
@@ -394,12 +398,15 @@ class Engine(ProjectSupervisor):
                 log.exception("turn failed")
             said = errtext.explain(exc, cfg.get("base_url"))
             self.emit(chat_id, "error", {"text": said})
-            if source == "engine":
-                # nobody is watching a background turn: a failure that
-                # raised must tell them as surely as one the loop recorded
+            if source == "engine" and not self._is_internal_chat(user_id, chat_id) \
+                    and label != "Scheduled task":
+                # #38 / #42: failures on internal background channels stay
+                # persisted internally without flooding user chat/notifications;
+                # user-visible chats get at most a deduplicated escalation.
                 try:
                     self.notify_human(user_id, f"{label or 'Background task'} failed",
-                                      said[:300], chat_id=chat_id)
+                                      said[:300], chat_id=chat_id,
+                                      once_per_s=3600)
                 except Exception:  # noqa: BLE001 - never mask the turn's own error
                     log.exception("could not tell the user about a failed turn")
         finally:
@@ -625,16 +632,23 @@ class Engine(ProjectSupervisor):
         feed_post(user_id, "work_done", "Work done", body[:200],
                   chat_id=chat_id, important=important)
 
+    def _is_internal_chat(self, user_id: int, chat_id: int) -> bool:
+        """True when ``chat_id`` is an internal/background channel (#38)."""
+        row = self.store.chat_get(user_id, chat_id)
+        if not row:
+            return False
+        return bool(row.get("internal")) or row.get("kind") == "agent"
+
     def _after_engine_turn(self, user_id: int, chat_id: int,
                            label: str | None, seq0: int) -> None:
         """Decide what a finished background turn tells the person.
 
         The agent that did the work decides, through its ``[notify: ...]``
-        line (:mod:`server.notify_verdict`), and a failure always tells them.
-        A scheduled task's digest is posted by its run watcher and the
-        nightly review's by the nightly pass (both honour the same line), and
-        a project's deterministic events are announced by the supervisor, so
-        none of those is repeated here.
+        line (:mod:`server.notify_verdict`), and actionable failures on
+        visible chats deduplicate through ``once_per_s``. Internal background
+        channels stay silent by default per #38/#42. A scheduled task's digest
+        and failure cadence are owned by its run watcher, and the nightly
+        review's by the nightly pass, so none of those is repeated here.
         """
         from .nightly import _digest_text
         tail = self.store.events_after(chat_id, seq0)
@@ -642,9 +656,15 @@ class Engine(ProjectSupervisor):
         err = next((ev for ev in reversed(tail) if ev.get("type") == "error"),
                    None)
         if err is not None:
-            self.notify_human(user_id, f"{title} failed",
-                              ((err.get("payload") or {}).get("text") or "")[:300],
-                              chat_id=chat_id)
+            # #38: a scheduled task's failure is actionable; scheduled tasks
+            # run on internal channels, which _is_internal_chat already
+            # silences. Don't suppress notifications for a scheduled task
+            # running in a user-visible chat.
+            if not self._is_internal_chat(user_id, chat_id):
+                self.notify_human(
+                    user_id, f"{title} failed",
+                    ((err.get("payload") or {}).get("text") or "")[:300],
+                    chat_id=chat_id, once_per_s=3600)
             return
         verdict, text = _parse_notify(_digest_text(tail))
         if label in ("Nightly review", "Scheduled task", "Project report") or not text:

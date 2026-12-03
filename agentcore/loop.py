@@ -6,6 +6,7 @@ Messages are rebuilt from stored events every turn; the loop is
 unbounded — a turn ends only when the model stops calling tools.
 """
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -14,7 +15,7 @@ import shlex
 import tempfile
 import time
 
-from . import account_settings, cards, client, llm_gate, prompts, skills as skills_mod, tools, vision
+from . import account_settings, budgets, cards, client, llm_gate, prompts, skills as skills_mod, tools, vision
 from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _ratio, _request_chars, _RECALIBRATE, _RETRY_SLACK,
                       _window)
@@ -299,10 +300,17 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # that asked for them.
     fell_back = False
     tools_ran = False
-    # gh #55: a contentless completion retries exactly once; the
-    # second blank ends the turn with a named error, never a third
-    # upstream call.
+    # gh #55: a non-length contentless completion retries once; gh #42:
+    # finish_reason=length uses cause-specific recovery (lift cap, compact,
+    # continue partial output, or steer concise completion) instead of blind
+    # identical retries, and progress detection halts runaway failure loops.
     blank_retried = False
+    req_max_tokens = budgets.initial_max_tokens(cfg)
+    budget_lifted = False
+    compacted_for_length = False
+    steered_length = False
+    partial_parts: list[str] = []
+    progress = budgets.LoopProgressTracker(budgets.stall_limit(cfg))
     # gh #45: rows attached during tool rounds ride the final emit.
     turn_atts: list = []
     # gh #58: the tool schemas ride every real request while
@@ -330,6 +338,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     while True:
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
+            if partial_parts:
+                emit("assistant_partial", {"text": "".join(partial_parts)})
             emit("assistant_message", {"text": "Stopped.", "harness": True})
             return
         if not depth and cfg.get("compact_enabled", True):
@@ -343,13 +353,19 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 messages, shot_idx = _rebuild_messages(
                     store, chat_id, cfg, emit, system, user_id,
                     with_images=not img_stripped)
+                if partial_parts:
+                    messages.append({"role": "assistant", "content": "".join(partial_parts)})
+                    messages.append({"role": "user", "content": budgets.continuation_prompt()})
         if cfg.get("compact_enabled", True):
             # gh #62: the guarantee lives at the send site, so every
             # tool round and every depth is covered and not only the
-            # turn-start fold. The fold decides what history becomes a
-            # summary; this decides that whatever goes out fits -- or
-            # goes out degraded and named, never refused.
-            messages, kinds = _fit(cfg, messages, schema_chars,
+            # turn-start fold. Reserve any lifted req_max_tokens too (#42).
+            fit_cfg = (
+                {**cfg, "max_output_tokens": max(
+                    int(cfg.get("max_output_tokens") or 0), req_max_tokens)}
+                if req_max_tokens is not None else cfg
+            )
+            messages, kinds = _fit(fit_cfg, messages, schema_chars,
                                    fit_slack)
             if "tools" in kinds and schemas:
                 # The schemas left the request; charging them to the
@@ -366,9 +382,22 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         # model); say so in the transcript, once per wait
         cfg["_chat_id"] = chat_id
         cfg["_wait_note"] = lambda why: emit("status", {"text": why})
+        send_max_tokens = req_max_tokens
+        if send_max_tokens is not None:
+            win = _window(cfg)
+            if win:
+                est_prompt = int(_request_chars(cfg, messages, schema_chars)
+                                 / max(_ratio(cfg), 1.0))
+                rem_out = win - est_prompt
+                if rem_out > 0 and send_max_tokens > rem_out:
+                    send_max_tokens = rem_out
         try:
-            resp = client.chat(cfg, messages, schemas,
-                               on_delta=blocks)
+            if send_max_tokens is not None:
+                resp = client.chat(cfg, messages, schemas,
+                                   on_delta=blocks, max_tokens=send_max_tokens)
+            else:
+                resp = client.chat(cfg, messages, schemas,
+                                   on_delta=blocks)
             check_stream_stop()
         except client.LLMError as exc:
             blocks.end(discard=True)
@@ -453,19 +482,28 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     messages, shot_idx = _rebuild_messages(
                         store, chat_id, cfg, emit, system, user_id,
                         with_images=not img_stripped)
+                    if partial_parts:
+                        messages.append({"role": "assistant", "content": "".join(partial_parts)})
+                        messages.append({"role": "user", "content": budgets.continuation_prompt()})
                 # The next pass re-measures with the adopted bound, so
                 # the body that goes out is smaller whether or not the
                 # fold landed. ctx_recovery_used still allows exactly one
                 # resend, so this cannot loop.
                 continue
+            if partial_parts:
+                emit("assistant_partial", {"text": "".join(partial_parts)})
             raise
         except (_StopStream, llm_gate.Stopped):
             blocks.end()
-            for kind in ("thinking", "text"):
-                if blocks.text(kind):
-                    emit("thinking" if kind == "thinking" else "assistant_partial",
-                         {"text": blocks.text(kind), "block_id": blocks.id(kind),
-                          **blocks.stats(kind)})
+            if blocks.text("thinking"):
+                emit("thinking",
+                     {"text": blocks.text("thinking"), "block_id": blocks.id("thinking"),
+                      **blocks.stats("thinking")})
+            combined_partial = "".join(partial_parts) + blocks.text("text")
+            if combined_partial:
+                emit("assistant_partial",
+                     {"text": combined_partial, "block_id": blocks.id("text"),
+                      **blocks.stats("text")})
             emit("assistant_message", {"text": "Stopped.", "harness": True})
             return
         blocks.end()
@@ -484,6 +522,18 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                               "ms": 0, "words": len(rtext.split()), **blocks.stats("thinking")})
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
+        diag = budgets.inspect_completion(resp, cfg, messages, schema_chars,
+                                          req_max_tokens)
+        if diag.finish_reason == "length":
+            log.warning(
+                "chat=%s finish_reason=length cause=%s prompt_tokens=%d "
+                "completion_tokens=%d reasoning_tokens=%d req_max_tokens=%s "
+                "rem_ctx=%s incomplete_tools=%d",
+                chat_id, diag.cause, diag.prompt_tokens,
+                diag.completion_tokens, diag.reasoning_tokens,
+                diag.requested_max_tokens, diag.remaining_context,
+                diag.incomplete_tool_count,
+            )
         if not calls:
             text = (content or "").strip()
             if text and _PSEUDO_TC.search(text):
@@ -492,20 +542,113 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 emit("status", {"text": "model emitted a tool call "
                                         "as plain text - not run"})
                 return
+            if diag.cause == "length_partial_output":
+                partial_parts.append(content or "")
+                stop = cfg.get("_stop")
+                if stop is not None and stop.is_set():
+                    if partial_parts:
+                        emit("assistant_partial",
+                             {"text": "".join(partial_parts), "block_id": blocks.id("text")})
+                    emit("assistant_message", {"text": "Stopped.", "harness": True})
+                    return
+                if progress.continuations < progress.max_continuations:
+                    progress.record_progress()
+                    progress.continuations += 1
+                    if req_max_tokens is not None and not budget_lifted:
+                        lift = budgets.plan_empty_length_recovery(
+                            diag, cfg, can_compact=False,
+                            compacted_for_length=True,
+                            budget_lifted=budget_lifted, steered=True)
+                        if lift["action"] == "raise_budget":
+                            req_max_tokens = lift["next_max_tokens"]
+                            budget_lifted = True
+                    messages.append({"role": "assistant", "content": content})
+                    messages.append({"role": "user",
+                                     "content": budgets.continuation_prompt()})
+                    continue
+                payload = {"text": "".join(partial_parts),
+                           "block_id": blocks.id("text")}
+                if turn_atts:
+                    payload["attachments"] = turn_atts
+                emit("assistant_message", payload)
+                return
             if not text:
-                # gh #55: a blank completion does not end the turn
-                # with an empty bubble; retry once on an unchanged
-                # message list, then fail loudly with the cause.
+                if diag.finish_reason == "length":
+                    can_compact = (not depth
+                                   and bool(cfg.get("compact_enabled", True)))
+                    plan = budgets.plan_empty_length_recovery(
+                        diag, cfg,
+                        can_compact=can_compact,
+                        compacted_for_length=compacted_for_length,
+                        budget_lifted=budget_lifted,
+                        steered=steered_length,
+                    )
+                    act = plan["action"]
+                    if partial_parts and act not in ("raise_budget",
+                                                     "compact_context"):
+                        payload = {"text": "".join(partial_parts),
+                                   "block_id": blocks.id("text")}
+                        if turn_atts:
+                            payload["attachments"] = turn_atts
+                        emit("status", {
+                            "text": "Response reached the model's output "
+                                    "limit during continuation; preserved "
+                                    "output received so far."})
+                        emit("assistant_message", payload)
+                        return
+                    if act == "raise_budget":
+                        req_max_tokens = plan["next_max_tokens"]
+                        budget_lifted = True
+                        continue
+                    if act == "compact_context":
+                        compacted_for_length = True
+                        if _maybe_compact(store, chat_id, cfg, emit, system,
+                                          messages, schema_chars, force=True):
+                            messages, shot_idx = _rebuild_messages(
+                                store, chat_id, cfg, emit, system, user_id,
+                                with_images=not img_stripped)
+                            if partial_parts:
+                                messages.append({"role": "assistant", "content": "".join(partial_parts)})
+                                messages.append({"role": "user", "content": budgets.continuation_prompt()})
+                        else:
+                            fit_slack = _RETRY_SLACK
+                            if not steered_length:
+                                steered_length = True
+                                messages.append({
+                                    "role": "user",
+                                    "content": budgets.STEER_CONCISE})
+                        continue
+                    if act == "steer_concise":
+                        steered_length = True
+                        messages.append({"role": "user",
+                                         "content": plan["guidance"]})
+                        continue
+                    emit("error", {"text": budgets.safe_length_error(diag)})
+                    return
+                # gh #55: a non-length blank completion retries once on an
+                # unchanged message list, then fails loudly with the cause.
                 if not blank_retried:
                     blank_retried = True
                     continue
+                if partial_parts:
+                    payload = {"text": "".join(partial_parts),
+                               "block_id": blocks.id("text")}
+                    if turn_atts:
+                        payload["attachments"] = turn_atts
+                    emit("status", {
+                        "text": "Continuation returned no additional content; "
+                                "preserved output received so far."})
+                    emit("assistant_message", payload)
+                    return
                 fr = resp.get("finish_reason")
                 emit("error", {"text": "model returned no content "
                                        "after retry"
                                + (f" (finish_reason={fr})"
                                   if fr else "")})
                 return
-            payload = {"text": content, "block_id": blocks.id("text")}
+            final_text = ("".join(partial_parts) + (content or "")
+                          if partial_parts else content)
+            payload = {"text": final_text, "block_id": blocks.id("text")}
             if turn_atts:
                 payload["attachments"] = turn_atts
             emit("assistant_message", payload)
@@ -520,6 +663,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                                          if c["name"] == cards.NAME
                                                          else c["arguments"])}}
                              for c in calls]})
+        round_progressed = False
+        round_failures: list[str] = []
         for index, c in enumerate(calls):
             name = c["name"]
             block_id = blocks.id(index)
@@ -529,7 +674,16 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             except (TypeError, ValueError):
                 args = None
             if not isinstance(args, dict):
-                result = "Tool arguments must be a JSON object. Correct them and try again."
+                result = budgets.incomplete_tool_feedback(
+                    name, resp.get("finish_reason"))
+                # PR#50/review: include raw args so distinct malformed calls
+                # aren't hashed identically, but bound size + add a stable
+                # digest so a huge truncated payload can't collide or blow up.
+                sig_raw = raw if len(raw) <= 4000 else (
+                    raw[:4000] + "…" + hashlib.sha256(
+                        raw.encode("utf-8", "replace")).hexdigest()[:16])
+                round_failures.append(
+                    f"invalid:{name}:{resp.get('finish_reason') or ''}:{sig_raw}")
                 emit("tool_call", {"call_id": c["id"], "name": name,
                                    "args": {}, "invalid_arguments": (
                                        "[invalid card schema]" if name == cards.NAME else raw[:4000]),
@@ -618,6 +772,11 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     emit(card_type, card_payload)
                 pending_cards.clear()
             tools_ran = True
+            if ok:
+                round_progressed = True
+            else:
+                round_failures.append(
+                    f"err:{name}:{json.dumps(args, sort_keys=True)}:{raw_out}")
             if ok and name in ("identity.set", "persona.write"):
                 try:
                     s_now = store.settings_get(user_id)
@@ -670,3 +829,27 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 if shown:
                     emit("attachment", {"attachments": [frame],
                                         "kind": "frame"})
+        if diag.finish_reason == "length" and diag.incomplete_tool_count > 0:
+            if req_max_tokens is not None and not budget_lifted:
+                lift = budgets.plan_empty_length_recovery(
+                    diag, cfg, can_compact=False, compacted_for_length=True,
+                    budget_lifted=budget_lifted, steered=True)
+                if lift["action"] == "raise_budget":
+                    req_max_tokens = lift["next_max_tokens"]
+                    budget_lifted = True
+        if round_progressed:
+            progress.record_progress()
+        elif round_failures and progress.record_failure_round(round_failures):
+            # gh #42/PR#50: preserve accumulated length-truncated output before
+            # halting a stalled loop -- cancellation/transport-error paths
+            # flush partial_parts; this one must not silently drop them.
+            if partial_parts:
+                payload = {"text": "".join(partial_parts),
+                           "block_id": blocks.id("text")}
+                if turn_atts:
+                    payload["attachments"] = turn_atts
+                emit("assistant_message", payload)
+            emit("error", {
+                "text": "Stopped repeating a non-progressing tool failure "
+                        "loop after multiple identical attempts."})
+            return

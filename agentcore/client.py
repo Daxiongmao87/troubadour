@@ -32,7 +32,11 @@ _WINDOW_TTL, _MISS_TTL = 3600.0, 300.0
 #: Window fields sniffed, in priority order, first in "meta" then
 # top level: gateways (LiteLLM-style routers) nest n_ctx, vLLM answers
 # max_model_len, llama.cpp historically carries no metadata at all.
-_WINDOW_FIELDS = ("n_ctx", "max_model_len", "max_context_length")
+_WINDOW_FIELDS = ("n_ctx", "max_model_len", "max_context_length",
+                  "context_length")
+#: Output-token ceiling fields sniffed from /models metadata (#42).
+_OUTPUT_FIELDS = ("max_output_tokens", "max_completion_tokens",
+                  "max_tokens")
 
 
 def reset_usage_rejections():
@@ -118,63 +122,73 @@ def _excerpt(resp, limit=400):
         return ""
 
 
-def _probe_window(cfg, timeout):
-    """One GET /models probe -> the window int for cfg's model, or None.
+def _first_pos_int(sources, fields):
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        for field in fields:
+            v = src.get(field)
+            if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                return v
+    return None
 
-    Sniffs, never assumes: the value may sit in entry["meta"] (some
-    gateways) or at the entry's top level (vLLM), under any of the
-    three known field names. Malformed JSON, timeouts, 401s and
-    missing entries are all the same None: discovery is best-effort
-    and must never break a turn.
+
+def _probe_capabilities(cfg, timeout):
+    """One GET /models probe -> {"context_window", "max_output_tokens"}.
+
+    Sniffs, never assumes or fabricates: checks ``meta``, ``top_provider``
+    and the top-level entry for known capability fields. Malformed JSON,
+    timeouts, 401s and missing entries return None values: discovery is
+    best-effort and must never break a turn (#58, #42).
     """
+    empty = {"context_window": None, "max_output_tokens": None}
     try:
         url = cfg["base_url"].rstrip("/") + "/models"
         _guard_url(cfg, url)
         resp = requests.get(url, headers=_headers(cfg), timeout=timeout,
                             allow_redirects=False)
         if resp.status_code != 200:
-            return None
+            return empty
         entries = (resp.json() or {}).get("data") or []
     except Exception:  # noqa: BLE001 -- best-effort by contract
-        return None
+        return empty
     for entry in entries:
         if not isinstance(entry, dict) or \
                 entry.get("id") != cfg.get("model"):
             continue
         meta = entry.get("meta")
-        meta = meta if isinstance(meta, dict) else {}
-        for src in (meta, entry):
-            for field in _WINDOW_FIELDS:
-                v = src.get(field)
-                if isinstance(v, int) and not isinstance(v, bool) and v > 0:
-                    return v
-        return None
-    return None
+        top_provider = entry.get("top_provider")
+        win = _first_pos_int((meta, top_provider, entry), _WINDOW_FIELDS)
+        out = _first_pos_int((meta, top_provider, entry), _OUTPUT_FIELDS)
+        return {"context_window": win, "max_output_tokens": out}
+    return empty
 
 
-def discover_window(cfg, timeout=5):
-    """Best-effort context window (tokens) for cfg's model, or None.
+def discover_capabilities(cfg, timeout=5):
+    """Best-effort model capabilities (``context_window``, ``max_output_tokens``).
 
-    Resolved from the endpoint's model listing, cached per
-    (base_url, model): hits for an hour, misses for five minutes so
-    a blip retries. Never raises -- None is also the answer for a
-    timeout, a 401, or malformed JSON, and the caller degrades to
-    the built-in default.
+    Cached per (base_url, model): hits for an hour, misses for five minutes.
+    Unknown capabilities stay ``None`` rather than being fabricated (#42).
     """
     base, model = _bkey(cfg), str(cfg.get("model", ""))
     if not base or not model:
-        return None
+        return {"context_window": None, "max_output_tokens": None}
     key = (base, model)
     now = time.time()
     with _WINDOW_LOCK:
         hit = _windows.get(key)
         if hit is not None and hit[1] > now:
-            return hit[0]
-    window = _probe_window(cfg, timeout)
+            return dict(hit[0])
+    caps = _probe_capabilities(cfg, timeout)
+    found = bool(caps.get("context_window") or caps.get("max_output_tokens"))
     with _WINDOW_LOCK:
-        _windows[key] = (window, now + (_WINDOW_TTL if window
-                                        else _MISS_TTL))
-    return window
+        _windows[key] = (caps, now + (_WINDOW_TTL if found else _MISS_TTL))
+    return dict(caps)
+
+
+def discover_window(cfg, timeout=5):
+    """Best-effort context window (tokens) for cfg's model, or None."""
+    return discover_capabilities(cfg, timeout=timeout).get("context_window")
 
 
 def _collect_stream(resp, on_delta):
