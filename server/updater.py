@@ -612,6 +612,8 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
             "TROUBADOUR_UPDATE_HEALTH_URL", f"http://127.0.0.1:{config.PORT}/healthz"
         ).strip()
         restart_cmd_str = os.environ.get("TROUBADOUR_UPDATE_RESTART_CMD", "").strip()
+        require_signed = os.environ.get("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS", "").strip()
+        allowed_signers = os.environ.get("TROUBADOUR_UPDATE_ALLOWED_SIGNERS_FILE", "").strip()
         update_repo_str = os.environ.get("TROUBADOUR_UPDATE_REPO", config.UPDATE_REPO).strip()
         env.setdefault("TROUBADOUR_UPDATE_DIR", upd_dir_str)
         env.setdefault("TROUBADOUR_DB_PATH", db_path_str)
@@ -634,11 +636,27 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
         ]
         if restart_cmd_str:
             cmd.extend(["--restart-cmd", restart_cmd_str])
+        # Forward signed-tag policy explicitly (a systemd-run transient unit
+        # does not inherit arbitrary env). Private key never forwarded; only
+        # trusted PUBLIC allowed-signers file path + on/off flag.
+        if require_signed:
+            cmd.extend(["--require-signed-tags", require_signed])
+        if allowed_signers:
+            cmd.extend(["--allowed-signers-file", allowed_signers])
         if launcher_cmd:
             prefix = shlex.split(launcher_cmd)
             if any(os.path.basename(tok) == "systemd-run" for tok in prefix):
                 if not any(tok.startswith("--working-directory") for tok in prefix):
                     prefix.append(f"--working-directory={base}")
+                # systemd-run drops ambient env into the transient unit; forward
+                # signed-tag policy + paths explicitly (no private key).
+                for _k in ("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS",
+                           "TROUBADOUR_UPDATE_ALLOWED_SIGNERS_FILE",
+                           "TROUBADOUR_UPDATE_DIR", "TROUBADOUR_DB_PATH",
+                           "TROUBADOUR_ANDROID_DIR", "TROUBADOUR_UPDATE_HEALTH_URL",
+                           "TROUBADOUR_UPDATE_RESTART_CMD", "TROUBADOUR_UPDATE_REPO"):
+                    if os.environ.get(_k):
+                        prefix.append(f"--setenv={_k}={os.environ[_k]}")
                 prefix.append("--")
             cmd = [*prefix, *cmd]
 

@@ -383,6 +383,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--android-dir", default="")
     ap.add_argument("--health-url", default="")
     ap.add_argument("--restart-cmd", default="")
+    ap.add_argument("--require-signed-tags", default=None)
+    ap.add_argument("--allowed-signers-file", default=None)
     ap.add_argument("--update-repo", default="")
     ns = ap.parse_args(argv)
     if ns.update_dir:
@@ -395,6 +397,10 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["TROUBADOUR_UPDATE_HEALTH_URL"] = ns.health_url
     if ns.restart_cmd:
         os.environ["TROUBADOUR_UPDATE_RESTART_CMD"] = ns.restart_cmd
+    if ns.require_signed_tags is not None:
+        os.environ["TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS"] = ns.require_signed_tags
+    if ns.allowed_signers_file:
+        os.environ["TROUBADOUR_UPDATE_ALLOWED_SIGNERS_FILE"] = ns.allowed_signers_file
     if ns.update_repo:
         os.environ["TROUBADOUR_UPDATE_REPO"] = ns.update_repo
     return apply_update(Path(ns.repo), ns.tag, ns.job_id)
