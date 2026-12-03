@@ -430,11 +430,61 @@ def test_live_sidebar_ui():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_review_regressions():
+    """PR #51 review regressions: starvation behind empty chats, shared owner endpoint, >80 tool events."""
+    _, st, uid, _ = make_env("review51")
+    # 11a: Older eligible chat behind 5 newer empty chats is NOT starved
+    older = st.chat_create(uid, "New chat")["id"]
+    st.events_append(older, "user_message", {"text": "How do I tune Linux sysctl TCP keepalive settings for NAT?"})
+    st.events_append(older, "assistant_message", {"text": "Adjust net.ipv4.tcp_keepalive_time and tcp_keepalive_intvl in /etc/sysctl.d."})
+    for _ in range(5):
+        empty_cid = st.chat_create(uid, "New chat")["id"]
+        st.chat_touch(uid, empty_cid)
+    n_ren = chat_titles.run_for_user(
+        st, None, uid,
+        chat_fn=lambda cfg, msgs: {"content": '{"title": "Linux TCP Keepalive Tuning"}'},
+    )
+    check("11a older eligible chat is not starved behind newer empty chats",
+          n_ren == 1 and st.chat_get(uid, older)["title"] == "Linux TCP Keepalive Tuning",
+          f"n={n_ren} title={st.chat_get(uid, older)['title']!r}")
+
+    # 11b: Chat with 45 tool_call/tool_result pairs before first assistant_message is still eligible
+    tool_heavy = st.chat_create(uid, "New chat")["id"]
+    st.events_append(tool_heavy, "user_message", {"text": "Audit every nginx virtual host configuration on this machine."})
+    for i in range(45):
+        st.events_append(tool_heavy, "tool_call", {"id": f"tc{i}", "name": "shell", "args": {"cmd": "ls"}})
+        st.events_append(tool_heavy, "tool_result", {"call_id": f"tc{i}", "ok": True, "output": "ok"})
+    st.events_append(tool_heavy, "assistant_message", {"text": "Completed the nginx virtual host audit: TLS 1.3 and HSTS verified."})
+    ex = chat_titles.eligible_context(st, tool_heavy)
+    check("11b chat with 90 tool events before assistant reply stays eligible",
+          bool(ex) and any(m["role"] == "assistant" for m in ex),
+          f"ex_len={len(ex) if ex else 0}")
+
+    # 11c: Member account using owner's shared LLM endpoint gets auto-titled
+    st.set_share_owner_endpoint(True)
+    member_id = st.create_user("member51@example.test", "secret-pass-2")
+    mcid = st.chat_create(member_id, "New chat")["id"]
+    st.events_append(mcid, "user_message", {"text": "Plan a weekend backpacking itinerary in Shenandoah National Park."})
+    st.events_append(mcid, "assistant_message", {"text": "Start at Old Rag or Hawksbill loop with a two-day camp along the ridge."})
+    seen_cfgs = []
+
+    def cap_chat(cfg, msgs):
+        seen_cfgs.append(cfg)
+        return {"content": '{"title": "Shenandoah Backpacking Itinerary"}'}
+
+    n_mem = chat_titles.run_for_user(st, None, member_id, chat_fn=cap_chat)
+    check("11c member using shared owner LLM endpoint gets auto-titled",
+          n_mem == 1 and st.chat_get(member_id, mcid)["title"] == "Shenandoah Backpacking Itinerary"
+          and bool(seen_cfgs and seen_cfgs[0].get("_using_shared_llm")),
+          f"n={n_mem} title={st.chat_get(member_id, mcid)['title']!r}")
+
+
 def main() -> int:
     test_lifecycle_races_and_restart()
     test_failures_and_backoff()
     test_legacy_migration_conservative()
     test_live_sidebar_ui()
+    test_review_regressions()
     failed = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")
     return 1 if failed else 0

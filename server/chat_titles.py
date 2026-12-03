@@ -58,7 +58,10 @@ def eligible_context(store, chat_id: int, *,
     """
     threshold = (config.AUTO_TITLE_MIN_CHARS if min_chars is None
                  else max(1, int(min_chars)))
-    events = store.events_after(chat_id, 0, limit=80)
+    if hasattr(store, "chat_conversation_messages"):
+        events = store.chat_conversation_messages(chat_id, limit=24)
+    else:
+        events = store.events_after(chat_id, 0, limit=80)
     picked: list[dict] = []
     human_count = 0
     assistant_count = 0
@@ -143,49 +146,83 @@ def _generate_title(settings: dict, excerpts: list[dict],
     return clean_title((resp or {}).get("content"))
 
 
+def _resolve_model_cfg(store, engine, user_id: int) -> dict:
+    """Resolve effective account LLM settings, including shared owner endpoint."""
+    if engine is not None and hasattr(engine, "_cfg"):
+        return dict(engine._cfg(user_id))
+    cfg = dict(store.settings_get(user_id))
+    if cfg.get("base_url") and cfg.get("model"):
+        return cfg
+    user = store.get_user(user_id) if hasattr(store, "get_user") else None
+    role = (user or {}).get("role", "member")
+    if role != "owner" and hasattr(store, "owner_shared_llm"):
+        shared = store.owner_shared_llm()
+        if shared:
+            cfg["base_url"] = shared["base_url"]
+            cfg["api_key"] = shared["api_key"]
+            cfg["model"] = shared["model"]
+            if not cfg.get("context_window"):
+                cfg["context_window"] = shared.get("context_window")
+            cfg["_using_shared_llm"] = True
+            from agentcore import account_settings
+            cfg["_block_private_llm"] = not account_settings.can_use_private_endpoints("owner")
+    return cfg
+
+
 def run_for_user(store, engine, user_id: int, now: float | None = None, *,
-                 chat_fn=None) -> int:
+                 chat_fn=None, max_per_run: int = 3) -> int:
     """Auto-title eligible idle chats for ``user_id``; returns count renamed."""
     if not config.AUTO_TITLE_ENABLED:
         return 0
-    settings = store.settings_get(user_id)
+    settings = _resolve_model_cfg(store, engine, user_id)
     if settings.get("paused") or not settings.get("base_url") or not settings.get("model"):
         return 0
     if engine is not None and engine.user_busy_human(user_id):
         return 0
     ts = float(time.time() if now is None else now)
-    pending = store.chats_pending_auto_title(
-        user_id, ts, max_failures=config.AUTO_TITLE_MAX_FAILURES, limit=3,
-    )
-    if not pending:
-        return 0
 
     renamed = 0
-    for row in pending:
-        cid = row["id"]
-        if store.paused(user_id):
+    attempted = 0
+    page_size = 25
+    offset = 0
+    while attempted < max_per_run:
+        pending = store.chats_pending_auto_title(
+            user_id, ts, max_failures=config.AUTO_TITLE_MAX_FAILURES,
+            limit=page_size, offset=offset,
+        )
+        if not pending:
             break
-        if engine is not None and (engine.user_busy_human(user_id) or engine.is_busy(cid)):
-            continue
-        excerpts = eligible_context(store, cid)
-        if not excerpts:
-            continue
-        try:
-            title = _generate_title(settings, excerpts, chat_fn=chat_fn)
-        except Exception as exc:  # noqa: BLE001 - silent background failure (#38)
-            log.warning("auto-title failed for chat %s: %s",
-                        cid, str(exc)[:160] or type(exc).__name__)
-            store.chat_record_auto_title_failure(
-                user_id, cid, ts, base_backoff_s=config.AUTO_TITLE_BACKOFF_S,
-            )
-            continue
-        if not title:
-            store.chat_record_auto_title_failure(
-                user_id, cid, ts, base_backoff_s=config.AUTO_TITLE_BACKOFF_S,
-            )
-            continue
-        if store.chat_apply_auto_title(user_id, cid, title, ts):
-            renamed += 1
-            if engine is not None and hasattr(engine, "broadcast_chat_renamed"):
-                engine.broadcast_chat_renamed(user_id, cid, title)
+        offset += len(pending)
+        for row in pending:
+            if attempted >= max_per_run:
+                break
+            cid = row["id"]
+            if store.paused(user_id):
+                return renamed
+            if engine is not None and (engine.user_busy_human(user_id) or engine.is_busy(cid)):
+                continue
+            excerpts = eligible_context(store, cid)
+            if not excerpts:
+                continue
+            attempted += 1
+            try:
+                title = _generate_title(settings, excerpts, chat_fn=chat_fn)
+            except Exception as exc:  # noqa: BLE001 - silent background failure (#38)
+                log.warning("auto-title failed for chat %s: %s",
+                            cid, str(exc)[:160] or type(exc).__name__)
+                store.chat_record_auto_title_failure(
+                    user_id, cid, ts, base_backoff_s=config.AUTO_TITLE_BACKOFF_S,
+                )
+                continue
+            if not title:
+                store.chat_record_auto_title_failure(
+                    user_id, cid, ts, base_backoff_s=config.AUTO_TITLE_BACKOFF_S,
+                )
+                continue
+            if store.chat_apply_auto_title(user_id, cid, title, ts):
+                renamed += 1
+                if engine is not None and hasattr(engine, "broadcast_chat_renamed"):
+                    engine.broadcast_chat_renamed(user_id, cid, title)
+        if len(pending) < page_size:
+            break
     return renamed

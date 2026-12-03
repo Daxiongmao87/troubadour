@@ -204,7 +204,8 @@ class ChatsMixin:
                 (title, self._now(), chat_id, user_id))
             self._conn.commit()
 
-    def chats_pending_auto_title(self, user_id, now, *, max_failures=4, limit=5):
+    def chats_pending_auto_title(self, user_id, now, *, max_failures=4,
+                                 limit=5, offset=0):
         """Visible side chats eligible for one contextual auto-title (#41)."""
         rows = self._conn.execute(
             "SELECT id, user_id, title, title_source, auto_titled_at, "
@@ -214,9 +215,27 @@ class ChatsMixin:
             "AND title_source IN ('default', 'first_message') "
             "AND auto_titled_at = 0 "
             "AND title_failures < ? AND title_retry_after <= ? "
-            "ORDER BY updated_at DESC LIMIT ?",
-            (user_id, int(max_failures), float(now), int(limit))).fetchall()
+            "ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+            (user_id, int(max_failures), float(now), int(limit),
+             max(0, int(offset)))).fetchall()
         return [dict(r) for r in rows]
+
+    def chat_conversation_messages(self, chat_id, limit=24):
+        """Earliest user/assistant messages in a chat, ignoring tool chatter (#41)."""
+        rows = self._conn.execute(
+            "SELECT seq, type, payload, created_at FROM events "
+            "WHERE chat_id = ? AND type IN ('user_message', 'assistant_message') "
+            "ORDER BY seq ASC LIMIT ?",
+            (chat_id, int(limit))).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["payload"] = json.loads(d["payload"]) if d["payload"] else {}
+            except ValueError:
+                d["payload"] = {}
+            out.append(d)
+        return out
 
     @_rolls_back
     def chat_apply_auto_title(self, user_id, chat_id, title, now=None):
