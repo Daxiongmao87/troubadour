@@ -70,16 +70,37 @@ def _wait_health(url: str, timeout_s: float) -> bool:
 
 
 
+#: Explicit opt-out only. Review finding on #52: the self-update path installs
+#: ``requirements.txt`` and runs migrations from the checked-out target
+#: revision, so target-controlled code executes with the service account's
+#: privileges. Verification that is off by default does not defend that step,
+#: so the policy defaults to requiring a signed release tag; an operator who
+#: knowingly wants unsigned tags must say so in the environment.
+_UNSAFE_OFF = ("0", "false", "no", "off")
+
+
 def _require_signed_tags() -> bool:
     """Release policy (#43): reject unsigned/invalid/untrusted release tags.
 
-    Signed annotated Git tags are REQUIRED when enabled (distinct from release-*artifact*
-    signing). Fail-closed; production key provisioning + rotation + revocation live in
+    Signed annotated Git tags are REQUIRED unless the operator explicitly
+    disables the requirement (distinct from release-*artifact* signing).
+    Fail-closed: an unset variable means REQUIRED, because the update path
+    executes target-revision code (``pip install``, migrations, optional APK
+    rebuild) as the service user, and a compromised repository account could
+    otherwise push a malicious tag that is checked out and run unchecked.
+    Production key provisioning + rotation + revocation live in
     troubadour-ops, not committed. ``TROUBADOUR_UPDATE_ALLOWED_SIGNERS_FILE``
-    is an allowed-signers file (git ``gpg.ssh.allowedSignersFile`` format).
+    is an allowed-signers file (git ``gpg.ssh.allowedSignersFile`` format) and
+    is required for a signed tag to be TRUSTED: without it ``git verify-tag``
+    rejects a well-signed tag from an unknown key, which is the correct
+    fail-closed answer.
+
+    Consequence stated in the docs and the rejection message: an installation
+    whose releases are not yet signed must set
+    ``TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS=false`` to keep self-updating.
     """
-    return os.environ.get("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS", "false").lower() \
-        not in ("0", "false", "no")
+    return os.environ.get("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS", "true").lower() \
+        not in _UNSAFE_OFF
 
 
 def _allowed_signers_file() -> str | None:
@@ -108,7 +129,10 @@ def _verify_tag_signature(repo: Path, tag: str) -> None:
         out = ((r.stderr or "") + (r.stdout or "")).strip()[:200]
         raise RuntimeError(
             f"Release tag {tag!r} failed signature verification "
-            f"(unsigned / invalid signature / untrusted signer): {out}")
+            f"(unsigned / invalid signature / untrusted signer): {out}. "
+            "Sign release tags and point TROUBADOUR_UPDATE_ALLOWED_SIGNERS_FILE "
+            "at the trusted public signer list; only "
+            "TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS=false opts out.")
 
 
 def _run_migrations(db_path: Path, repo: Path) -> None:

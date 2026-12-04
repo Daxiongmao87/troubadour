@@ -248,6 +248,13 @@ def test_out_of_process_updater() -> None:
 
         base_env = dict(os.environ)
         base_env.update({
+            # This fixture creates UNSIGNED local tags, and release-tag
+            # signature verification is required by default (#52 review: the
+            # update path executes target-revision code, so verification must
+            # be on unless an operator opts out). The signed/unsigned/trusted
+            # behaviour is covered by tests/test_signed_tag_verification.py;
+            # here we exercise the update pipeline, so the fixture opts out.
+            "TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS": "false",
             "TROUBADOUR_UPDATE_DIR": str(upd_dir),
             "TROUBADOUR_DB_PATH": str(db_path),
             "TROUBADOUR_ANDROID_DIR": str(android_dir),

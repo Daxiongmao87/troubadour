@@ -73,9 +73,34 @@ def main() -> int:
         check("require_signed_tags=false disables gate", apply_update._require_signed_tags() is False)
         os.environ["TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS"] = "true"
         check("require_signed_tags=true enables gate", apply_update._require_signed_tags() is True)
+        os.environ["TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS"] = "off"
+        check("require_signed_tags=off disables gate", apply_update._require_signed_tags() is False)
+
+        # 5. FAIL-CLOSED DEFAULT (#52 review). The update path checks out the
+        # release tag and then runs target-revision code -- pip install,
+        # migrations, optional scripts/build_android.sh -- so verification that
+        # defaults to off does not defend that step. Unset must mean REQUIRED.
+        os.environ.pop("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS", None)
+        check("signature requirement defaults ON when unset (fail-closed)",
+              apply_update._require_signed_tags() is True)
+
+        # 6. Order, not just the flag: verification must precede every step that
+        # executes target-revision code. Asserted on the source because the
+        # executing steps need a real service user to run.
+        src = (ROOT / "scripts" / "apply_update.py").read_text()
+        at_verify = src.index("_verify_tag_signature(repo, tag)")
+        at_checkout = src.index('"checkout", "--detach"')
+        at_pip = src.index('"pip", "install"')
+        at_build = src.index("build_android.sh")
+        at_migrate = src.index("_run_migrations(db_path, repo)")
+        check("tag verification precedes checkout / pip install / migrations / APK rebuild",
+              at_verify < at_checkout and at_verify < at_pip
+              and at_verify < at_migrate and at_verify < at_build,
+              f"verify={at_verify} checkout={at_checkout} pip={at_pip} "
+              f"migrate={at_migrate} build={at_build}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("TOTAL", 6, "FAIL", fails)
+    print("TOTAL", 9, "FAIL", fails)
     return 1 if fails else 0
 
 if __name__ == "__main__":
