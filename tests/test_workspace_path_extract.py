@@ -8,7 +8,7 @@ index.html`` yielded ``/workspace/index.html`` and a local file card could
 appear for an external link.
 
 This suite runs the same cases through both extractors (the browser one in
-Node, with web/preview.js loaded as the page loads it) and checks that they
+Node, with web/markdown.js and web/preview.js loaded as the page loads them) and checks that they
 agree. The cases cover bare and Markdown URLs, query and fragment lookalikes,
 punctuation, several links in one message, and genuine local paths beside
 them.
@@ -69,15 +69,29 @@ CASES: list[tuple[str, str, list[str]]] = [
     ("URL inside quotes, genuine path after it",
      'href="https://example.com/workspace/a.html" saved to "workspace/a.html"',
      ["workspace/a.html"]),
+    ("compact table row: Markdown link cell then a genuine path cell",
+     "|[Hosted](https://example.com)|/workspace/report.html|",
+     ["/workspace/report.html"]),
+    ("compact table row: bare URL cell then a genuine path cell",
+     "|https://example.com/workspace/a.html|/workspace/notes.md|",
+     ["/workspace/notes.md"]),
+    ("URL used as a Markdown link label",
+     "[https://example.com/workspace/a.html](https://example.com/b) and artifacts/c.py",
+     ["artifacts/c.py"]),
+    ("bracketed bare URL next to a bracketed genuine path",
+     "(see https://example.com/workspace/a.html) (/workspace/b.html)",
+     ["/workspace/b.html"]),
     ("empty and whitespace", "   ", []),
 ]
 
 JS_RUNNER = r"""
 const fs = require('fs');
 const vm = require('vm');
-const src = fs.readFileSync(process.argv[1], 'utf8');
 const ctx = vm.createContext({});
-vm.runInContext(src, ctx, { filename: 'preview.js' });
+// The page loads markdown.js (splitUrlTail) before preview.js.
+for (const f of process.argv.slice(1)) {
+  vm.runInContext(fs.readFileSync(f, 'utf8'), ctx, { filename: f });
+}
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 process.stdout.write(JSON.stringify(cases.map((t) => ctx.extractWorkspacePaths(t))));
 """
@@ -88,7 +102,7 @@ def js_results(texts: list[str]) -> list[list[str]] | None:
     if not node:
         return None
     out = subprocess.run(
-        [node, "-e", JS_RUNNER, str(ROOT / "web" / "preview.js")],
+        [node, "-e", JS_RUNNER, str(ROOT / "web" / "markdown.js"), str(ROOT / "web" / "preview.js")],
         input=json.dumps(texts), capture_output=True, text=True, timeout=30)
     if out.returncode != 0:
         raise RuntimeError(out.stderr[-800:])

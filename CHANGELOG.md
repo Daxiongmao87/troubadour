@@ -72,8 +72,10 @@ fix bumps the patch.
 ### Fixed
 - **External links are no longer read as workspace files (`#47`):** the chat
   file-card extractor (`web/preview.js`) and the project deliverables
-  extractor (`server/file_preview.py`) blank every `http(s)://` URL span
-  before looking for workspace paths, so a link such as
+  extractor (`server/file_preview.py`) blank every `http(s)://` link, found
+  the way the chat renders links (Markdown destinations, bare URLs with their
+  trailing punctuation peeled, table pipes as cell edges), before looking for
+  workspace paths, so a link such as
   `https://example.com/workspace/index.html` (bare, as a Markdown link
   destination, or in a query or fragment) no longer probes
   `/api/files/resolve` or shows a card for a same-named local file. Genuine

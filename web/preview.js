@@ -21,15 +21,26 @@ const KIND_META = {
   file:     { badge: 'FILE',  label: 'File',     glyph: '📦' },
 };
 
-/* gh #47: a whole http(s) URL, scheme to the next space, quote or angle
-   bracket. Its path, query and fragment are part of the link, never a local
-   file. Mirrors _URL_SPAN_RE in server/file_preview.py. */
-const URL_SPAN_RE = /https?:\/\/[^\s<>"'`]+/gi;
+/* gh #47: the http(s) links the chat renders, found the way markdown.js
+   finds them: a Markdown link destination (to its first ")"), or a bare URL
+   up to the next space, quote, angle bracket or table pipe. Mirrors
+   _URL_SPAN_RE in server/file_preview.py. */
+const URL_SPAN_RE = /\[[^\]\n]+\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>"'`|]+/gi;
 
-/* Blank every URL span (same length, so match offsets keep their order)
-   before looking for workspace paths in what is left. */
+/* Blank the URL itself (same length, so match offsets keep their order)
+   before looking for workspace paths in what is left. A Markdown link keeps
+   its label (minus any URL in it); a bare URL keeps the trailing punctuation
+   and unbalanced brackets that splitUrlTail (markdown.js) also leaves
+   outside the link. */
 function maskUrlSpans(s) {
-  return s.replace(URL_SPAN_RE, (u) => ' '.repeat(u.length));
+  return s.replace(URL_SPAN_RE, (m, dest) => {
+    if (dest !== undefined) {
+      const at = m.length - 1 - dest.length;
+      return maskUrlSpans(m.slice(0, at)) + ' '.repeat(dest.length) + ')';
+    }
+    const { url, tail } = splitUrlTail(m);
+    return ' '.repeat(url.length) + tail;
+  });
 }
 
 /* Extract candidate sandbox workspace paths from assistant prose or card specs.

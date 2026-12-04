@@ -41,10 +41,42 @@ _REL_PATH_RE = re.compile(
     r"(?:^|[\s(`\"'\[])(?:\./)?((?:workspace|artifacts)/[^\s\"'`<>()\[\]{}|;,]+)"
 )
 _TRAIL_PUNCT = ".,;:!?)'\"`>]"
-#: gh #47: a whole http(s) URL, scheme to the next space, quote or angle
-#: bracket. Its path, query and fragment belong to the link, never to the
-#: workspace. Mirrors ``URL_SPAN_RE`` in web/preview.js.
-_URL_SPAN_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+#: gh #47: the http(s) links the chat renders, found the way web/markdown.js
+#: finds them: a Markdown link destination (to its first ")"), or a bare URL
+#: up to the next space, quote, angle bracket or table pipe. Mirrors
+#: ``URL_SPAN_RE`` in web/preview.js.
+_URL_SPAN_RE = re.compile(
+    r"\[[^\]\n]+\]\((https?://[^\s)]+)\)|https?://[^\s<>\"'`|]+", re.IGNORECASE
+)
+_CLOSERS = {")": "(", "]": "[", "}": "{"}
+
+
+def _split_url_tail(raw: str) -> tuple[str, str]:
+    """``splitUrlTail`` from web/markdown.js: peel trailing sentence
+    punctuation and unbalanced closing brackets off a bare URL."""
+    url, tail = raw, ""
+    while url:
+        ch = url[-1]
+        opener = _CLOSERS.get(ch)
+        if ch in ".,;:!?'\"<>" or (opener and url.count(opener) < url.count(ch)):
+            tail, url = ch + tail, url[:-1]
+            continue
+        break
+    return url, tail
+
+
+def _mask_url_spans(text: str) -> str:
+    """Blank each URL (same length, so offsets keep their order); a Markdown
+    link keeps its label (minus any URL in it), a bare URL its peeled tail."""
+    def blank(m: re.Match) -> str:
+        whole, dest = m.group(0), m.group(1)
+        if dest is not None:
+            at = len(whole) - 1 - len(dest)
+            return _mask_url_spans(whole[:at]) + " " * len(dest) + ")"
+        url, tail = _split_url_tail(whole)
+        return " " * len(url) + tail
+    return _URL_SPAN_RE.sub(blank, text)
+
 
 #: Opaque-origin sandbox CSP for inline HTML and SVG previews: scripts, forms,
 #: top navigation, and external fetches are blocked while inline styles and
@@ -196,7 +228,7 @@ def extract_workspace_paths(text: str, limit: int = MAX_PATHS_PER_RESOLVE) -> li
     path inside an http(s) URL, bare or as a Markdown link destination, is
     part of that link and is never returned.
     """
-    s = _URL_SPAN_RE.sub(lambda m: " " * len(m.group(0)), str(text or ""))
+    s = _mask_url_spans(str(text or ""))
     if not s.strip():
         return []
     hits: list[tuple[int, str]] = []
