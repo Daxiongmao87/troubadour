@@ -193,6 +193,13 @@ def test_links():
                                     "[b](docs/guide.md#setup-1-1)\n"})
     check("links: a repeated heading's anchor skips one an earlier heading already took",
           result == {}, result)
+    result = failures({"README.md": "# Fixture\n\nSee [broken][ref].\n\n[ref]:\n  missing.md\n"})
+    check("links: a reference definition whose destination wraps to the next line is checked",
+          result == {"links": ["README.md:5: link to a missing file: missing.md"]}, result)
+    result = failures({"README.md": "# Fixture\n\n<pre>\n<!-- example\n</pre>\n\n"
+                                    "[broken](missing.md)\n"})
+    check("html blocks: an unclosed <!-- inside <pre> does not hide links after the block",
+          result == {"links": ["README.md:7: link to a missing file: missing.md"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

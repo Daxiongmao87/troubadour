@@ -80,6 +80,8 @@ NOT_PARAGRAPH_RE = re.compile(r"^(?: {4}|\t| {0,3}(?:[-*+>|]|\d+[.)]))")
 # [label]: dest, where <dest> may hold spaces and a bare dest may not
 REF_DEF_RE = re.compile(
     r"^ {0,3}\[([^\]^][^\]]*)\]:\s*(?:<((?:\\.|[^<>\\\n])*)>|([^\s<]\S*))")
+# [label]: with its destination on the next line
+REF_LABEL_ONLY_RE = re.compile(r"^ {0,3}\[[^\]^][^\]]*\]:[ \t]*$")
 HTML_ANCHOR_RE = re.compile(r"<a\s+(?:id|name)=[\"']([^\"']+)[\"']", re.IGNORECASE)
 LINE_FRAGMENT_RE = re.compile(r"^L\d+(?:-L?\d+)?$")
 SETTING_RE = re.compile(r"TROUBADOUR_[A-Z0-9_]+")
@@ -164,7 +166,7 @@ def _prose_lines(text: str, keep_html: bool = False):
     where that indent continues the list item.
     """
     fence = html_end = None
-    nested_fence = indented = in_list = in_comment = False
+    nested_fence = indented = in_list = in_comment = html_comment = False
     blank_before = True
     for number, line in enumerate(text.splitlines(), 1):
         if fence is not None:
@@ -181,27 +183,35 @@ def _prose_lines(text: str, keep_html: bool = False):
             if deep and blank_before and not in_list:
                 indented = True
                 continue
+        blank = not line.strip()
+        deep = line.startswith(("    ", "\t"))
+        if html_end is None and not in_comment and not deep:
+            if HTML_RAW_START_RE.match(line):
+                html_end = HTML_RAW_END_RE
+            elif HTML_BLOCK_START_RE.match(line):
+                html_end = "blank"
+        if html_end is not None:
+            # An HTML block is read before comment markers: a <!-- in it stays
+            # in the block and cannot hide what follows the block.
+            if html_end == "blank" and blank:
+                html_end = None  # the blank line that ends the block is just a blank line
+                html_comment = False
+            else:
+                if html_end != "blank" and html_end.search(line):
+                    html_end = None
+                kept, html_comment = _uncomment(line, html_comment)
+                if html_end is None:
+                    html_comment = False
+                blank_before = False
+                if keep_html:
+                    yield number, kept
+                continue
         was_comment = in_comment
         line, in_comment = _uncomment(line, in_comment)
         if was_comment and in_comment:
             continue  # the whole line is inside a comment
         blank = not line.strip()
         deep = line.startswith(("    ", "\t"))
-        if html_end is None and not deep:
-            if HTML_RAW_START_RE.match(line):
-                html_end = HTML_RAW_END_RE
-            elif HTML_BLOCK_START_RE.match(line):
-                html_end = "blank"
-        if html_end is not None:
-            if html_end == "blank" and blank:
-                html_end = None  # the blank line that ends the block is just a blank line
-            else:
-                if html_end != "blank" and html_end.search(line):
-                    html_end = None
-                blank_before = False
-                if keep_html:
-                    yield number, line
-                continue
         opened = _fence(line, in_list)
         if opened and not (opened[0][0] == "`" and "`" in opened[1]):
             fence = opened[0]
@@ -368,7 +378,9 @@ def check_links(root: Path, files: list[str]) -> list[str]:
             # a link's destination may sit on a later line than its text
             found = [(block[bisect.bisect_right(starts, offset) - 1][0], target)
                      for offset, target in inline_links(joined)]
-            for number, line in block:
+            for index, (number, line) in enumerate(block):
+                if REF_LABEL_ONLY_RE.match(line) and index + 1 < len(block):
+                    line += " " + block[index + 1][1].lstrip()  # destination wrapped
                 definition = REF_DEF_RE.match(line)
                 if definition:
                     dest = definition.group(2) or definition.group(3)
