@@ -127,6 +127,25 @@ def test_links():
     result = failures({"README.md": "# Fixture\n\n## Setup\n\n[second](#setup-1)\n"})
     check("links: -1 suffix only exists for a repeated heading",
           only(result, "links", "#setup-1"), result)
+    result = failures({"docs/guide.md": "Guide\n=====\n\nFirst steps\n-----------\n"})
+    check("links: a Setext heading (text over === or ---) answers a fragment",
+          result == {}, result)
+    result = failures({"docs/guide.md": "# Guide\n\nFirst\nsteps\n---\n"})
+    check("links: a Setext heading's anchor is its whole paragraph",
+          result == {}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n- First steps\n---\n\n```\nFirst steps\n```\n---\n"})
+    check("links: --- under a list item or a fence is a rule, not a heading",
+          only(result, "links", "#first-steps"), result)
+    result = failures({"README.md": "# Fixture\n\n[x][ref]\n\n[ref]: ../nope.md\n"})
+    check("links: a reference definition to a missing file fails",
+          only(result, "links", "link to a missing file: ../nope.md"), result)
+    result = failures({"README.md": "# Fixture\n\n[x][ref]\n\n  [ref]: <docs/guide.md#later>\n"})
+    check("links: a reference definition's #fragment is checked too",
+          only(result, "links", "#later"), result)
+    result = failures({"README.md": "# Fixture\n\n[x][ref] and a note[^1]\n\n"
+                                    "[ref]: docs/guide.md#first-steps \"Guide\"\n"
+                                    "[^1]: a footnote, not a link\n"})
+    check("links: a valid reference definition and a footnote pass", result == {}, result)
 
 
 def test_paths():

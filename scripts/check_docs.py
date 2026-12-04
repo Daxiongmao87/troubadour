@@ -49,6 +49,9 @@ LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 CODE_SPAN_RE = re.compile(r"`[^`]*`")
 BACKTICK_RE = re.compile(r"`([^`\s]+)`")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)\s*$")
+NOT_PARAGRAPH_RE = re.compile(r"^(?: {4}|\t| {0,3}(?:[-*+>|]|\d+[.)]))")
+REF_DEF_RE = re.compile(r"^ {0,3}\[([^\]^][^\]]*)\]:\s*<?([^\s>]+)>?")
 HTML_ANCHOR_RE = re.compile(r"<a\s+(?:id|name)=[\"']([^\"']+)[\"']", re.IGNORECASE)
 LINE_FRAGMENT_RE = re.compile(r"^L\d+(?:-L?\d+)?$")
 SETTING_RE = re.compile(r"TROUBADOUR_[A-Z0-9_]+")
@@ -106,22 +109,43 @@ def slug(heading: str) -> str:
 
 
 def anchors(text: str) -> set[str]:
-    """Every fragment a Markdown file answers to, duplicates numbered as GitHub does."""
+    """Every fragment a Markdown file answers to, duplicates numbered as GitHub does.
+
+    Headings are ATX (``## Title``) or Setext (a paragraph underlined with
+    ``===`` or ``---``); a Setext heading's text is the whole paragraph above.
+    """
     found: set[str] = set()
     seen: dict[str, int] = {}
-    for _, line in _prose_lines(text):
-        found.update(HTML_ANCHOR_RE.findall(line))
-        match = HEADING_RE.match(line)
-        if not match:
-            continue
-        base = slug(match.group(2))
+    paragraph: list[str] = []
+    last = 0
+
+    def add(heading: str) -> None:
+        base = slug(heading)
         count = seen.get(base, 0)
         seen[base] = count + 1
         found.add(base if count == 0 else f"{base}-{count}")
+
+    for number, line in _prose_lines(text):
+        if number != last + 1:
+            paragraph = []  # a fence sat between: no paragraph carries over
+        last = number
+        found.update(HTML_ANCHOR_RE.findall(line))
+        match = HEADING_RE.match(line)
+        if match:
+            add(match.group(2))
+            paragraph = []
+        elif paragraph and SETEXT_RE.match(line):
+            add(" ".join(part.strip() for part in paragraph))
+            paragraph = []
+        elif not line.strip() or (not paragraph and NOT_PARAGRAPH_RE.match(line)):
+            paragraph = []  # a blank line, or a list, quote, table or code block
+        else:
+            paragraph.append(line)
     return found
 
 
 def check_links(root: Path, files: list[str]) -> list[str]:
+    """Inline links and reference definitions (``[ref]: path#frag``) must resolve."""
     problems = []
     cache: dict[Path, set[str]] = {}
     for rel in files:
@@ -129,22 +153,32 @@ def check_links(root: Path, files: list[str]) -> list[str]:
             continue
         doc = root / rel
         for number, line in _prose_lines(doc.read_text(encoding="utf-8", errors="replace")):
-            for target in LINK_RE.findall(CODE_SPAN_RE.sub("", line)):
-                if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
-                    continue  # https:, mailto: and the like are not ours to check
-                path, _, fragment = target.partition("#")
-                path, fragment = unquote(path), unquote(fragment)  # %20 is a space
-                dest = (doc.parent / path).resolve() if path else doc.resolve()
-                if path and not dest.exists():
-                    problems.append(f"{rel}:{number}: link to a missing file: {target}")
-                    continue
-                if not fragment or dest.suffix != ".md" or LINE_FRAGMENT_RE.match(fragment):
-                    continue
-                if dest not in cache:
-                    cache[dest] = anchors(dest.read_text(encoding="utf-8", errors="replace"))
-                if fragment.lower() not in cache[dest]:
-                    problems.append(f"{rel}:{number}: no heading for #{fragment} in {target}")
+            targets = LINK_RE.findall(CODE_SPAN_RE.sub("", line))
+            definition = REF_DEF_RE.match(line)
+            if definition:
+                targets.append(definition.group(2))
+            for target in targets:
+                problem = _link_problem(doc, target, cache)
+                if problem:
+                    problems.append(f"{rel}:{number}: {problem}")
     return problems
+
+
+def _link_problem(doc: Path, target: str, cache: dict[Path, set[str]]) -> str | None:
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
+        return None  # https:, mailto: and the like are not ours to check
+    path, _, fragment = target.partition("#")
+    path, fragment = unquote(path), unquote(fragment)  # %20 is a space
+    dest = (doc.parent / path).resolve() if path else doc.resolve()
+    if path and not dest.exists():
+        return f"link to a missing file: {target}"
+    if not fragment or dest.suffix != ".md" or LINE_FRAGMENT_RE.match(fragment):
+        return None
+    if dest not in cache:
+        cache[dest] = anchors(dest.read_text(encoding="utf-8", errors="replace"))
+    if fragment.lower() not in cache[dest]:
+        return f"no heading for #{fragment} in {target}"
+    return None
 
 
 def check_paths(root: Path, files: list[str]) -> list[str]:
