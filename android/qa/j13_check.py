@@ -705,9 +705,13 @@ def main() -> int:
             got = wait(lambda: tap_text("Get the app", exact=True, web=True), 20)
             link = None
             steps = []
+
+            def install_prompt():
+                return any("install unknown apps" in t for t in screen_texts())
+
             for _ in range(15):
                 time.sleep(2)
-                if any("install unknown apps" in t for t in screen_texts()):
+                if install_prompt():
                     # Chrome opened the downloaded APK and Android asks to allow
                     # installs from Chrome. The app is installed already here, as
                     # it is for someone back from installing it: return to Chrome.
@@ -717,6 +721,10 @@ def main() -> int:
                 t = tap_text("Download anyway", "Download", "Continue", "OK", "Allow", exact=True)
                 if t:
                     steps.append(f"tapped {t!r} in {resumed()}")
+                    # when the download finishes Chrome opens the APK (measured on
+                    # CI): let that prompt come and go before 'Open the app'
+                    if wait(install_prompt, 30):
+                        steps.append(f"install prompt: {tap_text('Cancel', exact=True)}")
                     continue
                 if not resumed().startswith(chrome):      # a tap there would land elsewhere
                     steps.append(f"waiting, in front: {resumed()}")
@@ -724,6 +732,12 @@ def main() -> int:
                 link = tap_text("Open the app", exact=True, web=True)
                 if link:
                     steps.append("tapped 'Open the app' in Chrome")
+                    time.sleep(3)
+                    steps.append(f"then in front: {resumed()}")
+                    if install_prompt():                   # it came late, over the hand-off
+                        steps.append(f"install prompt: {tap_text('Cancel', exact=True)}")
+                        link = None
+                        continue
                     break
             (SHOTS / "E26_offer_texts.txt").write_text(
                 "\n".join(steps) + "\n---\n" + "\n".join(screen_texts(bounds=True)))
