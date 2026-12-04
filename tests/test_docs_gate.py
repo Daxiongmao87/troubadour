@@ -152,6 +152,19 @@ def test_links():
           sorted(result.get("links", [])) == ["README.md:3: link to a missing file: docs/nope.md",
                                               "README.md:5: link to a missing file: docs/gone.md"],
           result)
+    result = failures({"README.md": "# Fixture\n\nExample HTML:\n\n    <!-- an HTML comment\n\n"
+                                    "[broken](missing.md)\n"})
+    check("comments: a <!-- shown in indented code opens no comment",
+          only(result, "links", "missing.md"), result)
+    result = failures({"README.md": "# Fixture\n\n[guide](docs/guide&#46;md#first-steps) "
+                                    "[amp](docs/guide.md&#x23;first&#45;steps)\n"})
+    check("links: character references in a destination are decoded first", result == {},
+          result)
+    result = failures({"README.md": "# Fixture\n\n[guide](docs/guide.md \"Example: "
+                                    "[missing](missing.md)\") and [t](docs/guide.md "
+                                    "'[x](gone.md)') then [bad](nope.md)\n"})
+    check("links: a link title is tooltip text, not a link",
+          only(result, "links", "nope.md") and len(result["links"]) == 1, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

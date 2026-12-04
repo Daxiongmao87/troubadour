@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import ast
 import bisect
+import html
 import json
 import re
 import subprocess
@@ -47,7 +48,17 @@ HISTORY_DOCS = {"CHANGELOG.md"}
 SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data", "shots"}
 
 LINK_START_RE = re.compile(r"!?\[(?:\\.|[^\]\\])*\]\(\s*")
-ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")  # a backslash before ASCII punctuation
+# after a destination: an optional "title", 'title' or (title), then the closing )
+LINK_CLOSE_RE = re.compile(
+    r"""\s*(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*)?\)""")
+# a backslash before ASCII punctuation, or an HTML character reference (&#46; &amp;)
+ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])"
+                       r"|&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+
+
+def unescape(text: str) -> str:
+    """A destination as rendered: backslash escapes and character references decoded."""
+    return ESCAPE_RE.sub(lambda m: m.group(1) or html.unescape(m.group()), text)
 LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)")
 QUOTE_PREFIX_RE = re.compile(r"^(?: {0,3}> ?)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -148,18 +159,20 @@ def _prose_lines(text: str):
                     and not close[1].strip()):
                 fence = None
             continue
+        if not in_comment:  # indented code is code, even if it shows a <!--
+            deep = line.startswith(("    ", "\t"))
+            if indented and (deep or not line.strip()):
+                continue
+            indented = False
+            if deep and blank_before and not in_list:
+                indented = True
+                continue
         was_comment = in_comment
         line, in_comment = _uncomment(line, in_comment)
         if was_comment and in_comment:
             continue  # the whole line is inside a comment
         blank = not line.strip()
         deep = line.startswith(("    ", "\t"))
-        if indented and (blank or deep):
-            continue
-        indented = False
-        if deep and blank_before and not in_list:
-            indented = True
-            continue
         opened = _fence(line, in_list)
         if opened and not (opened[0][0] == "`" and "`" in opened[1]):
             fence = opened[0]
@@ -183,30 +196,38 @@ def inline_targets(line: str) -> list[str]:
 
 def inline_links(text: str) -> list[tuple[int, str]]:
     """(offset, destination) for each inline link; text may span a paragraph's lines."""
-    line = text
     targets = []
-    for match in LINK_START_RE.finditer(line):
-        bracket = match.start() + (line[match.start()] == "!")
-        backslashes = len(line[:bracket]) - len(line[:bracket].rstrip("\\"))
+    position = 0
+    while match := LINK_START_RE.search(text, position):
+        position = match.start() + 1
+        bracket = match.start() + (text[match.start()] == "!")
+        backslashes = len(text[:bracket]) - len(text[:bracket].rstrip("\\"))
         if backslashes % 2:
             continue  # \[text](dest) is literal text, not a link
-        rest = line[match.end():]
+        rest = text[match.end():]
         if rest.startswith("<"):
             end = re.search(r"(?<!\\)(?:\\\\)*>", rest)
-            end = end.end() - 1 if end else -1
-            if end > 0:
-                targets.append((match.start(), ESCAPE_RE.sub(r"\1", rest[1:end])))
-            continue
-        depth, dest, escaped = 0, [], False
-        for char in rest:
-            if not escaped and (char.isspace() or (char == ")" and depth == 0)):
-                break
-            if not escaped:
-                depth += {"(": 1, ")": -1}.get(char, 0)
-            escaped = char == "\\" and not escaped
-            dest.append(char)
-        if dest and depth == 0:
-            targets.append((match.start(), ESCAPE_RE.sub(r"\1", "".join(dest))))
+            if not end:
+                continue
+            dest, after = rest[1:end.end() - 1], end.end()
+        else:
+            depth, chars, escaped = 0, [], False
+            for char in rest:
+                if not escaped and (char.isspace() or (char == ")" and depth == 0)):
+                    break
+                if not escaped:
+                    depth += {"(": 1, ")": -1}.get(char, 0)
+                escaped = char == "\\" and not escaped
+                chars.append(char)
+            if depth:
+                continue
+            dest, after = "".join(chars), len(chars)
+        close = LINK_CLOSE_RE.match(rest, after)
+        if not close:
+            continue  # no closing ) after an optional title: not a link
+        position = match.end() + close.end()  # a title's text is not searched for links
+        if dest:
+            targets.append((match.start(), unescape(dest)))
     return targets
 
 
@@ -307,7 +328,7 @@ def check_links(root: Path, files: list[str]) -> list[str]:
             for number, line in block:
                 definition = REF_DEF_RE.match(line)
                 if definition:
-                    found.append((number, ESCAPE_RE.sub(r"\1", definition.group(2))))
+                    found.append((number, unescape(definition.group(2))))
             for number, target in sorted(found, key=lambda item: item[0]):
                 problem = _link_problem(root, doc, target, cache)
                 if problem:
