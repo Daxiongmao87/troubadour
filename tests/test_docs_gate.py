@@ -290,6 +290,12 @@ def test_links():
                                     "[real]: gone.md\n"})
     check("links: a reference definition cannot interrupt a paragraph",
           result == {"links": ["README.md:6: link to a missing file: gone.md"]}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n> First steps\n> -----------\n\n> Lazy\n---\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
+                                    "[b](docs/guide.md#lazy)\n"})
+    check("links: a Setext heading inside a blockquote anchors; a lazy underline does not",
+          result == {"links": ["README.md:3: no heading for #lazy in docs/guide.md#lazy"]},
+          result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})
