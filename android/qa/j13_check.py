@@ -645,16 +645,34 @@ def main() -> int:
                 for n in ui().iter("node"):
                     for k in ("text", "content-desc"):
                         if n.get(k):
-                            out.append(f"{n.get(k)}  {n.get('bounds')}" if bounds else n.get(k))
+                            out.append(f"{n.get(k)}  {n.get('bounds')} {n.get('class')}"
+                                       if bounds else n.get(k))
                 return out
 
-            def tap_text(*needles, exact=False):
-                for n in ui().iter("node"):
+            def tap_text(*needles, exact=False, web=False):
+                """Tap the first node labelled with one of the needles. web=True:
+                only inside the page Chrome draws (its WebView node), wherever the
+                page puts it; the offer bar sits just under the address bar, which
+                the fixed window below would miss (measured on CI: centre y=375)."""
+                root = ui()
+                area = (0, 420, 1080, 2300)          # native screens: below Chrome's toolbar
+                if web:
+                    page_node = next((n for n in root.iter("node")
+                                      if n.get("class") == "android.webkit.WebView"
+                                      and n.get("package") == chrome), None)
+                    if page_node is not None:
+                        area = tuple(map(int, re.findall(r"\d+", page_node.get("bounds"))))
+                    else:                            # below the toolbar, whatever draws the page
+                        menu = next((n for n in root.iter("node")
+                                     if n.get("content-desc") == "More options"), None)
+                        top = int(re.findall(r"\d+", menu.get("bounds"))[3]) if menu is not None else 280
+                        area = (0, top, 1080, 2340)
+                for n in root.iter("node"):
                     label = (n.get("text") or n.get("content-desc") or "").strip()
                     if label and any((label.lower() == x.lower()) if exact else (x.lower() in label.lower())
                                      for x in needles):
                         cx, cy = center(n)
-                        if not (0 < cx < 1080 and 420 < cy < 2300):   # off screen: not tappable
+                        if not (area[0] < cx < area[2] and area[1] < cy < area[3]):   # not tappable here
                             continue
                         adb("shell", "input", "tap", str(cx), str(cy))
                         return label
@@ -672,13 +690,13 @@ def main() -> int:
             (SHOTS / "E26_screen_texts.txt").write_text("\n".join(screen_texts(bounds=True)))
             # The server's own page offers the app to a phone browser; once the download
             # starts the same bar offers "Open the app" with this server's address.
-            got = wait(lambda: tap_text("Get the app", exact=True), 20)
+            got = wait(lambda: tap_text("Get the app", exact=True, web=True), 20)
             link = None
             for _ in range(15):
                 time.sleep(2)
                 # Chrome may ask about the download or about installing from the browser
                 tap_text("Download anyway", "Download", "Continue", "OK", "Allow", exact=True)
-                link = tap_text("Open the app", exact=True)
+                link = tap_text("Open the app", exact=True, web=True)
                 if link:
                     break
             (SHOTS / "E26_offer_texts.txt").write_text("\n".join(screen_texts(bounds=True)))
