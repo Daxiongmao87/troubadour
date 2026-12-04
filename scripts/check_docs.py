@@ -36,6 +36,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 RUNTIME_DIRS = ("server", "agentcore", "sandboxctl")
 CONFIG_MODULE = "server/config.py"
@@ -132,6 +133,7 @@ def check_links(root: Path, files: list[str]) -> list[str]:
                 if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
                     continue  # https:, mailto: and the like are not ours to check
                 path, _, fragment = target.partition("#")
+                path, fragment = unquote(path), unquote(fragment)  # %20 is a space
                 dest = (doc.parent / path).resolve() if path else doc.resolve()
                 if path and not dest.exists():
                     problems.append(f"{rel}:{number}: link to a missing file: {target}")
@@ -278,9 +280,17 @@ def check_journeys(root: Path, files: list[str]) -> list[str]:
             problems.append(f"{rel}: not a journey graph ({exc.__class__.__name__}: {exc})")
             continue
         seen: set[str] = set()
-        for edge in edges:
-            eid = edge.get("id", "?")
-            if eid in seen:
+        for number, edge in enumerate(edges, 1):
+            if not isinstance(edge, dict):
+                problems.append(f"{rel}: edge #{number} is not an object")
+                continue
+            eid = edge.get("id")
+            if not isinstance(eid, str) or not eid:
+                # The journey tooling indexes edge["id"]; a placeholder would
+                # pass here and crash tests/journey_report.py later.
+                problems.append(f"{rel}: edge #{number} has no id")
+                eid = f"edge #{number}"
+            elif eid in seen:
                 problems.append(f"{rel}: duplicate edge {eid}")
             seen.add(eid)
             for end in ("from", "to"):

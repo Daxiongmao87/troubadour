@@ -117,6 +117,11 @@ def test_links():
     result = failures({"docs/guide.md": "# Guide\n\n## First `steps`!\n"})
     check("links: punctuation and code marks drop out of a heading's anchor",
           result == {}, result)
+    result = failures({"docs/first steps.md": "# Steps\n",
+                       "README.md": "# Fixture\n\n[a](docs/first%20steps.md) "
+                                    "[b](docs/guide.md#first%2Dsteps)\n"})
+    check("links: percent-escapes in a path and a fragment are decoded first",
+          result == {}, result)
     result = failures({"README.md": "# Fixture\n\n[custom](docs/guide.md#custom)\n"})
     check("links: an <a id> anchor answers a fragment", result == {}, result)
     result = failures({"README.md": "# Fixture\n\n## Setup\n\n[second](#setup-1)\n"})
@@ -213,6 +218,12 @@ def test_journeys():
     check("journeys: an edge to an unknown vertex fails", only(result, "journeys", "'V9'"), result)
     result = failures(graph(lambda d: d["edges"][0].pop("oracle")))
     check("journeys: an edge with no oracle fails", only(result, "journeys", "no oracle"), result)
+    result = failures(graph(lambda d: d["edges"][1].pop("id")))
+    check("journeys: an edge with no id fails (the journey tooling indexes it)",
+          only(result, "journeys", "edge #2 has no id"), result)
+    result = failures(graph(lambda d: d["edges"].append("E9")))
+    check("journeys: an edge that is not an object fails instead of crashing",
+          only(result, "journeys", "edge #3 is not an object"), result)
     result = failures({"docs/journeys/J01-flow.json": "{not json"})
     check("journeys: a file that is not JSON fails instead of crashing",
           only(result, "journeys", "not a journey graph"), result)
