@@ -120,8 +120,6 @@ jobs:
 
       - name: Walk J13 on the emulator
         id: j13
-        env:
-          J13_ONLY: external   # TEMPORARY: E27 red check; removed before merge
         run: |
           start=$(date +%s)
           python android/qa/j13_check.py "$RUNNER_TEMP/apk" "$RUNNER_TEMP/j13" || true

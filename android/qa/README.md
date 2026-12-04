@@ -34,7 +34,9 @@ runner user with a udev rule, restores the two images from the Actions cache
 APK's signing key is made fresh in the runner's temp directory and is never
 uploaded. A self-hosted runner needs the same things the local recipe does:
 Linux x86_64 with `/dev/kvm` readable by the runner user, Docker, Python 3.12,
-about 15 GB of free disk and ports 18971-18973 free.
+ports 18971-18973 free, and disk for the images: on GitHub's runner the two
+loaded images took 10 GB (emulator 7.6 GB, toolchain 1.4 GB) and their cached
+archive 2.8 GB, before the emulator's own data, so leave 15 GB or more free.
 
 `TB_ANDROID_WEBVIEW_DEBUG=1` lets DevTools attach to the app's WebView: use it
 only for test builds, never for an APK you hand out. Screenshots and

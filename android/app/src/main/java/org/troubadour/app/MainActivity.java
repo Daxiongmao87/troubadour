@@ -313,7 +313,6 @@ public class MainActivity extends Activity {
             }
             if (Instance.sameOrigin(MainActivity.this, u)
                     && !u.getPath().endsWith(".apk")) return false;
-            if (true) return false; /* TEMPORARY mutation for #78: E27 must fail; reverted next commit */
             openOutside(u);         /* other sites belong in the browser */
             return true;
         }
