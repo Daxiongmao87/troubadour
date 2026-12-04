@@ -319,24 +319,54 @@ UNDERSCORE_EMPHASIS_RE = re.compile(
 
 
 def _strip_underscore_emphasis(text: str) -> str:
-    """``text`` without underscore emphasis delimiters; code spans keep theirs."""
-    spans = []
+    """``text`` without underscore emphasis delimiters."""
+    while (stripped := UNDERSCORE_EMPHASIS_RE.sub(r"\2", text)) != text:
+        text = stripped  # nested emphasis: __a _b_ c__
+    return text
+
+
+# [text][label] and [text][]: a reference link, when its label is defined
+REF_LINK_RE = re.compile(r"(?<!\\)\[((?:\\.|[^\[\]\\])*)\]\[((?:\\.|[^\[\]\\])*)\]")
+
+
+def _ref_label(label: str) -> str:
+    """A reference label as matched: case and runs of whitespace do not count."""
+    return " ".join(label.split()).casefold()
+
+
+def _ref_labels(text: str) -> set[str]:
+    """The reference labels a Markdown file defines (``[label]: dest``)."""
+    labels = set()
+    for block in _paragraphs(text):
+        for index, (_, line) in enumerate(block):
+            if REF_LABEL_ONLY_RE.match(line) and index + 1 < len(block):
+                line += " " + block[index + 1][1].lstrip()
+            definition = REF_DEF_RE.match(line)
+            if definition:
+                labels.add(_ref_label(definition.group(1)))
+    return labels
+
+
+def slug(heading: str, refs: frozenset[str] | set[str] = frozenset()) -> str:
+    """GitHub's anchor for a heading: lower case, punctuation dropped, spaces to -.
+
+    ``refs`` are the file's reference labels: ``[text][label]`` renders as text
+    only when its label is defined.
+    """
+    spans: list[str] = []  # code spans are literal: no links, tags or emphasis in them
 
     def hide(match: re.Match) -> str:
         spans.append(match.group())
         return f"\x00{len(spans) - 1}\x00"
 
-    text = CODE_SPAN_RE.sub(hide, text)
-    while (stripped := UNDERSCORE_EMPHASIS_RE.sub(r"\2", text)) != text:
-        text = stripped  # nested emphasis: __a _b_ c__
-    return re.sub("\x00(\\d+)\x00", lambda m: spans[int(m.group(1))], text)
-
-
-def slug(heading: str) -> str:
-    """GitHub's anchor for a heading: lower case, punctuation dropped, spaces to -."""
-    text = link_text(heading)  # [text](url) -> text
+    text = CODE_SPAN_RE.sub(hide, heading)
+    text = link_text(text)  # [text](url) -> text
+    text = REF_LINK_RE.sub(
+        lambda m: m.group(1) if _ref_label(m.group(2) or m.group(1)) in refs else m.group(),
+        text)
     text = re.sub(r"<[^>]+>", "", text)
     text = _strip_underscore_emphasis(text)
+    text = re.sub("\x00(\\d+)\x00", lambda m: spans[int(m.group(1))], text)
     text = CHAR_REF_RE.sub(lambda m: html.unescape(m.group()), text).strip().lower()
     text = re.sub(r"[^\w\- ]", "", text)
     return text.replace(" ", "-")
@@ -352,11 +382,12 @@ def anchors(text: str) -> set[str]:
     seen: dict[str, int] = {}
     paragraph: list[str] = []
     last = 0
+    refs = _ref_labels(text)
 
     def add(heading: str) -> None:
         # github-slugger: bump the base's counter until the anchor is unused, so
         # "Setup", "Setup", "Setup-1" give setup, setup-1 and setup-1-1
-        base = anchor = slug(heading)
+        base = anchor = slug(heading, refs)
         while anchor in seen:
             seen[base] += 1
             anchor = f"{base}-{seen[base]}"

@@ -216,6 +216,16 @@ def test_links():
                                     "[b](docs/guide.md#the-snake_case_name)\n"})
     check("links: underscore emphasis in a heading is not in its anchor; an underscore "
           "inside a word is", result == {}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n## [First steps][intro]\n\n"
+                                        "## [Later][nope]\n\n## The `[a](b)` syntax\n\n"
+                                        "[intro]: ../README.md\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
+                                    "[b](docs/guide.md#latornope) [c](docs/guide.md#laternope) "
+                                    "[d](docs/guide.md#the-ab-syntax)\n"})
+    check("links: a heading's reference link slugs as its text when the label is defined, "
+          "and a link in a code span stays literal",
+          result == {"links": ["README.md:3: no heading for #latornope in "
+                               "docs/guide.md#latornope"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})
