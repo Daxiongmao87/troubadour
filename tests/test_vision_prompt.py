@@ -340,6 +340,22 @@ check("6c. a later turn still sends images and claims frames",
       any(CALLS) and "auto-attached" in sys6, f"calls={CALLS}")
 client.chat = orig_fake
 
+# 7. which refusals are remembered: "takes no images" yes, a limit on this
+# request's images (format, MIME type, size, count) no.
+_LACKS = {
+    "LLM HTTP 400: This model does not support image input": True,
+    "LLM HTTP 422: vision is not enabled for this deployment": True,
+    "LLM HTTP 400: model llama3 is not a multimodal model": True,
+    "LLM HTTP 400: image format webp is not supported": False,
+    "LLM HTTP 415: media type image/heic is not supported": False,
+    "LLM HTTP 400: image too large, not supported above 20MB": False,
+    "LLM HTTP 500: model does not support image": False,
+}
+wrong = [m for m, want in _LACKS.items()
+         if loop._endpoint_lacks_vision(RuntimeError(m)) is not want]
+check("7. only an endpoint-wide 'no images' refusal is remembered, not a "
+      "format, type or size limit", not wrong, f"wrong={wrong}")
+
 failed = [n for n, ok in RESULTS if not ok]
 print(f"TOTAL {len(RESULTS)} FAIL {len(failed)}")
 sys.exit(1 if failed else 0)

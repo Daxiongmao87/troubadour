@@ -118,6 +118,9 @@ def vision_known(cfg):
     model takes images: False if it refused them for this account or
     /models says it does not, True if /models says it does, None when nothing is known."""
     now = time.time()
+    # Two locks, read in turn: a refusal recorded between the reads can be
+    # missed by this one call (it then sees /models' verdict). The turn that
+    # recorded it also sets its turn-local flag, and the next call sees it.
     with _VISION_LOCK:
         until = _vision_rejected.get(_vision_key(cfg))
         if until is not None and until > now:

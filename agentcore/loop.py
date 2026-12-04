@@ -149,13 +149,25 @@ _NO_IMAGE_SUPPORT = re.compile(
     r"|not an? (?:vision|multimodal|multi-modal) model"
     r"|unsupported[^.]{0,20}image")
 
+# A refusal about this request's images, not the endpoint's ability to take
+# any: a format, MIME type, size or count limit ("image format webp is not
+# supported", "image too large"). Remembering one of those would blind the
+# account for an hour over one bad picture, so it only strips the turn.
+_IMAGE_REQUEST_LIMIT = re.compile(
+    r"\bformats?\b|\bmime\b|media.?type|image/[a-z]|\btoo (?:many|large|big)"
+    r"|\bsize\b|\bbytes?\b|dimension|resolution|exceed|\bmax(?:imum)?\b"
+    r"|per (?:request|message|turn)|\bencod|\bdecod|\bcorrupt|\binvalid")
+
 
 def _endpoint_lacks_vision(exc) -> bool:
-    """gh #6: True when the endpoint's refusal says it takes no image input."""
+    """gh #6: True when the endpoint's refusal says it takes no image input
+    at all; False for a refusal of this request's particular images."""
     s = str(exc)
     m = re.match(r"LLM HTTP (\d+)", s)
+    low = s.lower()
     return (bool(m) and m.group(1) in ("400", "415", "422")
-            and bool(_NO_IMAGE_SUPPORT.search(s.lower())))
+            and bool(_NO_IMAGE_SUPPORT.search(low))
+            and not _IMAGE_REQUEST_LIMIT.search(low))
 
 
 def _vision_why(cfg) -> str:

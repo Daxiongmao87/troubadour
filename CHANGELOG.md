@@ -83,7 +83,7 @@ fix bumps the patch.
   that says the model takes no images at all is remembered per base URL and
   model for an hour, so later turns send no images and tell the model it
   cannot see because the endpoint does not accept images; a request-specific
-  refusal (too many images, a rate limit) is not. The
+  refusal (too many images, an unsupported format or MIME type, an image too large) is not. The
   cached `GET /models` discovery now also reads whether the model takes images
   (`architecture.input_modalities` or `modality`, `supports_vision`,
   `capabilities`); a model listed as text only gets the "cannot see" prompt
