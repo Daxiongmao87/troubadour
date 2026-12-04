@@ -134,6 +134,12 @@ def test_links():
                                     "``a ` b`` and [real](docs/guide.md#first-steps).\n"})
     check("links: a double-backtick code span is code; a heading indented 1-3 spaces "
           "is a heading", result == {}, result)
+    result = failures({"docs/guide(v2).md": "# Guide two\n",
+                       "README.md": "# Fixture\n\n\\[example](missing.md) is text; "
+                                    "[guide](docs/guide\\(v2\\).md), "
+                                    "[same](<docs/guide(v2).md>) and \\\\[bad](gone.md).\n"})
+    check("links: \\[ is literal text and a backslash-escaped destination is decoded",
+          only(result, "links", "gone.md") and len(result["links"]) == 1, result)
     result = failures({"README.md": "# Fixture\n\nUse `example Markdown:\n[example](missing.md)` "
                                     "here, then [bad](gone.md).\n- item `a\n- item b "
                                     "[bad2](gone2.md) `c\n"})
@@ -263,6 +269,17 @@ def test_config():
     result = failures({".env.example": example})
     check("config: a setting .env.example names but nothing reads fails",
           only(result, "config", "TROUBADOUR_GONE is documented but"), result)
+    code = (BASE["server/config.py"] + "# Removed 'TROUBADOUR_OLD' setting.\n"
+            "\"\"\"TROUBADOUR_DOC\"\"\"\nWARN = \"see 'TROUBADOUR_MSG'\"\nF = f\"TROUBADOUR_F\"\n")
+    result = failures({"server/config.py": code})
+    check("config: a name in a comment, docstring, message or f-string is not a read",
+          result == {}, result)
+    code = BASE["server/config.py"].replace(
+        "URL = _env(\n    \"TROUBADOUR_SEARCH_URL\", \"\"\n)\n",
+        "# URL = _env('TROUBADOUR_SEARCH_URL', '')\n")
+    result = failures({"server/config.py": code})
+    check("config: a read left only in a comment leaves the documented setting stale",
+          only(result, "config", "TROUBADOUR_SEARCH_URL is documented but"), result)
     example = BASE[".env.example"].replace("TROUBADOUR_PORT=8123", "TROUBADOUR_PORT=80")
     result = failures({".env.example": example})
     check("config: a shown value that differs from the source default fails",

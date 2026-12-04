@@ -45,7 +45,8 @@ DOCS_MODULE = "agentcore/builtin_docs.py"
 HISTORY_DOCS = {"CHANGELOG.md"}
 SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data", "shots"}
 
-LINK_START_RE = re.compile(r"!?\[[^\]]*\]\(\s*")
+LINK_START_RE = re.compile(r"!?\[(?:\\.|[^\]\\])*\]\(\s*")
+ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")  # a backslash before ASCII punctuation
 LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)")
 QUOTE_PREFIX_RE = re.compile(r"^(?: {0,3}> ?)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -180,20 +181,27 @@ def inline_targets(line: str) -> list[str]:
     """Destinations of ``[text](dest)`` links: ``<...>`` or balanced parentheses."""
     targets = []
     for match in LINK_START_RE.finditer(line):
+        bracket = match.start() + (line[match.start()] == "!")
+        backslashes = len(line[:bracket]) - len(line[:bracket].rstrip("\\"))
+        if backslashes % 2:
+            continue  # \[text](dest) is literal text, not a link
         rest = line[match.end():]
         if rest.startswith("<"):
-            end = rest.find(">")
+            end = re.search(r"(?<!\\)(?:\\\\)*>", rest)
+            end = end.end() - 1 if end else -1
             if end > 0:
-                targets.append(rest[1:end])
+                targets.append(ESCAPE_RE.sub(r"\1", rest[1:end]))
             continue
-        depth, dest = 0, []
+        depth, dest, escaped = 0, [], False
         for char in rest:
-            if char.isspace() or (char == ")" and depth == 0):
+            if not escaped and (char.isspace() or (char == ")" and depth == 0)):
                 break
-            depth += {"(": 1, ")": -1}.get(char, 0)
+            if not escaped:
+                depth += {"(": 1, ")": -1}.get(char, 0)
+            escaped = char == "\\" and not escaped
             dest.append(char)
         if dest and depth == 0:
-            targets.append("".join(dest))
+            targets.append(ESCAPE_RE.sub(r"\1", "".join(dest)))
     return targets
 
 
@@ -285,7 +293,7 @@ def check_links(root: Path, files: list[str]) -> list[str]:
             targets = inline_targets(line)
             definition = REF_DEF_RE.match(line)
             if definition:
-                targets.append(definition.group(2))
+                targets.append(ESCAPE_RE.sub(r"\1", definition.group(2)))
             for target in targets:
                 problem = _link_problem(root, doc, target, cache)
                 if problem:
@@ -361,11 +369,28 @@ def check_canonical(root: Path, files: list[str]) -> list[str]:
 
 
 def runtime_settings(root: Path, files: list[str]) -> set[str]:
+    """Settings named by a string literal that is exactly the name.
+
+    Read from the syntax tree, so a comment, a docstring, an f-string or a
+    longer message that mentions a name is not a read; ``_env("TROUBADOUR_X")``,
+    ``os.environ.get(...)`` and a name kept in a constant or a tuple are.
+    """
     names: set[str] = set()
     for rel in files:
-        if rel.endswith(".py") and rel.split("/", 1)[0] in RUNTIME_DIRS:
-            names.update(SETTING_LITERAL_RE.findall(
-                (root / rel).read_text(encoding="utf-8", errors="replace")))
+        if not (rel.endswith(".py") and rel.split("/", 1)[0] in RUNTIME_DIRS):
+            continue
+        source = (root / rel).read_text(encoding="utf-8", errors="replace")
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            names.update(SETTING_LITERAL_RE.findall(source))
+            continue
+        prose = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+        prose |= {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr)
+                  for part in node.values}
+        names.update(node.value for node in ast.walk(tree)
+                     if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                     and id(node) not in prose and SETTING_RE.fullmatch(node.value))
     return names
 
 
