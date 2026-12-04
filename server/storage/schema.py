@@ -9,6 +9,7 @@ import sqlite3
 
 from .base import (
     ANCHOR_TITLE,
+    OUT_OF_TURN_EVENT_TYPES,
     TERMINAL_EVENT_TYPES,
     _FEED_SCHEMA,
     _rolls_back,
@@ -800,14 +801,24 @@ class SchemaMixin:
 
         Writes through :meth:`events_append`, the one owner of the
         seq/lock discipline (#50), never a bare INSERT.
+
+        gh #22: the row judged is the newest one that belongs to a turn.
+        Rows in :data:`OUT_OF_TURN_EVENT_TYPES` (a notice background work
+        posted after the chat's last turn closed) are looked past: keying
+        on them rewrote every finished chat that last received a notice
+        as a turn that "ended before it finished". A dead turn with a
+        notice after it is still healed, and a chat holding only notices
+        has no turn to heal.
         """
         marks = ",".join("?" * len(TERMINAL_EVENT_TYPES))
+        skip = ",".join("?" * len(OUT_OF_TURN_EVENT_TYPES))
         rows = self._conn.execute(
             "SELECT e.chat_id FROM events e JOIN"  # only "?" placeholders are interpolated  # nosec B608
             " (SELECT chat_id, MAX(seq) AS m FROM events"
+            f"  WHERE type NOT IN ({skip})"  # nosec B608
             "  GROUP BY chat_id) t ON t.chat_id = e.chat_id AND t.m = e.seq"
             f" WHERE e.type NOT IN ({marks})",
-            TERMINAL_EVENT_TYPES).fetchall()
+            (*OUT_OF_TURN_EVENT_TYPES, *TERMINAL_EVENT_TYPES)).fetchall()
         for r in rows:
             self.events_append(
                 r["chat_id"], "interrupted",

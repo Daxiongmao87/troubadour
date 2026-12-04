@@ -76,6 +76,18 @@ _PERSEVERE = (
     "blocked only after real, varied attempts, and say what you tried. A "
     "request the user denied is their answer, not an obstacle to get around.")
 
+#: gh #22: tools run only through the structured channel. A model that writes
+#: tool-call markup into its reply gets nothing run (agentcore.loop's pseudo
+#: branch), so the prompt says which channel is real and what to do when the
+#: endpoint will not carry a call. Kept free of literal markup on purpose: an
+#: example of the wrong shape is the shape a model copies.
+TOOL_CALLS = (
+    "Tools run only when you call them through the structured tool-calling "
+    "interface. Tool-call markup written into the text of your reply is "
+    "never run, and the user sees no answer from it. When you need a tool, "
+    "make a structured tool call; if you cannot make one, say so in words "
+    "instead of writing the call out as text.")
+
 
 def system(user_id, store, vision="auto", web=False, capabilities=False):
     """Build the system prompt (contract: fixed first line).
@@ -106,6 +118,7 @@ def system(user_id, store, vision="auto", web=False, capabilities=False):
         _DESKTOP_BLIND if vision == "off" else _DESKTOP_SEES,
         _FRAMES_NOT_SENT if vision == "off" else _FRAMES_SENT,
         *([_WEB] if web else []),
+        TOOL_CALLS,
         _PERSEVERE,
         "Use fs.write + artifact.save to persist files the user keeps. "
         "Use goal.add/idea.add/cron.add to track user intent. Use "

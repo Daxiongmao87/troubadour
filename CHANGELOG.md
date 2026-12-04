@@ -76,6 +76,15 @@ fix bumps the patch.
   call never ran. A second plain-text tool call in the same turn ends on a
   terminal `error` row that says what happened and to resend, instead of a
   bare `status` row; the model's text is kept on the stored row for review.
+- **Every way a turn ends writes a closing row (`#22`):** the system prompt now
+  says tools run only as structured calls and to say so in words when one
+  cannot be made; `subagent.spawn` closes its transcript with an `error` row
+  when its turn raises, and reports a turn that ended on an error to the parent
+  instead of "(no answer)"; the boot heal looks past `notice` rows, so a
+  finished chat that last received a notice is no longer rewritten as an
+  interrupted turn at every restart. `tests/test_turn_tails.py` pins the class:
+  every `return` in `run_turn` follows a terminal emit, and every `run_turn`
+  call site writes an `error` row if it raises.
 
 ### Documentation
 - Non-release-affecting: recorded the user-journey coverage backlog, mapped 17
