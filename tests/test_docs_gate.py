@@ -146,6 +146,23 @@ def test_links():
                                     "[ref]: docs/guide.md#first-steps \"Guide\"\n"
                                     "[^1]: a footnote, not a link\n"})
     check("links: a valid reference definition and a footnote pass", result == {}, result)
+    result = failures({"docs/guide(v2).md": "# Two\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide(v2).md \"Two\") "
+                                    "[b](<docs/guide(v2).md>) ([c](docs/guide.md))\n"})
+    check("links: parentheses in a destination, <...> destinations and a link in "
+          "parentheses all resolve", result == {}, result)
+    result = failures({"README.md": "# Fixture\n\n[a](docs/gone(v2).md)\n"})
+    check("links: a missing file with parentheses is named whole",
+          only(result, "links", "missing file: docs/gone(v2).md"), result)
+    result = failures({"README.md": "# Fixture\n\n````markdown\n```python\n"
+                                    "[example](missing.md) `server/gone.py`\n```\n````\n"
+                                    "~~~\n[x](missing.md)\n~~~~\n"})
+    check("fences: a ```` block holding a ``` block, and ~~~ closed by ~~~~, stay code",
+          result == {}, result)
+    result = failures({"README.md": "# Fixture\n\n```\n``` not a close\n[x](missing.md)\n```\n"
+                                    "[y](missing.md)\n"})
+    check("fences: a marker with text after it does not close; prose after the close "
+          "is checked", only(result, "links", "README.md:7:"), result)
 
 
 def test_paths():

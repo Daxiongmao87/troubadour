@@ -45,7 +45,8 @@ DOCS_MODULE = "agentcore/builtin_docs.py"
 HISTORY_DOCS = {"CHANGELOG.md"}
 SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data", "shots"}
 
-LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+LINK_START_RE = re.compile(r"!?\[[^\]]*\]\(\s*")
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 CODE_SPAN_RE = re.compile(r"`[^`]*`")
 BACKTICK_RE = re.compile(r"`([^`\s]+)`")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -85,19 +86,44 @@ def tracked_files(root: Path) -> list[str]:
 
 
 def _prose_lines(text: str):
-    """(line number, line) outside fenced code blocks."""
+    """(line number, line) outside fenced code blocks.
+
+    A fence opens with three or more backticks or tildes and closes only with
+    the same character, at least as many of it, and nothing after but spaces,
+    so a ```` block can show a ``` block inside it.
+    """
     fence = None
     for number, line in enumerate(text.splitlines(), 1):
-        stripped = line.lstrip()
-        marker = stripped[:3]
-        if marker in ("```", "~~~"):
-            if fence is None:
-                fence = marker
-            elif marker == fence:
-                fence = None
-            continue
+        match = FENCE_RE.match(line)
         if fence is None:
+            if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+                fence = match.group(1)
+                continue
             yield number, line
+        elif (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
+              and not match.group(2).strip()):
+            fence = None
+
+
+def inline_targets(line: str) -> list[str]:
+    """Destinations of ``[text](dest)`` links: ``<...>`` or balanced parentheses."""
+    targets = []
+    for match in LINK_START_RE.finditer(line):
+        rest = line[match.end():]
+        if rest.startswith("<"):
+            end = rest.find(">")
+            if end > 0:
+                targets.append(rest[1:end])
+            continue
+        depth, dest = 0, []
+        for char in rest:
+            if char.isspace() or (char == ")" and depth == 0):
+                break
+            depth += {"(": 1, ")": -1}.get(char, 0)
+            dest.append(char)
+        if dest and depth == 0:
+            targets.append("".join(dest))
+    return targets
 
 
 def slug(heading: str) -> str:
@@ -153,7 +179,7 @@ def check_links(root: Path, files: list[str]) -> list[str]:
             continue
         doc = root / rel
         for number, line in _prose_lines(doc.read_text(encoding="utf-8", errors="replace")):
-            targets = LINK_RE.findall(CODE_SPAN_RE.sub("", line))
+            targets = inline_targets(CODE_SPAN_RE.sub("", line))
             definition = REF_DEF_RE.match(line)
             if definition:
                 targets.append(definition.group(2))
