@@ -57,6 +57,17 @@ LINK_CLOSE_RE = re.compile(
 CHAR_REF = r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
 CHAR_REF_RE = re.compile(CHAR_REF)
 ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|" + CHAR_REF)
+# CommonMark HTML blocks: <pre>/<script>/<style>/<textarea> run to their closing tag;
+# a block-level tag such as <div>, <details> or <table> runs to the next blank line.
+# Markdown inside either is shown as written, so links there are not links.
+HTML_RAW_START_RE = re.compile(r"^ {0,3}<(pre|script|style|textarea)(?:\s|>|$)", re.IGNORECASE)
+HTML_RAW_END_RE = re.compile(r"</(?:pre|script|style|textarea)>", re.IGNORECASE)
+HTML_BLOCK_START_RE = re.compile(
+    r"^ {0,3}</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col"
+    r"|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form"
+    r"|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem"
+    r"|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td"
+    r"|tfoot|th|thead|title|tr|track|ul)(?:\s|/?>|$)", re.IGNORECASE)
 LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)")
 QUOTE_PREFIX_RE = re.compile(r"^(?: {0,3}> ?)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -139,8 +150,11 @@ def _uncomment(line: str, in_comment: bool) -> tuple[str, bool]:
             i, in_comment = start + 4, True
 
 
-def _prose_lines(text: str):
+def _prose_lines(text: str, keep_html: bool = False):
     """(line number, line) outside fenced and indented code blocks and HTML comments.
+
+    Lines of an HTML block are left out too, unless keep_html is set (an
+    ``<a id>`` anchor lives in such a block).
 
     A fence opens with three or more backticks or tildes and closes only with
     the same character, at least as many of it, and nothing after but spaces,
@@ -149,7 +163,7 @@ def _prose_lines(text: str):
     after a blank line is an indented code block, unless it sits in a list,
     where that indent continues the list item.
     """
-    fence = None
+    fence = html_end = None
     nested_fence = indented = in_list = in_comment = False
     blank_before = True
     for number, line in enumerate(text.splitlines(), 1):
@@ -173,6 +187,21 @@ def _prose_lines(text: str):
             continue  # the whole line is inside a comment
         blank = not line.strip()
         deep = line.startswith(("    ", "\t"))
+        if html_end is None and not deep:
+            if HTML_RAW_START_RE.match(line):
+                html_end = HTML_RAW_END_RE
+            elif HTML_BLOCK_START_RE.match(line):
+                html_end = "blank"
+        if html_end is not None:
+            if html_end == "blank" and blank:
+                html_end = None  # the blank line that ends the block is just a blank line
+            else:
+                if html_end != "blank" and html_end.search(line):
+                    html_end = None
+                blank_before = False
+                if keep_html:
+                    yield number, line
+                continue
         opened = _fence(line, in_list)
         if opened and not (opened[0][0] == "`" and "`" in opened[1]):
             fence = opened[0]
@@ -260,16 +289,21 @@ def anchors(text: str) -> set[str]:
     last = 0
 
     def add(heading: str) -> None:
-        base = slug(heading)
-        count = seen.get(base, 0)
-        seen[base] = count + 1
-        found.add(base if count == 0 else f"{base}-{count}")
+        # github-slugger: bump the base's counter until the anchor is unused, so
+        # "Setup", "Setup", "Setup-1" give setup, setup-1 and setup-1-1
+        base = anchor = slug(heading)
+        while anchor in seen:
+            seen[base] += 1
+            anchor = f"{base}-{seen[base]}"
+        seen[anchor] = 0
+        found.add(anchor)
 
+    for _, line in _prose_lines(text, keep_html=True):
+        found.update(HTML_ANCHOR_RE.findall(line))
     for number, line in _prose_lines(text):
         if number != last + 1:
             paragraph = []  # a fence sat between: no paragraph carries over
         last = number
-        found.update(HTML_ANCHOR_RE.findall(line))
         match = HEADING_RE.match(_container_content(line))
         if match:
             add(match.group(2))

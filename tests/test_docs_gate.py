@@ -181,6 +181,18 @@ def test_links():
     check("links: an <angle-bracketed> reference destination may hold spaces",
           result == {"links": ["README.md:6: link to a missing file: docs/gone file.md"]},
           result)
+    result = failures({"README.md": "# Fixture\n\n<pre>\n[example](missing.md)\n\n"
+                                    "[more](gone.md)\n</pre>\n\n<div align=\"center\">\n"
+                                    "[raw](gone2.md) <a id=\"top\"></a>\n</div>\n\n"
+                                    "[real](nope.md) [up](#top)\n"})
+    check("html blocks: Markdown inside <pre> or a <div> block is not a link; prose after "
+          "is, and an <a id> inside still anchors",
+          result == {"links": ["README.md:13: link to a missing file: nope.md"]}, result)
+    result = failures({"docs/guide.md": "# Setup\n\n## Setup\n\n## Setup-1\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#setup-1) "
+                                    "[b](docs/guide.md#setup-1-1)\n"})
+    check("links: a repeated heading's anchor skips one an earlier heading already took",
+          result == {}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})
