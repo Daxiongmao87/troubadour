@@ -66,7 +66,9 @@ BACKTICK_RE = re.compile(r"`([^`\s]+)`")
 HEADING_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)\s*$")
 NOT_PARAGRAPH_RE = re.compile(r"^(?: {4}|\t| {0,3}(?:[-*+>|]|\d+[.)]))")
-REF_DEF_RE = re.compile(r"^ {0,3}\[([^\]^][^\]]*)\]:\s*<?([^\s>]+)>?")
+# [label]: dest, where <dest> may hold spaces and a bare dest may not
+REF_DEF_RE = re.compile(
+    r"^ {0,3}\[([^\]^][^\]]*)\]:\s*(?:<((?:\\.|[^<>\\\n])*)>|([^\s<]\S*))")
 HTML_ANCHOR_RE = re.compile(r"<a\s+(?:id|name)=[\"']([^\"']+)[\"']", re.IGNORECASE)
 LINE_FRAGMENT_RE = re.compile(r"^L\d+(?:-L?\d+)?$")
 SETTING_RE = re.compile(r"TROUBADOUR_[A-Z0-9_]+")
@@ -335,7 +337,9 @@ def check_links(root: Path, files: list[str]) -> list[str]:
             for number, line in block:
                 definition = REF_DEF_RE.match(line)
                 if definition:
-                    found.append((number, unescape(definition.group(2))))
+                    dest = definition.group(2) or definition.group(3)
+                    if dest:
+                        found.append((number, unescape(dest)))
             for number, target in sorted(found, key=lambda item: item[0]):
                 problem = _link_problem(root, doc, target, cache)
                 if problem:

@@ -175,6 +175,12 @@ def test_links():
     result = failures({"docs/guide.md": "# Guide\n\n## First &#115;teps\n"})
     check("links: a character reference in a heading is decoded before the anchor is made",
           result == {}, result)
+    result = failures({"docs/first steps.md": "# First\n",
+                       "README.md": "# Fixture\n\n[guide][g] [bad][b]\n\n"
+                                    "[g]: <docs/first steps.md>\n[b]: <docs/gone file.md>\n"})
+    check("links: an <angle-bracketed> reference destination may hold spaces",
+          result == {"links": ["README.md:6: link to a missing file: docs/gone file.md"]},
+          result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})
