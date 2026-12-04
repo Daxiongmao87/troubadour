@@ -165,6 +165,16 @@ def test_links():
                                     "'[x](gone.md)') then [bad](nope.md)\n"})
     check("links: a link title is tooltip text, not a link",
           only(result, "links", "nope.md") and len(result["links"]) == 1, result)
+    result = failures({"README.md": "# Fixture\n\n[![status](https://example.com/badge.svg)]"
+                                    "(missing.md) [![local](docs/gone.svg)](docs/guide.md) "
+                                    "[a [b] c](docs/guide.md)\n"})
+    check("links: a link wrapping a badge image checks both the link and the image",
+          sorted(result.get("links", [])) == ["README.md:3: link to a missing file: docs/gone.svg",
+                                              "README.md:3: link to a missing file: missing.md"],
+          result)
+    result = failures({"docs/guide.md": "# Guide\n\n## First &#115;teps\n"})
+    check("links: a character reference in a heading is decoded before the anchor is made",
+          result == {}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

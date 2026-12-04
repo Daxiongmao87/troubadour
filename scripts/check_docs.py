@@ -47,18 +47,16 @@ DOCS_MODULE = "agentcore/builtin_docs.py"
 HISTORY_DOCS = {"CHANGELOG.md"}
 SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data", "shots"}
 
-LINK_START_RE = re.compile(r"!?\[(?:\\.|[^\]\\])*\]\(\s*")
+# [label]( where the label may hold one level of brackets, as a badge's ![alt](img) does
+LINK_START_RE = re.compile(
+    r"!?\[(?P<label>(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\(\s*")
 # after a destination: an optional "title", 'title' or (title), then the closing )
 LINK_CLOSE_RE = re.compile(
     r"""\s*(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*)?\)""")
-# a backslash before ASCII punctuation, or an HTML character reference (&#46; &amp;)
-ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])"
-                       r"|&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
-
-
-def unescape(text: str) -> str:
-    """A destination as rendered: backslash escapes and character references decoded."""
-    return ESCAPE_RE.sub(lambda m: m.group(1) or html.unescape(m.group()), text)
+# an HTML character reference (&#46; &#x2e; &amp;), and a backslash before ASCII punctuation
+CHAR_REF = r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
+CHAR_REF_RE = re.compile(CHAR_REF)
+ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|" + CHAR_REF)
 LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)")
 QUOTE_PREFIX_RE = re.compile(r"^(?: {0,3}> ?)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -189,6 +187,11 @@ def _prose_lines(text: str):
         yield number, line
 
 
+def unescape(text: str) -> str:
+    """A destination as rendered: backslash escapes and character references decoded."""
+    return ESCAPE_RE.sub(lambda m: m.group(1) or html.unescape(m.group()), text)
+
+
 def inline_targets(line: str) -> list[str]:
     """Destinations of ``[text](dest)`` links: ``<...>`` or balanced parentheses."""
     return [target for _, target in inline_links(line)]
@@ -228,13 +231,17 @@ def inline_links(text: str) -> list[tuple[int, str]]:
         position = match.end() + close.end()  # a title's text is not searched for links
         if dest:
             targets.append((match.start(), unescape(dest)))
+        label_start = match.start("label")  # a badge's image inside the label is a link too
+        targets += [(label_start + offset, target)
+                    for offset, target in inline_links(match.group("label"))]
     return targets
 
 
 def slug(heading: str) -> str:
     """GitHub's anchor for a heading: lower case, punctuation dropped, spaces to -."""
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)  # [text](url) -> text
-    text = re.sub(r"<[^>]+>", "", text).strip().lower()
+    text = re.sub(r"<[^>]+>", "", text)
+    text = CHAR_REF_RE.sub(lambda m: html.unescape(m.group()), text).strip().lower()
     text = re.sub(r"[^\w\- ]", "", text)
     return text.replace(" ", "-")
 
