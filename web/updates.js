@@ -132,6 +132,7 @@ function resetBrowserPromoDismissal() {
 }
 
 function createNavbarUpdateIndicators() {
+  bindUpdateIndicatorRefresh();
   const wrap = el('div', 'header__updates');
   wrap.hidden = true;
 
@@ -206,6 +207,24 @@ function _applyIndicatorDom() {
   }
   appBtn.hidden = !showApp;
   _syncUpdateWrapVisibility();
+}
+
+/* gh #43 review: indicators used to be computed once, at boot, so a release
+   published after load was invisible until a reload, and a check that failed
+   at boot was never retried. Refreshing on the lifecycle events that actually
+   mark a session resuming (tab shown again, connection back) bounds the
+   staleness at no polling cost; both endpoints are owner-scoped and the server
+   caches release checks for TROUBADOUR_UPDATE_CHECK_TTL_S, so there is nothing
+   to gain from a timer and a timer would only add requests that return cached
+   data. */
+let _updLifecycleBound = false;
+function bindUpdateIndicatorRefresh() {
+  if (_updLifecycleBound) return;
+  _updLifecycleBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshUpdateIndicators();
+  });
+  window.addEventListener('online', () => refreshUpdateIndicators());
 }
 
 async function refreshUpdateIndicators() {

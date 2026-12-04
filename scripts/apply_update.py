@@ -256,6 +256,17 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         # restart step silently and report success while the old code kept
         # serving (#52 review). Checked in preflight, before anything is
         # mutated, so the reason is recorded instead of surfacing as "interrupted".
+        # Writability, checked as the user that will actually do the work
+        # (#52 review): detect_install_method() runs os.access() as the *server*
+        # user, but a systemd-run --uid launcher runs this process as the service
+        # user. If that one cannot write the checkout, fail here -- before the
+        # backup and long before any mutation -- instead of failing mid-checkout
+        # with a git error and an unnecessary rollback.
+        if not os.access(str(repo), os.W_OK):
+            raise RuntimeError(
+                f"The updater process (uid {os.getuid()}) cannot write {repo}; "
+                "the installation directory is read-only for the update execution "
+                "context, so this installation needs a manual update.")
         if restart_cmd_raw and not restart_cmd:
             raise RuntimeError(
                 "TROUBADOUR_UPDATE_RESTART_CMD is set but blank/whitespace-only; "

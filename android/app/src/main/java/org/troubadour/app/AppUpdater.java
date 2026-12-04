@@ -368,7 +368,16 @@ final class AppUpdater {
 
     @SuppressWarnings("deprecation")
     private String verifyDownloadedApk(File apkFile, String computedSha256) {
-        if (!pendingSha256.isEmpty() && !pendingSha256.equalsIgnoreCase(computedSha256)) {
+        /* A missing expected digest is a metadata/bridge failure, not a licence to
+           install whatever the origin served (#52 review): the signature and
+           package checks below would still pass for a *different* APK from the
+           same server. Require the digest the server published. */
+        if (pendingSha256.isEmpty()) {
+            return "verification_failed:This server did not publish an APK SHA-256, "
+                    + "so the download cannot be verified. Rebuild the app with "
+                    + "scripts/build_android.sh or install manually.";
+        }
+        if (!pendingSha256.equalsIgnoreCase(computedSha256)) {
             return "verification_failed:Downloaded APK failed SHA-256 integrity verification.";
         }
         if (!pendingSigner.isEmpty()

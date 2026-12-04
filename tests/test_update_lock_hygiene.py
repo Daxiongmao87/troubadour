@@ -194,11 +194,103 @@ def test_launcher_cmd_forwarded_to_detached_child() -> None:
           with_launcher["supported"] is True, with_launcher.get("reason", ""))
 
 
+def test_updater_checks_its_own_writability() -> None:
+    """#52 review: detect_install_method() probes os.access() as the SERVER user,
+    while a systemd-run --uid launcher runs this script as the SERVICE user. The
+    updater must check writability as itself, in preflight, before the backup --
+    a git failure mid-checkout costs an unnecessary rollback."""
+    tmp = Path(tempfile.mkdtemp(prefix="tbwrit-"))
+    os.environ.update({
+        "TROUBADOUR_UPDATE_DIR": str(tmp / "upd"),
+        "TROUBADOUR_DB_PATH": str(tmp / "nope.db"),
+        "TROUBADOUR_ANDROID_DIR": str(tmp / "android"),
+        "TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS": "false",
+        "TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE": "1",
+        "TROUBADOUR_UPDATE_ALLOW_NO_RESTART": "1",
+        "TROUBADOUR_UPDATE_RESTART_CMD": "",
+    })
+    import apply_update  # noqa: E402
+    import server.updater as updater  # noqa: E402
+    apply_update.updater = updater
+    repo = tmp / "repo"
+    (repo / ".git").mkdir(parents=True)
+
+    real_access = os.access
+    real_backup = updater.backup_database
+
+    def pretend_read_only_for_us(path, mode, *a, **k):
+        if str(path) == str(repo) and mode == os.W_OK:
+            return False
+        return real_access(path, mode, *a, **k)
+
+    backups = []
+    updater.backup_database = lambda db, dest: backups.append(dest) or dest
+    os.access = pretend_read_only_for_us
+    try:
+        rc = apply_update.apply_update(repo, "v9.9.9", "job-ro")
+    finally:
+        os.access = real_access
+        updater.backup_database = real_backup
+    state = updater.read_state()
+    err = str(state.get("error") or "")
+    check("read-only-for-updater checkout is refused in preflight",
+          rc == 1 and "cannot write" in err,
+          f"rc={rc} status={state.get('status')} err={err[:130]}")
+    check("refusal happens before any database backup is taken",
+          not backups, f"backups={backups}")
+
+
+def test_apk_requires_published_digest() -> None:
+    """#52 review: an empty expected SHA-256 used to skip the digest comparison
+    while the signature/package checks still passed, so any APK that same origin
+    served would install. The digest the server publishes is now required."""
+    java = (ROOT / "android" / "app" / "src" / "main" / "java" / "org"
+            / "troubadour" / "app" / "AppUpdater.java").read_text()
+    at = java.find("private String verifyDownloadedApk")
+    body = java[at:at + 900]
+    # A bare "pendingSha256.isEmpty()" also appears in the OLD negated condition
+    # `if (!pendingSha256.isEmpty() && !...equalsIgnoreCase(...))`, which is the
+    # defect itself, so the guard form is what has to be asserted.
+    check("empty expected SHA-256 is its own guard, not part of the comparison",
+          "if (pendingSha256.isEmpty()) {" in body
+          and "(!pendingSha256.isEmpty() &&" not in body
+          and body.index("if (pendingSha256.isEmpty()) {")
+          < body.index("equalsIgnoreCase(computedSha256)"),
+          body[:220])
+    # and ownership still transfers on the commit() line, with nothing in between
+    commit_at = java.index("session.commit(")
+    check("nothing between session.commit() and the ownership transfer",
+          java[commit_at:commit_at + 120].split("\n")[1].strip() == "committed = true;",
+          repr(java[commit_at:commit_at + 130]))
+
+
+def test_indicators_refresh_on_lifecycle() -> None:
+    """#52 review: navbar update indicators were computed once at boot, so a
+    release published after load stayed invisible until a reload and a failed
+    boot check was never retried."""
+    ujs = (ROOT / "web" / "updates.js").read_text()
+    check("update indicators refresh when the tab becomes visible again",
+          "visibilitychange" in ujs and "visibilityState === 'visible'" in ujs)
+    check("update indicators refresh when the connection returns",
+          "addEventListener('online'" in ujs)
+    # The call lives in createNavbarUpdateIndicators(), which the boot path
+    # runs when the header is built. A function declaration is hoisted, so the
+    # call may precede the definition in the file; what is load-bearing is that
+    # the binding is installed whenever the header is created.
+    hdr = ujs[ujs.index("function createNavbarUpdateIndicators"):]
+    hdr = hdr[:hdr.index(chr(10) + "}" + chr(10))]
+    check("the lifecycle binding is installed with the indicators themselves",
+          "bindUpdateIndicatorRefresh();" in hdr, hdr[:120])
+
+
 def main() -> int:
     test_lock_released_when_setup_raises()
     test_verify_tag_omits_empty_signers_arg()
     test_blank_restart_cmd_fails_loudly()
     test_launcher_cmd_forwarded_to_detached_child()
+    test_updater_checks_its_own_writability()
+    test_apk_requires_published_digest()
+    test_indicators_refresh_on_lifecycle()
     bad = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0
