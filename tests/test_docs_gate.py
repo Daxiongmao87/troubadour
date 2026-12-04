@@ -226,6 +226,16 @@ def test_links():
           "and a link in a code span stays literal",
           result == {"links": ["README.md:3: no heading for #latornope in "
                                "docs/guide.md#latornope"]}, result)
+    result = failures({"README.md": "# Fixture\n\n[guide][g] and [two][h]\n\n"
+                                    "[g]: docs/guide.md \"Example: [missing](missing.md)\"\n"
+                                    "[h]: docs/guide.md\n  'Also [gone](gone.md)'\n"})
+    check("links: a reference definition's title is text, not a link", result == {}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n## <https://example.com>\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#httpsexamplecom)\n"})
+    check("links: an autolink in a heading keeps its text in the anchor", result == {}, result)
+    result = failures({"README.md": "# Fixture\n\nWrite \\` for a backtick; use "
+                                    "`[example](missing.md)` for an example.\n"})
+    check("links: an escaped backtick does not open a code span", result == {}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

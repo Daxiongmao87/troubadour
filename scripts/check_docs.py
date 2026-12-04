@@ -35,6 +35,7 @@ import bisect
 import html
 import json
 import re
+import string
 import subprocess
 import sys
 from pathlib import Path
@@ -57,6 +58,7 @@ LINK_CLOSE_RE = re.compile(
 CHAR_REF = r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
 CHAR_REF_RE = re.compile(CHAR_REF)
 ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|" + CHAR_REF)
+ASCII_PUNCTUATION = frozenset(string.punctuation)  # what a backslash can escape
 # CommonMark HTML blocks: <pre>/<script>/<style>/<textarea> run to their closing tag;
 # a block-level tag such as <div>, <details> or <table> runs to the next blank line.
 # Markdown inside either is shown as written, so links there are not links.
@@ -71,8 +73,6 @@ HTML_BLOCK_START_RE = re.compile(
 LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)")
 QUOTE_PREFIX_RE = re.compile(r"^(?: {0,3}> ?)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")  # ``a ` b`` is one span
-CODE_SPAN_MULTILINE_RE = re.compile(CODE_SPAN_RE.pattern, re.DOTALL)
 BACKTICK_RE = re.compile(r"`([^`\s]+)`")
 HEADING_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)\s*$")
@@ -130,12 +130,56 @@ def _fence(line: str, nested: bool):
     return (match.group(1), match.group(2)) if match else None
 
 
+def code_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each code span, found as CommonMark does.
+
+    A backtick run opens a span unless it is escaped (``\\```), and only a run
+    of the same length closes it, so ``a ` b`` is one span. Inside a span a
+    backslash is literal. A run with no closing run is plain text.
+    """
+    spans, i, size = [], 0, len(text)
+    while i < size:
+        if text[i] == "\\" and i + 1 < size and text[i + 1] in ASCII_PUNCTUATION:
+            i += 2  # an escaped character, a backtick included
+            continue
+        if text[i] != "`":
+            i += 1
+            continue
+        end = i
+        while end < size and text[end] == "`":
+            end += 1
+        close, search = None, end
+        while (start := text.find("`", search)) >= 0:
+            stop = start
+            while stop < size and text[stop] == "`":
+                stop += 1
+            if stop - start == end - i:
+                close = stop
+                break
+            search = stop
+        if close is None:
+            i = end  # no closing run: the backticks are text
+            continue
+        spans.append((i, close))
+        i = close
+    return spans
+
+
+def sub_code_spans(text: str, replace) -> str:
+    """``text`` with each code span replaced by ``replace(span)``."""
+    out, last = [], 0
+    for start, end in code_spans(text):
+        out += [text[last:start], replace(text[start:end])]
+        last = end
+    return "".join(out) + text[last:]
+
+
 def _uncomment(line: str, in_comment: bool) -> tuple[str, bool]:
     """``line`` without its HTML comment parts, and whether a comment is still open.
 
     A ``<!--`` or ``-->`` inside a code span is text, not a comment marker.
     """
-    masked = CODE_SPAN_RE.sub(lambda m: " " * len(m.group()), line)  # same offsets
+    masked = sub_code_spans(line, lambda span: " " * len(span))  # same offsets
     kept, i = [], 0
     while True:
         if in_comment:
@@ -325,6 +369,11 @@ def _strip_underscore_emphasis(text: str) -> str:
     return text
 
 
+# <scheme:...> or <user@host>: an autolink, shown as its text, not an HTML tag
+AUTOLINK_RE = re.compile(
+    r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}"
+    r"[A-Za-z0-9])?)*)>")
 # [text][label] and [text][]: a reference link, when its label is defined
 REF_LINK_RE = re.compile(r"(?<!\\)\[((?:\\.|[^\[\]\\])*)\]\[((?:\\.|[^\[\]\\])*)\]")
 
@@ -355,15 +404,16 @@ def slug(heading: str, refs: frozenset[str] | set[str] = frozenset()) -> str:
     """
     spans: list[str] = []  # code spans are literal: no links, tags or emphasis in them
 
-    def hide(match: re.Match) -> str:
-        spans.append(match.group())
+    def hide(span: str) -> str:
+        spans.append(span)
         return f"\x00{len(spans) - 1}\x00"
 
-    text = CODE_SPAN_RE.sub(hide, heading)
+    text = sub_code_spans(heading, hide)
     text = link_text(text)  # [text](url) -> text
     text = REF_LINK_RE.sub(
         lambda m: m.group(1) if _ref_label(m.group(2) or m.group(1)) in refs else m.group(),
         text)
+    text = AUTOLINK_RE.sub(r"\1", text)  # <https://x.org> shows its URL
     text = re.sub(r"<[^>]+>", "", text)
     text = _strip_underscore_emphasis(text)
     text = re.sub("\x00(\\d+)\x00", lambda m: spans[int(m.group(1))], text)
@@ -431,9 +481,9 @@ def _paragraphs(text: str):
     def flush(block):
         if not block:
             return
-        joined = CODE_SPAN_MULTILINE_RE.sub(
-            lambda m: "".join("\n" if c == "\n" else " " for c in m.group()),
-            "\n".join(line for _, line in block))
+        joined = sub_code_spans(
+            "\n".join(line for _, line in block),
+            lambda span: "".join("\n" if c == "\n" else " " for c in span))
         yield list(zip((n for n, _ in block), joined.split("\n")))
 
     block: list[tuple[int, str]] = []
@@ -457,21 +507,33 @@ def check_links(root: Path, files: list[str]) -> list[str]:
             continue
         doc = root / rel
         for block in _paragraphs(doc.read_text(encoding="utf-8", errors="replace")):
-            joined = "\n".join(line for _, line in block)
-            starts = [0]
-            for _, line in block[:-1]:
-                starts.append(starts[-1] + len(line) + 1)
-            # a link's destination may sit on a later line than its text
-            found = [(block[bisect.bisect_right(starts, offset) - 1][0], target)
-                     for offset, target in inline_links(joined)]
+            found, definition_lines = [], set()
             for index, (number, line) in enumerate(block):
+                lines = [index]
                 if REF_LABEL_ONLY_RE.match(line) and index + 1 < len(block):
                     line += " " + block[index + 1][1].lstrip()  # destination wrapped
+                    lines.append(index + 1)
                 definition = REF_DEF_RE.match(line)
-                if definition:
-                    dest = definition.group(2) or definition.group(3)
-                    if dest:
-                        found.append((number, unescape(dest)))
+                if not definition:
+                    continue
+                after = lines[-1] + 1
+                if (not line[definition.end():].strip() and after < len(block)
+                        and block[after][1].lstrip()[:1] in ("\"", "'", "(")):
+                    lines.append(after)  # its title, on the next line
+                definition_lines.update(lines)
+                dest = definition.group(2) or definition.group(3)
+                if dest:
+                    found.append((number, unescape(dest)))
+            # a definition's title is text, not links: blank it before scanning
+            texts = [" " * len(line) if index in definition_lines else line
+                     for index, (_, line) in enumerate(block)]
+            joined = "\n".join(texts)
+            starts = [0]
+            for line in texts[:-1]:
+                starts.append(starts[-1] + len(line) + 1)
+            # a link's destination may sit on a later line than its text
+            found += [(block[bisect.bisect_right(starts, offset) - 1][0], target)
+                      for offset, target in inline_links(joined)]
             for number, target in sorted(found, key=lambda item: item[0]):
                 problem = _link_problem(root, doc, target, cache)
                 if problem:
