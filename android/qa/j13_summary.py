@@ -10,6 +10,7 @@ $GITHUB_STEP_SUMMARY). Exit status:
 * 1 when an edge was not run because the harness broke (a segment aborted, or
   the run never reached the edge): a crash must not read as green;
 * 1 when there is no verdicts.json at all (the run died before the end);
+* 1 when an edge has any verdict other than pass, fail or not-run;
 * 0 otherwise. An edge the harness reports as not-run on purpose (something
   the emulator cannot show, with the reason) is listed, never counted as a
   pass, and does not fail the job by itself.
@@ -31,6 +32,12 @@ def broken(reason: str) -> bool:
     return reason.startswith("not reached") or " aborted: " in reason
 
 
+def order(eid: str) -> tuple[int, str]:
+    """J13-E07 sorts by its number; an id without one sorts last, by name."""
+    num = eid.rsplit("E", 1)[-1]
+    return (int(num), eid) if num.isdigit() else (10**6, eid)
+
+
 def main() -> int:
     shots = Path(sys.argv[1])
     summary = Path(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else None
@@ -48,15 +55,16 @@ def main() -> int:
     missing = sorted(set(triggers) - set(verdicts))
     for eid in missing:            # an edge the harness does not know about
         verdicts[eid] = ["not-run", "not reached: the harness has no check for this edge"]
-    rows = sorted(verdicts.items(), key=lambda kv: int(kv[0].rsplit("E", 1)[1]))
+    rows = sorted(verdicts.items(), key=lambda kv: order(kv[0]))
     passed = [e for e, (v, _) in rows if v == "pass"]
     failed = [e for e, (v, _) in rows if v == "fail"]
     skipped = [(e, d) for e, (v, d) in rows if v == "not-run"]
     harness = [e for e, d in skipped if broken(d)]
-    bad = bool(failed or harness)
+    odd = [e for e, (v, _) in rows if v not in ("pass", "fail", "not-run")]
+    bad = bool(failed or harness or odd)
 
-    head = (f"{len(passed)} pass, {len(failed)} fail, {len(skipped)} not run "
-            f"(of {len(rows)} edges)")
+    head = (f"{len(passed)} pass, {len(failed)} fail, {len(skipped)} not run"
+            + (f", {len(odd)} unknown" if odd else "") + f" (of {len(rows)} edges)")
     print(head)
     for eid, (v, d) in rows:
         print(f"  {v:7} {eid} {d}")
@@ -66,6 +74,8 @@ def main() -> int:
             return s.replace("|", "\\|").replace("\n", " ")
         out = ["## Android emulator journey (J13)", "",
                f"**{'Failed' if bad else 'Passed'}:** {head}.", ""]
+        if odd:
+            out += [f"Unknown verdict (fails the job): {', '.join(odd)}.", ""]
         if harness:
             out += [f"Not run because the harness broke (fails the job): "
                     f"{', '.join(harness)}.", ""]
