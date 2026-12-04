@@ -166,6 +166,7 @@ def _prose_lines(text: str, keep_html: bool = False):
     where that indent continues the list item.
     """
     fence = html_end = None
+    fence_quoted, fence_indent = False, 0  # the container a fence opened in
     nested_fence = indented = in_list = in_comment = html_comment = False
     blank_before = True
     for number, line in enumerate(text.splitlines(), 1):
@@ -174,7 +175,15 @@ def _prose_lines(text: str, keep_html: bool = False):
             if (close and close[0][0] == fence[0] and len(close[0]) >= len(fence)
                     and not close[1].strip()):
                 fence = None
-            continue
+                continue
+            # a fence with no closing line ends with its blockquote or list item
+            if fence_quoted:
+                ended = not QUOTE_PREFIX_RE.match(line)
+            else:
+                ended = bool(line.strip()) and len(line) - len(line.lstrip(" ")) < fence_indent
+            if not ended:
+                continue
+            fence = None
         if not in_comment:  # indented code is code, even if it shows a <!--
             deep = line.startswith(("    ", "\t"))
             if indented and (deep or not line.strip()):
@@ -216,6 +225,14 @@ def _prose_lines(text: str, keep_html: bool = False):
         if opened and not (opened[0][0] == "`" and "`" in opened[1]):
             fence = opened[0]
             nested_fence = bool(in_list or QUOTE_PREFIX_RE.match(line) or LIST_ITEM_RE.match(line))
+            fence_quoted = bool(QUOTE_PREFIX_RE.match(line))
+            item = LIST_ITEM_RE.match(line)
+            if item:  # the item's content starts where its fence does
+                fence_indent = len(line) - len(line[item.end():].lstrip())
+            elif in_list:
+                fence_indent = len(line) - len(line.lstrip(" "))
+            else:
+                fence_indent = 0
             if LIST_ITEM_RE.match(line):
                 in_list = True
             blank_before = False
@@ -240,6 +257,21 @@ def inline_targets(line: str) -> list[str]:
 
 def inline_links(text: str) -> list[tuple[int, str]]:
     """(offset, destination) for each inline link; text may span a paragraph's lines."""
+    return [(start, dest) for start, _, _, dest in _links(text)]
+
+
+def link_text(text: str) -> str:
+    """``text`` with each inline link replaced by its label, as it renders."""
+    out, last = [], 0
+    for start, end, label, _ in _links(text, nested=False):
+        bracket = start + (text[start] == "!")
+        out += [text[last:bracket], link_text(label)]
+        last = end
+    return "".join(out) + text[last:]
+
+
+def _links(text: str, nested: bool = True) -> list[tuple[int, int, str, str]]:
+    """(start, end, label, destination) per inline link; nested adds links in labels."""
     targets = []
     position = 0
     while match := LINK_START_RE.search(text, position):
@@ -270,17 +302,19 @@ def inline_links(text: str) -> list[tuple[int, str]]:
         if not close:
             continue  # no closing ) after an optional title: not a link
         position = match.end() + close.end()  # a title's text is not searched for links
-        if dest:
-            targets.append((match.start(), unescape(dest)))
-        label_start = match.start("label")  # a badge's image inside the label is a link too
-        targets += [(label_start + offset, target)
-                    for offset, target in inline_links(match.group("label"))]
+        label = match.group("label")
+        if dest or not nested:
+            targets.append((match.start(), position, label, unescape(dest)))
+        if nested:  # a badge's image inside the label is a link too
+            label_start = match.start("label")
+            targets += [(label_start + start, label_start + end, inner, target)
+                        for start, end, inner, target in _links(label)]
     return targets
 
 
 def slug(heading: str) -> str:
     """GitHub's anchor for a heading: lower case, punctuation dropped, spaces to -."""
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)  # [text](url) -> text
+    text = link_text(heading)  # [text](url) -> text
     text = re.sub(r"<[^>]+>", "", text)
     text = CHAR_REF_RE.sub(lambda m: html.unescape(m.group()), text).strip().lower()
     text = re.sub(r"[^\w\- ]", "", text)

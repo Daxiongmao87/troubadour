@@ -200,6 +200,17 @@ def test_links():
                                     "[broken](missing.md)\n"})
     check("html blocks: an unclosed <!-- inside <pre> does not hide links after the block",
           result == {"links": ["README.md:7: link to a missing file: missing.md"]}, result)
+    result = failures({"docs/guide(v2).md": "# Guide v2\n",
+                       "docs/guide.md": "# Guide\n\n## [First steps](guide(v2).md)\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps)\n"})
+    check("links: a heading's link with parentheses in its destination slugs as its label",
+          result == {}, result)
+    result = failures({"README.md": "# Fixture\n\n> ```text\n> example\n\n"
+                                    "[broken](missing.md)\n\n- ```text\n  example\n\n"
+                                    "[gone](gone.md)\n"})
+    check("fences: an unclosed fence ends with its blockquote or list item",
+          result == {"links": ["README.md:6: link to a missing file: missing.md",
+                               "README.md:11: link to a missing file: gone.md"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})
