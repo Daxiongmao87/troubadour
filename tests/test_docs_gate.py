@@ -139,6 +139,10 @@ def test_links():
                                     "and `<!--` in code, then [y](missing.md).\n"})
     check("comments: an HTML comment is not prose; a <!-- in a code span opens none",
           only(result, "links", "missing.md") and len(result["links"]) == 1, result)
+    result = failures({"README.md": "# Fixture\n\na <!-- [x](gone.md) --> [ok](README.md) "
+                                    "<!-- [y](gone2.md)\n[z](gone3.md) --> [bad](missing.md)\n"})
+    check("comments: two comments on a line, one running on, leave only the text between",
+          only(result, "links", "missing.md") and len(result["links"]) == 1, result)
     result = failures({"README.md": "# Fixture\n\n[a](/docs/guide.md#first-steps) [b](/README.md)\n"})
     check("links: a /root-relative link resolves from the repository root", result == {}, result)
     result = failures({"README.md": "# Fixture\n\n[a](/docs/nope.md)\n"})

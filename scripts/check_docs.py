@@ -47,7 +47,6 @@ SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data", "shots"}
 
 LINK_START_RE = re.compile(r"!?\[[^\]]*\]\(\s*")
 LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)")
-HTML_COMMENT_RE = re.compile(r"<!--.*?-->")
 QUOTE_PREFIX_RE = re.compile(r"^(?: {0,3}> ?)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")  # ``a ` b`` is one span
@@ -106,6 +105,28 @@ def _fence(line: str, nested: bool):
     return (match.group(1), match.group(2)) if match else None
 
 
+def _uncomment(line: str, in_comment: bool) -> tuple[str, bool]:
+    """``line`` without its HTML comment parts, and whether a comment is still open.
+
+    A ``<!--`` or ``-->`` inside a code span is text, not a comment marker.
+    """
+    masked = CODE_SPAN_RE.sub(lambda m: " " * len(m.group()), line)  # same offsets
+    kept, i = [], 0
+    while True:
+        if in_comment:
+            end = masked.find("-->", i)
+            if end < 0:
+                return "".join(kept), True
+            i, in_comment = end + 3, False
+        else:
+            start = masked.find("<!--", i)
+            if start < 0:
+                kept.append(line[i:])
+                return "".join(kept), False
+            kept.append(line[i:start])
+            i, in_comment = start + 4, True
+
+
 def _prose_lines(text: str):
     """(line number, line) outside fenced and indented code blocks and HTML comments.
 
@@ -126,16 +147,10 @@ def _prose_lines(text: str):
                     and not close[1].strip()):
                 fence = None
             continue
-        if in_comment:
-            if "-->" not in line:
-                continue
-            in_comment = False
-            line = line[line.index("-->") + 3:]
-        line = HTML_COMMENT_RE.sub("", line)
-        start = CODE_SPAN_RE.sub(lambda m: " " * len(m.group()), line).find("<!--")
-        if start >= 0:  # a comment that runs on past this line (not one in a code span)
-            in_comment = True
-            line = line[:start]
+        was_comment = in_comment
+        line, in_comment = _uncomment(line, in_comment)
+        if was_comment and in_comment:
+            continue  # the whole line is inside a comment
         blank = not line.strip()
         deep = line.startswith(("    ", "\t"))
         if indented and (blank or deep):
