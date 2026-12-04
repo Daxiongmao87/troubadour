@@ -31,6 +31,7 @@ notice by eye and a reader cannot recover from once it is wrong:
 from __future__ import annotations
 
 import ast
+import bisect
 import json
 import re
 import subprocess
@@ -61,9 +62,7 @@ HTML_ANCHOR_RE = re.compile(r"<a\s+(?:id|name)=[\"']([^\"']+)[\"']", re.IGNORECA
 LINE_FRAGMENT_RE = re.compile(r"^L\d+(?:-L?\d+)?$")
 SETTING_RE = re.compile(r"TROUBADOUR_[A-Z0-9_]+")
 SETTING_LITERAL_RE = re.compile(r"[\"'](TROUBADOUR_[A-Z0-9_]+)[\"']")
-DEFAULT_RE = re.compile(
-    r"(?:_env|os\.environ\.get|os\.getenv)\(\s*[\"'](TROUBADOUR_[A-Z0-9_]+)[\"']"
-    r"\s*,\s*[\"']([^\"']*)[\"']\s*\)")
+ENV_READERS = {"_env", "os.environ.get", "os.getenv"}
 
 
 def tracked_files(root: Path) -> list[str]:
@@ -179,6 +178,12 @@ def _prose_lines(text: str):
 
 def inline_targets(line: str) -> list[str]:
     """Destinations of ``[text](dest)`` links: ``<...>`` or balanced parentheses."""
+    return [target for _, target in inline_links(line)]
+
+
+def inline_links(text: str) -> list[tuple[int, str]]:
+    """(offset, destination) for each inline link; text may span a paragraph's lines."""
+    line = text
     targets = []
     for match in LINK_START_RE.finditer(line):
         bracket = match.start() + (line[match.start()] == "!")
@@ -190,7 +195,7 @@ def inline_targets(line: str) -> list[str]:
             end = re.search(r"(?<!\\)(?:\\\\)*>", rest)
             end = end.end() - 1 if end else -1
             if end > 0:
-                targets.append(ESCAPE_RE.sub(r"\1", rest[1:end]))
+                targets.append((match.start(), ESCAPE_RE.sub(r"\1", rest[1:end])))
             continue
         depth, dest, escaped = 0, [], False
         for char in rest:
@@ -201,7 +206,7 @@ def inline_targets(line: str) -> list[str]:
             escaped = char == "\\" and not escaped
             dest.append(char)
         if dest and depth == 0:
-            targets.append(ESCAPE_RE.sub(r"\1", "".join(dest)))
+            targets.append((match.start(), ESCAPE_RE.sub(r"\1", "".join(dest))))
     return targets
 
 
@@ -256,18 +261,20 @@ def _container_content(line: str) -> str:
     return content[item.end():].lstrip() if item else content
 
 
-def _span_free_lines(text: str):
-    """Prose lines with code spans blanked, including spans that wrap onto the next line.
+def _paragraphs(text: str):
+    """Paragraphs of prose as [(line number, line)], code spans blanked.
 
     Consecutive non-blank lines form a paragraph (a list item or heading starts
-    a new one); spans are matched across the whole paragraph, then the lines
-    are handed back with their own numbers.
+    a new one); spans are matched across the whole paragraph, so a span that
+    wraps onto the next line is still code.
     """
     def flush(block):
+        if not block:
+            return
         joined = CODE_SPAN_MULTILINE_RE.sub(
             lambda m: "".join("\n" if c == "\n" else " " for c in m.group()),
             "\n".join(line for _, line in block))
-        yield from zip((n for n, _ in block), joined.split("\n"))
+        yield list(zip((n for n, _ in block), joined.split("\n")))
 
     block: list[tuple[int, str]] = []
     for number, line in _prose_lines(text):
@@ -289,12 +296,19 @@ def check_links(root: Path, files: list[str]) -> list[str]:
         if not rel.endswith(".md"):
             continue
         doc = root / rel
-        for number, line in _span_free_lines(doc.read_text(encoding="utf-8", errors="replace")):
-            targets = inline_targets(line)
-            definition = REF_DEF_RE.match(line)
-            if definition:
-                targets.append(ESCAPE_RE.sub(r"\1", definition.group(2)))
-            for target in targets:
+        for block in _paragraphs(doc.read_text(encoding="utf-8", errors="replace")):
+            joined = "\n".join(line for _, line in block)
+            starts = [0]
+            for _, line in block[:-1]:
+                starts.append(starts[-1] + len(line) + 1)
+            # a link's destination may sit on a later line than its text
+            found = [(block[bisect.bisect_right(starts, offset) - 1][0], target)
+                     for offset, target in inline_links(joined)]
+            for number, line in block:
+                definition = REF_DEF_RE.match(line)
+                if definition:
+                    found.append((number, ESCAPE_RE.sub(r"\1", definition.group(2))))
+            for number, target in sorted(found, key=lambda item: item[0]):
                 problem = _link_problem(root, doc, target, cache)
                 if problem:
                     problems.append(f"{rel}:{number}: {problem}")
@@ -395,11 +409,23 @@ def runtime_settings(root: Path, files: list[str]) -> set[str]:
 
 
 def source_defaults(root: Path) -> dict[str, str]:
-    """Literal defaults in server/config.py; a name given two defaults is left out."""
+    """Literal defaults in server/config.py; a name given two defaults is left out.
+
+    Only executable calls count (``_env("NAME", "default")`` and the
+    ``os.environ.get`` / ``os.getenv`` forms), read from the syntax tree, so a
+    call left in a comment or a docstring cannot change the expected default.
+    """
     found: dict[str, set[str]] = {}
-    text = (root / CONFIG_MODULE).read_text(encoding="utf-8")
-    for name, default in DEFAULT_RE.findall(text):
-        found.setdefault(name, set()).add(default)
+    tree = ast.parse((root / CONFIG_MODULE).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and ast.unparse(node.func) in ENV_READERS
+                and len(node.args) == 2 and not node.keywords):
+            continue
+        name, default = node.args
+        if (isinstance(name, ast.Constant) and isinstance(name.value, str)
+                and SETTING_RE.fullmatch(name.value)
+                and isinstance(default, ast.Constant) and isinstance(default.value, str)):
+            found.setdefault(name.value, set()).add(default.value)
     return {name: values.pop() for name, values in found.items() if len(values) == 1}
 
 

@@ -146,6 +146,12 @@ def test_links():
     check("links: a code span wrapped over two lines is code; a list item starts a new "
           "paragraph", only(result, "links", "gone.md") and len(result["links"]) == 2
           and "missing.md" not in str(result), result)
+    result = failures({"README.md": "# Fixture\n\nSee [missing](\n  docs/nope.md\n) and [a long\n"
+                                    "name](docs/gone.md), then [fine](\nREADME.md).\n"})
+    check("links: a destination or link text on the next line of the paragraph is checked",
+          sorted(result.get("links", [])) == ["README.md:3: link to a missing file: docs/nope.md",
+                                              "README.md:5: link to a missing file: docs/gone.md"],
+          result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})
@@ -283,6 +289,11 @@ def test_config():
     example = BASE[".env.example"].replace("TROUBADOUR_PORT=8123", "TROUBADOUR_PORT=80")
     result = failures({".env.example": example})
     check("config: a shown value that differs from the source default fails",
+          only(result, "config", "TROUBADOUR_PORT=80 differs from its default '8123'"), result)
+    code = (BASE["server/config.py"] + "# Previous value: _env(\"TROUBADOUR_PORT\", \"9000\")\n"
+            "\"\"\"Was os.getenv('TROUBADOUR_PORT', '7000').\"\"\"\n")
+    result = failures({"server/config.py": code, ".env.example": example})
+    check("config: a default left in a comment or docstring does not hide a wrong value",
           only(result, "config", "TROUBADOUR_PORT=80 differs from its default '8123'"), result)
     example = BASE[".env.example"].replace("TROUBADOUR_PORT=8123", "# TROUBADOUR_PORT=80")
     result = failures({".env.example": example})
