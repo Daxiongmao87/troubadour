@@ -650,11 +650,17 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
                     prefix.append(f"--working-directory={base}")
                 # systemd-run drops ambient env into the transient unit; forward
                 # signed-tag policy + paths explicitly (no private key).
+                # TROUBADOUR_UPDATE_LAUNCHER_CMD is forwarded too (#52 review):
+                # the updater's own preflight calls detect_install_method(), and
+                # a transient systemd unit carries INVOCATION_ID without
+                # inheriting this variable, so the child rejected a
+                # configuration the parent had just accepted.
                 for _k in ("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS",
                            "TROUBADOUR_UPDATE_ALLOWED_SIGNERS_FILE",
                            "TROUBADOUR_UPDATE_DIR", "TROUBADOUR_DB_PATH",
                            "TROUBADOUR_ANDROID_DIR", "TROUBADOUR_UPDATE_HEALTH_URL",
-                           "TROUBADOUR_UPDATE_RESTART_CMD", "TROUBADOUR_UPDATE_REPO"):
+                           "TROUBADOUR_UPDATE_RESTART_CMD", "TROUBADOUR_UPDATE_REPO",
+                           "TROUBADOUR_UPDATE_LAUNCHER_CMD"):
                     if os.environ.get(_k):
                         prefix.append(f"--setenv={_k}={os.environ[_k]}")
                 prefix.append("--")

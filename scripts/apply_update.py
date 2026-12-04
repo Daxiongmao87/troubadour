@@ -119,10 +119,14 @@ def _verify_tag_signature(repo: Path, tag: str) -> None:
     """
     allowed = _allowed_signers_file()
     # git tag -s signing format; SSH signing avoids GPG keyring management.
-    cmd = ["git", "-C", str(repo),
-           "-c", "gpg.format=ssh",
-           "-c", f"gpg.ssh.allowedSignersFile={allowed}" if allowed else "gpg.ssh.allowedSignersFile=",
-           "verify-tag", tag]
+    # With no allowed-signers file the -c is omitted entirely (#52 review): an
+    # empty gpg.ssh.allowedSignersFile= value is a config assignment git
+    # tolerates inconsistently across versions. No file also means no trusted
+    # signer, so verify-tag still fails closed.
+    cmd = ["git", "-C", str(repo), "-c", "gpg.format=ssh"]
+    if allowed:
+        cmd += ["-c", f"gpg.ssh.allowedSignersFile={allowed}"]
+    cmd += ["verify-tag", tag]
     r = _run_cmd(cmd, repo, timeout=15)
     if r.returncode != 0:
         # Distinguish 'not signed' vs 'bad signature' vs 'untrusted signer'
@@ -164,8 +168,14 @@ def _run_migrations(db_path: Path, repo: Path) -> None:
 
 
 def apply_update(repo: Path, tag: str, job_id: str) -> int:
-    """Execute one locked, durable, rollback-capable update."""
-    repo = repo.resolve()
+    """Hold the updater lock for exactly one update attempt (#52 review).
+
+    Acquisition and release live here, in one try/finally, so that no exit path
+    can leave the descriptor open and the lock held. Previously the release was
+    attached to the inner try, so a failure in the setup between ``flock`` and
+    that try -- read_state, the state dict, path resolution -- returned or
+    raised without unlocking. 2 means another updater holds the lock.
+    """
     lp = updater.lock_path()
     fd = os.open(str(lp), os.O_CREAT | os.O_RDWR, 0o600)
     try:
@@ -173,7 +183,18 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
     except BlockingIOError:
         os.close(fd)
         return 2
+    try:
+        return _apply_update_locked(repo, tag, job_id)
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
+
+def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
+    """One update attempt, called by apply_update with the lock held."""
+    repo = repo.resolve()
     state = updater.read_state()
     if state.get("job_id") != job_id:
         state = {
@@ -199,7 +220,8 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
     android_dir = Path(os.environ.get("TROUBADOUR_ANDROID_DIR", str(repo / "data" / "android"))).resolve()
     health_url = os.environ.get("TROUBADOUR_UPDATE_HEALTH_URL", "http://127.0.0.1:8123/healthz").strip()
     health_timeout = float(os.environ.get("TROUBADOUR_UPDATE_HEALTH_TIMEOUT_S", "30"))
-    restart_cmd = os.environ.get("TROUBADOUR_UPDATE_RESTART_CMD", "").strip()
+    restart_cmd_raw = os.environ.get("TROUBADOUR_UPDATE_RESTART_CMD", "")
+    restart_cmd = restart_cmd_raw.strip()
     skip_deps = os.environ.get("TROUBADOUR_UPDATE_SKIP_DEPS", "").lower() in ("1", "true", "yes")
     skip_health = os.environ.get("TROUBADOUR_UPDATE_SKIP_HEALTH", "").lower() in ("1", "true", "yes")
 
@@ -229,6 +251,15 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
              log_line=f"Preflight on {repo} for verified tag {tag}")
         if updater.parse_semver(tag) is None:
             raise RuntimeError(f"Refusing non-SemVer tag {tag!r}")
+        # A value that is set but only whitespace is a configuration error, not
+        # "no restart needed": truthiness on the stripped value used to skip the
+        # restart step silently and report success while the old code kept
+        # serving (#52 review). Checked in preflight, before anything is
+        # mutated, so the reason is recorded instead of surfacing as "interrupted".
+        if restart_cmd_raw and not restart_cmd:
+            raise RuntimeError(
+                "TROUBADOUR_UPDATE_RESTART_CMD is set but blank/whitespace-only; "
+                "set it to an executable plus literal arguments, or unset it.")
         compat = updater.detect_install_method(repo)
         if not compat["supported"]:
             raise RuntimeError(compat["reason"])
@@ -426,11 +457,6 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
             )
         updater.write_state(state)
         return 1
-    finally:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        finally:
-            os.close(fd)
 
 
 def main(argv: list[str] | None = None) -> int:
