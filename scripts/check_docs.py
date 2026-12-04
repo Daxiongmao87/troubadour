@@ -50,6 +50,7 @@ LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)")
 QUOTE_PREFIX_RE = re.compile(r"^(?: {0,3}> ?)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")  # ``a ` b`` is one span
+CODE_SPAN_MULTILINE_RE = re.compile(CODE_SPAN_RE.pattern, re.DOTALL)
 BACKTICK_RE = re.compile(r"`([^`\s]+)`")
 HEADING_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)\s*$")
@@ -226,7 +227,7 @@ def anchors(text: str) -> set[str]:
             paragraph = []  # a fence sat between: no paragraph carries over
         last = number
         found.update(HTML_ANCHOR_RE.findall(line))
-        match = HEADING_RE.match(line)
+        match = HEADING_RE.match(_container_content(line))
         if match:
             add(match.group(2))
             paragraph = []
@@ -240,6 +241,38 @@ def anchors(text: str) -> set[str]:
     return found
 
 
+def _container_content(line: str) -> str:
+    """``line`` without blockquote ``>`` prefixes and a list marker: ``> ## A`` -> ``## A``."""
+    content = QUOTE_PREFIX_RE.sub("", line)
+    item = LIST_ITEM_RE.match(content)
+    return content[item.end():].lstrip() if item else content
+
+
+def _span_free_lines(text: str):
+    """Prose lines with code spans blanked, including spans that wrap onto the next line.
+
+    Consecutive non-blank lines form a paragraph (a list item or heading starts
+    a new one); spans are matched across the whole paragraph, then the lines
+    are handed back with their own numbers.
+    """
+    def flush(block):
+        joined = CODE_SPAN_MULTILINE_RE.sub(
+            lambda m: "".join("\n" if c == "\n" else " " for c in m.group()),
+            "\n".join(line for _, line in block))
+        yield from zip((n for n, _ in block), joined.split("\n"))
+
+    block: list[tuple[int, str]] = []
+    for number, line in _prose_lines(text):
+        starts_block = LIST_ITEM_RE.match(line) or HEADING_RE.match(line)
+        if not line.strip() or starts_block or (block and number != block[-1][0] + 1):
+            yield from flush(block)
+            block = []
+            if not line.strip():
+                continue
+        block.append((number, line))
+    yield from flush(block)
+
+
 def check_links(root: Path, files: list[str]) -> list[str]:
     """Inline links and reference definitions (``[ref]: path#frag``) must resolve."""
     problems = []
@@ -248,8 +281,8 @@ def check_links(root: Path, files: list[str]) -> list[str]:
         if not rel.endswith(".md"):
             continue
         doc = root / rel
-        for number, line in _prose_lines(doc.read_text(encoding="utf-8", errors="replace")):
-            targets = inline_targets(CODE_SPAN_RE.sub("", line))
+        for number, line in _span_free_lines(doc.read_text(encoding="utf-8", errors="replace")):
+            targets = inline_targets(line)
             definition = REF_DEF_RE.match(line)
             if definition:
                 targets.append(definition.group(2))

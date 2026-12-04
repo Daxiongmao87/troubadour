@@ -134,6 +134,17 @@ def test_links():
                                     "``a ` b`` and [real](docs/guide.md#first-steps).\n"})
     check("links: a double-backtick code span is code; a heading indented 1-3 spaces "
           "is a heading", result == {}, result)
+    result = failures({"README.md": "# Fixture\n\nUse `example Markdown:\n[example](missing.md)` "
+                                    "here, then [bad](gone.md).\n- item `a\n- item b "
+                                    "[bad2](gone2.md) `c\n"})
+    check("links: a code span wrapped over two lines is code; a list item starts a new "
+          "paragraph", only(result, "links", "gone.md") and len(result["links"]) == 2
+          and "missing.md" not in str(result), result)
+    result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
+                                    "[b](docs/guide.md#later)\n"})
+    check("links: a heading inside a blockquote or list item answers a fragment",
+          result == {}, result)
     result = failures({"README.md": "# Fixture\n\n<!--\n[Old guide](docs/retired.md)\n"
                                     "`server/retired.py`\n-->\nText <!-- [x](gone.md) --> "
                                     "and `<!--` in code, then [y](missing.md).\n"})
