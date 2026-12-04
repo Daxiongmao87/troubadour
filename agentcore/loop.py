@@ -110,8 +110,8 @@ def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
     return len(messages) - 1
 
 
-def _vision_mode(cfg) -> str:
-    """gh #45: the tri-state vision gate. Maps the legacy boolean
+def _vision_setting(cfg) -> str:
+    """gh #45: the tri-state vision setting. Maps the legacy boolean
     (True -> auto, False -> off) so cfg dicts written before the
     setting keep behaving; unknown values degrade to auto."""
     v = cfg.get("vision", "auto")
@@ -120,6 +120,26 @@ def _vision_mode(cfg) -> str:
     if v is False:
         return "off"
     return v if v in ("off", "auto", "on") else "auto"
+
+
+def _vision_mode(cfg) -> str:
+    """The vision gate as it applies to this request: the setting, except
+    that gh #6 resolves ``auto`` to ``off`` once the endpoint is known not
+    to take images (it rejected them, or /models says so; see
+    :func:`agentcore.client.vision_known`). Only cached knowledge is read
+    here, never the network. Without that, ``auto`` kept attaching images
+    an endpoint had already refused, paying one failed call per turn, and
+    the prompt kept promising frames that would be stripped."""
+    v = _vision_setting(cfg)
+    if v == "auto" and client.vision_known(cfg) is False:
+        return "off"
+    return v
+
+
+def _vision_why(cfg) -> str:
+    """Why frames are off, for the prompt: the account's setting, or an
+    endpoint that does not take images (gh #6)."""
+    return "setting" if _vision_setting(cfg) == "off" else "endpoint"
 
 
 def _attach_turn_images(messages, head, turns, store, emit) -> None:
@@ -290,6 +310,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     system = {"role": "system",
               "content": prompts.system(user_id, store,
                                         vision=_vision_mode(cfg),
+                                        vision_why=_vision_why(cfg),
                                         web=cfg.get("_web") is not None,
                                         capabilities=cfg.get("_engine") is not None)}
     if cfg.get("_project_brief"):
@@ -418,13 +439,17 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             check_stream_stop()
         except client.LLMError as exc:
             blocks.end(discard=True)
-            if (_vision_mode(cfg) == "auto" and not img_stripped
+            if (_vision_setting(cfg) == "auto" and not img_stripped
                     and _has_img_parts(messages)
                     and "LLM HTTP 4" in str(exc)
                     and re.search(r"image|modality|vision|multimodal",
                                   str(exc).lower())):
                 _strip_img_parts(messages)
                 img_stripped = True
+                # gh #6: remember it. Later rounds of this turn and later
+                # turns resolve auto to off for this endpoint, so no frame
+                # is attached again only to be refused again.
+                client.vision_rejected(cfg)
                 emit("status", {"text": "model rejected images — "
                                         "sent text only"})
                 # The user was told; the model was not, and replay will not

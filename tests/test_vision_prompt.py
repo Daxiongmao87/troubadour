@@ -22,6 +22,18 @@ Expected values, written before the fix:
    the note has to persist or the model forgets and the user is talking to a
    blind model neither of them knows about).
 
+4. a refusal is remembered (issue #6 item 4) - after the endpoint rejects
+   images, a second desktop action in the SAME turn attaches no frame (it
+   used to attach one, get refused again with no recovery left, and fail the
+   turn), and the NEXT turn sends no image and its prompt says the model
+   cannot see because the endpoint does not take images (it used to promise
+   frames, attach them, and pay a refused call every turn).
+5. the cheap probe (issue #6 item 4) - when GET /models says the model's
+   input is text only, an ``auto`` turn is told it cannot see and sends no
+   image from the first request, with no refused call; when it lists image
+   input, or says nothing, frames are claimed as before. The account's
+   setting still wins: ``on`` is never turned off by metadata.
+
 Script-style: PASS/FAIL per check, non-zero exit on any FAIL. Pure store +
 loop + a scripted client; no network.
 """
@@ -142,6 +154,109 @@ loop.run_turn(uid, chat_b, "what is on the screen now?", store=store, sandbox=Sa
 later = "\n".join(str(m.get("content")) for m in SEEN[0] if m.get("role") == "user")
 check("3b. a LATER turn still carries it (replay would otherwise forget)",
       "text-only" in later, later[-200:])
+
+# ---- 4. a refusal is remembered
+client.reset_window_cache()
+CALLS: list[bool] = []                           # per request: carried an image?
+orig_fake = client.chat
+
+
+def fake2(cfg, messages, tools=None, on_delta=None, **kw):
+    if not tools:
+        return {"content": "summary", "reasoning": None, "tool_calls": [], "usage": {}}
+    SEEN.append(json.loads(json.dumps(messages)))
+    has_img = any(isinstance(m.get("content"), list)
+                  and any(p.get("type") == "image_url" for p in m["content"]) for m in messages)
+    CALLS.append(has_img)
+    if has_img:
+        raise client.LLMError("LLM HTTP 400: this model does not support image input")
+    n_tool = sum(1 for m in messages if m.get("role") == "tool")
+    last = next((str(m.get("content")) for m in reversed(messages)
+                 if m.get("role") == "user" and "[harness" not in str(m.get("content"))), "")
+    if "two screenshots" in last and n_tool < 2:
+        return {"content": None, "reasoning": None, "usage": {},
+                "tool_calls": [{"id": f"s{n_tool}", "name": "desktop.screenshot",
+                                "arguments": "{}"}]}
+    return {"content": "done", "reasoning": None, "tool_calls": [], "usage": {}}
+
+
+client.chat = fake2
+chat_c = store.chat_create(uid, "c", "side")["id"]
+turn(chat_c, "take two screenshots", "auto")
+errs = [e for e in store.events_after(chat_c, 0) if e["type"] == "error"]
+check("4a. after a refusal, a later desktop action in the same turn attaches no frame",
+      CALLS.count(True) == 1 and len(CALLS) >= 3 and not errs,
+      f"calls={CALLS} errors={[e.get('payload') for e in errs]}")
+CALLS.clear()
+turn(chat_c, "what do you see now?", "auto")
+sys2 = str(SEEN[0][0].get("content"))
+check("4b. the next turn sends no image and pays no refused call",
+      CALLS and not any(CALLS), f"calls={CALLS}")
+check("4c. the next turn's prompt says it cannot see, because of the endpoint",
+      "cannot see" in sys2.lower() and "does not accept images" in sys2
+      and "auto-attached" not in sys2, sys2[300:520])
+on_cfg = dict(store.settings_get(uid), vision="on")
+check("4d. vision on is not overridden by a remembered refusal",
+      loop._vision_mode(on_cfg) == "on")
+client.chat = orig_fake
+
+# ---- 5. the /models probe
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
+import threading  # noqa: E402
+
+
+class Models(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"data": [
+            {"id": "txt", "architecture": {"input_modalities": ["text"]}},
+            {"id": "img", "architecture": {"input_modalities": ["text", "image"]}},
+            {"id": "mod", "architecture": {"modality": "text->text"}},
+            {"id": "lite", "supports_vision": False},
+            {"id": "ollama", "capabilities": ["completion", "vision"]},
+            {"id": "bare"},
+        ]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Models)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{srv.server_address[1]}/v1"
+client.reset_window_cache()
+seen = {m: client.discover_capabilities({"base_url": base, "model": m}).get("vision")
+        for m in ("txt", "img", "mod", "lite", "ollama", "bare")}
+check("5a. /models modality metadata is read, and absent metadata stays unknown",
+      seen == {"txt": False, "img": True, "mod": False, "lite": False,
+               "ollama": True, "bare": None}, seen)
+
+CALLS.clear()
+client.chat = fake2                              # refuses any image
+store.settings_put(uid, {"base_url": base, "model": "txt", "api_key": "k",
+                         "context_window": 24000})
+chat_d = store.chat_create(uid, "d", "side")["id"]
+turn(chat_d, "take two screenshots", "auto")
+sys3 = str(SEEN[0][0].get("content"))
+check("5b. a text-only model per /models: auto sends no image, no refused call",
+      CALLS and not any(CALLS), f"calls={CALLS}")
+check("5c. ... and is told from the first request that it cannot see",
+      "does not accept images" in sys3 and "auto-attached" not in sys3, sys3[300:520])
+img_cfg = {"base_url": base, "model": "img", "vision": "auto"}
+bare_cfg = {"base_url": base, "model": "bare", "vision": "auto"}
+check("5d. an image model, or one with no metadata, keeps auto (frames claimed)",
+      loop._vision_mode(img_cfg) == "auto" and loop._vision_mode(bare_cfg) == "auto"
+      and "auto-attached" in prompts.system(uid, store, vision=loop._vision_mode(img_cfg)))
+check("5e. the account setting wins: on stays on, off says the setting is off",
+      loop._vision_mode({"base_url": base, "model": "txt", "vision": "on"}) == "on"
+      and "vision setting is off" in prompts.system(uid, store, vision="off",
+                                                    vision_why="setting"))
+client.chat = orig_fake
+srv.shutdown()
 
 failed = [n for n, ok in RESULTS if not ok]
 print(f"TOTAL {len(RESULTS)} FAIL {len(failed)}")

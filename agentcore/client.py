@@ -37,6 +37,11 @@ _WINDOW_FIELDS = ("n_ctx", "max_model_len", "max_context_length",
 #: Output-token ceiling fields sniffed from /models metadata (#42).
 _OUTPUT_FIELDS = ("max_output_tokens", "max_completion_tokens",
                   "max_tokens")
+#: gh #6: endpoints that answered an image-bearing request with a 4xx
+# naming images, (base_url, model) -> expires_at. A learned "no" lives
+# as long as a discovered window: the model behind a name can change.
+_VISION_LOCK = threading.Lock()
+_vision_rejected: dict = {}
 
 
 def reset_usage_rejections():
@@ -49,6 +54,65 @@ def reset_window_cache():
     """Forget every cached /models window verdict (tests)."""
     with _WINDOW_LOCK:
         _windows.clear()
+    with _VISION_LOCK:
+        _vision_rejected.clear()
+
+
+def _sniff_vision(sources):
+    """gh #6: True/False when /models metadata says whether the model takes
+    image input, None when it says nothing. Sniffs, never assumes: the
+    OpenRouter ``architecture`` block (``input_modalities`` list, or the
+    ``modality`` string "text+image->text"), a top-level
+    ``input_modalities``, LiteLLM's ``supports_vision``, and a
+    ``capabilities`` list or dict naming vision."""
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        arch = src.get("architecture")
+        for holder in (arch, src):
+            if not isinstance(holder, dict):
+                continue
+            mods = holder.get("input_modalities")
+            if isinstance(mods, list) and mods:
+                return any(str(m).lower() == "image" for m in mods)
+            mod = holder.get("modality")
+            if isinstance(mod, str) and "->" in mod:
+                return "image" in mod.split("->", 1)[0].lower()
+        sv = src.get("supports_vision")
+        if isinstance(sv, bool):
+            return sv
+        caps = src.get("capabilities")
+        if isinstance(caps, list) and caps:
+            return any(str(c).lower() == "vision" for c in caps)
+        if isinstance(caps, dict) and isinstance(caps.get("vision"), bool):
+            return caps["vision"]
+    return None
+
+
+def vision_rejected(cfg) -> None:
+    """gh #6: remember that this endpoint refused image input, so later
+    requests and turns stop sending it images (and stop telling the model
+    they arrive) instead of failing once more per turn."""
+    key = (_bkey(cfg), str(cfg.get("model", "")))
+    with _VISION_LOCK:
+        _vision_rejected[key] = time.time() + _WINDOW_TTL
+
+
+def vision_known(cfg):
+    """gh #6: what is known, without any network call, about whether cfg's
+    model takes images: False if it rejected them or /models says it does
+    not, True if /models says it does, None when nothing is known."""
+    key = (_bkey(cfg), str(cfg.get("model", "")))
+    now = time.time()
+    with _VISION_LOCK:
+        until = _vision_rejected.get(key)
+        if until is not None and until > now:
+            return False
+    with _WINDOW_LOCK:
+        hit = _windows.get(key)
+        if hit is not None and hit[1] > now:
+            return hit[0].get("vision")
+    return None
 
 
 def _bkey(cfg):
@@ -134,14 +198,16 @@ def _first_pos_int(sources, fields):
 
 
 def _probe_capabilities(cfg, timeout):
-    """One GET /models probe -> {"context_window", "max_output_tokens"}.
+    """One GET /models probe -> {"context_window", "max_output_tokens",
+    "vision"}.
 
     Sniffs, never assumes or fabricates: checks ``meta``, ``top_provider``
     and the top-level entry for known capability fields. Malformed JSON,
     timeouts, 401s and missing entries return None values: discovery is
     best-effort and must never break a turn (#58, #42).
     """
-    empty = {"context_window": None, "max_output_tokens": None}
+    empty = {"context_window": None, "max_output_tokens": None,
+             "vision": None}
     try:
         url = cfg["base_url"].rstrip("/") + "/models"
         _guard_url(cfg, url)
@@ -160,19 +226,22 @@ def _probe_capabilities(cfg, timeout):
         top_provider = entry.get("top_provider")
         win = _first_pos_int((meta, top_provider, entry), _WINDOW_FIELDS)
         out = _first_pos_int((meta, top_provider, entry), _OUTPUT_FIELDS)
-        return {"context_window": win, "max_output_tokens": out}
+        return {"context_window": win, "max_output_tokens": out,
+                "vision": _sniff_vision((meta, entry))}
     return empty
 
 
 def discover_capabilities(cfg, timeout=5):
-    """Best-effort model capabilities (``context_window``, ``max_output_tokens``).
+    """Best-effort model capabilities (``context_window``, ``max_output_tokens``,
+    ``vision``).
 
     Cached per (base_url, model): hits for an hour, misses for five minutes.
     Unknown capabilities stay ``None`` rather than being fabricated (#42).
     """
     base, model = _bkey(cfg), str(cfg.get("model", ""))
     if not base or not model:
-        return {"context_window": None, "max_output_tokens": None}
+        return {"context_window": None, "max_output_tokens": None,
+                "vision": None}
     key = (base, model)
     now = time.time()
     with _WINDOW_LOCK:
@@ -180,7 +249,8 @@ def discover_capabilities(cfg, timeout=5):
         if hit is not None and hit[1] > now:
             return dict(hit[0])
     caps = _probe_capabilities(cfg, timeout)
-    found = bool(caps.get("context_window") or caps.get("max_output_tokens"))
+    found = bool(caps.get("context_window") or caps.get("max_output_tokens")
+                 or caps.get("vision") is not None)
     with _WINDOW_LOCK:
         _windows[key] = (caps, now + (_WINDOW_TTL if found else _MISS_TTL))
     return dict(caps)

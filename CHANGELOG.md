@@ -70,6 +70,15 @@ fix bumps the patch.
   item count** (`show_feed_count`).
 
 ### Fixed
+- **Vision `auto` learns when the model cannot see (`#6`):** an endpoint that
+  refuses image input is remembered (per base URL and model, for an hour), so
+  a second desktop action in the same turn no longer attaches a frame that is
+  refused again and fails the turn, and later turns send no images and tell
+  the model it cannot see because the endpoint does not accept images. The
+  cached `GET /models` discovery now also reads whether the model takes images
+  (`architecture.input_modalities` or `modality`, `supports_vision`,
+  `capabilities`); a model listed as text only gets the "cannot see" prompt
+  from its first request. Vision `on` and `off` are never changed by either.
 - **A tool call written as plain text no longer ends the turn (`#21`):** the
   agent gets one resend that carries its own text and a note naming the
   mistake, and the note is stored as a kept engine row so later turns know the

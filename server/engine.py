@@ -366,6 +366,18 @@ class Engine(ProjectSupervisor):
                       {"text": "set the LLM base URL and model in Settings"})
             self._release(chat_id)
             return
+        if cfg.get("vision", "auto") not in (False, "off", "on"):
+            # gh #6: the cheap capability probe for vision "auto". The
+            # cached GET /models discovery (the same call that finds the
+            # window) also says, when the endpoint publishes it, whether
+            # the model takes images; the loop reads only that cache, so a
+            # model known to be text-only is told it cannot see from the
+            # first request instead of after a refused one.
+            from agentcore import client  # lazy, as with run_turn above
+            try:
+                client.discover_capabilities(cfg)
+            except Exception:  # noqa: BLE001 -- best-effort by contract
+                pass
         try:
             self.manager.ensure(user_id)
         except Exception as exc:  # noqa: BLE001 - surface sandbox failure
