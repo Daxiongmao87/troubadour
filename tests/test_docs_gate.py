@@ -129,6 +129,11 @@ def test_links():
                                     "[b](docs/guide.md#First-Steps)\n"})
     check("links: an <a id> keeps its case; a heading anchor matches any case",
           result == {}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n   ## First steps\n",
+                       "README.md": "# Fixture\n\nUse ``[example](missing.md)`` as syntax, "
+                                    "``a ` b`` and [real](docs/guide.md#first-steps).\n"})
+    check("links: a double-backtick code span is code; a heading indented 1-3 spaces "
+          "is a heading", result == {}, result)
     result = failures({"README.md": "# Fixture\n\n## Setup\n\n[second](#setup-1)\n"})
     check("links: -1 suffix only exists for a repeated heading",
           only(result, "links", "#setup-1"), result)
