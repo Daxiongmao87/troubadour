@@ -178,6 +178,17 @@ def test_config():
     result = failures({".env.example": example})
     check("config: an example value for an empty default must be commented out",
           only(result, "config", "show an example commented out"), result)
+    for shown in ("export TROUBADOUR_PORT=80", "TROUBADOUR_PORT = 80",
+                  "export TROUBADOUR_PORT = '80'"):
+        example = BASE[".env.example"].replace("TROUBADOUR_PORT=8123", shown)
+        result = failures({".env.example": example})
+        check(f"config: {shown!r} is read as the loader reads it and differs from the default",
+              only(result, "config", "TROUBADOUR_PORT=80 differs"), result)
+    for shown in ('TROUBADOUR_PORT="8123"', "export TROUBADOUR_PORT = '8123'"):
+        example = BASE[".env.example"].replace("TROUBADOUR_PORT=8123", shown)
+        result = failures({".env.example": example})
+        check(f"config: {shown!r} is the default once quotes and export are read",
+              result == {}, result)
     code = BASE["server/config.py"].replace(
         "MSG = f\"TROUBADOUR_PORT", "MSG = f\"TROUBADOUR_UNREAD")
     result = failures({"server/config.py": code})

@@ -55,7 +55,6 @@ SETTING_LITERAL_RE = re.compile(r"[\"'](TROUBADOUR_[A-Z0-9_]+)[\"']")
 DEFAULT_RE = re.compile(
     r"(?:_env|os\.environ\.get|os\.getenv)\(\s*[\"'](TROUBADOUR_[A-Z0-9_]+)[\"']"
     r"\s*,\s*[\"']([^\"']*)[\"']\s*\)")
-VALUE_LINE_RE = re.compile(r"^(#\s*)?(TROUBADOUR_[A-Z0-9_]+)=(\S*)\s*$")
 
 
 def tracked_files(root: Path) -> list[str]:
@@ -210,6 +209,32 @@ def source_defaults(root: Path) -> dict[str, str]:
     return {name: values.pop() for name, values in found.items() if len(values) == 1}
 
 
+def assignment(line: str):
+    """(commented, name, value) for a setting line, parsed as the loader does.
+
+    ``server/config.py: _load_env_file`` accepts an ``export`` prefix, spaces
+    around ``=`` and one layer of quotes, so the gate reads a value the same
+    way: ``TROUBADOUR_PORT="8123"`` is the default and ``export
+    TROUBADOUR_PORT = 80`` is not. A commented line is an example only when its
+    value is one token; ``# TROUBADOUR_X=/path names a file`` is prose.
+    """
+    text = line.strip()
+    commented = text.startswith("#")
+    if commented:
+        text = text.lstrip("#").strip()
+    if text.startswith("export "):
+        text = text[len("export "):].lstrip()
+    key, sep, value = text.partition("=")
+    key, value = key.strip(), value.strip()
+    if not sep or not re.fullmatch(r"TROUBADOUR_[A-Z0-9_]+", key):
+        return None
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    elif commented and re.search(r"\s", value):
+        return None
+    return commented, key, value
+
+
 def check_config(root: Path, files: list[str]) -> list[str]:
     for required in (ENV_EXAMPLE, CONFIG_MODULE):
         if not (root / required).is_file():
@@ -224,10 +249,10 @@ def check_config(root: Path, files: list[str]) -> list[str]:
                  for name in sorted(documented - read)]
     defaults = source_defaults(root)
     for number, line in enumerate(example.splitlines(), 1):
-        match = VALUE_LINE_RE.match(line.strip())
-        if not match or match.group(2) not in defaults:
+        parsed = assignment(line)
+        if not parsed or parsed[1] not in defaults:
             continue
-        commented, name, value = match.groups()
+        commented, name, value = parsed
         default = defaults[name]
         if value == default or (commented and default == ""):
             continue
