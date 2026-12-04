@@ -73,6 +73,12 @@ jobs:
       - name: Load or build the Android images
         run: |
           dir="$RUNNER_TEMP/android-images"
+          # loaded images 10 GB + archive 2.8 GB + emulator data (README "In CI")
+          avail=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          if [ "$avail" -lt 15 ]; then
+            echo "::error::Only ${avail} GB free on /: the Android images need 15 GB or more (android/qa/README.md)."
+            exit 1
+          fi
           if [ -f "$dir/images.tar.zst" ]; then
             zstd -dc "$dir/images.tar.zst" | docker load
           else
