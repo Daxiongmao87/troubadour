@@ -133,7 +133,7 @@ def _fence(line: str, nested: bool):
     return (match.group(1), match.group(2)) if match else None
 
 
-def code_spans(text: str) -> list[tuple[int, int]]:
+def code_spans(text: str, comments: bool = False) -> list[tuple[int, int]]:
     """(start, end) of each code span, found as CommonMark does.
 
     A backtick run opens a span unless it is escaped (``\\```), and only a run
@@ -142,6 +142,10 @@ def code_spans(text: str) -> list[tuple[int, int]]:
     """
     spans, i, size = [], 0, len(text)
     while i < size:
+        if comments and text.startswith("<!--", i):  # with comments: the leftmost wins
+            close = text.find("-->", i + 4)
+            i = size if close < 0 else close + 3
+            continue
         if text[i] == "\\" and i + 1 < size and text[i + 1] in ASCII_PUNCTUATION:
             i += 2  # an escaped character, a backtick included
             continue
@@ -177,12 +181,53 @@ def sub_code_spans(text: str, replace) -> str:
     return "".join(out) + text[last:]
 
 
-def _uncomment(line: str, in_comment: bool) -> tuple[str, bool]:
+def _span_ranges(lines: list[str]) -> list[list[tuple[int, int]]]:
+    """Per line, its code-span ranges, found across the paragraph (a span may wrap)."""
+    ranges: list[list[tuple[int, int]]] = [[] for _ in lines]
+    block: list[int] = []
+
+    def flush():
+        joined = "\n".join(lines[i] for i in block)
+        offset, starts = 0, []
+        for i in block:
+            starts.append(offset)
+            offset += len(lines[i]) + 1
+        for start, end in code_spans(joined, comments=True):
+            for i, line_start in zip(block, starts):
+                line_end = line_start + len(lines[i])
+                if start < line_end and end > line_start:
+                    ranges[i].append((max(start, line_start) - line_start,
+                                      min(end, line_end) - line_start))
+        block.clear()
+
+    for index, line in enumerate(lines):
+        body = QUOTE_PREFIX_RE.sub("", line)
+        content = _container_content(line)
+        alone = FENCE_RE.match(content) or HEADING_RE.match(content)
+        if (not body.strip() or alone or LIST_ITEM_RE.match(body)
+                or HTML_RAW_START_RE.match(content) or HTML_BLOCK_START_RE.match(content)):
+            flush()  # a paragraph ends, or a new block starts here
+        if body.strip():
+            block.append(index)
+            if alone:
+                flush()
+    flush()
+    return ranges
+
+
+def _uncomment(line: str, in_comment: bool,
+               spans: list[tuple[int, int]] | None = None) -> tuple[str, bool]:
     """``line`` without its HTML comment parts, and whether a comment is still open.
 
     A ``<!--`` or ``-->`` inside a code span is text, not a comment marker.
+    ``spans`` are the line's code spans when they were found across lines.
     """
-    masked = sub_code_spans(line, lambda span: " " * len(span))  # same offsets
+    if spans is None:
+        masked = sub_code_spans(line, lambda span: " " * len(span))  # same offsets
+    else:
+        masked = line
+        for start, end in spans:
+            masked = masked[:start] + " " * (end - start) + masked[end:]
     kept, i = [], 0
     while True:
         if in_comment:
@@ -217,9 +262,12 @@ def _prose_lines(text: str, keep_html: bool = False):
     list_indent = 0  # where the latest list item's content starts
     fence_quoted, fence_indent = False, 0  # the container a fence opened in
     quote_list_indent = None  # the same, for a list item inside a blockquote
+    html_indent = 0  # the content indent of the list item an HTML block sits in
     nested_fence = indented = in_list = in_comment = html_comment = html_quoted = False
     blank_before = True
-    for number, line in enumerate(text.splitlines(), 1):
+    raw_lines = text.splitlines()
+    spans = _span_ranges(raw_lines)
+    for number, line in enumerate(raw_lines, 1):
         if fence is not None:
             close = _fence(line, nested_fence)
             if (close and close[0][0] == fence[0] and len(close[0]) >= len(fence)
@@ -251,15 +299,31 @@ def _prose_lines(text: str, keep_html: bool = False):
             if code and blank_before:
                 indented = True
                 continue
-        if html_end is not None and html_quoted and not quoted:
-            html_end, html_comment = None, False  # the quote ended, and its HTML block with it
-        blank = not body.strip()  # an HTML block is read inside its blockquote
-        deep = body.startswith(("    ", "\t"))
+        # an HTML block is read inside its blockquote or list item, and ends with it
+        target, item_indent = body, 0
+        spaces = len(body) - len(body.lstrip(" "))
+        html_item = LIST_ITEM_RE.match(body)
+        if html_item:
+            rest = body[html_item.end():]
+            target = rest
+            item_indent = len(body) - len(rest.lstrip()) if rest.strip() else html_item.end()
+        elif in_list and not quoted and spaces >= list_indent:
+            target, item_indent = body[list_indent:], list_indent
+        if html_end is not None and (
+                (html_quoted and not quoted)
+                or (html_indent and body.strip() and spaces < html_indent)):
+            html_end, html_comment = None, False
+        blank = not body.strip()
+        deep = target.startswith(("    ", "\t"))
         if html_end is None and not in_comment and not deep:
-            if HTML_RAW_START_RE.match(body):
-                html_end, html_quoted = HTML_RAW_END_RE, quoted
-            elif HTML_BLOCK_START_RE.match(body):
-                html_end, html_quoted = "blank", quoted
+            if HTML_RAW_START_RE.match(target):
+                html_end = HTML_RAW_END_RE
+            elif HTML_BLOCK_START_RE.match(target):
+                html_end = "blank"
+            if html_end is not None:
+                html_quoted, html_indent = quoted, item_indent
+                if html_item:
+                    in_list, list_indent = True, item_indent
         if html_end is not None:
             # An HTML block is read before comment markers: a <!-- in it stays
             # in the block and cannot hide what follows the block.
@@ -277,7 +341,7 @@ def _prose_lines(text: str, keep_html: bool = False):
                     yield number, kept
                 continue
         was_comment = in_comment
-        line, in_comment = _uncomment(line, in_comment)
+        line, in_comment = _uncomment(line, in_comment, spans[number - 1])
         if was_comment and in_comment:
             continue  # the whole line is inside a comment
         blank = not line.strip()
@@ -438,22 +502,36 @@ def _definitions(block: list[tuple[int, str]]) -> list[tuple[list[int], int, re.
 
     A definition may sit in a blockquote or list item, put its destination on
     the next line, and put its title on the line after that.
+
+    A definition cannot interrupt a paragraph: once prose has started, a line
+    that looks like one is text, until a bare ``>`` or a deeper blockquote
+    starts a new paragraph.
     """
     found = []
     content = [_container_content(line) for _, line in block]
-    for index, (number, _) in enumerate(block):
-        line, lines = content[index], [index]
+    depth = [QUOTE_PREFIX_RE.match(line).group().count(">") if QUOTE_PREFIX_RE.match(line)
+             else 0 for _, line in block]
+    index, prose = 0, False
+    while index < len(block):
+        number, line, lines = block[index][0], content[index], [index]
+        if not line.strip() or (index and depth[index] > depth[index - 1]):
+            prose = False  # a new paragraph starts here
+        if not line.strip():
+            index += 1
+            continue
         if REF_LABEL_ONLY_RE.match(line) and index + 1 < len(block):
             line += " " + content[index + 1].lstrip()  # destination wrapped
             lines.append(index + 1)
-        definition = REF_DEF_RE.match(line)
+        definition = None if prose else REF_DEF_RE.match(line)
         if not definition:
+            prose, index = True, index + 1
             continue
         after = lines[-1] + 1
         if (not line[definition.end():].strip() and after < len(block)
                 and content[after].lstrip()[:1] in ("\"", "'", "(")):
             lines.append(after)  # its title, on the next line
         found.append((lines, number, definition))
+        index = lines[-1] + 1
     return found
 
 

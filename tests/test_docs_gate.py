@@ -278,6 +278,18 @@ def test_links():
                                     "[ok](#real)\n"})
     check("links: an <a id> shown in a code span is no anchor; in an HTML block it is",
           result == {"links": ["README.md:5: no heading for #not-real in #not-real"]}, result)
+    result = failures({"README.md": "# Fixture\n\nExample: `some code\nstill <!-- literal comment`\n\n"
+                                    "[broken](missing.md)\n"})
+    check("comments: a <!-- inside a code span that wraps a line is text",
+          result == {"links": ["README.md:6: link to a missing file: missing.md"]}, result)
+    result = failures({"README.md": "# Fixture\n\n- <pre>\n  [example](missing.md)\n  </pre>\n\n"
+                                    "  Then [real](gone.md).\n"})
+    check("html blocks: an HTML block inside a list item is read inside the item",
+          result == {"links": ["README.md:7: link to a missing file: gone.md"]}, result)
+    result = failures({"README.md": "# Fixture\n\nSome prose\n[example]: missing.md\n\n"
+                                    "[real]: gone.md\n"})
+    check("links: a reference definition cannot interrupt a paragraph",
+          result == {"links": ["README.md:6: link to a missing file: gone.md"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})
