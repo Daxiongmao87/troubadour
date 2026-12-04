@@ -471,6 +471,13 @@ def test_android_native_contract() -> None:
 
     check("UpdateInstallReceiver handles PackageInstaller status callbacks",
           "PackageInstaller.EXTRA_STATUS" in receiver and "Intent.EXTRA_INTENT" in receiver)
+    # commit() starts an ASYNCHRONOUS install (#52 review): the session must not
+    # be closed on the path that committed, only on the paths that still own it.
+    commit_at = app_updater.index("session.commit(")
+    tail = app_updater[commit_at:commit_at + 1400]
+    check("PackageInstaller session is not closed after commit (async install)",
+          "committed = true" in tail and "session != null && !committed" in tail,
+          tail[:200])
     check("Signer verifies full SHA-256 certificate digests",
           "signaturesMatch(" in signer and "fullSha256(" in signer)
     check("MainActivity routes same-origin APK updates to AppUpdater and handles permission return",

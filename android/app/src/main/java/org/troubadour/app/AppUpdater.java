@@ -403,6 +403,7 @@ final class AppUpdater {
         PackageInstaller installer = appCtx.getPackageManager().getPackageInstaller();
         PackageInstaller.Session session = null;
         int sessionId = -1;
+        boolean committed = false;
         try {
             abandonStaleSessions(installer);
             PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
@@ -441,6 +442,12 @@ final class AppUpdater {
             }
             PendingIntent pi = PendingIntent.getBroadcast(appCtx, sessionId, statusIntent, flags);
             session.commit(pi.getIntentSender());
+            /* commit() hands the session to the system and starts an ASYNCHRONOUS
+               install (#52 review): closing the session here can abort it or leave
+               the install in undefined behaviour, so ownership is not ours any
+               more and the finally block below must not close it. The terminal
+               outcome arrives on UpdateInstallReceiver. */
+            committed = true;
         } catch (Exception e) {
             deleteFileQuietly(apkFile);
             if (sessionId >= 0) {
@@ -450,7 +457,8 @@ final class AppUpdater {
                     "Could not start Android installer: " + safeErrorMessage(e),
                     "install_failed");
         } finally {
-            if (session != null) {
+            /* Only the paths that never reached commit() still own the session. */
+            if (session != null && !committed) {
                 try { session.close(); } catch (Exception ignored) { }
             }
         }
