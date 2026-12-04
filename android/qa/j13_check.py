@@ -704,14 +704,29 @@ def main() -> int:
             # starts the same bar offers "Open the app" with this server's address.
             got = wait(lambda: tap_text("Get the app", exact=True, web=True), 20)
             link = None
+            steps = []
             for _ in range(15):
                 time.sleep(2)
-                # Chrome may ask about the download or about installing from the browser
-                tap_text("Download anyway", "Download", "Continue", "OK", "Allow", exact=True)
+                if any("install unknown apps" in t for t in screen_texts()):
+                    # Chrome opened the downloaded APK and Android asks to allow
+                    # installs from Chrome. The app is installed already here, as
+                    # it is for someone back from installing it: return to Chrome.
+                    steps.append(f"install prompt: {tap_text('Cancel', exact=True)}")
+                    continue
+                # Chrome may ask about the download itself
+                t = tap_text("Download anyway", "Download", "Continue", "OK", "Allow", exact=True)
+                if t:
+                    steps.append(f"tapped {t!r} in {resumed()}")
+                    continue
+                if not resumed().startswith(chrome):      # a tap there would land elsewhere
+                    steps.append(f"waiting, in front: {resumed()}")
+                    continue
                 link = tap_text("Open the app", exact=True, web=True)
                 if link:
+                    steps.append("tapped 'Open the app' in Chrome")
                     break
-            (SHOTS / "E26_offer_texts.txt").write_text("\n".join(screen_texts(bounds=True)))
+            (SHOTS / "E26_offer_texts.txt").write_text(
+                "\n".join(steps) + "\n---\n" + "\n".join(screen_texts(bounds=True)))
             signed = bool(got)
             time.sleep(5)
             shot("E26_after_tap")
