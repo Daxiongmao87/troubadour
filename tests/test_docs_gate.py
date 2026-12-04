@@ -269,6 +269,15 @@ def test_links():
     result = failures({"README.md": "# Fixture\n\n[a](<span>)\n"})
     check("links: <...> right after ]( is a destination, not a tag",
           result == {"links": ["README.md:3: link to a missing file: span"]}, result)
+    result = failures({"README.md": "# Fixture\n\n> <pre>\n> [example](missing.md)\n> </pre>\n\n"
+                                    "> <div>\n> [example](missing.md)\n>\n> [real](gone.md)\n"})
+    check("html blocks: an HTML block inside a blockquote is read inside the quote",
+          result == {"links": ["README.md:10: link to a missing file: gone.md"]}, result)
+    result = failures({"README.md": "# Fixture\n\nExample: `<a id=\"not-real\"></a>`.\n\n"
+                                    "[broken](#not-real)\n\n<div>\n`<a id=\"real\"></a>`\n</div>\n\n"
+                                    "[ok](#real)\n"})
+    check("links: an <a id> shown in a code span is no anchor; in an HTML block it is",
+          result == {"links": ["README.md:5: no heading for #not-real in #not-real"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

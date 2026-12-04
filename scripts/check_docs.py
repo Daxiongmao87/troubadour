@@ -217,7 +217,7 @@ def _prose_lines(text: str, keep_html: bool = False):
     list_indent = 0  # where the latest list item's content starts
     fence_quoted, fence_indent = False, 0  # the container a fence opened in
     quote_list_indent = None  # the same, for a list item inside a blockquote
-    nested_fence = indented = in_list = in_comment = html_comment = False
+    nested_fence = indented = in_list = in_comment = html_comment = html_quoted = False
     blank_before = True
     for number, line in enumerate(text.splitlines(), 1):
         if fence is not None:
@@ -251,13 +251,15 @@ def _prose_lines(text: str, keep_html: bool = False):
             if code and blank_before:
                 indented = True
                 continue
-        blank = not line.strip()
-        deep = line.startswith(("    ", "\t"))
+        if html_end is not None and html_quoted and not quoted:
+            html_end, html_comment = None, False  # the quote ended, and its HTML block with it
+        blank = not body.strip()  # an HTML block is read inside its blockquote
+        deep = body.startswith(("    ", "\t"))
         if html_end is None and not in_comment and not deep:
-            if HTML_RAW_START_RE.match(line):
-                html_end = HTML_RAW_END_RE
-            elif HTML_BLOCK_START_RE.match(line):
-                html_end = "blank"
+            if HTML_RAW_START_RE.match(body):
+                html_end, html_quoted = HTML_RAW_END_RE, quoted
+            elif HTML_BLOCK_START_RE.match(body):
+                html_end, html_quoted = "blank", quoted
         if html_end is not None:
             # An HTML block is read before comment markers: a <!-- in it stays
             # in the block and cannot hide what follows the block.
@@ -510,7 +512,13 @@ def anchors(text: str) -> set[str]:
         seen[anchor] = 0
         found.add(anchor)
 
-    for _, line in _prose_lines(text, keep_html=True):
+    # <a id> anchors: in prose with code spans blanked (a tag shown as code is
+    # not one), and in HTML blocks as written (a backtick there is just text)
+    prose = {number for number, _ in _prose_lines(text)}
+    tagged = [line for block in _paragraphs(text) for _, line in block]
+    tagged += [line for number, line in _prose_lines(text, keep_html=True)
+               if number not in prose]
+    for line in tagged:
         for tag in HTML_A_TAG_RE.findall(line):
             found.update(HTML_ANCHOR_ATTR_RE.findall(tag))
     for number, line in _prose_lines(text):
