@@ -533,6 +533,9 @@ def main() -> int:
             warned = wait(lambda: node("http_use") is not None, 30)
             tap("http_use")
             page = cdp()
+            # DevTools can attach before the server's page has loaded: an empty
+            # host then (measured on CI, run 47420047140), not a wrong one
+            page.wait_for("location.host !== ''", 20)
             host = page.evaluate("location.host")
             edge("E23", bool(warned) and host == "10.0.2.2:18971", f"host={host}")
             page.close()
