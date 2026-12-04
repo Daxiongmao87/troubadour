@@ -211,6 +211,11 @@ def test_links():
     check("fences: an unclosed fence ends with its blockquote or list item",
           result == {"links": ["README.md:6: link to a missing file: missing.md",
                                "README.md:11: link to a missing file: gone.md"]}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n## _First steps_\n\n## The snake_case_name\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
+                                    "[b](docs/guide.md#the-snake_case_name)\n"})
+    check("links: underscore emphasis in a heading is not in its anchor; an underscore "
+          "inside a word is", result == {}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

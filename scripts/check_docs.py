@@ -312,10 +312,31 @@ def _links(text: str, nested: bool = True) -> list[tuple[int, int, str, str]]:
     return targets
 
 
+# _text_ or __text__: underscores that open and close emphasis, not ones inside a
+# word (snake_case) or escaped (\_)
+UNDERSCORE_EMPHASIS_RE = re.compile(
+    r"(?<![A-Za-z0-9\\_])(_+)(?=[^\s_])(.+?)(?<![\s\\_])\1(?![A-Za-z0-9_])")
+
+
+def _strip_underscore_emphasis(text: str) -> str:
+    """``text`` without underscore emphasis delimiters; code spans keep theirs."""
+    spans = []
+
+    def hide(match: re.Match) -> str:
+        spans.append(match.group())
+        return f"\x00{len(spans) - 1}\x00"
+
+    text = CODE_SPAN_RE.sub(hide, text)
+    while (stripped := UNDERSCORE_EMPHASIS_RE.sub(r"\2", text)) != text:
+        text = stripped  # nested emphasis: __a _b_ c__
+    return re.sub("\x00(\\d+)\x00", lambda m: spans[int(m.group(1))], text)
+
+
 def slug(heading: str) -> str:
     """GitHub's anchor for a heading: lower case, punctuation dropped, spaces to -."""
     text = link_text(heading)  # [text](url) -> text
     text = re.sub(r"<[^>]+>", "", text)
+    text = _strip_underscore_emphasis(text)
     text = CHAR_REF_RE.sub(lambda m: html.unescape(m.group()), text).strip().lower()
     text = re.sub(r"[^\w\- ]", "", text)
     return text.replace(" ", "-")
