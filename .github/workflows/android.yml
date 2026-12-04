@@ -1,0 +1,127 @@
+name: Android
+
+# The J13 journey (docs/journeys/J13-android-app.json) on a real Android 14
+# emulator: android/qa/j13_check.py drives a test-only APK against private
+# test servers on the runner. android/qa/README.md says how to run it locally.
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "web/**"
+      - "docs/journeys/J13-android-app.json"
+      - "scripts/build_android.sh"
+      - "scripts/android_stamp.py"
+      - ".github/workflows/android.yml"
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "web/**"
+      - "docs/journeys/J13-android-app.json"
+      - "scripts/build_android.sh"
+      - "scripts/android_stamp.py"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  j13:
+    name: Android emulator journey (J13)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      # The emulator needs hardware acceleration. GitHub's Linux runners have
+      # /dev/kvm, but only root can open it until a udev rule opens it up.
+      - name: Open /dev/kvm to the runner user
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::This runner has no /dev/kvm, so the emulator cannot run. Use a Linux runner with KVM (android/qa/README.md)."
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          df -h / "$RUNNER_TEMP"
+
+      # The toolchain and emulator images hold the Android SDK and a system
+      # image (several GB): build them once per Dockerfile change, not per run.
+      - name: Restore the Android images
+        id: images
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/android-images
+          key: android-images-${{ hashFiles('android/build.Dockerfile', 'android/qa/emulator.Dockerfile') }}
+      - name: Load or build the Android images
+        run: |
+          dir="$RUNNER_TEMP/android-images"
+          if [ -f "$dir/images.tar.zst" ]; then
+            zstd -dc "$dir/images.tar.zst" | docker load
+          else
+            mkdir -p "$dir"
+            docker build -q --network host -t troubadour-android-build:1 -f android/build.Dockerfile android
+            docker build -q --network host -t troubadour-android-emu:1 -f android/qa/emulator.Dockerfile android/qa
+            docker save troubadour-android-build:1 troubadour-android-emu:1 | zstd -q -T0 -3 -o "$dir/images.tar.zst"
+          fi
+          ls -lh "$dir"
+          docker image ls 'troubadour-android-*'
+          df -h /
+
+      - name: Restore the Gradle cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-cache
+          key: android-gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle.properties') }}
+
+      - run: pip install -r requirements-dev.txt
+
+      # A test-only APK: WebView debugging on (so DevTools can drive it) and a
+      # throwaway signing key made in this run's temp directory. Neither the
+      # APK nor the key is uploaded.
+      - name: Build the test APK
+        env:
+          TB_ANDROID_WEBVIEW_DEBUG: "1"
+          TB_ANDROID_REUSE_IMAGE: "1"
+        run: |
+          TROUBADOUR_ANDROID_DIR="$RUNNER_TEMP/apk" \
+          TROUBADOUR_ANDROID_CACHE="$RUNNER_TEMP/gradle-cache" \
+            scripts/build_android.sh
+
+      - name: Walk J13 on the emulator
+        id: j13
+        run: |
+          start=$(date +%s)
+          python android/qa/j13_check.py "$RUNNER_TEMP/apk" "$RUNNER_TEMP/j13" || true
+          echo "Walked J13 in $(( $(date +%s) - start ))s"
+
+      - name: Verdicts
+        if: always()
+        run: python android/qa/j13_summary.py "$RUNNER_TEMP/j13" "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the verdicts and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: j13-emulator
+          path: |
+            ${{ runner.temp }}/j13/*.json
+            ${{ runner.temp }}/j13/*.png
+            ${{ runner.temp }}/j13/*.txt
+          if-no-files-found: warn
+          retention-days: 14
