@@ -1,4 +1,5 @@
 """OpenAI-compatible chat client. Plain requests, streaming optional."""
+import hashlib
 import json
 import logging
 import re
@@ -20,8 +21,8 @@ class LLMError(RuntimeError):
 # _usage_rejected: base_urls whose server 400/422s on the
 # stream_options field (older OpenAI-compatible servers reject
 # unknown fields; a working endpoint must not be turned red).
-# _windows: /models context-window discovery cache, (base_url,
-# model) -> (window_or_None, expires_at). Successes live an hour,
+# _windows: /models capability discovery cache, (base_url, model,
+# credential digest) -> (caps, expires_at). Successes live an hour,
 # misses five minutes so a blip retries; a cached None is the
 # "unknown" verdict, never an exception.
 _USAGE_LOCK = threading.Lock()
@@ -91,6 +92,13 @@ def _sniff_vision(sources):
     return None
 
 
+def _cred(cfg) -> str:
+    """A short digest of cfg's API key: discovery is cached per credential,
+    because one gateway alias can route different keys to different models
+    (gh #6 review). The key itself is never kept."""
+    return hashlib.sha256(str(cfg.get("api_key", "")).encode()).hexdigest()[:16]
+
+
 def _vision_key(cfg):
     return (_bkey(cfg), str(cfg.get("model", "")), str(cfg.get("_user_id", "")))
 
@@ -115,7 +123,7 @@ def vision_known(cfg):
         if until is not None and until > now:
             return False
     with _WINDOW_LOCK:
-        hit = _windows.get((_bkey(cfg), str(cfg.get("model", ""))))
+        hit = _windows.get((_bkey(cfg), str(cfg.get("model", "")), _cred(cfg)))
         if hit is not None and hit[1] > now:
             return hit[0].get("vision")
     return None
@@ -241,14 +249,15 @@ def discover_capabilities(cfg, timeout=5):
     """Best-effort model capabilities (``context_window``, ``max_output_tokens``,
     ``vision``).
 
-    Cached per (base_url, model): hits for an hour, misses for five minutes.
+    Cached per (base_url, model, API key digest): hits for an hour, misses
+    for five minutes.
     Unknown capabilities stay ``None`` rather than being fabricated (#42).
     """
     base, model = _bkey(cfg), str(cfg.get("model", ""))
     if not base or not model:
         return {"context_window": None, "max_output_tokens": None,
                 "vision": None}
-    key = (base, model)
+    key = (base, model, _cred(cfg))
     now = time.time()
     with _WINDOW_LOCK:
         hit = _windows.get(key)

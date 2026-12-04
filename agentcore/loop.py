@@ -318,6 +318,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     cfg["_gate"] = gate
     cfg["_depth"] = depth
     cfg["_user_id"] = user_id  # gh #6: whose endpoint verdicts apply
+    # gh #6: a refusal is turn-local; a subagent's turn (possibly another
+    # model) starts without its parent's.
+    cfg.pop("_images_refused", None)
     pending_cards = []
     cfg["_card_emit"] = lambda t, p: pending_cards.append((t, p))
     # gh #46: refresh the skills view before the prompt is built, so

@@ -36,7 +36,8 @@ Expected values, written before the fix:
 
 6. only an "images not supported" refusal is remembered - a request-specific
    refusal (too many images) still strips for the rest of that turn, but the
-   next turn sends images again and its prompt still claims frames.
+   next turn sends images again and its prompt still claims frames; a
+   subagent's turn does not inherit its parent's refusal.
 
 Script-style: PASS/FAIL per check, non-zero exit on any FAIL. Pure store +
 loop + a scripted client; no network.
@@ -215,7 +216,12 @@ import threading  # noqa: E402
 
 class Models(BaseHTTPRequestHandler):
     def do_GET(self):
+        # one alias, routed by key: key "k-text" reaches a text-only model
+        alias = ({"id": "alias", "architecture": {"input_modalities": ["text"]}}
+                 if self.headers.get("Authorization", "").endswith("k-text") else
+                 {"id": "alias", "architecture": {"input_modalities": ["text", "image"]}})
         body = json.dumps({"data": [
+            alias,
             {"id": "txt", "architecture": {"input_modalities": ["text"]}},
             {"id": "img", "architecture": {"input_modalities": ["text", "image"]}},
             {"id": "mod", "architecture": {"modality": "text->text"}},
@@ -237,7 +243,8 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), Models)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_address[1]}/v1"
 client.reset_window_cache()
-seen = {m: client.discover_capabilities({"base_url": base, "model": m}).get("vision")
+seen = {m: client.discover_capabilities({"base_url": base, "model": m,
+                                        "api_key": "k"}).get("vision")
         for m in ("txt", "img", "mod", "lite", "ollama", "bare")}
 check("5a. /models modality metadata is read, and absent metadata stays unknown",
       seen == {"txt": False, "img": True, "mod": False, "lite": False,
@@ -254,15 +261,24 @@ check("5b. a text-only model per /models: auto sends no image, no refused call",
       CALLS and not any(CALLS), f"calls={CALLS}")
 check("5c. ... and is told from the first request that it cannot see",
       "does not accept images" in sys3 and "auto-attached" not in sys3, sys3[300:520])
-img_cfg = {"base_url": base, "model": "img", "vision": "auto"}
-bare_cfg = {"base_url": base, "model": "bare", "vision": "auto"}
+img_cfg = {"base_url": base, "model": "img", "api_key": "k", "vision": "auto"}
+bare_cfg = {"base_url": base, "model": "bare", "api_key": "k", "vision": "auto"}
 check("5d. an image model, or one with no metadata, keeps auto (frames claimed)",
       loop._vision_mode(img_cfg) == "auto" and loop._vision_mode(bare_cfg) == "auto"
       and "auto-attached" in prompts.system(uid, store, vision=loop._vision_mode(img_cfg)))
 check("5e. the account setting wins: on stays on, off says the setting is off",
-      loop._vision_mode({"base_url": base, "model": "txt", "vision": "on"}) == "on"
+      loop._vision_mode({"base_url": base, "model": "txt", "api_key": "k",
+                         "vision": "on"}) == "on"
       and "vision setting is off" in prompts.system(uid, store, vision="off",
                                                     vision_why="setting"))
+client.reset_window_cache()
+k_text = {"base_url": base, "model": "alias", "api_key": "k-text", "vision": "auto"}
+k_img = {"base_url": base, "model": "alias", "api_key": "k-img", "vision": "auto"}
+client.discover_capabilities(k_text)
+check("5f. discovery is per credential: one key's text-only verdict leaves another key's alias alone",
+      client.vision_known(k_text) is False and client.vision_known(k_img) is None
+      and client.discover_capabilities(k_img).get("vision") is True
+      and loop._vision_mode(k_img) == "auto" and loop._vision_mode(k_text) == "off")
 client.chat = orig_fake
 srv.shutdown()
 
@@ -298,6 +314,16 @@ def fake3(cfg, messages, tools=None, on_delta=None, **kw):
 
 
 client.chat = fake3
+# 6d. a subagent turn does not inherit its parent's turn-local refusal
+SEEN.clear()
+chat_s = store.chat_create(uid, "s", "side")["id"]
+store.events_append(chat_s, "user_message", {"text": "hello"})
+loop.run_turn(uid, chat_s, "hello", store=store, sandbox=Sandbox(),
+              cfg=dict(store.settings_get(uid), vision="auto", _images_refused=True),
+              emit=lambda t, p: store.events_append(chat_s, t, p),
+              gate=lambda *a: "allow", depth=1)
+check("6d. a new (sub)agent turn starts without the parent turn's refusal",
+      "auto-attached" in str(SEEN[0][0].get("content")))
 CALLS.clear()
 chat_e = store.chat_create(uid, "e", "side")["id"]
 turn(chat_e, "take two screenshots", "auto")
