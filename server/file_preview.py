@@ -41,6 +41,10 @@ _REL_PATH_RE = re.compile(
     r"(?:^|[\s(`\"'\[])(?:\./)?((?:workspace|artifacts)/[^\s\"'`<>()\[\]{}|;,]+)"
 )
 _TRAIL_PUNCT = ".,;:!?)'\"`>]"
+#: gh #47: a whole http(s) URL, scheme to the next space, quote or angle
+#: bracket. Its path, query and fragment belong to the link, never to the
+#: workspace. Mirrors ``URL_SPAN_RE`` in web/preview.js.
+_URL_SPAN_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 
 #: Opaque-origin sandbox CSP for inline HTML and SVG previews: scripts, forms,
 #: top navigation, and external fetches are blocked while inline styles and
@@ -186,9 +190,14 @@ def classify_file(path: Path) -> tuple[str, str]:
 
 
 def extract_workspace_paths(text: str, limit: int = MAX_PATHS_PER_RESOLVE) -> list[str]:
-    """Extract candidate sandbox workspace paths mentioned in prose or logs."""
-    s = str(text or "")
-    if not s:
+    """Extract candidate sandbox workspace paths mentioned in prose or logs.
+
+    URL spans are blanked first (same length, so offsets keep their order): a
+    path inside an http(s) URL, bare or as a Markdown link destination, is
+    part of that link and is never returned.
+    """
+    s = _URL_SPAN_RE.sub(lambda m: " " * len(m.group(0)), str(text or ""))
+    if not s.strip():
         return []
     hits: list[tuple[int, str]] = []
     for match in _ABS_PATH_RE.finditer(s):

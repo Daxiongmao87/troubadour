@@ -392,6 +392,20 @@
     "P1",
     "P2"
    ]
+  },
+  {
+   "id": "J03-E24",
+   "from": "J03-V09",
+   "to": "J03-V09",
+   "trigger": "render a reply and a card whose http(s) links contain workspace-looking paths (bare, Markdown destination with a query, fragment) while the sandbox holds that same local file, next to one genuine workspace path; click the external link, then the genuine file card",
+   "expected_before_capture": "no file probe or thumbnail comes from a URL; only the genuine file gets a card; the link opens in a new browsing context with no file preview and the chat stays put; the genuine card still opens the in-app preview",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
   }
  ]
 }

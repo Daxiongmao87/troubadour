@@ -21,17 +21,29 @@ const KIND_META = {
   file:     { badge: 'FILE',  label: 'File',     glyph: '📦' },
 };
 
+/* gh #47: a whole http(s) URL, scheme to the next space, quote or angle
+   bracket. Its path, query and fragment are part of the link, never a local
+   file. Mirrors _URL_SPAN_RE in server/file_preview.py. */
+const URL_SPAN_RE = /https?:\/\/[^\s<>"'`]+/gi;
+
+/* Blank every URL span (same length, so match offsets keep their order)
+   before looking for workspace paths in what is left. */
+function maskUrlSpans(s) {
+  return s.replace(URL_SPAN_RE, (u) => ' '.repeat(u.length));
+}
+
 /* Extract candidate sandbox workspace paths from assistant prose or card specs.
    Only paths inside the sandbox workspace prefixes are probed; the server
-   verifies existence and owner jailing before anything is rendered. */
+   verifies existence and owner jailing before anything is rendered. A path
+   that sits inside an http(s) URL (bare or a Markdown link destination) is
+   part of that link and is never probed. */
 function extractWorkspacePaths(text) {
-  const s = String(text || '');
-  if (!s) return [];
+  const s = maskUrlSpans(String(text || ''));
+  if (!s.trim()) return [];
   const hits = [];
   const collect = (raw, idx) => {
     const p = String(raw || '').trim().replace(/[.,;:!?)'"`>\]]+$/g, '');
     if (!p || p.endsWith('/') || p.includes('..')) return;
-    if (/^https?:\/\//i.test(p)) return;
     hits.push({ idx, p });
   };
   const absRe = /(?:\/home\/guest\/workspace\/|\/config\/workspace\/|\/workspace\/)[^\s"'`<>()[\]{}|;,]+/g;

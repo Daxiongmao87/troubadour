@@ -787,6 +787,7 @@ not_run({eid: "owned by tests/test_journeys_backlog.py" for eid in (
     "J02-E12", "J02-E13",
     "J03-E19", "J03-E20", "J03-E21", "J03-E22", "J03-E23",
 )})
+not_run({"J03-E24": "owned by tests/test_external_links_ui.py"})
 
 
 if __name__ == "__main__":
