@@ -328,6 +328,8 @@ fix bumps the patch.
   style links open a tab.
 
 ### Fixed
+- Patch (#60): Make the attachment browser suite verify that the requested
+  agent turn attaches its file, even when an earlier reply is still in flight.
 - Patch (#15): Heartbeat keeps track of reported incidents across restarts, skips
   project caps the manager can handle, and groups new findings into one notice
   per tick. Existing databases acquire an empty observation table on startup.
