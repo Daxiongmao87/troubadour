@@ -1,5 +1,4 @@
 """OpenAI-compatible chat client. Plain requests, streaming optional."""
-import hashlib
 import json
 import logging
 import re
@@ -22,7 +21,7 @@ class LLMError(RuntimeError):
 # stream_options field (older OpenAI-compatible servers reject
 # unknown fields; a working endpoint must not be turned red).
 # _windows: /models capability discovery cache, (base_url, model,
-# credential digest) -> (caps, expires_at). Successes live an hour,
+# api_key) -> (caps, expires_at). Successes live an hour,
 # misses five minutes so a blip retries; a cached None is the
 # "unknown" verdict, never an exception.
 _USAGE_LOCK = threading.Lock()
@@ -93,10 +92,11 @@ def _sniff_vision(sources):
 
 
 def _cred(cfg) -> str:
-    """A short digest of cfg's API key: discovery is cached per credential,
-    because one gateway alias can route different keys to different models
-    (gh #6 review). The key itself is never kept."""
-    return hashlib.sha256(str(cfg.get("api_key", "")).encode()).hexdigest()[:16]
+    """The credential part of a discovery cache key: discovery is cached per
+    API key, because one gateway alias can route different keys to different
+    models (gh #6 review). In-process only, like the cfg it comes from; never
+    logged or persisted."""
+    return str(cfg.get("api_key", ""))
 
 
 def _vision_key(cfg):
@@ -249,7 +249,7 @@ def discover_capabilities(cfg, timeout=5):
     """Best-effort model capabilities (``context_window``, ``max_output_tokens``,
     ``vision``).
 
-    Cached per (base_url, model, API key digest): hits for an hour, misses
+    Cached per (base_url, model, API key): hits for an hour, misses
     for five minutes.
     Unknown capabilities stay ``None`` rather than being fabricated (#42).
     """
