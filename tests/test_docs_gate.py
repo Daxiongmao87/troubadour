@@ -134,6 +134,16 @@ def test_links():
                                     "``a ` b`` and [real](docs/guide.md#first-steps).\n"})
     check("links: a double-backtick code span is code; a heading indented 1-3 spaces "
           "is a heading", result == {}, result)
+    result = failures({"README.md": "# Fixture\n\n<!--\n[Old guide](docs/retired.md)\n"
+                                    "`server/retired.py`\n-->\nText <!-- [x](gone.md) --> "
+                                    "and `<!--` in code, then [y](missing.md).\n"})
+    check("comments: an HTML comment is not prose; a <!-- in a code span opens none",
+          only(result, "links", "missing.md") and len(result["links"]) == 1, result)
+    result = failures({"README.md": "# Fixture\n\n[a](/docs/guide.md#first-steps) [b](/README.md)\n"})
+    check("links: a /root-relative link resolves from the repository root", result == {}, result)
+    result = failures({"README.md": "# Fixture\n\n[a](/docs/nope.md)\n"})
+    check("links: a /root-relative link to a missing file fails",
+          only(result, "links", "/docs/nope.md"), result)
     result = failures({"README.md": "# Fixture\n\n## Setup\n\n[second](#setup-1)\n"})
     check("links: -1 suffix only exists for a repeated heading",
           only(result, "links", "#setup-1"), result)

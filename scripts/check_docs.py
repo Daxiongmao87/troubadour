@@ -47,6 +47,7 @@ SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data", "shots"}
 
 LINK_START_RE = re.compile(r"!?\[[^\]]*\]\(\s*")
 LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)")
+HTML_COMMENT_RE = re.compile(r"<!--.*?-->")
 QUOTE_PREFIX_RE = re.compile(r"^(?: {0,3}> ?)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")  # ``a ` b`` is one span
@@ -106,7 +107,7 @@ def _fence(line: str, nested: bool):
 
 
 def _prose_lines(text: str):
-    """(line number, line) outside fenced and indented code blocks.
+    """(line number, line) outside fenced and indented code blocks and HTML comments.
 
     A fence opens with three or more backticks or tildes and closes only with
     the same character, at least as many of it, and nothing after but spaces,
@@ -116,16 +117,26 @@ def _prose_lines(text: str):
     where that indent continues the list item.
     """
     fence = None
-    nested_fence = indented = in_list = False
+    nested_fence = indented = in_list = in_comment = False
     blank_before = True
     for number, line in enumerate(text.splitlines(), 1):
-        blank = not line.strip()
         if fence is not None:
             close = _fence(line, nested_fence)
             if (close and close[0][0] == fence[0] and len(close[0]) >= len(fence)
                     and not close[1].strip()):
                 fence = None
             continue
+        if in_comment:
+            if "-->" not in line:
+                continue
+            in_comment = False
+            line = line[line.index("-->") + 3:]
+        line = HTML_COMMENT_RE.sub("", line)
+        start = CODE_SPAN_RE.sub(lambda m: " " * len(m.group()), line).find("<!--")
+        if start >= 0:  # a comment that runs on past this line (not one in a code span)
+            in_comment = True
+            line = line[:start]
+        blank = not line.strip()
         deep = line.startswith(("    ", "\t"))
         if indented and (blank or deep):
             continue
@@ -228,20 +239,22 @@ def check_links(root: Path, files: list[str]) -> list[str]:
             if definition:
                 targets.append(definition.group(2))
             for target in targets:
-                problem = _link_problem(doc, target, cache)
+                problem = _link_problem(root, doc, target, cache)
                 if problem:
                     problems.append(f"{rel}:{number}: {problem}")
     return problems
 
 
-def _link_problem(doc: Path, target: str, cache: dict[Path, set[str]]) -> str | None:
+def _link_problem(root: Path, doc: Path, target: str,
+                  cache: dict[Path, set[str]]) -> str | None:
     if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
         return None  # https:, mailto: and the like are not ours to check
     parts = urlsplit(target)
     if parts.netloc:
         return None  # //host/path is another site
     path, fragment = unquote(parts.path), unquote(parts.fragment)  # %20 is a space
-    dest = (doc.parent / path).resolve() if path else doc.resolve()
+    base = root if path.startswith("/") else doc.parent  # /docs/x.md is from the repo root
+    dest = (base / path.lstrip("/")).resolve() if path else doc.resolve()
     if path and not dest.exists():
         return f"link to a missing file: {target}"
     if not fragment or dest.suffix != ".md" or LINE_FRAGMENT_RE.match(fragment):
