@@ -296,6 +296,14 @@ def test_links():
     check("links: a Setext heading inside a blockquote anchors; a lazy underline does not",
           result == {"links": ["README.md:3: no heading for #lazy in docs/guide.md#lazy"]},
           result)
+    result = failures({"docs/guide.md": "# Guide\n\n- First steps\n  -----------\n\n"
+                                        "- Not one\n---\n\n[ref]: ../README.md\nLater\n=====\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
+                                    "[b](docs/guide.md#later) [c](docs/guide.md#not-one)\n"})
+    check("links: a Setext heading in a list item anchors; definitions above one are not "
+          "its text",
+          result == {"links": ["README.md:3: no heading for #not-one in docs/guide.md#not-one"]},
+          result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

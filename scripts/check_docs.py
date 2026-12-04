@@ -577,7 +577,8 @@ def anchors(text: str) -> set[str]:
     found: set[str] = set()
     seen: dict[str, int] = {}
     paragraph: list[str] = []
-    last = depth = 0
+    last = depth = para_indent = item_indent = 0
+    blank_before = True
     refs = _ref_labels(text)
 
     def add(heading: str) -> None:
@@ -604,24 +605,47 @@ def anchors(text: str) -> set[str]:
             paragraph = []  # a fence sat between: no paragraph carries over
         last = number
         match = HEADING_RE.match(_container_content(line))
-        # a Setext heading is read inside its blockquote, at one quote depth
+        # a Setext heading is read inside its blockquote or list item: its
+        # underline must sit at the paragraph's quote depth and item indent
         prefix = QUOTE_PREFIX_RE.match(line)
         line_depth = prefix.group().count(">") if prefix else 0
         body = line[prefix.end():] if prefix else line
-        if paragraph and line_depth != depth and (line_depth or SETEXT_RE.match(body)):
-            paragraph = []  # another quote depth: a new paragraph, not an underline
+        spaces = len(body) - len(body.lstrip(" "))
+        item = LIST_ITEM_RE.match(body)
+        if item:
+            rest = body[item.end():]
+            item_indent = len(body) - len(rest.lstrip()) if rest.strip() else item.end()
+            content, indent = rest.lstrip(), item_indent
+            paragraph = []  # a list item starts a new block
+        elif item_indent and spaces >= item_indent:
+            content, indent = body[item_indent:], item_indent
+        else:
+            if body.strip() and blank_before:
+                item_indent = 0  # a paragraph after a blank line, outside the item
+            content, indent = body, 0
+        underline = SETEXT_RE.match(content)
+        if paragraph and ((line_depth != depth and (line_depth or underline))
+                          or (indent != para_indent and underline)):
+            paragraph = []  # another container: a new paragraph, not an underline
+        blank_before = not body.strip()
         if match:
             add(match.group(2))
             paragraph = []
-        elif paragraph and SETEXT_RE.match(body):
-            add(" ".join(part.strip() for part in paragraph))
+        elif paragraph and underline:
+            # reference definitions that open the paragraph are not heading text
+            defined = {index for lines, _, _ in _definitions(list(enumerate(paragraph)))
+                       for index in lines}
+            text = [part.strip() for index, part in enumerate(paragraph)
+                    if index not in defined]
+            if text:
+                add(" ".join(text))
             paragraph = []
-        elif not body.strip() or (not paragraph and NOT_PARAGRAPH_RE.match(body)):
+        elif not content.strip() or (not paragraph and NOT_PARAGRAPH_RE.match(content)):
             paragraph = []  # a blank line, or a list, table or code block
         else:
             if not paragraph:
-                depth = line_depth
-            paragraph.append(body)
+                depth, para_indent = line_depth, indent
+            paragraph.append(content)
     return found
 
 
