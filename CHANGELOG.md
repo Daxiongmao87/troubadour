@@ -69,6 +69,14 @@ fix bumps the patch.
   highlighting (`POST /api/feed/topics/seen`), and **Settings → Show new Feed
   item count** (`show_feed_count`).
 
+### Fixed
+- **A tool call written as plain text no longer ends the turn (`#21`):** the
+  agent gets one resend that carries its own text and a note naming the
+  mistake, and the note is stored as a kept engine row so later turns know the
+  call never ran. A second plain-text tool call in the same turn ends on a
+  terminal `error` row that says what happened and to resend, instead of a
+  bare `status` row; the model's text is kept on the stored row for review.
+
 ### Documentation
 - Non-release-affecting: recorded the user-journey coverage backlog, mapped 17
   new executable web journey edges (reconciling `J04-E09`, `J09-E12`, and
