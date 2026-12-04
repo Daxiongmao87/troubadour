@@ -100,7 +100,11 @@ def _cred(cfg) -> str:
 
 
 def _vision_key(cfg):
-    return (_bkey(cfg), str(cfg.get("model", "")), str(cfg.get("_user_id", "")))
+    # Per account and per credential: a gateway alias can route one key to a
+    # text-only model and another (a subagent's key, a replaced key) to a
+    # vision model, so one key's refusal must not blind the other.
+    return (_bkey(cfg), str(cfg.get("model", "")), str(cfg.get("_user_id", "")),
+            _cred(cfg))
 
 
 def vision_rejected(cfg) -> None:

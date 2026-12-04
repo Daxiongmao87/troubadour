@@ -80,10 +80,12 @@ fix bumps the patch.
 - **Vision `auto` learns when the model cannot see (`#6`):** after an endpoint
   refuses images, the rest of the turn attaches no frame (a second desktop
   action used to attach one, get refused again and fail the turn). A refusal
-  that says the model takes no images at all is remembered per base URL and
-  model for an hour, so later turns send no images and tell the model it
-  cannot see because the endpoint does not accept images; a request-specific
-  refusal (too many images, an unsupported format or MIME type, an image too large) is not. The
+  that says the model takes no images at all is remembered for an hour per
+  account, API key, base URL and model, so later turns send no images and
+  tell the model it cannot see because the endpoint does not accept images;
+  a request-specific refusal (too many images, an unsupported format or MIME
+  type, an image too large) is not. Only the error's message is read, not
+  the rest of its JSON envelope. The
   cached `GET /models` discovery now also reads whether the model takes images
   (`architecture.input_modalities` or `modality`, `supports_vision`,
   `capabilities`); a model listed as text only gets the "cannot see" prompt

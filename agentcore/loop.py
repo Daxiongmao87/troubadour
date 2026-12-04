@@ -159,14 +159,36 @@ _IMAGE_REQUEST_LIMIT = re.compile(
     r"|per (?:request|message|turn)|\bencod|\bdecod|\bcorrupt|\binvalid")
 
 
+def _refusal_text(body: str) -> str:
+    """The human-readable part of an error body: the JSON ``message`` (or
+    ``detail``/``error`` string) when the body is an error envelope, so its
+    other fields (``"type": "invalid_request_error"``, ``"param"``) are not
+    read as part of the refusal. The body is an excerpt and may be cut
+    mid-JSON, so the ``"message"`` values are also pulled out by pattern."""
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        doc = None
+    if isinstance(doc, dict):
+        err = doc.get("error")
+        holder = err if isinstance(err, dict) else doc
+        for field in ("message", "detail", "error"):
+            v = holder.get(field)
+            if isinstance(v, str) and v:
+                return v
+    found = re.findall(r'"(?:message|detail)"\s*:\s*"((?:\\.|[^"\\])*)', body)
+    return " ".join(found) if found else body
+
+
 def _endpoint_lacks_vision(exc) -> bool:
     """gh #6: True when the endpoint's refusal says it takes no image input
     at all; False for a refusal of this request's particular images."""
     s = str(exc)
-    m = re.match(r"LLM HTTP (\d+)", s)
-    low = s.lower()
-    return (bool(m) and m.group(1) in ("400", "415", "422")
-            and bool(_NO_IMAGE_SUPPORT.search(low))
+    m = re.match(r"LLM HTTP (\d+):?\s*", s)
+    if not m or m.group(1) not in ("400", "415", "422"):
+        return False
+    low = _refusal_text(s[m.end():]).lower()
+    return (bool(_NO_IMAGE_SUPPORT.search(low))
             and not _IMAGE_REQUEST_LIMIT.search(low))
 
 

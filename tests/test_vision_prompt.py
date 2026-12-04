@@ -207,6 +207,9 @@ other = dict(store.settings_get(uid), vision="auto")
 check("4e. the refusal is this account's: another account on the same endpoint keeps auto",
       loop._vision_mode(dict(other, _user_id=uid)) == "off"
       and loop._vision_mode(dict(other, _user_id=uid + 999)) == "auto")
+check("4f. ... and this credential's: another key on the same alias keeps auto",
+      loop._vision_mode(dict(other, _user_id=uid,
+                             api_key=str(other.get("api_key", "")) + "-other")) == "auto")
 client.chat = orig_fake
 
 # ---- 5. the /models probe
@@ -350,6 +353,14 @@ _LACKS = {
     "LLM HTTP 415: media type image/heic is not supported": False,
     "LLM HTTP 400: image too large, not supported above 20MB": False,
     "LLM HTTP 500: model does not support image": False,
+    # the OpenAI-style envelope: only its message is read, not its "type"
+    'LLM HTTP 400: {"error":{"message":"This model does not support image '
+    'input","type":"invalid_request_error","param":null}}': True,
+    'LLM HTTP 400: {"error":{"message":"Image format webp is not supported",'
+    '"type":"invalid_request_error"}}': False,
+    # an excerpt cut mid-JSON still yields its message
+    'LLM HTTP 400: {"error":{"message":"vision is not enabled for this model",'
+    '"type":"invalid_request_er': True,
 }
 wrong = [m for m, want in _LACKS.items()
          if loop._endpoint_lacks_vision(RuntimeError(m)) is not want]
