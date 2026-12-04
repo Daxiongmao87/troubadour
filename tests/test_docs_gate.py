@@ -255,6 +255,13 @@ def test_links():
     check("indented code: four spaces past a list item's content is code; the item's "
           "own continuation is prose",
           result == {"links": ["README.md:7: link to a missing file: gone.md"]}, result)
+    result = failures({"README.md": "# Fixture\n\n> Example:\n>\n>     [example](missing.md)\n>\n"
+                                    "> Real: [real](gone.md)\n"})
+    check("indented code: indentation inside a blockquote counts after the >",
+          result == {"links": ["README.md:7: link to a missing file: gone.md"]}, result)
+    result = failures({"README.md": "# Fixture\n\n> - Item\n>\n>     Continued: [real](gone.md)\n"})
+    check("indented code: a quoted list item's continuation is prose",
+          result == {"links": ["README.md:5: link to a missing file: gone.md"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

@@ -211,10 +211,12 @@ def _prose_lines(text: str, keep_html: bool = False):
     blockquotes and list items too. A line indented four spaces (or a tab)
     after a blank line is an indented code block; in a list item it must be
     four spaces past the item's content, since less continues the item.
+    Inside a blockquote, indentation counts from after its ``>`` markers.
     """
     fence = html_end = None
     list_indent = 0  # where the latest list item's content starts
     fence_quoted, fence_indent = False, 0  # the container a fence opened in
+    quote_list_indent = None  # the same, for a list item inside a blockquote
     nested_fence = indented = in_list = in_comment = html_comment = False
     blank_before = True
     for number, line in enumerate(text.splitlines(), 1):
@@ -232,10 +234,18 @@ def _prose_lines(text: str, keep_html: bool = False):
             if not ended:
                 continue
             fence = None
+        body = QUOTE_PREFIX_RE.sub("", line)  # indentation counts inside a blockquote
+        quoted = body != line
+        if not quoted:
+            quote_list_indent = None
         if not in_comment:  # indented code is code, even if it shows a <!--
-            lead = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
-            code = bool(line.strip()) and lead >= (list_indent if in_list else 0) + 4
-            if indented and (code or not line.strip()):
+            lead = len(body.expandtabs(4)) - len(body.expandtabs(4).lstrip())
+            if quoted:
+                base = quote_list_indent or 0
+            else:
+                base = list_indent if in_list else 0
+            code = bool(body.strip()) and lead >= base + 4
+            if indented and (code or not body.strip()):
                 continue
             indented = False
             if code and blank_before:
@@ -293,7 +303,16 @@ def _prose_lines(text: str, keep_html: bool = False):
             list_indent = len(line) - len(rest.lstrip()) if rest.strip() else item.end()
         elif not blank and not deep and (blank_before or HEADING_RE.match(line)):
             in_list = False  # a paragraph or heading after a blank line ends the list
-        blank_before = blank
+        body = QUOTE_PREFIX_RE.sub("", line)  # comments removed
+        if quoted:
+            quoted_item = LIST_ITEM_RE.match(body)
+            if quoted_item:
+                rest = body[quoted_item.end():]
+                quote_list_indent = (len(body) - len(rest.lstrip()) if rest.strip()
+                                     else quoted_item.end())
+            elif body.strip() and not body.startswith(("    ", "\t")) and blank_before:
+                quote_list_indent = None
+        blank_before = not body.strip()  # a bare ">" is a blank line in its quote
         yield number, line
 
 
