@@ -236,6 +236,16 @@ def test_links():
     result = failures({"README.md": "# Fixture\n\nWrite \\` for a backtick; use "
                                     "`[example](missing.md)` for an example.\n"})
     check("links: an escaped backtick does not open a code span", result == {}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n<a class=\"anchor\" id=\"custom\"></a>\n"
+                                        "<a data-id=\"not-one\"></a>\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#custom) "
+                                    "[b](docs/guide.md#not-one)\n"})
+    check("links: an <a> id after another attribute anchors; data-id does not",
+          result == {"links": ["README.md:3: no heading for #not-one in "
+                               "docs/guide.md#not-one"]}, result)
+    result = failures({"README.md": "# Fixture\n\n> [broken][ref]\n>\n> [ref]: missing.md\n"})
+    check("links: a reference definition inside a blockquote is checked",
+          result == {"links": ["README.md:5: link to a missing file: missing.md"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

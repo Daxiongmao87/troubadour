@@ -82,7 +82,10 @@ REF_DEF_RE = re.compile(
     r"^ {0,3}\[([^\]^][^\]]*)\]:\s*(?:<((?:\\.|[^<>\\\n])*)>|([^\s<]\S*))")
 # [label]: with its destination on the next line
 REF_LABEL_ONLY_RE = re.compile(r"^ {0,3}\[[^\]^][^\]]*\]:[ \t]*$")
-HTML_ANCHOR_RE = re.compile(r"<a\s+(?:id|name)=[\"']([^\"']+)[\"']", re.IGNORECASE)
+HTML_A_TAG_RE = re.compile(r"<a\s[^>]*>", re.IGNORECASE)
+# id= or name= anywhere in the tag, but not data-id= and the like
+HTML_ANCHOR_ATTR_RE = re.compile(r"(?<![\w-])(?:id|name)\s*=\s*[\"']([^\"']+)[\"']",
+                                 re.IGNORECASE)
 LINE_FRAGMENT_RE = re.compile(r"^L\d+(?:-L?\d+)?$")
 SETTING_RE = re.compile(r"TROUBADOUR_[A-Z0-9_]+")
 SETTING_LITERAL_RE = re.compile(r"[\"'](TROUBADOUR_[A-Z0-9_]+)[\"']")
@@ -383,17 +386,34 @@ def _ref_label(label: str) -> str:
     return " ".join(label.split()).casefold()
 
 
+def _definitions(block: list[tuple[int, str]]) -> list[tuple[list[int], int, re.Match]]:
+    """Reference definitions in a paragraph: (indexes of their lines, line number, match).
+
+    A definition may sit in a blockquote or list item, put its destination on
+    the next line, and put its title on the line after that.
+    """
+    found = []
+    content = [_container_content(line) for _, line in block]
+    for index, (number, _) in enumerate(block):
+        line, lines = content[index], [index]
+        if REF_LABEL_ONLY_RE.match(line) and index + 1 < len(block):
+            line += " " + content[index + 1].lstrip()  # destination wrapped
+            lines.append(index + 1)
+        definition = REF_DEF_RE.match(line)
+        if not definition:
+            continue
+        after = lines[-1] + 1
+        if (not line[definition.end():].strip() and after < len(block)
+                and content[after].lstrip()[:1] in ("\"", "'", "(")):
+            lines.append(after)  # its title, on the next line
+        found.append((lines, number, definition))
+    return found
+
+
 def _ref_labels(text: str) -> set[str]:
     """The reference labels a Markdown file defines (``[label]: dest``)."""
-    labels = set()
-    for block in _paragraphs(text):
-        for index, (_, line) in enumerate(block):
-            if REF_LABEL_ONLY_RE.match(line) and index + 1 < len(block):
-                line += " " + block[index + 1][1].lstrip()
-            definition = REF_DEF_RE.match(line)
-            if definition:
-                labels.add(_ref_label(definition.group(1)))
-    return labels
+    return {_ref_label(definition.group(1))
+            for block in _paragraphs(text) for _, _, definition in _definitions(block)}
 
 
 def slug(heading: str, refs: frozenset[str] | set[str] = frozenset()) -> str:
@@ -445,7 +465,8 @@ def anchors(text: str) -> set[str]:
         found.add(anchor)
 
     for _, line in _prose_lines(text, keep_html=True):
-        found.update(HTML_ANCHOR_RE.findall(line))
+        for tag in HTML_A_TAG_RE.findall(line):
+            found.update(HTML_ANCHOR_ATTR_RE.findall(tag))
     for number, line in _prose_lines(text):
         if number != last + 1:
             paragraph = []  # a fence sat between: no paragraph carries over
@@ -508,18 +529,7 @@ def check_links(root: Path, files: list[str]) -> list[str]:
         doc = root / rel
         for block in _paragraphs(doc.read_text(encoding="utf-8", errors="replace")):
             found, definition_lines = [], set()
-            for index, (number, line) in enumerate(block):
-                lines = [index]
-                if REF_LABEL_ONLY_RE.match(line) and index + 1 < len(block):
-                    line += " " + block[index + 1][1].lstrip()  # destination wrapped
-                    lines.append(index + 1)
-                definition = REF_DEF_RE.match(line)
-                if not definition:
-                    continue
-                after = lines[-1] + 1
-                if (not line[definition.end():].strip() and after < len(block)
-                        and block[after][1].lstrip()[:1] in ("\"", "'", "(")):
-                    lines.append(after)  # its title, on the next line
+            for lines, number, definition in _definitions(block):
                 definition_lines.update(lines)
                 dest = definition.group(2) or definition.group(3)
                 if dest:
