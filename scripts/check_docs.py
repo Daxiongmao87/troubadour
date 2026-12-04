@@ -209,10 +209,11 @@ def _prose_lines(text: str, keep_html: bool = False):
     the same character, at least as many of it, and nothing after but spaces,
     so a ```` block can show a ``` block inside it. Fences count inside
     blockquotes and list items too. A line indented four spaces (or a tab)
-    after a blank line is an indented code block, unless it sits in a list,
-    where that indent continues the list item.
+    after a blank line is an indented code block; in a list item it must be
+    four spaces past the item's content, since less continues the item.
     """
     fence = html_end = None
+    list_indent = 0  # where the latest list item's content starts
     fence_quoted, fence_indent = False, 0  # the container a fence opened in
     nested_fence = indented = in_list = in_comment = html_comment = False
     blank_before = True
@@ -232,11 +233,12 @@ def _prose_lines(text: str, keep_html: bool = False):
                 continue
             fence = None
         if not in_comment:  # indented code is code, even if it shows a <!--
-            deep = line.startswith(("    ", "\t"))
-            if indented and (deep or not line.strip()):
+            lead = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+            code = bool(line.strip()) and lead >= (list_indent if in_list else 0) + 4
+            if indented and (code or not line.strip()):
                 continue
             indented = False
-            if deep and blank_before and not in_list:
+            if code and blank_before:
                 indented = True
                 continue
         blank = not line.strip()
@@ -280,12 +282,15 @@ def _prose_lines(text: str, keep_html: bool = False):
                 fence_indent = len(line) - len(line.lstrip(" "))
             else:
                 fence_indent = 0
-            if LIST_ITEM_RE.match(line):
-                in_list = True
+            if item:
+                in_list, list_indent = True, fence_indent
             blank_before = False
             continue
-        if LIST_ITEM_RE.match(line):
+        item = LIST_ITEM_RE.match(line)
+        if item:
             in_list = True
+            rest = line[item.end():]
+            list_indent = len(line) - len(rest.lstrip()) if rest.strip() else item.end()
         elif not blank and not deep and (blank_before or HEADING_RE.match(line)):
             in_list = False  # a paragraph or heading after a blank line ends the list
         blank_before = blank
@@ -436,8 +441,9 @@ def slug(heading: str, refs: frozenset[str] | set[str] = frozenset()) -> str:
     text = AUTOLINK_RE.sub(r"\1", text)  # <https://x.org> shows its URL
     text = re.sub(r"<[^>]+>", "", text)
     text = _strip_underscore_emphasis(text)
+    text = CHAR_REF_RE.sub(lambda m: html.unescape(m.group()), text)  # not inside code
     text = re.sub("\x00(\\d+)\x00", lambda m: spans[int(m.group(1))], text)
-    text = CHAR_REF_RE.sub(lambda m: html.unescape(m.group()), text).strip().lower()
+    text = text.strip().lower()
     text = re.sub(r"[^\w\- ]", "", text)
     return text.replace(" ", "-")
 

@@ -246,6 +246,15 @@ def test_links():
     result = failures({"README.md": "# Fixture\n\n> [broken][ref]\n>\n> [ref]: missing.md\n"})
     check("links: a reference definition inside a blockquote is checked",
           result == {"links": ["README.md:5: link to a missing file: missing.md"]}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n## The `&amp;` entity\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#the-amp-entity)\n"})
+    check("links: a character reference inside a heading's code span stays literal",
+          result == {}, result)
+    result = failures({"README.md": "# Fixture\n\n- Example:\n\n      [example](missing.md)\n\n"
+                                    "  Continued: [real](gone.md)\n"})
+    check("indented code: four spaces past a list item's content is code; the item's "
+          "own continuation is prose",
+          result == {"links": ["README.md:7: link to a missing file: gone.md"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})
