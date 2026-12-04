@@ -163,6 +163,21 @@ def test_links():
                                     "[y](missing.md)\n"})
     check("fences: a marker with text after it does not close; prose after the close "
           "is checked", only(result, "links", "README.md:7:"), result)
+    result = failures({"README.md": "# Fixture\n\nExample:\n\n    [example](missing.md)\n\n"
+                                    "\tsee `server/gone.py`\n\nBack to prose.\n"})
+    check("indented code: a 4-space or tab block after a blank line is code", result == {},
+          result)
+    result = failures({"README.md": "# Fixture\n\n- item\n\n    [nested](missing.md)\n\n"
+                                    "Paragraph.\n\n    [code](gone.md)\n"})
+    check("indented code: an indent inside a list is the list item and is checked",
+          only(result, "links", "missing.md") and len(result["links"]) == 1, result)
+    result = failures({"README.md": "# Fixture\n\n[a](docs/guide.md?plain=1#first-steps) "
+                                    "[b](//example.com/docs) [c](?tab=readme)\n"})
+    check("links: a query is not part of the path, and //host is another site",
+          result == {}, result)
+    result = failures({"README.md": "# Fixture\n\n[a](docs/guide.md?plain=1#later)\n"})
+    check("links: the fragment after a query is still checked",
+          only(result, "links", "#later"), result)
 
 
 def test_paths():

@@ -36,7 +36,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 RUNTIME_DIRS = ("server", "agentcore", "sandboxctl")
 CONFIG_MODULE = "server/config.py"
@@ -46,6 +46,7 @@ HISTORY_DOCS = {"CHANGELOG.md"}
 SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data", "shots"}
 
 LINK_START_RE = re.compile(r"!?\[[^\]]*\]\(\s*")
+LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 CODE_SPAN_RE = re.compile(r"`[^`]*`")
 BACKTICK_RE = re.compile(r"`([^`\s]+)`")
@@ -86,23 +87,43 @@ def tracked_files(root: Path) -> list[str]:
 
 
 def _prose_lines(text: str):
-    """(line number, line) outside fenced code blocks.
+    """(line number, line) outside fenced and indented code blocks.
 
     A fence opens with three or more backticks or tildes and closes only with
     the same character, at least as many of it, and nothing after but spaces,
-    so a ```` block can show a ``` block inside it.
+    so a ```` block can show a ``` block inside it. A line indented four spaces
+    (or a tab) after a blank line is an indented code block, unless it sits in
+    a list, where that indent continues the list item.
     """
     fence = None
+    indented = in_list = False
+    blank_before = True
     for number, line in enumerate(text.splitlines(), 1):
+        blank = not line.strip()
+        if fence is not None:
+            match = FENCE_RE.match(line)
+            if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
+                    and not match.group(2).strip()):
+                fence = None
+            continue
+        deep = line.startswith(("    ", "\t"))
+        if indented and (blank or deep):
+            continue
+        indented = False
+        if deep and blank_before and not in_list:
+            indented = True
+            continue
         match = FENCE_RE.match(line)
-        if fence is None:
-            if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
-                fence = match.group(1)
-                continue
-            yield number, line
-        elif (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
-              and not match.group(2).strip()):
-            fence = None
+        if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+            fence = match.group(1)
+            blank_before = False
+            continue
+        if LIST_ITEM_RE.match(line):
+            in_list = True
+        elif not blank and not deep and (blank_before or HEADING_RE.match(line)):
+            in_list = False  # a paragraph or heading after a blank line ends the list
+        blank_before = blank
+        yield number, line
 
 
 def inline_targets(line: str) -> list[str]:
@@ -193,8 +214,10 @@ def check_links(root: Path, files: list[str]) -> list[str]:
 def _link_problem(doc: Path, target: str, cache: dict[Path, set[str]]) -> str | None:
     if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
         return None  # https:, mailto: and the like are not ours to check
-    path, _, fragment = target.partition("#")
-    path, fragment = unquote(path), unquote(fragment)  # %20 is a space
+    parts = urlsplit(target)
+    if parts.netloc:
+        return None  # //host/path is another site
+    path, fragment = unquote(parts.path), unquote(parts.fragment)  # %20 is a space
     dest = (doc.parent / path).resolve() if path else doc.resolve()
     if path and not dest.exists():
         return f"link to a missing file: {target}"
