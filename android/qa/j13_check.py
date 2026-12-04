@@ -613,7 +613,7 @@ def main() -> int:
             shot("E27_external_link")
             starts = [ln for ln in adb("logcat", "-d", "-s", "ActivityTaskManager:I").splitlines()
                       if "START" in ln and "android.intent.action.VIEW" in ln]
-            intent_ok = any("example.com" in ln for ln in starts)
+            intent_ok = any(re.search(r"\bdat=https://example\.com/", ln) for ln in starts)
             after = page.evaluate("location.href")
             view = page.evaluate("typeof state === 'object' ? state.view : ''")
             preview = page.count(".fprev-ov")
@@ -640,12 +640,12 @@ def main() -> int:
             adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", f"{A}/",
                 "-n", f"{chrome}/com.google.android.apps.chrome.Main")
 
-            def screen_texts():
+            def screen_texts(bounds=False):
                 out = []
                 for n in ui().iter("node"):
                     for k in ("text", "content-desc"):
                         if n.get(k):
-                            out.append(n.get(k))
+                            out.append(f"{n.get(k)}  {n.get('bounds')}" if bounds else n.get(k))
                 return out
 
             def tap_text(*needles, exact=False):
@@ -669,7 +669,7 @@ def main() -> int:
                 time.sleep(3)
             wait(lambda: any("Get the app" in t for t in screen_texts()), 45)
             shot("E26_browser_loaded")
-            (SHOTS / "E26_screen_texts.txt").write_text("\n".join(screen_texts()))
+            (SHOTS / "E26_screen_texts.txt").write_text("\n".join(screen_texts(bounds=True)))
             # The server's own page offers the app to a phone browser; once the download
             # starts the same bar offers "Open the app" with this server's address.
             got = wait(lambda: tap_text("Get the app", exact=True), 20)
@@ -681,7 +681,7 @@ def main() -> int:
                 link = tap_text("Open the app", exact=True)
                 if link:
                     break
-            (SHOTS / "E26_offer_texts.txt").write_text("\n".join(screen_texts()))
+            (SHOTS / "E26_offer_texts.txt").write_text("\n".join(screen_texts(bounds=True)))
             signed = bool(got)
             time.sleep(5)
             shot("E26_after_tap")
