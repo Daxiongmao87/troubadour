@@ -31,6 +31,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -138,6 +139,45 @@ def test_unit_helpers() -> None:
     check("release parser preserves exact tag string ('1.2.3' vs 'v1.2.3')",
           parsed_nov is not None and parsed_nov["tag"] == "1.2.3" and parsed_nov["version"] == "1.2.3"
           and parsed_v is not None and parsed_v["tag"] == "v1.2.3")
+    # hasattr guard so a tree WITHOUT the helper reports FAIL rows rather than
+    # crashing the suite - that is the RED half of this PR's RED->GREEN proof.
+    if not hasattr(updater, "db_data_version"):
+        check("db_data_version sees another process commit on one open connection",
+              False, "updater.db_data_version does not exist")
+        check("db_data_version returns None on a closed connection, never a number",
+              False, "updater.db_data_version does not exist")
+    else:
+        with tempfile.TemporaryDirectory() as dvtd:
+            dvp = Path(dvtd) / "dv.db"
+            dcon = sqlite3.connect(str(dvp))
+            dcon.execute("CREATE TABLE t(x)")
+            dcon.commit()
+            dcon.close()
+            # One connection held open across the window the updater wants to
+            # observe - the shape production uses, and the only shape where the
+            # pragma moves at all (a fresh connection per read reports a static
+            # number; measured 2026-12-04 before this was relied on).
+            dcon = sqlite3.connect(str(dvp), timeout=15.0)
+            v0 = updater.db_data_version(dcon)
+            # A SEPARATE PROCESS commits while our connection stays open: the
+            # shape the updater uses (the server writes, the updater watches).
+            writer = subprocess.run(
+                [sys.executable, "-c",
+                 "import sqlite3; c = sqlite3.connect(%r); "
+                 "c.execute('INSERT INTO t VALUES (1)'); c.commit(); c.close()" % str(dvp)],
+                capture_output=True, text=True, timeout=30)
+            v1 = updater.db_data_version(dcon)
+            v_quiet = updater.db_data_version(dcon)
+            check("db_data_version sees another process commit on one open connection",
+                  writer.returncode == 0 and v0 is not None and v1 is not None
+                  and v1 != v0 and v_quiet == v1,
+                  f"rc={writer.returncode} {v0}->{v1}->{v_quiet} err={writer.stderr[:80]}")
+            dcon.close()
+            dead = sqlite3.connect(str(dvp))
+            dead.close()
+            check("db_data_version returns None on a closed connection, never a number",
+                  updater.db_data_version(dead) is None,
+                  repr(updater.db_data_version(dead)))
     check("origin remote verifier accepts canonical repo and rejects forks",
           updater._origin_matches_repo("https://github.com/Daxiongmao87/troubadour.git", "Daxiongmao87/troubadour")
           and updater._origin_matches_repo("git@github.com:Daxiongmao87/troubadour.git", "Daxiongmao87/troubadour")
@@ -206,11 +246,28 @@ def test_out_of_process_updater() -> None:
         # the persistent android dir) with a build counter that always changes,
         # so a rollback that fails to restore them is observable (#52 review).
         counter = tmp / "build_counter"
+        build_fail = tmp / "fail_android_build"
+        build_write = tmp / "db_write_during_build"
+        write_helper = tmp / "live_write.py"
+        write_helper.write_text(
+            "import sqlite3, os\n"
+            "c = sqlite3.connect(os.environ['TROUBADOUR_DB_PATH'])\n"
+            "c.execute(\"INSERT INTO notes (body) VALUES ('written during update')\")\n"
+            "c.commit(); c.close()\n")
         rebuild_sh.write_text(
             "#!/usr/bin/env bash\n"
             + f"echo rebuilt > {android_marker}\n"
             + f"n=$(($(cat {counter} 2>/dev/null || echo 0)+1)); echo $n > {counter}\n"
             + f"echo rebuilt-$n > {android_dir}/troubadour.apk\n"
+            # Sentinel-armed failure AFTER the APK is replaced and BEFORE the
+            # build record is written, i.e. the real script's publish order
+            # (#52 review: rollback must still restore both artifacts).
+            # A second sentinel simulates the running server committing a write
+            # while the Android build is in flight (#52 review). It runs a helper
+            # FILE, not python3 -c: the inline form was silently mangled by the
+            # quoting nesting and simulated a write that never happened.
+            + f"if [ -f {build_write} ]; then python3 {write_helper}; fi\n"
+            + f"if [ -f {build_fail} ]; then echo 'disk full writing build record' >&2; exit 1; fi\n"
             + f"echo rebuilt-$n > {android_dir}/build.json\n")
         rebuild_sh.chmod(0o755)
         (work / "web").mkdir()
@@ -432,6 +489,66 @@ def test_out_of_process_updater() -> None:
         check("successful update keeps its newly published APK record (no spurious restore)",
               r_ok2.returncode == 0 and json_ok != json_before,
               f"rc={r_ok2.returncode} json={json_ok!r}")
+
+        # Build dies AFTER replacing the APK and BEFORE writing build.json
+        # (#52 review). The rejected APK must not stay published next to the
+        # OLD build record: /api/android would advertise the old version while
+        # serving the new file, and the app would never offer the fix.
+        build_fail.touch()
+        git(work, "checkout", "--detach", rev_v100)
+        apk_bf = (android_dir / "troubadour.apk").read_text()
+        json_bf = (android_dir / "build.json").read_text()
+        r_bf = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
+             "--repo", str(work), "--tag", "v1.1.0", "--job-id", "job-buildfail"],
+            env=base_env, capture_output=True, text=True, timeout=60,
+        )
+        st_bf = json.loads((upd_dir / "state.json").read_text())
+        apk_af = (android_dir / "troubadour.apk").read_text()
+        json_af = (android_dir / "build.json").read_text()
+        check("APK replaced by a build that then fails is restored with its build record",
+              r_bf.returncode == 1 and st_bf.get("status") == "rolled_back"
+              and apk_af == apk_bf and json_af == json_bf,
+              f"rc={r_bf.returncode} status={st_bf.get('status')} "
+              f"apk {apk_bf!r}->{apk_af!r} json {json_bf!r}->{json_af!r}")
+        build_fail.unlink(missing_ok=True)
+
+        # A user/worker write that lands while the update is still running is
+        # NOT in the snapshot, so rollback reverts acknowledged data (#52
+        # review). It must be archived and disclosed, not silently dropped.
+        build_write.touch()
+        build_fail.touch()
+        git(work, "checkout", "--detach", rev_v100)
+        r_w = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
+             "--repo", str(work), "--tag", "v1.1.0", "--job-id", "job-live-write"],
+            env=base_env, capture_output=True, text=True, timeout=90,
+        )
+        st_w = json.loads((upd_dir / "state.json").read_text())
+        # Proof the simulated write existed at all comes from the archive below;
+        # the live DB is read after rollback, so it must NOT contain the row.
+        live_after = sqlite3.connect(str(db_path))
+        try:
+            rows_after = [r[0] for r in live_after.execute("SELECT body FROM notes ORDER BY id")]
+        finally:
+            live_after.close()
+        archived = Path(st_w.get("pre_rollback_backup") or "")
+        rows_arch = []
+        if archived.is_file():
+            arc = sqlite3.connect(str(archived))
+            try:
+                rows_arch = [r[0] for r in arc.execute("SELECT body FROM notes ORDER BY id")]
+            finally:
+                arc.close()
+        warned = bool(st_w.get("rollback_warnings")) or "reverted" in str(st_w.get("message", ""))
+        check("rollback archives and discloses writes made during the update",
+              r_w.returncode == 1 and st_w.get("status") == "rolled_back"
+              and "written during update" not in rows_after
+              and "written during update" in rows_arch
+              and warned and archived.is_file(),
+              f"rc={r_w.returncode} status={st_w.get('status')} live={rows_after} "
+              f"archived={rows_arch} warned={warned}")
+        build_write.unlink(missing_ok=True)
     finally:
         health_srv.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -465,6 +582,40 @@ def test_android_native_contract() -> None:
     giveup = ujs[ujs.index("POLL_RETRY_MAX"):]
     giveup = giveup[:giveup.index("Server not responding") + 400] \
         if "Server not responding" in giveup else giveup
+    # A plain same-origin APK link carries no digest, and AppUpdater refuses a
+    # download it cannot verify, so both interception points must fetch the
+    # published metadata first and fall back to the browser when there is none
+    # (#52 review: the Settings update link was intercepted and then rejected).
+    check("plain APK links fetch published verification metadata before installing",
+          "startVerifiedApkUpdate(" in main_act
+          and 'appUpdater.start(u.toString(), "",' not in main_act
+          and 'appUpdater.start(url, "",' not in main_act,
+          [ln.strip() for ln in main_act.splitlines()
+           if "appUpdater.start(" in ln][:3])
+    helper = main_act[main_act.index("startVerifiedApkUpdate(String url)"):] \
+        if "startVerifiedApkUpdate(String url)" in main_act else ""
+    helper = helper[:helper.index("private void openOutside")] if "private void openOutside" in helper else helper
+    check("APK-link metadata comes from /api/android and falls back to the browser",
+          "/api/android" in helper and 'optString("sha256"' in helper
+          and "dig.isEmpty()" in helper and "openOutside(Uri.parse(url))" in helper,
+          helper[:120])
+    # Turning the signature gate off must be visible where the Update button is
+    # rendered, not only in .env.example (#52 review: with the gate off, an
+    # update runs the fetched release's own code as the service user). The field
+    # must be read defensively so an older server that omits it is not reported
+    # as insecure.
+    ujs_src = (ROOT / "web" / "updates.js").read_text()
+    check("Settings warns when release signature verification is off",
+          "data.require_signed_tags === false" in ujs_src
+          and "sys-update__insecure" in ujs_src
+          and "Release signature verification is OFF" in ujs_src,
+          [ln.strip()[:80] for ln in ujs_src.splitlines()
+           if "require_signed_tags" in ln][:2])
+    css_src = (ROOT / "web" / "css" / "shell.css").read_text()
+    check("the insecure-mode warning is styled with the repo danger tokens",
+          ".sys-update__insecure" in css_src
+          and "var(--danger)" in css_src.split(".sys-update__insecure", 1)[1][:220],
+          css_src.split(".sys-update__insecure", 1)[1][:90] if ".sys-update__insecure" in css_src else "missing")
     check("update poll give-up re-enables the manual Check-for-updates button",
           "sys-update__check" in ujs and "stuck.disabled = false" in giveup,
           giveup[:160])
@@ -769,7 +920,69 @@ def test_live_api_and_ui() -> None:
                       "Installed: v1.0.0" in sys_txt and "Latest stable: v1.4.0" in sys_txt
                       and "Integrated update management" in sys_txt, sys_txt[:180])
                 p1.screenshot(path=str(SHOTS / "02-desktop-settings-system-light.png"))
+
+                # Signature gate OFF must be stated on this same screen. The
+                # suite's server runs with the default (on), so the owner's own
+                # status response is served with the field flipped - that renders
+                # the shipped renderer, not a copy of it (#52 review).
+                def _unsigned_status(route):
+                    payload = route.fetch().json()
+                    payload["require_signed_tags"] = False
+                    route.fulfill(status=200, json=payload)
+
+                # Context-level on purpose: a page-level route never sees this
+                # fetch (the SPA's request is issued through the service worker)
+                # and silently leaves the real response in place - measured
+                # 2026-12-04, alert count 0 vs 1.
+                c1.route("**/api/system/updates", _unsigned_status)
+                p1.goto(f"{base}/#chat", wait_until="networkidle")
+                p1.goto(f"{base}/#settings/system", wait_until="networkidle")
+                p1.wait_for_selector(".sys-update__versions", timeout=8000)
+                warn = p1.locator(".sys-update__insecure")
+                warn_txt = warn.inner_text() if warn.count() else ""
+                warn_box = warn.bounding_box() if warn.count() else None
+                check("desktop 1280: signature-OFF alert renders inside Settings -> System",
+                      warn.count() == 1 and "signature verification is OFF" in warn_txt
+                      and warn_box is not None and warn_box["height"] > 24,
+                      f"count={warn.count()} box={warn_box} txt={warn_txt[:120]!r}")
+                p1.screenshot(path=str(SHOTS / "02b-desktop-settings-system-unsigned.png"))
+                # Negative control: with the field true the alert must not render.
+                c1.unroute("**/api/system/updates")
+                p1.goto(f"{base}/#chat", wait_until="networkidle")
+                p1.goto(f"{base}/#settings/system", wait_until="networkidle")
+                p1.wait_for_selector(".sys-update__versions", timeout=8000)
+                check("desktop 1280: no alert when signature verification is on",
+                      p1.locator(".sys-update__insecure").count() == 0)
                 c1.close()
+
+                # 1b. The signature-OFF alert at phone width in dark mode: the
+                # repo standard is to LOOK at mobile and dark, not only assert.
+                c1b, p1b = open_ctx(browser, cookie=owner_cookie, ua=desktop_ua,
+                                    viewport={"width": 375, "height": 812}, dark=True)
+
+                def _unsigned(route):
+                    payload = route.fetch().json()
+                    payload["require_signed_tags"] = False
+                    route.fulfill(status=200, json=payload)
+
+                c1b.route("**/api/system/updates", _unsigned)
+                p1b.goto(f"{base}/#settings/system", wait_until="networkidle")
+                p1b.wait_for_selector(".sys-update__versions", timeout=8000)
+                w = p1b.locator(".sys-update__insecure")
+                box = w.bounding_box() if w.count() else None
+                innead = w.evaluate(
+                    "e => { const cs = getComputedStyle(e);"
+                    " const st = getComputedStyle(e.querySelector('strong'));"
+                    " return {bg: cs.backgroundColor, border: cs.borderLeftColor,"
+                    "  strong: st.color, w: e.getBoundingClientRect().width}; }"
+                ) if w.count() else {}
+                check("mobile 375 dark: signature-OFF alert renders with danger colours",
+                      w.count() == 1 and box is not None and box["height"] > 24
+                      and innead.get("w", 0) > 200 and innead.get("bg") not in ("", "rgba(0, 0, 0, 0)")
+                      and innead.get("strong", "").startswith("rgb"),
+                      f"count={w.count()} box={box} styles={innead}")
+                p1b.screenshot(path=str(SHOTS / "02c-mobile-settings-system-unsigned-dark.png"))
+                c1b.close()
 
                 # 2. Non-owner on Desktop & Android browser: NO server glyph, NO Settings -> System
                 c2, p2 = open_ctx(browser, cookie=member_cookie, ua=desktop_ua, viewport={"width": 1280, "height": 820})

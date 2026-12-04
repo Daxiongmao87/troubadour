@@ -39,6 +39,22 @@ fix bumps the patch.
     verified release checkout, migrations, conditional Android APK rebuild
     preserving signing keys, health verification, automatic git+DB rollback,
     and secret redaction.
+  - Exposed the release-signature policy to the owner: `system_status()` now
+    reports `require_signed_tags` (delegated to the same fail-closed rule the
+    detached updater enforces), and **Settings → System** renders a persistent
+    alert whenever it is off, because an update executes the release's own code
+    as the service user and the tag signature is the only control over which
+    code runs. `.env.example` states the same consequence instead of calling
+    the opt-out merely "not recommended".
+  - Android: same-origin APK links and downloads now fetch the server's
+    published `sha256`/`version_code`/`signer` before starting an install, and
+    fall back to the browser when the server publishes none, so a plain
+    Settings update link is no longer intercepted and then refused for having
+    no digest.
+  - Rollback restores the published Android APK and build record whenever the
+    rebuild was invoked at all, not only when it completed: the build script
+    replaces the APK before writing its record, so a build that dies in
+    between used to leave the rejected APK published next to the old record.
   - Added native Android in-app APK updates (`AppUpdater.java`,
     `UpdateInstallReceiver.java`, `Signer.java`, `TroubadourApp` bridge) that
     download into app-private cache storage, verify SHA-256, package identity,

@@ -541,6 +541,26 @@ function systemSettingsGroup() {
       body.appendChild(el('p', 'field__hint', `Release check note: ${data.check_error}`));
     }
 
+    /* An update executes the release's own code (pip install, migrations,
+       build_android.sh) as the service user, so the release-tag signature is
+       the only thing deciding which code runs (#52 review). When the owner has
+       turned that gate off, say so where the Update button is rendered, not
+       only in .env.example. `!== true` so an older server that omits the field
+       does not silently read as insecure. */
+    if (data.require_signed_tags === false) {
+      const warn = el('div', 'sys-update__insecure');
+      warn.setAttribute('role', 'alert');
+      warn.append(
+        el('strong', null, 'Release signature verification is OFF'),
+        el('p', 'field__hint',
+          'Any newer tag the configured remote serves will be installed and '
+          + 'its code executed as the service user, without further '
+          + 'confirmation. Only leave this off where release signing is not '
+          + 'provisioned yet, and update manually otherwise.'),
+      );
+      body.appendChild(warn);
+    }
+
     if (data.update_available && rel && rel.notes) {
       const notesWrap = el('details', 'sys-update__notes');
       notesWrap.open = true;

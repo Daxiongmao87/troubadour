@@ -533,6 +533,33 @@ def backup_database(db_path: Path, dest_path: Path) -> Path:
     return dest_path
 
 
+def db_data_version(conn: sqlite3.Connection) -> int | None:
+    """SQLite's ``data_version`` counter, read on an ALREADY-OPEN connection.
+
+    The CALLER must hold one connection open across the window it wants to
+    observe. Measured here on 2026-12-04, because the obvious shape is useless:
+    with a fresh connection per read the counter does not move even when another
+    process committed in between (fresh connections reported ``2 -> 2`` across a
+    real commit, while one held-open connection reported ``2 -> 3``, in WAL and
+    rollback-journal modes alike). A path argument would also silently create a
+    junk database file, which is why this takes a connection and nothing else.
+
+    ``None`` means unknown - a read failure - and callers must never read it as
+    "nothing changed".
+
+    Known blind spot, stated rather than hidden: migrations that leave writes
+    uncommitted on another connection can be attributed to the server's own
+    activity, so this can over-report, never under-report, and it only ever ADDS
+    a data-loss warning plus an archived copy. Full quiesce of writers is the
+    larger design change this deliberately stops short of.
+    """
+    try:
+        row = conn.execute("PRAGMA data_version").fetchone()
+    except sqlite3.Error:
+        return None
+    return int(row[0]) if row and row[0] is not None else None
+
+
 def restore_database(backup_path: Path, db_path: Path) -> None:
     """Restore a consistent SQLite backup atomically, clearing stale WAL sidecars."""
     if not backup_path.is_file():
@@ -550,6 +577,19 @@ def restore_database(backup_path: Path, db_path: Path) -> None:
                 pass
 
 
+def require_signed_tags() -> bool:
+    """Whether release tags must carry a trusted signature before an update runs.
+
+    Mirrors ``scripts/apply_update._require_signed_tags`` - the child process that
+    actually enforces it - and fails CLOSED the same way: only an explicit
+    ``0/false/no/off`` disables it. Kept here because the owner UI must show the
+    SAME answer the updater will act on; a second divergent default would let the
+    screen claim safety the code does not provide.
+    """
+    return os.environ.get("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS", "true").strip().lower() \
+        not in ("0", "false", "no", "off")
+
+
 def system_status(*, force_check: bool = False, root: Path | None = None) -> dict:
     """Full owner-facing update status for Settings -> System."""
     rel_info = check_latest_release(force=force_check, root=root)
@@ -563,6 +603,10 @@ def system_status(*, force_check: bool = False, root: Path | None = None) -> dic
         "check_error": rel_info["error"],
         "compatibility": compat,
         "job": job,
+        # The detached updater executes the fetched release's code (pip install,
+        # migrations, build_android.sh) as the service user, so the signature
+        # gate is the control that limits what code runs. Surface its state.
+        "require_signed_tags": require_signed_tags(),
     }
 
 

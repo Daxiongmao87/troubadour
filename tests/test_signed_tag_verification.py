@@ -76,6 +76,34 @@ def main() -> int:
         os.environ["TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS"] = "off"
         check("require_signed_tags=off disables gate", apply_update._require_signed_tags() is False)
 
+        # The Settings warning reads server.updater.require_signed_tags() while
+        # the updater enforces scripts/apply_update._require_signed_tags(). Two
+        # independent defaults could diverge and let the UI claim a safety the
+        # code does not provide, so assert they answer identically (#52 review).
+        from server import updater as updater_mod
+        agree, detail = True, []
+        if not hasattr(updater_mod, "require_signed_tags"):
+            agree, detail = False, ["updater.require_signed_tags missing"]
+        for val in (None, "", "true", "false", "FALSE", "0", "1", "no", "off", "ON",
+                    " true ", "yes", "garbage"):
+            if val is None:
+                os.environ.pop("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS", None)
+            else:
+                os.environ["TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS"] = val
+            a = apply_update._require_signed_tags()
+            b = getattr(updater_mod, "require_signed_tags", lambda: a)()
+            if bool(a) is not bool(b):
+                agree = False
+                detail.append(f"{val!r}: child={a} server={b}")
+        check("child updater and server report the same signature policy for every value",
+              agree, "; ".join(detail))
+        os.environ["TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS"] = "false"
+        check("server reports the policy as OFF to the owner UI when disabled",
+              getattr(updater_mod, "require_signed_tags", lambda: True)() is False)
+        os.environ.pop("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS", None)
+        check("server defaults to signed (fail closed) with the variable unset",
+              getattr(updater_mod, "require_signed_tags", lambda: False)() is True)
+
         # 5. FAIL-CLOSED DEFAULT (#52 review). The update path checks out the
         # release tag and then runs target-revision code -- pip install,
         # migrations, optional scripts/build_android.sh -- so verification that
@@ -122,7 +150,7 @@ def main() -> int:
               f"migrate={ln_migrate} build={ln_build}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("TOTAL", 9, "FAIL", fails)
+    print("TOTAL", 12, "FAIL", fails)
     return 1 if fails else 0
 
 if __name__ == "__main__":

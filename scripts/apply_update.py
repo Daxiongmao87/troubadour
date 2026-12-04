@@ -29,6 +29,7 @@ import hashlib
 import os
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -100,7 +101,14 @@ def _require_signed_tags() -> bool:
     whose releases are not yet signed must set
     ``TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS=false`` to keep self-updating.
     """
-    return os.environ.get("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS", "true").lower() \
+    # Delegates to the server so the Settings warning and the enforcement can
+    # never disagree (#52 review); falls back to the identical local rule when
+    # the server package is not importable (standalone script use).
+    try:
+        return updater.require_signed_tags()
+    except AttributeError:
+        pass
+    return os.environ.get("TROUBADOUR_UPDATE_REQUIRE_SIGNED_TAGS", "true").strip().lower() \
         not in _UNSAFE_OFF
 
 
@@ -226,6 +234,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
     skip_health = os.environ.get("TROUBADOUR_UPDATE_SKIP_HEALTH", "").lower() in ("1", "true", "yes")
 
     prev_rev = ""
+    _db_watch = None
     backup_file: Path | None = None
     checked_out = False
     deps_updated = False
@@ -243,7 +252,12 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
     apk_backup: Path | None = None
     json_backup: Path | None = None
     apk_existed_before = apk_published.is_file()
-    android_republished = False
+    # Set BEFORE the build runs, not after it succeeds (#52 review):
+    # scripts/build_android.sh replaces troubadour.apk and only then writes
+    # build.json, so a build that dies between those two writes leaves the
+    # rejected APK published. Rollback must restore the snapshot whenever the
+    # build was invoked at all - copying identical bytes back is harmless.
+    android_artifacts_may_have_changed = False
 
     try:
         # 1. Preflight
@@ -336,6 +350,28 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                  log_line="Verifying SQLite migrations")
             db_mutated = True
             _run_migrations(db_path, repo)
+            # Reference point for the rollback data-loss check (#52 review).
+            # Taken AFTER migrations on purpose: the migrations' own writes are
+            # part of what a rollback is supposed to revert, and reading before
+            # them would report every migration as lost user data. Known blind
+            # spot, stated rather than hidden: a user write that lands inside
+            # the migration step itself is indistinguishable from a migration
+            # write and is not attributed. The long exposure the reviewer
+            # described - dependency install and the up-to-ten-minute Android
+            # build - is covered, because both happen after this point.
+            # The server keeps serving through the update (dependency install,
+            # migrations, up to a ten-minute APK build), so anything it commits
+            # after this point is not in the snapshot and rollback would
+            # silently revert it (#52 review). SQLite's data_version only moves
+            # for a connection that stays open across the window - measured, see
+            # updater.db_data_version - so hold one read connection from here
+            # until the rollback decision and compare it against itself.
+            try:
+                _db_watch = sqlite3.connect(str(db_path), timeout=5.0)
+                state["db_version_after_migrations"] = updater.db_data_version(_db_watch)
+            except sqlite3.Error as _dv_exc:
+                state.setdefault("logs", []).append(
+                    f"post-migration write watch unavailable: {_dv_exc}")
 
         # 7. Conditional Android APK rebuild (preserving signing key!)
         if (android_dir / "build.json").is_file() and keystore_path.is_file():
@@ -356,10 +392,10 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                             shutil.copy2(src, dest)
                     apk_backup = abackup / "troubadour.apk"
                     json_backup = abackup / "build.json"
+                    android_artifacts_may_have_changed = True
                     ab = _run_cmd([str(build_script)], repo, timeout=600)
                     if ab.returncode != 0:
                         raise RuntimeError(f"Android APK rebuild failed: {(ab.stderr or ab.stdout).strip()[:200]}")
-                    android_republished = True
 
         # Verify signing key untouched
         if keystore_before is not None and _file_sha256(keystore_path) != keystore_before:
@@ -388,6 +424,14 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         state["error"] = None
         state["message"] = f"Updated cleanly to {tag}."
         state.setdefault("logs", []).append(f"Update succeeded ({tag})")
+        if _db_watch is not None:
+            # Release the read snapshot: holding it would keep the WAL from
+            # being fully checkpointed by the restarted service.
+            try:
+                _db_watch.close()
+            except Exception:  # noqa: BLE001
+                pass
+            _db_watch = None
         updater.write_state(state)
         return 0
 
@@ -401,6 +445,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         updater.write_state(state)
 
         rollback_errors: list[str] = []
+        rollback_warnings: list[str] = []
         if checked_out and prev_rev:
             try:
                 rb_git = _run_cmd(["git", "-C", str(repo), "checkout", "--detach", prev_rev], repo, timeout=60)
@@ -423,12 +468,35 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             except Exception as rb_git_exc:  # noqa: BLE001
                 rollback_errors.append(f"git rollback error: {rb_git_exc}")
         if db_mutated and backup_file is not None and backup_file.is_file() and db_path.parent.exists():
+            # Before overwriting, check whether the running server committed
+            # anything after the snapshot. If it did, rollback is a data-loss
+            # event, so archive the live database first and record it: silently
+            # reverting acknowledged writes is the failure this guards (#52
+            # review). Full quiesce of writers is a larger design change; this
+            # makes the loss visible and reversible instead of silent.
+            try:
+                v_now = updater.db_data_version(_db_watch) if _db_watch else None
+                v_at = state.get("db_version_after_migrations")
+                if v_at is not None and v_now is not None and v_now != v_at:
+                    live = updater.update_dir() / "backups" / job_id / "pre-rollback-live.db"
+                    updater.backup_database(db_path, live)
+                    state["pre_rollback_backup"] = str(live)
+                    warn = (
+                        "Database writes landed after the update's migrations while "
+                        "the update was still running; they are reverted by this "
+                        f"rollback and preserved at {live} for manual recovery.")
+                    rollback_warnings.append(warn)
+                    state.setdefault("logs", []).append(f"Data-loss warning: {warn}")
+            except Exception as ver_exc:  # noqa: BLE001
+                # Detection is best effort; never let it stop the restore.
+                state.setdefault("logs", []).append(
+                    f"post-backup write check unavailable: {ver_exc}")
             try:
                 updater.restore_database(backup_file, db_path)
                 state.setdefault("logs", []).append("Restored consistent database backup")
             except Exception as rb_exc:  # noqa: BLE001
                 rollback_errors.append(f"DB restore failed: {rb_exc}")
-        if android_republished:
+        if android_artifacts_may_have_changed:
             try:
                 android_dir.mkdir(parents=True, exist_ok=True)
                 if json_backup is not None and json_backup.is_file():
@@ -462,10 +530,24 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         else:
             state["status"] = "rolled_back"
             state["phase"] = "rolled_back"
-            state["message"] = (
-                f"Update failed and was cleanly rolled back to v{state.get('from_version')}. "
-                "Your configuration, data, and signing keys were preserved."
-            )
+            if rollback_warnings:
+                state["rollback_warnings"] = rollback_warnings
+                state["error"] = "; ".join(rollback_warnings)[:500]
+                state["message"] = (
+                    f"Update failed and was rolled back to v{state.get('from_version')}, "
+                    "but data written during the update was reverted - see the "
+                    "warning and the pre-rollback backup.")
+            else:
+                state["message"] = (
+                    f"Update failed and was cleanly rolled back to v{state.get('from_version')}. "
+                    "Your configuration, data, and signing keys were preserved."
+                )
+        if _db_watch is not None:
+            try:
+                _db_watch.close()
+            except Exception:  # noqa: BLE001 - nothing left to do about it
+                pass
+            _db_watch = None
         updater.write_state(state)
         return 1
 

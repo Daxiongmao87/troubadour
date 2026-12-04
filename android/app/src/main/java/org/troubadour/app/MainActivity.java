@@ -261,9 +261,11 @@ public class MainActivity extends Activity {
         Uri u = Uri.parse(url);
         if (url.endsWith(".apk")) {
             /* Same-origin APK downloads use the verified in-app PackageInstaller
-               updater instead of handing off to a browser or public Downloads (#43). */
-            if (Instance.sameOrigin(this, u) && appUpdater != null) {
-                appUpdater.start(url, "", Signer.id(this), 0L);
+               updater instead of handing off to a browser or public Downloads (#43).
+               The digest comes from the server first (#52 review): see
+               startVerifiedApkUpdate. */
+            if (Instance.sameOrigin(this, u)) {
+                startVerifiedApkUpdate(url);
             } else {
                 openOutside(u);
             }
@@ -287,6 +289,57 @@ public class MainActivity extends Activity {
         if (cookie != null && Instance.sameOrigin(this, u)) r.addRequestHeader("Cookie", cookie);
         ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
         Toast.makeText(this, "Downloading " + name, Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * Install a same-origin APK link through the verified in-app updater.
+     *
+     * A plain link (a Settings update link, a tapped href) carries no digest,
+     * and AppUpdater refuses a download it cannot verify (#52 review) - so
+     * fetch the digest and version this server publishes for its own APK
+     * before starting, exactly as the four-argument JS bridge does. If the
+     * server publishes none (a pre-#43 build) or the fetch fails, hand the
+     * link to the browser: that was the behaviour before this intercept
+     * existed, and it beats downloading a file we then refuse.
+     */
+    private void startVerifiedApkUpdate(String url) {
+        new Thread(() -> {
+            String sha = "";
+            String signer = Signer.id(this);
+            long code = 0L;
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(
+                        Instance.server(this) + "/api/android").openConnection();
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(5000);
+                if (c.getResponseCode() == 200) {
+                    try (InputStream in = c.getInputStream()) {
+                        JSONObject j = new JSONObject(Instance.readAll(in));
+                        sha = j.optString("sha256", "");
+                        code = j.optLong("version_code", 0L);
+                        String s = j.optString("signer", "");
+                        if (!s.isEmpty()) signer = s;
+                    }
+                }
+            } catch (Exception ignored) {
+                /* no metadata: fall through to the browser */
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            final String dig = sha;
+            final long verCode = code;
+            final String sig = signer;
+            if (dig.isEmpty()) {
+                /* No published digest: nothing can verify this download, so
+                   do not intercept it - use the browser as before. */
+                runOnUiThread(() -> openOutside(Uri.parse(url)));
+                return;
+            }
+            if (appUpdater == null || !appUpdater.start(url, dig, sig, verCode)) {
+                runOnUiThread(() -> openOutside(Uri.parse(url)));
+            }
+        }, "tb-apk-meta").start();
     }
 
     private void openOutside(Uri u) {
@@ -364,9 +417,7 @@ public class MainActivity extends Activity {
             }
             if (Instance.sameOrigin(MainActivity.this, u)) {
                 if (u.getPath() != null && u.getPath().endsWith(".apk")) {
-                    if (appUpdater != null) {
-                        appUpdater.start(u.toString(), "", Signer.id(MainActivity.this), 0L);
-                    }
+                    startVerifiedApkUpdate(u.toString());
                     return true;
                 }
                 return false;
