@@ -70,6 +70,18 @@ fix bumps the patch.
   item count** (`show_feed_count`).
 
 ### Fixed
+- **External links are no longer read as workspace files (`#47`):** the chat
+  file-card extractor (`web/preview.js`) and the project deliverables
+  extractor (`server/file_preview.py`) blank every `http(s)://` link, found
+  the way the chat renders links (Markdown destinations, bare URLs with their
+  trailing punctuation peeled, table pipes as cell edges), before looking for
+  workspace paths, so a link such as
+  `https://example.com/workspace/index.html` (bare, as a Markdown link
+  destination, or in a query or fragment) no longer probes
+  `/api/files/resolve` or shows a card for a same-named local file. Genuine
+  workspace paths next to links still resolve under the same owner scoping.
+  Regression suites: `tests/test_workspace_path_extract.py` (both extractors,
+  red before the fix) and journey J03-E24 (`tests/test_external_links_ui.py`).
 - **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
   instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
   configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI
