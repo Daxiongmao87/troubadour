@@ -15,6 +15,10 @@ FakeSandbox returns canned base64. Pinned contract:
   only real capture output triggers one, its bytes obey the gh #45
   <=1024px JPEG contract that uploads use, and a capture whose file is
   gone says so out loud instead of reading as "desktop unchanged".
+- gh #5: the caption states whether the user sees the frame — only a
+  published explicit screenshot claims UI visibility; an auto-frame
+  says the model only, so the model never acts as if the user saw a
+  frame that never reached their transcript.
 """
 from __future__ import annotations
 
@@ -75,6 +79,20 @@ new_text = msgs[idx2]["content"][0]["text"].lower()
 check("second_attach_same_framing",
       "not user input" in new_text and "harness" in new_text,
       repr(new_text[:120]))
+
+# gh #5: an auto-frame (desktop.key here, user_sees defaults False)
+# must not claim the user sees it; a published explicit screenshot must.
+check("auto_frame_does_not_claim_ui_visibility",
+      "does not see this frame" in new_text
+      and "the user sees this same frame" not in new_text,
+      repr(new_text[:160]))
+seen_msgs: list = []
+loop._attach_shot(seen_msgs, FakeSandbox(), 1, "/tmp/c.png",
+                  "desktop.screenshot", None, None, user_sees=True)
+seen_text = seen_msgs[0]["content"][0]["text"].lower()
+check("published_frame_claims_ui_visibility",
+      "the user sees this same frame" in seen_text,
+      repr(seen_text[:160]))
 
 
 # --- gh #77: a frame rides the turn that captured it, nothing else ------

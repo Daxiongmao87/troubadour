@@ -56,13 +56,15 @@ class _StopStream(Exception):
 
 
 def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
-                 emit=None):
+                 emit=None, user_sees: bool = False):
     """Append the screenshot at ``path`` as a vision part, text first;
     replace the previously attached shot so only the newest survives.
     The text part carries harness provenance (gh #19): the frame is
-    auto-attached by the harness, never user input, and the user is
-    watching the same stream — without this the model credits the
-    user with "their screenshot".
+    auto-attached by the harness, never user input — without this the
+    model credits the user with "their screenshot". Whether the user
+    sees this exact frame in their UI is the caller's ``user_sees``
+    (gh #5): only a published explicit screenshot is visible to them,
+    an auto-frame reaches the model only, and the caption must say so.
 
     gh #77: the bytes go through :func:`agentcore.vision.data_url`, the
     gh #45 <=1024px JPEG q85 contract uploads already obey, so a frame
@@ -98,11 +100,13 @@ def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
     if idx is not None:
         messages[idx] = {"role": "user",
                          "content": "[prior harness-attached frame]"}
+    seen = ("the user sees this same frame in their UI" if user_sees
+            else "the user does not see this frame in their UI; it is "
+                 "attached for the model only")
     messages.append({"role": "user", "content": [
         {"type": "text",
          "text": f"[harness auto-attached sandbox desktop frame: "
-                 f"{label}] — not user input; the user sees this same "
-                 f"frame in their UI"},
+                 f"{label}] — not user input; {seen}"},
         {"type": "image_url", "image_url": {"url": url}}]})
     if emit is not None:
         emit("status", {"text": f"desktop frame attached to this request "
@@ -953,19 +957,22 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                         "attachments": [row],
                         "caption": str(args.get("caption") or "")[:200]})
             shot = _capture_path(out) if ok else None
-            if shot and _vision_mode(cfg) != "off":
-                shot_idx = _attach_shot(messages, sandbox, user_id, shot,
-                                        name, shot_idx, emit)
+            shown = False
             if shot and name == "desktop.screenshot":
-                # The caption in _attach_shot tells the model the user sees
-                # this frame; for an explicit screenshot it is now true. (Not
-                # every action's auto-frame: that would store hundreds.)
+                # An explicit screenshot is published for the owner; an
+                # auto-frame is not stored (every desktop action would
+                # store hundreds). Publish first so the caption
+                # _attach_shot writes states what is actually true.
                 shown, frame = tools.publish_file(
                     user_id, sandbox, store, cfg, chat_id, shot,
                     shot.rsplit("/", 1)[-1])
                 if shown:
                     emit("attachment", {"attachments": [frame],
                                         "kind": "frame"})
+            if shot and _vision_mode(cfg) != "off":
+                shot_idx = _attach_shot(messages, sandbox, user_id, shot,
+                                        name, shot_idx, emit,
+                                        user_sees=shown)
         if diag.finish_reason == "length" and diag.incomplete_tool_count > 0:
             if req_max_tokens is not None and not budget_lifted:
                 lift = budgets.plan_empty_length_recovery(
