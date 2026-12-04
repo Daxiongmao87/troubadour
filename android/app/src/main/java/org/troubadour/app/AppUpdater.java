@@ -441,12 +441,12 @@ final class AppUpdater {
                 flags |= PendingIntent.FLAG_MUTABLE;
             }
             PendingIntent pi = PendingIntent.getBroadcast(appCtx, sessionId, statusIntent, flags);
+            /* Ownership transfers the instant commit() returns -- nothing between
+               commit() and this assignment may run without it (#52 review): an
+               exception in between would land in the catch, which abandons the
+               session and deletes the APK of an install the system has already
+               accepted. Nothing is inserted here on purpose. */
             session.commit(pi.getIntentSender());
-            /* commit() hands the session to the system and starts an ASYNCHRONOUS
-               install (#52 review): closing the session here can abort it or leave
-               the install in undefined behaviour, so ownership is not ours any
-               more and the finally block below must not close it. The terminal
-               outcome arrives on UpdateInstallReceiver. */
             committed = true;
         } catch (Exception e) {
             deleteFileQuietly(apkFile);
