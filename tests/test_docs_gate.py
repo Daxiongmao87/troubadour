@@ -124,6 +124,11 @@ def test_links():
           result == {}, result)
     result = failures({"README.md": "# Fixture\n\n[custom](docs/guide.md#custom)\n"})
     check("links: an <a id> anchor answers a fragment", result == {}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n## First steps\n\n<a id=\"MyAnchor\"></a>\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#MyAnchor) "
+                                    "[b](docs/guide.md#First-Steps)\n"})
+    check("links: an <a id> keeps its case; a heading anchor matches any case",
+          result == {}, result)
     result = failures({"README.md": "# Fixture\n\n## Setup\n\n[second](#setup-1)\n"})
     check("links: -1 suffix only exists for a repeated heading",
           only(result, "links", "#setup-1"), result)
@@ -166,6 +171,12 @@ def test_links():
     result = failures({"README.md": "# Fixture\n\nExample:\n\n    [example](missing.md)\n\n"
                                     "\tsee `server/gone.py`\n\nBack to prose.\n"})
     check("indented code: a 4-space or tab block after a blank line is code", result == {},
+          result)
+    result = failures({"README.md": "# Fixture\n\n> ```markdown\n> [example](missing.md)\n> ```\n\n"
+                                    "- Item:\n\n    ```markdown\n    [example](gone.md)\n    ```\n\n"
+                                    "- ```\n  [x](gone2.md)\n  ```\n\n[after](missing3.md)\n"})
+    check("fences: a fence inside a blockquote or list item is code, and prose after it "
+          "is checked", only(result, "links", "missing3.md") and len(result["links"]) == 1,
           result)
     result = failures({"README.md": "# Fixture\n\n- item\n\n    [nested](missing.md)\n\n"
                                     "Paragraph.\n\n    [code](gone.md)\n"})

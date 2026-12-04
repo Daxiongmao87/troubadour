@@ -47,6 +47,7 @@ SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data", "shots"}
 
 LINK_START_RE = re.compile(r"!?\[[^\]]*\]\(\s*")
 LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)")
+QUOTE_PREFIX_RE = re.compile(r"^(?: {0,3}> ?)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 CODE_SPAN_RE = re.compile(r"`[^`]*`")
 BACKTICK_RE = re.compile(r"`([^`\s]+)`")
@@ -86,24 +87,43 @@ def tracked_files(root: Path) -> list[str]:
     return sorted(found)
 
 
+def _fence(line: str, nested: bool):
+    """The fence marker on ``line`` and its info string, or None.
+
+    Blockquote ``>`` prefixes and a list marker are container syntax, not
+    content, so they are stripped first; inside a list (``nested``) a fence may
+    sit at the item's indent, deeper than the usual three spaces.
+    """
+    content = QUOTE_PREFIX_RE.sub("", line)
+    quoted = content != line
+    item = LIST_ITEM_RE.match(content)
+    if item:
+        content = content[item.end():]
+    if nested or quoted or item:
+        content = content.lstrip()
+    match = FENCE_RE.match(content)
+    return (match.group(1), match.group(2)) if match else None
+
+
 def _prose_lines(text: str):
     """(line number, line) outside fenced and indented code blocks.
 
     A fence opens with three or more backticks or tildes and closes only with
     the same character, at least as many of it, and nothing after but spaces,
-    so a ```` block can show a ``` block inside it. A line indented four spaces
-    (or a tab) after a blank line is an indented code block, unless it sits in
-    a list, where that indent continues the list item.
+    so a ```` block can show a ``` block inside it. Fences count inside
+    blockquotes and list items too. A line indented four spaces (or a tab)
+    after a blank line is an indented code block, unless it sits in a list,
+    where that indent continues the list item.
     """
     fence = None
-    indented = in_list = False
+    nested_fence = indented = in_list = False
     blank_before = True
     for number, line in enumerate(text.splitlines(), 1):
         blank = not line.strip()
         if fence is not None:
-            match = FENCE_RE.match(line)
-            if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
-                    and not match.group(2).strip()):
+            close = _fence(line, nested_fence)
+            if (close and close[0][0] == fence[0] and len(close[0]) >= len(fence)
+                    and not close[1].strip()):
                 fence = None
             continue
         deep = line.startswith(("    ", "\t"))
@@ -113,9 +133,12 @@ def _prose_lines(text: str):
         if deep and blank_before and not in_list:
             indented = True
             continue
-        match = FENCE_RE.match(line)
-        if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
-            fence = match.group(1)
+        opened = _fence(line, in_list)
+        if opened and not (opened[0][0] == "`" and "`" in opened[1]):
+            fence = opened[0]
+            nested_fence = bool(in_list or QUOTE_PREFIX_RE.match(line) or LIST_ITEM_RE.match(line))
+            if LIST_ITEM_RE.match(line):
+                in_list = True
             blank_before = False
             continue
         if LIST_ITEM_RE.match(line):
@@ -225,7 +248,7 @@ def _link_problem(doc: Path, target: str, cache: dict[Path, set[str]]) -> str | 
         return None
     if dest not in cache:
         cache[dest] = anchors(dest.read_text(encoding="utf-8", errors="replace"))
-    if fragment.lower() not in cache[dest]:
+    if fragment not in cache[dest] and fragment.lower() not in cache[dest]:
         return f"no heading for #{fragment} in {target}"
     return None
 
