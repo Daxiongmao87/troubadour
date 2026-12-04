@@ -844,11 +844,17 @@ def _subagent(user_id, task, store, sandbox, cfg):
         from .loop import run_turn, subagent_cfg
         chat = store.chat_create(user_id, task[:60], "agent", internal=True)
         seen = []
+        # gh #22: the last closing row the subagent's turn wrote, so a turn
+        # that ended on an error reports that error to the parent instead
+        # of "(no answer)".
+        last_end: list = [None]
 
         def emit(t, p):
             store.events_append(chat["id"], t, p)
             if t == "assistant_message":
                 seen.append(p.get("text", ""))
+            if t in ("assistant_message", "error"):
+                last_end[0] = (t, p)
 
         sub_cfg = subagent_cfg(cfg)
         if cfg.get("_desktop_broker") is not None:
@@ -860,17 +866,33 @@ def _subagent(user_id, task, store, sandbox, cfg):
             )
             if cfg.get("_project"):
                 sub_cfg["_desktop_project_id"] = cfg["_project"]
-        run_turn(user_id, chat["id"], task, store=store,
-                 sandbox=sandbox, cfg=sub_cfg, emit=emit,
-                 gate=cfg.get("_gate"), depth=1)
-        if sub_cfg.get("_desktop_broker") is not None:
-            sub_cfg["_desktop_broker"].release_holder(user_id, sub_cfg["_desktop_holder"])
-        answer = (seen[-1] if seen else "(no answer)")[:4000]
+        try:
+            run_turn(user_id, chat["id"], task, store=store,
+                     sandbox=sandbox, cfg=sub_cfg, emit=emit,
+                     gate=cfg.get("_gate"), depth=1)
+        except Exception as exc:  # noqa: BLE001 - the transcript must close
+            # gh #22: run_turn raises on a transport failure and leaves the
+            # closing row to its caller. The engine and the supervisor write
+            # one; this call site wrote none, so the hidden transcript ended
+            # mid-turn and the next boot rewrote it as "interrupted".
+            said = f"subagent failed: {exc!r}"[:400]
+            emit("error", {"text": said})
+        finally:
+            if sub_cfg.get("_desktop_broker") is not None:
+                sub_cfg["_desktop_broker"].release_holder(
+                    user_id, sub_cfg["_desktop_holder"])
         # Name the transcript so the person can open what the subagent did:
         # it lives in a hidden agent chat, and the parent turn used to show
         # them only this answer. The UI turns the trailing marker into an
         # "Open transcript" link.
-        return True, f"{answer}\n[agent chat {chat['id']}]"
+        mark = f"\n[agent chat {chat['id']}]"
+        if last_end[0] is not None and last_end[0][0] == "error":
+            # gh #22: a turn that ended on an error is a failed call, and the
+            # parent model is told why rather than handed "(no answer)".
+            why = str(last_end[0][1].get("text") or "error")[:4000]
+            return False, f"subagent ended on an error: {why}{mark}"
+        answer = (seen[-1] if seen else "(no answer)")[:4000]
+        return True, f"{answer}{mark}"
     finally:
         _sem.release()
 
