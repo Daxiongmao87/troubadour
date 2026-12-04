@@ -62,9 +62,11 @@ jobs:
 
       # The toolchain and emulator images hold the Android SDK and a system
       # image (several GB): build them once per Dockerfile change, not per run.
+      # restore and save are separate steps so a run whose journey fails
+      # still saves what it built.
       - name: Restore the Android images
         id: images
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/android-images
           key: android-images-${{ hashFiles('android/build.Dockerfile', 'android/qa/emulator.Dockerfile') }}
@@ -82,9 +84,16 @@ jobs:
           ls -lh "$dir"
           docker image ls 'troubadour-android-*'
           df -h /
+      - name: Save the Android images
+        if: steps.images.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/android-images
+          key: ${{ steps.images.outputs.cache-primary-key }}
 
       - name: Restore the Gradle cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gradle
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gradle-cache
           key: android-gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle.properties') }}
@@ -102,6 +111,12 @@ jobs:
           TROUBADOUR_ANDROID_DIR="$RUNNER_TEMP/apk" \
           TROUBADOUR_ANDROID_CACHE="$RUNNER_TEMP/gradle-cache" \
             scripts/build_android.sh
+      - name: Save the Gradle cache
+        if: steps.gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-cache
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
 
       - name: Walk J13 on the emulator
         id: j13
@@ -109,6 +124,11 @@ jobs:
           start=$(date +%s)
           python android/qa/j13_check.py "$RUNNER_TEMP/apk" "$RUNNER_TEMP/j13" || true
           echo "Walked J13 in $(( $(date +%s) - start ))s"
+          # what the device showed where a check left notes (screen texts, logcat)
+          for f in "$RUNNER_TEMP"/j13/*.txt; do
+            [ -f "$f" ] || continue
+            echo "::group::$(basename "$f")"; tail -c 6000 "$f"; echo; echo "::endgroup::"
+          done
 
       - name: Verdicts
         if: always()

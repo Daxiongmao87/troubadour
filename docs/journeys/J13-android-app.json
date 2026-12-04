@@ -110,6 +110,12 @@
    "name": "newer web UI on the server",
    "desc": "the server's web/ differs from the APK's bundle",
    "invariant": "the app loads the UI from the server, never runs the older bundle against it"
+  },
+  {
+   "id": "J13-V18",
+   "name": "another site",
+   "desc": "a link in a chat points to a different site (gh #47)",
+   "invariant": "the system browser opens the link; the app's WebView stays on the chat it was on; no file preview or file card opens, even when the link's path looks like a workspace file"
   }
  ],
  "edges": [
@@ -489,6 +495,21 @@
     "pixel"
    ],
    "personas": [
+    "P2"
+   ]
+  },
+  {
+   "id": "J13-E27",
+   "from": "J13-V06",
+   "to": "J13-V18",
+   "trigger": "in a chat, tap an external https:// link whose path contains workspace/ and ends in .html",
+   "expected_before_capture": "Android starts the system browser with the link (a VIEW intent); the WebView keeps the chat's URL; no preview overlay or file card",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
     "P2"
    ]
   }

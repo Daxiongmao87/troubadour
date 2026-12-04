@@ -559,6 +559,72 @@ def main() -> int:
                  "spoken output cannot be read headless: not verified)")
 
 
+        # ---------------------------------------------- S6b: an external link in chat (E27, gh #47)
+        def seg_external():
+            """A reply links to another site whose path looks like a workspace file,
+            while the account's sandbox really holds that file. Tapping the link
+            must hand it to the system browser: the WebView stays on the chat and
+            opens no file preview or card (MainActivity.shouldOverrideUrlLoading)."""
+            ext = "https://example.com/workspace/index.html"
+            ws = Path(env.tmp) / "sand" / str(uid) / "config" / "workspace"
+            ws.mkdir(parents=True, exist_ok=True)
+            (ws / "index.html").write_text("<!doctype html><h1>local twin</h1>")
+            env.store.events_append(env.chat, "assistant_message", {
+                "text": f"The demo lives at {ext} and the docs at "
+                        f"[the guide]({ext}?ref=workspace/notes.md)."})
+            browsers = adb("shell", "cmd", "package", "query-activities", "--brief",
+                           "-a", "android.intent.action.VIEW",
+                           "-c", "android.intent.category.BROWSABLE", "-d", ext)
+            page = signed_in()
+            sel = f'.bubble--agent a[href="{ext}"]'
+            if not has(page, sel, 45000):
+                page.evaluate("nav('chat')")
+            if not has(page, sel, 30000):
+                edge("E27", False, "the reply with the external link never appeared")
+                return
+            time.sleep(2)              # let file-card hydration finish before looking
+            before = page.evaluate("location.href")
+            cards_before = page.count(".bubble--agent .file-card")
+            # the link's centre in page pixels, mapped onto the WebView's screen bounds
+            r = page.evaluate(
+                "(() => { const a = [...document.querySelectorAll('.bubble--agent a')]"
+                f".find(n => n.getAttribute('href') === {json.dumps(ext)});"
+                " a.scrollIntoView({block: 'center'}); const b = a.getBoundingClientRect();"
+                " return {x: b.left + b.width / 2, y: b.top + b.height / 2,"
+                " w: innerWidth, h: innerHeight}; })()")
+            time.sleep(1)
+            wv = next((n for n in ui().iter("node")
+                       if n.get("class") == "android.webkit.WebView"
+                       and n.get("package") == PKG), None)
+            if wv is None:
+                edge("E27", False, "no WebView on screen to tap")
+                return
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", wv.get("bounds")))
+            tx = x1 + round(r["x"] * (x2 - x1) / r["w"])
+            ty = y1 + round(r["y"] * (y2 - y1) / r["h"])
+            adb("logcat", "-c")
+            adb("shell", "input", "tap", str(tx), str(ty))
+
+            def resumed() -> str:
+                acts = adb("shell", "dumpsys", "activity", "activities")
+                m = re.search(r"topResumedActivity=ActivityRecord\{\S+ \S+ (\S+)", acts)
+                return m.group(1) if m else ""
+            front = wait(lambda: (lambda t: t if t and not t.startswith(PKG) else "")(resumed()), 15)
+            shot("E27_external_link")
+            starts = [ln for ln in adb("logcat", "-d", "-s", "ActivityTaskManager:I").splitlines()
+                      if "START" in ln and "android.intent.action.VIEW" in ln]
+            intent_ok = any("example.com" in ln for ln in starts)
+            after = page.evaluate("location.href")
+            view = page.evaluate("typeof state === 'object' ? state.view : ''")
+            preview = page.count(".fprev-ov")
+            cards = page.count(".bubble--agent .file-card")
+            edge("E27", intent_ok and bool(front) and after == before and view == "chat"
+                 and preview == 0 and cards == cards_before == 0,
+                 f"VIEW intent={intent_ok} front={front or resumed()!r} webview stayed="
+                 f"{after == before} view={view!r} preview={preview} file cards={cards} "
+                 f"browsers={browsers.splitlines()[-1:] or 'none'}")
+            page.close()
+
         # ---------------------------------------------- S7: the phone browser's own tap (E26)
         def seg_browser():
             """The real route a person takes: the server's page in the phone's browser
@@ -632,6 +698,7 @@ def main() -> int:
                 ("notify", ["E16", "E17", "E15"], seg_notify),
                 ("updates", ["E18", "E19", "E20", "E21"], seg_updates),
                 ("links", ["E22", "E23", "E24", "E25"], seg_links),
+                ("external", ["E27"], seg_external),
                 ("browser", ["E26"], seg_browser)):
             if only and name not in only:
                 continue

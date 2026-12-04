@@ -16,6 +16,26 @@ TB_ANDROID_WEBVIEW_DEBUG=1 TROUBADOUR_ANDROID_DIR=/tmp/apk-test scripts/build_an
 python3 android/qa/j13_check.py /tmp/apk-test /tmp/j13-shots
 ```
 
+`python3 android/qa/j13_summary.py /tmp/j13-shots` turns `verdicts.json` into the
+same pass/fail the CI job reports: it fails on any failed edge and on any edge
+the run never reached because a segment crashed, and lists edges the emulator
+cannot show (not run, with the reason) without counting them as passes.
+`J13_ONLY=setup,external` runs only the named segments; `J13_KEEP=1` keeps the
+emulator container for the next run.
+
+## In CI
+
+`.github/workflows/android.yml` runs this on GitHub's `ubuntu-24.04` runners
+for pull requests that touch `android/`, `web/`, the J13 journey file or the
+Android build scripts. Those runners have `/dev/kvm`; the job opens it to the
+runner user with a udev rule, restores the two images from the Actions cache
+(keyed on both Dockerfiles), and builds the APK with
+`TB_ANDROID_REUSE_IMAGE=1` so the cached toolchain image is used as it is. The
+APK's signing key is made fresh in the runner's temp directory and is never
+uploaded. A self-hosted runner needs the same things the local recipe does:
+Linux x86_64 with `/dev/kvm` readable by the runner user, Docker, Python 3.12,
+about 15 GB of free disk and ports 18971-18973 free.
+
 `TB_ANDROID_WEBVIEW_DEBUG=1` lets DevTools attach to the app's WebView: use it
 only for test builds, never for an APK you hand out. Screenshots and
 `verdicts.json` land in the shots directory; they are never committed.

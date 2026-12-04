@@ -68,6 +68,12 @@ fix bumps the patch.
   single-line glyph activity status bar, color-only newly-added Feed topic
   highlighting (`POST /api/feed/topics/seen`), and **Settings → Show new Feed
   item count** (`show_feed_count`).
+- **Android emulator journey in CI (`#78`):** `.github/workflows/android.yml`
+  builds a test-only APK and walks every J13 edge on an Android 14 emulator for
+  pull requests that touch the app, the web UI or the Android build; the job
+  summary lists each edge's verdict and a failed or unreached edge fails it.
+  New edge J13-E27: an external `https://` link tapped in a chat opens in the
+  system browser while the app stays on the chat, with no file preview.
 
 ### Fixed
 - **External links are no longer read as workspace files (`#47`):** the chat
