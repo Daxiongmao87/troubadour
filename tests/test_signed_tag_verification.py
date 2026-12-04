@@ -85,19 +85,41 @@ def main() -> int:
               apply_update._require_signed_tags() is True)
 
         # 6. Order, not just the flag: verification must precede every step that
-        # executes target-revision code. Asserted on the source because the
-        # executing steps need a real service user to run.
+        # executes target-revision code. Resolved through the AST, not str.index,
+        # because a mention in a comment or a docstring is not a step (#52 review:
+        # the first version of this check matched an artifact-backup comment that
+        # sits above the verification call, so a correctly ordered updater failed
+        # the security regression deterministically).
+        import ast
         src = (ROOT / "scripts" / "apply_update.py").read_text()
-        at_verify = src.index("_verify_tag_signature(repo, tag)")
-        at_checkout = src.index('"checkout", "--detach"')
-        at_pip = src.index('"pip", "install"')
-        at_build = src.index("build_android.sh")
-        at_migrate = src.index("_run_migrations(db_path, repo)")
+        tree = ast.parse(src)
+
+        def stmt_line(literal, what):
+            """Line of the FIRST executable statement whose source contains
+            `literal`. Comments and docstrings are not statements, so they
+            cannot satisfy this; the first hit is the step under review
+            (the rollback path repeats some of them later)."""
+            hits = []
+            for n in ast.walk(tree):
+                seg = ast.get_source_segment(src, n)
+                # single-line segments only: a def or if that SPANS the step
+                # contains the literal too, and ast.walk is breadth-first, so
+                # without this the enclosing statement's own line wins.
+                if seg is not None and "\n" not in seg and literal in seg:
+                    hits.append(n.lineno)
+            if not hits:
+                raise AssertionError(f"no statement contains {literal!r}")
+            return min(hits)
+
+        ln_verify = stmt_line("_verify_tag_signature(repo, tag)", "verification")
+        ln_checkout = stmt_line('"checkout", "--detach", target_rev', "checkout")
+        ln_pip = stmt_line('"-m", "pip", "install"', "pip install")
+        ln_migrate = stmt_line("_run_migrations(db_path, repo)", "migrations")
+        ln_build = stmt_line("[str(build_script)]", "APK rebuild invocation")
         check("tag verification precedes checkout / pip install / migrations / APK rebuild",
-              at_verify < at_checkout and at_verify < at_pip
-              and at_verify < at_migrate and at_verify < at_build,
-              f"verify={at_verify} checkout={at_checkout} pip={at_pip} "
-              f"migrate={at_migrate} build={at_build}")
+              ln_verify < ln_checkout < ln_pip < ln_migrate < ln_build,
+              f"verify={ln_verify} checkout={ln_checkout} pip={ln_pip} "
+              f"migrate={ln_migrate} build={ln_build}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("TOTAL", 9, "FAIL", fails)

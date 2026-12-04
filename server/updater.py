@@ -123,12 +123,23 @@ def redact_secrets(text: str) -> str:
 
 
 def update_dir() -> Path:
-    """Durable directory for updater lock, state, cache, and DB backups."""
+    """Durable directory for updater lock, state, cache, and DB backups.
+
+    Always absolute (#52 review): .env.example documents the default as the
+    relative ./data/updates, and start_update() launches the detached updater
+    with cwd=checkout. A relative path here would resolve against the server's
+    working directory in the API and against the checkout in the child, so the
+    two would use different state and lock files -- the API's job would go
+    "interrupted" while the child kept updating, and a second update could be
+    accepted without ever seeing the child's lock. Same reason the DB and
+    Android dirs are resolved before being handed over.
+    """
     raw = os.environ.get("TROUBADOUR_UPDATE_DIR", "").strip()
     if raw:
         d = Path(raw)
     else:
         d = Path(config.DB_PATH).resolve().parent / "updates"
+    d = d.expanduser().resolve()
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -502,6 +513,13 @@ def backup_database(db_path: Path, dest_path: Path) -> Path:
     tmp_dest = dest_path.with_suffix(".db.tmp")
     if tmp_dest.exists():
         tmp_dest.unlink()
+    # Create owner-only BEFORE anything is written (#52 review): with the usual
+    # 022 umask sqlite3.connect() creates the file 0644, so the whole database --
+    # plaintext API keys, password hashes -- is readable by other local users for
+    # the duration of the copy, and a chmod afterwards cannot undo a descriptor
+    # already opened for read, nor clean up an interrupted 0644 temp file.
+    fd = os.open(str(tmp_dest), os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o600)
+    os.close(fd)
     src = sqlite3.connect(str(db_path), timeout=30.0)
     dst = sqlite3.connect(str(tmp_dest))
     try:
