@@ -262,6 +262,13 @@ def test_links():
     result = failures({"README.md": "# Fixture\n\n> - Item\n>\n>     Continued: [real](gone.md)\n"})
     check("indented code: a quoted list item's continuation is prose",
           result == {"links": ["README.md:5: link to a missing file: gone.md"]}, result)
+    result = failures({"README.md": "# Fixture\n\nUse <span title=\"[example](missing.md)\">"
+                                    "text</span> and [real](gone.md).\n"})
+    check("links: an inline HTML tag's attribute is not a link; prose beside it is checked",
+          result == {"links": ["README.md:3: link to a missing file: gone.md"]}, result)
+    result = failures({"README.md": "# Fixture\n\n[a](<span>)\n"})
+    check("links: <...> right after ]( is a destination, not a tag",
+          result == {"links": ["README.md:3: link to a missing file: span"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

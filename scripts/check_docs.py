@@ -405,6 +405,27 @@ AUTOLINK_RE = re.compile(
 REF_LINK_RE = re.compile(r"(?<!\\)\[((?:\\.|[^\[\]\\])*)\]\[((?:\\.|[^\[\]\\])*)\]")
 
 
+# an inline HTML open or closing tag (CommonMark "raw HTML"); its attributes are not prose
+INLINE_TAG_RE = re.compile(
+    r"<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*"
+    r"(?:\s*=\s*(?:[^\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*\s*/?>"
+    r"|</[A-Za-z][A-Za-z0-9-]*\s*>")
+
+
+def _mask_inline_tags(text: str) -> str:
+    """``text`` with inline HTML tags blanked, newlines kept, so offsets still match.
+
+    A tag escaped with a backslash is text, and ``<...>`` right after ``](`` is a
+    link's destination, not a tag.
+    """
+    def blank(match):
+        before = text[:match.start()]
+        if (len(before) - len(before.rstrip("\\"))) % 2 or re.search(r"\]\(\s*$", before):
+            return match.group()
+        return "".join("\n" if c == "\n" else " " for c in match.group())
+    return INLINE_TAG_RE.sub(blank, text)
+
+
 def _ref_label(label: str) -> str:
     """A reference label as matched: case and runs of whitespace do not count."""
     return " ".join(label.split()).casefold()
@@ -562,7 +583,7 @@ def check_links(root: Path, files: list[str]) -> list[str]:
             # a definition's title is text, not links: blank it before scanning
             texts = [" " * len(line) if index in definition_lines else line
                      for index, (_, line) in enumerate(block)]
-            joined = "\n".join(texts)
+            joined = _mask_inline_tags("\n".join(texts))
             starts = [0]
             for line in texts[:-1]:
                 starts.append(starts[-1] + len(line) + 1)
