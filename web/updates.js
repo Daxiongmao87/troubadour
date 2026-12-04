@@ -553,7 +553,7 @@ function systemSettingsGroup() {
     }
 
     const row = el('div', 'sys-update__actions');
-    const chkBtn = el('button', 'btn btn--sm btn--ghost', 'Check for updates');
+    const chkBtn = el('button', 'btn btn--sm btn--ghost sys-update__check', 'Check for updates');
     chkBtn.type = 'button';
     chkBtn.disabled = active;
     chkBtn.onclick = async () => {
@@ -606,6 +606,11 @@ function systemSettingsGroup() {
     }
   };
 
+  /* Restart window is bounded work, not an unbounded wait: 15 polls at
+     2s→30s backoff spans ~5 minutes, past a normal uvicorn+store restart,
+     and the give-up path leaves a working manual refresh. (#52 review) */
+  const POLL_RETRY_MAX = 15;
+
   const pollOnce = async () => {
     if (!body.isConnected) { clearPoll(); return; }
     try {
@@ -623,10 +628,15 @@ function systemSettingsGroup() {
       const retries = (_updState.pollRetries || 0) + 1;
       _updState.pollRetries = retries;
       clearPoll();
-      if (retries <= 15) {
+      if (retries <= POLL_RETRY_MAX) {
         _updState.pollTimer = setTimeout(pollOnce, Math.min(2000 * retries, 30000));
       } else {
+        /* Giving up has to leave a way back: the message below tells the owner
+           to click Check for updates, so that button must not still be
+           disabled by the active-job rule (#52 review). */
         note.textContent = 'Server not responding; click Check for updates to retry.';
+        const stuck = body.querySelector('.sys-update__check');
+        if (stuck) stuck.disabled = false;
       }
     }
   };

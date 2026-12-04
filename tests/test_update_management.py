@@ -202,7 +202,16 @@ def test_out_of_process_updater() -> None:
         (work / "scripts").mkdir()
         android_marker = tmp / "android_rebuilt.txt"
         rebuild_sh = work / "scripts" / "build_android.sh"
-        rebuild_sh.write_text(f"#!/usr/bin/env bash\necho rebuilt > {android_marker}\n")
+        # Publish like the real script does (troubadour.apk + build.json into
+        # the persistent android dir) with a build counter that always changes,
+        # so a rollback that fails to restore them is observable (#52 review).
+        counter = tmp / "build_counter"
+        rebuild_sh.write_text(
+            "#!/usr/bin/env bash\n"
+            + f"echo rebuilt > {android_marker}\n"
+            + f"n=$(($(cat {counter} 2>/dev/null || echo 0)+1)); echo $n > {counter}\n"
+            + f"echo rebuilt-$n > {android_dir}/troubadour.apk\n"
+            + f"echo rebuilt-$n > {android_dir}/build.json\n")
         rebuild_sh.chmod(0o755)
         (work / "web").mkdir()
         (work / "web" / "app.js").write_text("// v1.0.0\n")
@@ -384,6 +393,10 @@ def test_out_of_process_updater() -> None:
         # 5. Failed health check -> automatic rollback
         git(work, "checkout", "--detach", rev_v100)
         health_state["healthy"] = False
+        apk_before = (android_dir / "troubadour.apk").read_bytes() \
+            if (android_dir / "troubadour.apk").is_file() else None
+        json_before = (android_dir / "build.json").read_text() \
+            if (android_dir / "build.json").is_file() else None
         r_hc = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
              "--repo", str(work), "--tag", "v1.1.0", "--job-id", "job-hc"],
@@ -394,6 +407,31 @@ def test_out_of_process_updater() -> None:
               r_hc.returncode == 1 and st_hc.get("status") == "rolled_back"
               and updater.installed_version(work) == "1.0.0",
               f"rc={r_hc.returncode} status={st_hc.get('status')} ver={updater.installed_version(work)}")
+
+        # The rebuild published a NEW apk/build.json before the health check
+        # failed; /api/android and /android/troubadour.apk must not keep
+        # offering the rejected release after a rolled-back update (#52 review).
+        apk_after = (android_dir / "troubadour.apk").read_bytes() \
+            if (android_dir / "troubadour.apk").is_file() else None
+        json_after = (android_dir / "build.json").read_text() \
+            if (android_dir / "build.json").is_file() else None
+        check("rolled-back update restores the previously published APK and build record",
+              apk_after == apk_before and json_after == json_before,
+              f"apk {apk_before!r}->{apk_after!r} json {json_before!r}->{json_after!r}")
+
+        # And a SUCCESSFUL update must keep its new artifacts (the restore must
+        # not fire on the happy path).
+        health_state["healthy"] = True
+        git(work, "checkout", "--detach", rev_v100)
+        r_ok2 = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
+             "--repo", str(work), "--tag", "v1.1.0", "--job-id", "job-keep2"],
+            env=base_env, capture_output=True, text=True, timeout=60,
+        )
+        json_ok = (android_dir / "build.json").read_text()
+        check("successful update keeps its newly published APK record (no spurious restore)",
+              r_ok2.returncode == 0 and json_ok != json_before,
+              f"rc={r_ok2.returncode} json={json_ok!r}")
     finally:
         health_srv.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -419,6 +457,18 @@ def test_android_native_contract() -> None:
           and "Signer.signaturesMatch(" in app_updater
           and "getPackageArchiveInfo(" in app_updater
           and "DIRECTORY_DOWNLOADS" not in app_updater)
+    # Source contract (same convention as the Java checks above; the give-up
+    # branch needs ~5 min of failed polls to reach live, so it is pinned here):
+    # when polling gives up, the message tells the owner to click "Check for
+    # updates", so that button must be re-enabled (#52 review).
+    ujs = (ROOT / "web" / "updates.js").read_text()
+    giveup = ujs[ujs.index("POLL_RETRY_MAX"):]
+    giveup = giveup[:giveup.index("Server not responding") + 400] \
+        if "Server not responding" in giveup else giveup
+    check("update poll give-up re-enables the manual Check-for-updates button",
+          "sys-update__check" in ujs and "stuck.disabled = false" in giveup,
+          giveup[:160])
+
     check("UpdateInstallReceiver handles PackageInstaller status callbacks",
           "PackageInstaller.EXTRA_STATUS" in receiver and "Intent.EXTRA_INTENT" in receiver)
     check("Signer verifies full SHA-256 certificate digests",

@@ -28,6 +28,7 @@ import fcntl
 import hashlib
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -210,6 +211,17 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
     restarted = False
     keystore_path = android_dir / "release.jks"
     keystore_before = _file_sha256(keystore_path)
+    # Published Android artifacts, snapshotted before a rebuild can replace
+    # them (#52 review): build_android.sh publishes troubadour.apk + build.json
+    # into the persistent android dir, so a later restart/health failure that
+    # rolls the server back would otherwise leave /api/android advertising --
+    # and /android/troubadour.apk serving -- the rejected release.
+    apk_published = android_dir / "troubadour.apk"
+    build_json = android_dir / "build.json"
+    apk_backup: Path | None = None
+    json_backup: Path | None = None
+    apk_existed_before = apk_published.is_file()
+    android_republished = False
 
     try:
         # 1. Preflight
@@ -294,9 +306,18 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
                 if build_script.is_file() and os.environ.get("TROUBADOUR_UPDATE_SKIP_ANDROID", "").lower() not in ("1", "true"):
                     step("android_rebuild", 85, "Rebuilding instance Android APK…",
                          log_line="Rebuilding signed Android APK (preserving signing key)")
+                    abackup = updater.update_dir() / "backups" / job_id / "android"
+                    abackup.mkdir(parents=True, exist_ok=True)
+                    for src, dest in ((apk_published, abackup / "troubadour.apk"),
+                                      (build_json, abackup / "build.json")):
+                        if src.is_file():
+                            shutil.copy2(src, dest)
+                    apk_backup = abackup / "troubadour.apk"
+                    json_backup = abackup / "build.json"
                     ab = _run_cmd([str(build_script)], repo, timeout=600)
                     if ab.returncode != 0:
                         raise RuntimeError(f"Android APK rebuild failed: {(ab.stderr or ab.stdout).strip()[:200]}")
+                    android_republished = True
 
         # Verify signing key untouched
         if keystore_before is not None and _file_sha256(keystore_path) != keystore_before:
@@ -365,6 +386,21 @@ def apply_update(repo: Path, tag: str, job_id: str) -> int:
                 state.setdefault("logs", []).append("Restored consistent database backup")
             except Exception as rb_exc:  # noqa: BLE001
                 rollback_errors.append(f"DB restore failed: {rb_exc}")
+        if android_republished:
+            try:
+                android_dir.mkdir(parents=True, exist_ok=True)
+                if json_backup is not None and json_backup.is_file():
+                    shutil.copy2(json_backup, build_json)
+                if apk_backup is not None and apk_backup.is_file():
+                    shutil.copy2(apk_backup, apk_published)
+                elif not apk_existed_before and apk_published.is_file():
+                    # Nothing was published before this update; un-publish the
+                    # rejected build instead of leaving it downloadable.
+                    apk_published.unlink()
+                state.setdefault("logs", []).append(
+                    "Restored previously published Android APK and build record")
+            except Exception as rb_apk_exc:  # noqa: BLE001
+                rollback_errors.append(f"Android artifact restore failed: {rb_apk_exc}")
         if (restarted or db_mutated) and restart_cmd:
             try:
                 rb_rc = _run_cmd(shlex.split(restart_cmd), repo, timeout=60)
