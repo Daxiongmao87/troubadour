@@ -74,7 +74,9 @@ fix bumps the patch.
   instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
   configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI
   pulls in with no upper bound, made FastAPI 0.165.0 treat telemetry as
-  configured and then fail every request with a 500.
+  configured and then fail every request with a 500. The test LLM stub
+  (`scripts/fake_llm.py`) gets the same switch, since the e2e and browser
+  suites talk to it.
 - **Vision `auto` learns when the model cannot see (`#6`):** after an endpoint
   refuses images, the rest of the turn attaches no frame (a second desktop
   action used to attach one, get refused again and fail the turn). A refusal
