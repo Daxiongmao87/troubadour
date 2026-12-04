@@ -211,6 +211,20 @@ def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
 # text channel (live chat 405 seq 646); that text is not an answer.
 _PSEUDO_TC = re.compile(r"<tool_call|<function=|<parameter=")
 
+#: gh #21: what the model is told after it wrote a tool call as text. It
+#: rides the resend (so the retry is not the identical request that just
+#: produced the markup) and is stored as a kept engine row, so later turns
+#: still know that call was never run.
+_PSEUDO_NOTE = (
+    "[harness note] Your last reply wrote a tool call as plain text "
+    "(tool-call markup in the message body). Nothing was run and the user "
+    "has not been answered. Tools run only when you call them through the "
+    "structured tool-calling interface, never as text in your reply. Make "
+    "that call now as a structured tool call, or answer in words.")
+#: How much of the model's own markup a stored row keeps (the tool_result
+#: bound), so a declined completion stays reviewable without flooding the log.
+_PSEUDO_KEEP = 4000
+
 
 def subagent_cfg(main_cfg):
     """gh #75: the subagent's own endpoint, or exactly today's cfg.
@@ -305,6 +319,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # continue partial output, or steer concise completion) instead of blind
     # identical retries, and progress detection halts runaway failure loops.
     blank_retried = False
+    # gh #21: a tool call written as plain text gets one corrected resend,
+    # then ends on a terminal error row -- never on a bare status row.
+    pseudo_retried = False
     req_max_tokens = budgets.initial_max_tokens(cfg)
     budget_lifted = False
     compacted_for_length = False
@@ -537,10 +554,42 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if not calls:
             text = (content or "").strip()
             if text and _PSEUDO_TC.search(text):
-                # gh #55: a tool call rendered as plain text is not
-                # an answer - name it, run nothing, end the turn.
-                emit("status", {"text": "model emitted a tool call "
-                                        "as plain text - not run"})
+                # gh #55: a tool call rendered as plain text is not an
+                # answer, and nothing in it is run. gh #21: it is not the
+                # end of the turn either. The streamed markup leaves the
+                # screen, and the model gets one resend that differs from
+                # the request that produced it: its own text plus a note
+                # naming the mistake. The note is stored as a kept engine
+                # row, so a later turn knows the call never ran.
+                if blocks.id("text"):
+                    emit("block_end", {"block_id": blocks.id("text"),
+                                       "kind": "text", "discard": True})
+                if not pseudo_retried:
+                    pseudo_retried = True
+                    messages.append({"role": "assistant", "content": text})
+                    messages.append({"role": "user",
+                                     "content": _PSEUDO_NOTE})
+                    emit("user_message", {
+                        "text": _PSEUDO_NOTE, "source": "engine",
+                        "keep": True,
+                        "model_text": text[:_PSEUDO_KEEP],
+                        "row": "The model wrote a tool call as plain "
+                               "text, so nothing was run. Asked it to "
+                               "try again."})
+                    continue
+                # Twice in one turn: stop on a terminal row that says why
+                # and what to do, with the model's text kept for review.
+                if partial_parts:
+                    emit("assistant_partial",
+                         {"text": "".join(partial_parts)})
+                fr = resp.get("finish_reason")
+                emit("error", {
+                    "text": "The model wrote a tool call as plain text "
+                            "again after being corrected, so nothing was "
+                            "run and this turn stopped"
+                            + (f" (finish_reason={fr})" if fr else "")
+                            + ". Send your message again to retry.",
+                    "model_text": text[:_PSEUDO_KEEP]})
                 return
             if diag.cause == "length_partial_output":
                 partial_parts.append(content or "")
