@@ -78,6 +78,18 @@ to merge:
 | `Analyze (...)` | CodeQL for Python and JavaScript | |
 | `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) | |
 
+The `Android emulator journey (J13)` check (`.github/workflows/android.yml`) runs only on pull
+requests and pushes to `main` that touch `android/`, `web/`, `docs/journeys/J13-android-app.json`,
+`scripts/build_android.sh`, `scripts/android_stamp.py` or the workflow itself. It builds a
+test-only APK (WebView debugging on, a throwaway signing key that is never uploaded), boots an
+Android 14 emulator on the runner's KVM and walks every J13 edge with `android/qa/j13_check.py`.
+A failed edge fails the check, and so does an edge the harness never reached because a segment
+crashed; an edge the emulator cannot show is listed as not run with its reason, never counted as
+a pass. The job summary has one row per edge, and the `j13-emulator` artifact holds
+`verdicts.json` and the screenshots. It is not in `.github/rulesets/main.json`: a required check
+that a path filter skips stays pending and blocks the PR, so making it required needs that
+settled first. `android/qa/README.md` has the local recipe.
+
 CI reruns a failed suite once, alone (`RETRIES=1`), and says so loudly if it then passes:
 timing-sensitive suites on a shared runner are the reason, and a suite listed under
 "passed only on retry" is a bug to fix, not a pass to ignore.
