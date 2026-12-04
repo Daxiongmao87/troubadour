@@ -142,6 +142,13 @@ def on_setup() -> bool:
     return node("address") is not None
 
 
+def resumed() -> str:
+    """The activity in front, as package/.Activity ("" when none)."""
+    acts = adb("shell", "dumpsys", "activity", "activities")
+    m = re.search(r"topResumedActivity=ActivityRecord\{\S+ \S+ (\S+)", acts)
+    return m.group(1) if m else ""
+
+
 def launch(*extra) -> None:
     adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity", *extra)
     time.sleep(5)
@@ -605,10 +612,6 @@ def main() -> int:
             adb("logcat", "-c")
             adb("shell", "input", "tap", str(tx), str(ty))
 
-            def resumed() -> str:
-                acts = adb("shell", "dumpsys", "activity", "activities")
-                m = re.search(r"topResumedActivity=ActivityRecord\{\S+ \S+ (\S+)", acts)
-                return m.group(1) if m else ""
             front = wait(lambda: (lambda t: t if t and not t.startswith(PKG) else "")(resumed()), 15)
             shot("E27_external_link")
             starts = [ln for ln in adb("logcat", "-d", "-s", "ActivityTaskManager:I").splitlines()
@@ -637,8 +640,17 @@ def main() -> int:
             reset_app()                      # the app is installed, with no address yet
             adb("shell", "am", "force-stop", chrome)
             adb("shell", "pm", "clear", chrome)
-            adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", f"{A}/",
-                "-n", f"{chrome}/com.google.android.apps.chrome.Main")
+            # Right after boot the first start can leave the app's setup screen in
+            # front (measured on CI when this segment ran first): start Chrome
+            # again until it is the activity in front, and keep what am said.
+            starts = []
+            for _ in range(4):
+                starts.append(adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                                  "-d", f"{A}/", "-n", f"{chrome}/com.google.android.apps.chrome.Main"))
+                if wait(lambda: resumed().startswith(chrome), 20):
+                    break
+            (SHOTS / "E26_chrome_start.txt").write_text(
+                "\n---\n".join(starts) + f"\nin front: {resumed()}\n")
 
             def screen_texts(bounds=False):
                 out = []
