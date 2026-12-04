@@ -166,11 +166,14 @@ def test_capability_discovery():
         c2 = client.discover_capabilities({"base_url": base, "model": "nested-model"})
         c3 = client.discover_capabilities({"base_url": base, "model": "unknown-model"})
         check("1a discover_capabilities reads top-level and nested window+output caps",
-              c1 == {"context_window": 131072, "max_output_tokens": 16384}
-              and c2 == {"context_window": 65536, "max_output_tokens": 8192},
+              c1 == {"context_window": 131072, "max_output_tokens": 16384,
+                     "vision": None}
+              and c2 == {"context_window": 65536, "max_output_tokens": 8192,
+                         "vision": None},
               f"c1={c1} c2={c2}")
         check("1b unknown model returns None limits without fabricating",
-              c3 == {"context_window": None, "max_output_tokens": None},
+              c3 == {"context_window": None, "max_output_tokens": None,
+                    "vision": None},
               f"c3={c3}")
     finally:
         srv.shutdown()

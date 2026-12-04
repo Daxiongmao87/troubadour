@@ -46,12 +46,19 @@ _DESKTOP_BLIND = (
     "--no-default-browser-check <url>'). The user watches live and can take "
     "over.")
 _FRAMES_NOT_SENT = (
-    "You cannot see the desktop in this chat: this account's vision setting "
-    "is off, so no screenshots or images are sent to you, and actions do not "
-    "return a picture. Do not describe what is on the screen, and never claim "
-    "that a frame did or did not arrive. If you need to know what is on "
-    "screen, say you cannot see it, and use another instrument (read files, "
-    "run commands) or ask the user.")
+    "You cannot see the desktop in this chat: {why}, so no screenshots or "
+    "images are sent to you, and actions do not return a picture. Do not "
+    "describe what is on the screen, and never claim that a frame did or did "
+    "not arrive. If you need to know what is on screen, say you cannot see "
+    "it, and use another instrument (read files, run commands) or ask the "
+    "user.")
+#: gh #6: why no frames arrive. "endpoint": the vision setting is auto and
+#: the model endpoint is known not to take images (it rejected them, or its
+#: /models entry says so).
+_BLIND_WHY = {
+    "setting": "this account's vision setting is off",
+    "endpoint": "this model endpoint does not accept images",
+}
 
 
 #: Said only when web.search / web.read are offered (the server can search).
@@ -89,11 +96,14 @@ TOOL_CALLS = (
     "instead of writing the call out as text.")
 
 
-def system(user_id, store, vision="auto", web=False, capabilities=False):
+def system(user_id, store, vision="auto", web=False, capabilities=False,
+           vision_why="setting"):
     """Build the system prompt (contract: fixed first line).
 
     ``vision`` is the resolved vision gate ("on", "auto" or "off"): the
     desktop paragraph claims frames only when they will actually arrive.
+    ``vision_why`` says why it is off: "setting" (the account turned
+    vision off) or "endpoint" (the model does not take images).
     """
     soul = store.memory_read(user_id, "SOUL")
     identity = store.memory_read(user_id, "IDENTITY")
@@ -116,7 +126,9 @@ def system(user_id, store, vision="auto", web=False, capabilities=False):
         f"Today is {datetime.date.today().isoformat()}.",
         *([prompt_line(settings), card_prompt()] if capabilities else []),
         _DESKTOP_BLIND if vision == "off" else _DESKTOP_SEES,
-        _FRAMES_NOT_SENT if vision == "off" else _FRAMES_SENT,
+        (_FRAMES_NOT_SENT.format(
+            why=_BLIND_WHY.get(vision_why, _BLIND_WHY["setting"]))
+         if vision == "off" else _FRAMES_SENT),
         *([_WEB] if web else []),
         TOOL_CALLS,
         _PERSEVERE,

@@ -110,8 +110,8 @@ def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
     return len(messages) - 1
 
 
-def _vision_mode(cfg) -> str:
-    """gh #45: the tri-state vision gate. Maps the legacy boolean
+def _vision_setting(cfg) -> str:
+    """gh #45: the tri-state vision setting. Maps the legacy boolean
     (True -> auto, False -> off) so cfg dicts written before the
     setting keep behaving; unknown values degrade to auto."""
     v = cfg.get("vision", "auto")
@@ -120,6 +120,82 @@ def _vision_mode(cfg) -> str:
     if v is False:
         return "off"
     return v if v in ("off", "auto", "on") else "auto"
+
+
+def _vision_mode(cfg) -> str:
+    """The vision gate as it applies to this request: the setting, except
+    that gh #6 resolves ``auto`` to ``off`` once the endpoint is known not
+    to take images (it rejected them, or /models says so; see
+    :func:`agentcore.client.vision_known`). Only cached knowledge is read
+    here, never the network. Without that, ``auto`` kept attaching images
+    an endpoint had already refused, paying one failed call per turn, and
+    the prompt kept promising frames that would be stripped."""
+    v = _vision_setting(cfg)
+    if v == "auto" and (cfg.get("_images_refused")
+                        or client.vision_known(cfg) is False):
+        return "off"
+    return v
+
+
+#: gh #6: a refusal that says the model cannot take images at all (as opposed
+#: to a request-specific one: too many images, an image too large, a rate
+#: limit). Only this kind is remembered across turns.
+_NO_IMAGE_SUPPORT = re.compile(
+    r"(?:does not|doesn't|do not|cannot|can't|not|no) (?:support|accept)\w*"
+    r"[^.]{0,40}(?:image|vision|multimodal|multi-modal)"
+    r"|(?:image|vision|multimodal|multi-modal)[^.]{0,40}"
+    r"(?:not supported|unsupported|not enabled|not available)"
+    r"|(?:image|vision)[^.]{0,40}only supported by"
+    r"|not an? (?:vision|multimodal|multi-modal) model"
+    r"|unsupported[^.]{0,20}image")
+
+# A refusal about this request's images, not the endpoint's ability to take
+# any: a format, MIME type, size or count limit ("image format webp is not
+# supported", "image too large"). Remembering one of those would blind the
+# account for an hour over one bad picture, so it only strips the turn.
+_IMAGE_REQUEST_LIMIT = re.compile(
+    r"\bformats?\b|\bmime\b|media.?type|image/[a-z]|\btoo (?:many|large|big)"
+    r"|\bsize\b|\bbytes?\b|dimension|resolution|exceed|\bmax(?:imum)?\b"
+    r"|per (?:request|message|turn)|\bencod|\bdecod|\bcorrupt|\binvalid")
+
+
+def _refusal_text(body: str) -> str:
+    """The human-readable part of an error body: the JSON ``message`` (or
+    ``detail``/``error`` string) when the body is an error envelope, so its
+    other fields (``"type": "invalid_request_error"``, ``"param"``) are not
+    read as part of the refusal. The body is an excerpt and may be cut
+    mid-JSON, so the ``"message"`` values are also pulled out by pattern."""
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        doc = None
+    if isinstance(doc, dict):
+        err = doc.get("error")
+        holder = err if isinstance(err, dict) else doc
+        for field in ("message", "detail", "error"):
+            v = holder.get(field)
+            if isinstance(v, str) and v:
+                return v
+    found = re.findall(r'"(?:message|detail)"\s*:\s*"((?:\\.|[^"\\])*)', body)
+    return " ".join(found) if found else body
+
+
+def _endpoint_lacks_vision(exc) -> bool:
+    """gh #6: True when the endpoint's refusal says it takes no image input
+    at all; False for a refusal of this request's particular images."""
+    s = str(exc)
+    m = re.match(r"LLM HTTP (\d+):?\s*", s)
+    if not m or m.group(1) not in ("400", "415", "422"):
+        return False
+    low = _refusal_text(s[m.end():]).lower()
+    return (bool(_NO_IMAGE_SUPPORT.search(low))
+            and not _IMAGE_REQUEST_LIMIT.search(low))
+
+
+def _vision_why(cfg) -> str:
+    """Why frames are off, for the prompt: the account's setting, or an
+    endpoint that does not take images (gh #6)."""
+    return "setting" if _vision_setting(cfg) == "off" else "endpoint"
 
 
 def _attach_turn_images(messages, head, turns, store, emit) -> None:
@@ -275,6 +351,10 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     cfg = dict(cfg)
     cfg["_gate"] = gate
     cfg["_depth"] = depth
+    cfg["_user_id"] = user_id  # gh #6: whose endpoint verdicts apply
+    # gh #6: a refusal is turn-local; a subagent's turn (possibly another
+    # model) starts without its parent's.
+    cfg.pop("_images_refused", None)
     pending_cards = []
     cfg["_card_emit"] = lambda t, p: pending_cards.append((t, p))
     # gh #46: refresh the skills view before the prompt is built, so
@@ -290,6 +370,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     system = {"role": "system",
               "content": prompts.system(user_id, store,
                                         vision=_vision_mode(cfg),
+                                        vision_why=_vision_why(cfg),
                                         web=cfg.get("_web") is not None,
                                         capabilities=cfg.get("_engine") is not None)}
     if cfg.get("_project_brief"):
@@ -418,13 +499,20 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             check_stream_stop()
         except client.LLMError as exc:
             blocks.end(discard=True)
-            if (_vision_mode(cfg) == "auto" and not img_stripped
+            if (_vision_setting(cfg) == "auto" and not img_stripped
                     and _has_img_parts(messages)
                     and "LLM HTTP 4" in str(exc)
                     and re.search(r"image|modality|vision|multimodal",
                                   str(exc).lower())):
                 _strip_img_parts(messages)
                 img_stripped = True
+                # gh #6: no frame is attached again this turn only to be
+                # refused again (the one-shot strip is spent). When the
+                # refusal says the model takes no images at all, remember it
+                # for this endpoint, so later turns resolve auto to off too.
+                cfg["_images_refused"] = True
+                if _endpoint_lacks_vision(exc):
+                    client.vision_rejected(cfg)
                 emit("status", {"text": "model rejected images — "
                                         "sent text only"})
                 # The user was told; the model was not, and replay will not
