@@ -1,0 +1,299 @@
+"""Deterministic documentation checks (CONTRIBUTING.md, "Documentation is part
+of the definition of done").
+
+    python3 scripts/check_docs.py [ROOT]
+
+Prints one ``PASS``/``FAIL`` line per check, a line per problem under a FAIL,
+and exits non-zero on any failure. Standard library only: CI runs it with no
+``pip install``, and so can anyone with a checkout.
+
+What it checks, because each is something a reviewer cannot be trusted to
+notice by eye and a reader cannot recover from once it is wrong:
+
+* **links**: every relative Markdown link in a tracked ``*.md`` names a file
+  that exists, and a ``#fragment`` names a heading (or ``<a id>``) in it.
+* **paths**: a repository path quoted in backticks in a doc (``server/x.py``)
+  exists. ``CHANGELOG.md`` records history, so it may name files that are gone.
+* **canonical**: every file the built-in ``troubadour-docs`` skill serves
+  (``agentcore/builtin_docs.py: CANONICAL_FILES``) exists. The skill is the
+  agent's own reference; a listed file that is missing is a hole it cannot see.
+* **config**: ``.env.example`` is the configuration reference. Every
+  ``TROUBADOUR_*`` setting the runtime reads (``server/``, ``agentcore/``,
+  ``sandboxctl/``) appears in it; every setting it names is read by the
+  runtime; and a value it shows for a setting whose source default in
+  ``server/config.py`` is a non-empty literal is that default, so copying the
+  file never changes behaviour behind the reader's back. A setting whose
+  default is empty may show an example value, commented out.
+* **journeys**: ``docs/journeys/J*.json`` are well-formed graphs: unique edge
+  ids, edges between known vertices, and an expected result, an oracle and
+  personas on every edge.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+RUNTIME_DIRS = ("server", "agentcore", "sandboxctl")
+CONFIG_MODULE = "server/config.py"
+ENV_EXAMPLE = ".env.example"
+DOCS_MODULE = "agentcore/builtin_docs.py"
+HISTORY_DOCS = {"CHANGELOG.md"}
+SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data", "shots"}
+
+LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+CODE_SPAN_RE = re.compile(r"`[^`]*`")
+BACKTICK_RE = re.compile(r"`([^`\s]+)`")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+HTML_ANCHOR_RE = re.compile(r"<a\s+(?:id|name)=[\"']([^\"']+)[\"']", re.IGNORECASE)
+LINE_FRAGMENT_RE = re.compile(r"^L\d+(?:-L?\d+)?$")
+SETTING_RE = re.compile(r"TROUBADOUR_[A-Z0-9_]+")
+SETTING_LITERAL_RE = re.compile(r"[\"'](TROUBADOUR_[A-Z0-9_]+)[\"']")
+DEFAULT_RE = re.compile(
+    r"(?:_env|os\.environ\.get|os\.getenv)\(\s*[\"'](TROUBADOUR_[A-Z0-9_]+)[\"']"
+    r"\s*,\s*[\"']([^\"']*)[\"']\s*\)")
+VALUE_LINE_RE = re.compile(r"^(#\s*)?(TROUBADOUR_[A-Z0-9_]+)=(\S*)\s*$")
+
+
+def tracked_files(root: Path) -> list[str]:
+    """Repository files, relative and POSIX: git's list, else a filesystem walk.
+
+    The walk is for a checkout without ``.git`` (an unpacked tarball, a test
+    fixture); it skips the same untracked directories ``.gitignore`` does.
+    """
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root,
+                             capture_output=True, text=True, check=True).stdout.strip()
+        if Path(top).resolve() == root.resolve():
+            out = subprocess.run(["git", "ls-files", "-z"], cwd=root,
+                                 capture_output=True, text=True, check=True).stdout
+            return sorted(p for p in out.split("\0") if p and (root / p).is_file())
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    found = []
+    for path in root.rglob("*"):
+        rel = path.relative_to(root)
+        if path.is_file() and not SKIP_DIRS.intersection(rel.parts):
+            found.append(rel.as_posix())
+    return sorted(found)
+
+
+def _prose_lines(text: str):
+    """(line number, line) outside fenced code blocks."""
+    fence = None
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.lstrip()
+        marker = stripped[:3]
+        if marker in ("```", "~~~"):
+            if fence is None:
+                fence = marker
+            elif marker == fence:
+                fence = None
+            continue
+        if fence is None:
+            yield number, line
+
+
+def slug(heading: str) -> str:
+    """GitHub's anchor for a heading: lower case, punctuation dropped, spaces to -."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)  # [text](url) -> text
+    text = re.sub(r"<[^>]+>", "", text).strip().lower()
+    text = re.sub(r"[^\w\- ]", "", text)
+    return text.replace(" ", "-")
+
+
+def anchors(text: str) -> set[str]:
+    """Every fragment a Markdown file answers to, duplicates numbered as GitHub does."""
+    found: set[str] = set()
+    seen: dict[str, int] = {}
+    for _, line in _prose_lines(text):
+        found.update(HTML_ANCHOR_RE.findall(line))
+        match = HEADING_RE.match(line)
+        if not match:
+            continue
+        base = slug(match.group(2))
+        count = seen.get(base, 0)
+        seen[base] = count + 1
+        found.add(base if count == 0 else f"{base}-{count}")
+    return found
+
+
+def check_links(root: Path, files: list[str]) -> list[str]:
+    problems = []
+    cache: dict[Path, set[str]] = {}
+    for rel in files:
+        if not rel.endswith(".md"):
+            continue
+        doc = root / rel
+        for number, line in _prose_lines(doc.read_text(encoding="utf-8", errors="replace")):
+            for target in LINK_RE.findall(CODE_SPAN_RE.sub("", line)):
+                if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
+                    continue  # https:, mailto: and the like are not ours to check
+                path, _, fragment = target.partition("#")
+                dest = (doc.parent / path).resolve() if path else doc.resolve()
+                if path and not dest.exists():
+                    problems.append(f"{rel}:{number}: link to a missing file: {target}")
+                    continue
+                if not fragment or dest.suffix != ".md" or LINE_FRAGMENT_RE.match(fragment):
+                    continue
+                if dest not in cache:
+                    cache[dest] = anchors(dest.read_text(encoding="utf-8", errors="replace"))
+                if fragment.lower() not in cache[dest]:
+                    problems.append(f"{rel}:{number}: no heading for #{fragment} in {target}")
+    return problems
+
+
+def check_paths(root: Path, files: list[str]) -> list[str]:
+    tracked = set(files)
+    directories = {p.rsplit("/", 1)[0] for p in files if "/" in p}
+    for d in list(directories):
+        while "/" in d:
+            d = d.rsplit("/", 1)[0]
+            directories.add(d)
+    tops = {p.split("/", 1)[0] for p in files if "/" in p}
+    problems = []
+    for rel in files:
+        if not rel.endswith(".md") or rel in HISTORY_DOCS:
+            continue
+        text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        for number, line in _prose_lines(text):
+            for token in BACKTICK_RE.findall(line):
+                if "://" in token or any(c in token for c in "*?{}<>$|") or "..." in token:
+                    continue
+                path = re.split(r"[#:]", token, maxsplit=1)[0].rstrip("/.,;)")
+                if "/" not in path or path.split("/", 1)[0] not in tops:
+                    continue
+                if path not in tracked and path not in directories:
+                    problems.append(f"{rel}:{number}: names a path that does not exist: {token}")
+    return problems
+
+
+def canonical_files(root: Path) -> list[str]:
+    """CANONICAL_FILES read from the source, not imported: the gate needs no deps."""
+    tree = ast.parse((root / DOCS_MODULE).read_text(encoding="utf-8"))
+    for node in tree.body:
+        targets = []
+        if isinstance(node, ast.Assign):
+            targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            targets = [node.target.id]
+        if "CANONICAL_FILES" in targets and node.value is not None:
+            return list(ast.literal_eval(node.value))
+    raise ValueError(f"{DOCS_MODULE} defines no CANONICAL_FILES")
+
+
+def check_canonical(root: Path, files: list[str]) -> list[str]:
+    if not (root / DOCS_MODULE).is_file():
+        return [f"{DOCS_MODULE} is missing"]
+    return [f"{DOCS_MODULE}: CANONICAL_FILES lists {rel}, which does not exist"
+            for rel in canonical_files(root) if not (root / rel).is_file()]
+
+
+def runtime_settings(root: Path, files: list[str]) -> set[str]:
+    names: set[str] = set()
+    for rel in files:
+        if rel.endswith(".py") and rel.split("/", 1)[0] in RUNTIME_DIRS:
+            names.update(SETTING_LITERAL_RE.findall(
+                (root / rel).read_text(encoding="utf-8", errors="replace")))
+    return names
+
+
+def source_defaults(root: Path) -> dict[str, str]:
+    """Literal defaults in server/config.py; a name given two defaults is left out."""
+    found: dict[str, set[str]] = {}
+    text = (root / CONFIG_MODULE).read_text(encoding="utf-8")
+    for name, default in DEFAULT_RE.findall(text):
+        found.setdefault(name, set()).add(default)
+    return {name: values.pop() for name, values in found.items() if len(values) == 1}
+
+
+def check_config(root: Path, files: list[str]) -> list[str]:
+    for required in (ENV_EXAMPLE, CONFIG_MODULE):
+        if not (root / required).is_file():
+            return [f"{required} is missing"]
+    example = (root / ENV_EXAMPLE).read_text(encoding="utf-8")
+    documented = set(SETTING_RE.findall(example))
+    read = runtime_settings(root, files)
+    problems = [f"{ENV_EXAMPLE}: {name} is read by the runtime but not documented"
+                for name in sorted(read - documented)]
+    problems += [f"{ENV_EXAMPLE}: {name} is documented but nothing in "
+                 f"{', '.join(RUNTIME_DIRS)} reads it"
+                 for name in sorted(documented - read)]
+    defaults = source_defaults(root)
+    for number, line in enumerate(example.splitlines(), 1):
+        match = VALUE_LINE_RE.match(line.strip())
+        if not match or match.group(2) not in defaults:
+            continue
+        commented, name, value = match.groups()
+        default = defaults[name]
+        if value == default or (commented and default == ""):
+            continue
+        if default == "":
+            problems.append(f"{ENV_EXAMPLE}:{number}: {name}={value} is set, but its "
+                            f"default is empty; show an example commented out")
+        else:
+            problems.append(f"{ENV_EXAMPLE}:{number}: {name}={value} differs from its "
+                            f"default {default!r} in {CONFIG_MODULE}")
+    return problems
+
+
+def check_journeys(root: Path, files: list[str]) -> list[str]:
+    problems = []
+    for rel in files:
+        if not re.fullmatch(r"docs/journeys/J[^/]*\.json", rel):
+            continue
+        try:
+            graph = json.loads((root / rel).read_text(encoding="utf-8"))
+            vertices = {v["id"] for v in graph["vertices"]} | {"START"}
+            edges = graph["edges"]
+        except (ValueError, KeyError, TypeError) as exc:
+            problems.append(f"{rel}: not a journey graph ({exc.__class__.__name__}: {exc})")
+            continue
+        seen: set[str] = set()
+        for edge in edges:
+            eid = edge.get("id", "?")
+            if eid in seen:
+                problems.append(f"{rel}: duplicate edge {eid}")
+            seen.add(eid)
+            for end in ("from", "to"):
+                if edge.get(end) not in vertices:
+                    problems.append(f"{rel}: {eid} {end} unknown vertex {edge.get(end)!r}")
+            for key in ("expected_before_capture", "oracle", "personas"):
+                if not edge.get(key):
+                    problems.append(f"{rel}: {eid} has no {key}")
+    return problems
+
+
+CHECKS = (
+    ("links", "relative links and #anchors in docs resolve", check_links),
+    ("paths", "repository paths named in docs exist", check_paths),
+    ("canonical", "every file the built-in docs skill serves exists", check_canonical),
+    ("config", ".env.example matches the settings the runtime reads", check_config),
+    ("journeys", "journey maps are well-formed graphs", check_journeys),
+)
+
+
+def run(root: Path) -> dict[str, list[str]]:
+    files = tracked_files(root)
+    return {name: fn(root, files) for name, _, fn in CHECKS}
+
+
+def main(argv: list[str]) -> int:
+    root = Path(argv[0] if argv else Path(__file__).resolve().parent.parent)
+    results = run(root)
+    failed = 0
+    for name, description, _ in CHECKS:
+        problems = results[name]
+        print(f"{'FAIL' if problems else 'PASS'} docs/{name}: {description}")
+        for problem in problems:
+            print(f"  {problem}")
+        failed += bool(problems)
+    print(f"TOTAL {len(CHECKS)} FAIL {failed}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

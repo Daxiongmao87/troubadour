@@ -47,27 +47,10 @@ if [[ -n "$JS_FILES" ]]; then
   done <<< "$JS_FILES"
 fi
 
-# Validate journey graph integrity whenever docs/journeys/*.json exist.
-echo "[pre-commit] validating docs/journeys/*.json graphs..."
-"$BASE_PY" - <<'PY'
-import json
-from pathlib import Path
-
-for p in sorted(Path("docs/journeys").glob("J*.json")):
-    d = json.loads(p.read_text(encoding="utf-8"))
-    vids = {v["id"] for v in d["vertices"]} | {"START"}
-    seen = set()
-    for e in d["edges"]:
-        eid = e["id"]
-        assert eid not in seen, f"{p.name}: duplicate edge {eid}"
-        seen.add(eid)
-        assert e["from"] in vids, f"{p.name}: unknown from {e['from']} on {eid}"
-        assert e["to"] in vids, f"{p.name}: unknown to {e['to']} on {eid}"
-        assert e.get("expected_before_capture"), f"{p.name}: missing expected_before_capture on {eid}"
-        assert e.get("oracle"), f"{p.name}: missing oracle on {eid}"
-        assert e.get("personas"), f"{p.name}: missing personas on {eid}"
-print("Journey graphs valid.")
-PY
+# Documentation checks: links, named paths, the docs skill's files, .env.example
+# against the settings the runtime reads, and journey graph integrity.
+echo "[pre-commit] checking documentation (scripts/check_docs.py)..."
+"$BASE_PY" scripts/check_docs.py
 
 if command -v gitleaks >/dev/null 2>&1; then
   echo "[pre-commit] running gitleaks on staged changes..."

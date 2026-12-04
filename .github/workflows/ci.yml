@@ -34,6 +34,23 @@ jobs:
       - name: JavaScript syntax
         run: for f in web/*.js; do node --check "$f"; done
 
+  # Documentation matches the code (CONTRIBUTING.md, definition of done): links,
+  # named paths, the docs skill's files, .env.example against the settings the
+  # runtime reads, and journey graph integrity. Standard library only.
+  docs:
+    name: docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Documentation checks
+        run: python scripts/check_docs.py
+
   tests-fast:
     name: tests (no browser)
     runs-on: ubuntu-24.04
@@ -98,13 +115,14 @@ jobs:
   ok:
     name: CI ok
     if: always()
-    needs: [lint, tests-fast, tests-browser]
+    needs: [lint, docs, tests-fast, tests-browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Every job passed
         run: |
-          echo "lint=${{ needs.lint.result }} fast=${{ needs.tests-fast.result }} browser=${{ needs.tests-browser.result }}"
+          echo "lint=${{ needs.lint.result }} docs=${{ needs.docs.result }} fast=${{ needs.tests-fast.result }} browser=${{ needs.tests-browser.result }}"
           test "${{ needs.lint.result }}" = success
+          test "${{ needs.docs.result }}" = success
           test "${{ needs.tests-fast.result }}" = success
           test "${{ needs.tests-browser.result }}" = success

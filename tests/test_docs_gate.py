@@ -1,0 +1,231 @@
+"""scripts/check_docs.py: the deterministic documentation gate.
+
+Every check gets a clean fixture repository that passes, then one mutation at a
+time that must fail with the defect named, because a gate that only ever sees
+green proves nothing. Expected values, written first: the clean fixture passes
+all five checks; each mutation fails exactly the check it targets; prose the
+gate must ignore (code spans, fenced blocks, URLs, CHANGELOG history, globs,
+line anchors) stays green; and this repository passes.
+"""
+from __future__ import annotations
+
+import io
+import json
+import shutil
+import sys
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import check_docs  # noqa: E402
+
+RESULTS: list[tuple[str, bool]] = []
+
+
+def check(name: str, ok: bool, detail: object = "") -> None:
+    RESULTS.append((name, bool(ok)))
+    print(f"{'PASS' if ok else 'FAIL'} {name} {str(detail).replace(chr(10), ' | ')[:200]}")
+
+
+JOURNEY = {
+    "vertices": [{"id": "V1"}, {"id": "V2"}],
+    "edges": [
+        {"id": "J01-E01", "from": "START", "to": "V1", "expected_before_capture": "x",
+         "oracle": "structural", "personas": ["P1"]},
+        {"id": "J01-E02", "from": "V1", "to": "V2", "expected_before_capture": "y",
+         "oracle": "pixel", "personas": ["P3"]},
+    ],
+}
+
+BASE = {
+    "README.md": (
+        "# Fixture\n\n## Setup\n\n## Setup\n\n"
+        "See [the guide](docs/guide.md#first-steps), [setup again](#setup-1),\n"
+        "[a line range](docs/guide.md#L1-L2) and [the web](https://example.com/x).\n"
+        "Code lives in `server/config.py` and `server/`, tests under `tests/*.py`.\n"
+        "`[not a link](nowhere.md)` and a URL `https://example.com/a/b`.\n\n"
+        "```\n[fenced](missing.md) `server/gone.py`\n```\n"
+    ),
+    "docs/guide.md": "# Guide\n\n## First steps\n\n<a id=\"custom\"></a>\n",
+    "CHANGELOG.md": "# Changelog\n\n- removed `server/old.py`\n",
+    "server/config.py": (
+        "import os\n\n"
+        "def _env(name, default):\n    return os.environ.get(name, default)\n\n"
+        "PORT = int(_env(\"TROUBADOUR_PORT\", \"8123\"))\n"
+        "URL = _env(\n    \"TROUBADOUR_SEARCH_URL\", \"\"\n)\n"
+        "ENV_FILE = os.environ.get(\"TROUBADOUR_ENV_FILE\", \".env\")\n"
+        "MSG = f\"TROUBADOUR_PORT must be a number\"\n"
+    ),
+    "agentcore/builtin_docs.py": (
+        "CANONICAL_FILES = (\n    \"README.md\",\n    \"docs/guide.md\",\n)\n"
+    ),
+    "sandboxctl/manager.py": "import os\nICC = os.getenv('TROUBADOUR_SANDBOX_ICC', 'false')\n",
+    ".env.example": (
+        "# TROUBADOUR_ENV_FILE=/path names another file (\"\" skips it).\n"
+        "TROUBADOUR_PORT=8123\n"
+        "# TROUBADOUR_SEARCH_URL=http://127.0.0.1:8888\n"
+        "TROUBADOUR_SANDBOX_ICC=false\n"
+    ),
+    "docs/journeys/J01-flow.json": json.dumps(JOURNEY),
+}
+
+
+def fixture(changes: dict | None = None) -> Path:
+    """A throwaway non-git repo: BASE with ``changes`` applied (None deletes)."""
+    root = Path(tempfile.mkdtemp(prefix="docsgate-"))
+    files = dict(BASE)
+    files.update(changes or {})
+    for rel, text in files.items():
+        if text is None:
+            continue
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def failures(changes: dict | None = None) -> dict[str, list[str]]:
+    root = fixture(changes)
+    try:
+        return {k: v for k, v in check_docs.run(root).items() if v}
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def only(result: dict, name: str, needle: str) -> bool:
+    """Exactly one check failed, it is ``name``, and a problem mentions ``needle``."""
+    return list(result) == [name] and any(needle in p for p in result[name])
+
+
+def test_clean_fixture():
+    result = failures()
+    check("clean fixture passes every check (code spans, fences, URLs, globs, "
+          "line anchors, duplicate headings, CHANGELOG history all ignored)",
+          result == {}, result)
+
+
+def test_links():
+    result = failures({"docs/guide.md": "# Guide\n\n## First steps\n\nSee [x](../nope.md).\n"})
+    check("links: a link to a missing file fails",
+          result == {"links": ["docs/guide.md:5: link to a missing file: ../nope.md"]}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n## Later steps\n"})
+    check("links: a #fragment with no matching heading fails",
+          only(result, "links", "#first-steps"), result)
+    result = failures({"docs/guide.md": "# Guide\n\n## First `steps`!\n"})
+    check("links: punctuation and code marks drop out of a heading's anchor",
+          result == {}, result)
+    result = failures({"README.md": "# Fixture\n\n[custom](docs/guide.md#custom)\n"})
+    check("links: an <a id> anchor answers a fragment", result == {}, result)
+    result = failures({"README.md": "# Fixture\n\n## Setup\n\n[second](#setup-1)\n"})
+    check("links: -1 suffix only exists for a repeated heading",
+          only(result, "links", "#setup-1"), result)
+
+
+def test_paths():
+    result = failures({"docs/guide.md": "# Guide\n\n## First steps\n\nRun `server/gone.py`.\n"})
+    check("paths: a backticked repo path that does not exist fails",
+          only(result, "paths", "server/gone.py"), result)
+    result = failures({"docs/guide.md": "# Guide\n\n## First steps\n\n"
+                                        "`server/config.py:_env` and `server/config.py#L3`\n"})
+    check("paths: a path with a :symbol or #anchor suffix is checked by its path",
+          result == {}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n## First steps\n\n`data/troubadour.db`\n"})
+    check("paths: a path under a directory the repo does not track is not checked",
+          result == {}, result)
+    result = failures({"CHANGELOG.md": "# Changelog\n\n- `server/gone.py` removed\n"})
+    check("paths: CHANGELOG.md may name files that are gone (it is history)",
+          result == {}, result)
+
+
+def test_canonical():
+    result = failures({"docs/guide.md": None})
+    check("canonical: a CANONICAL_FILES entry that does not exist fails",
+          "canonical" in result and any("docs/guide.md" in p for p in result["canonical"]),
+          result)
+    check("canonical: a docs module with no CANONICAL_FILES is an error, not a pass",
+          raises(lambda: failures({"agentcore/builtin_docs.py": "OTHER = ()\n"})))
+
+
+def raises(fn) -> bool:
+    try:
+        fn()
+    except ValueError:
+        return True
+    return False
+
+
+def test_config():
+    code = BASE["server/config.py"] + "NEW = _env(\"TROUBADOUR_NEW_KNOB\", \"3\")\n"
+    result = failures({"server/config.py": code})
+    check("config: a setting the runtime reads but .env.example omits fails",
+          only(result, "config", "TROUBADOUR_NEW_KNOB is read by the runtime"), result)
+    example = BASE[".env.example"] + "TROUBADOUR_GONE=1\n"
+    result = failures({".env.example": example})
+    check("config: a setting .env.example names but nothing reads fails",
+          only(result, "config", "TROUBADOUR_GONE is documented but"), result)
+    example = BASE[".env.example"].replace("TROUBADOUR_PORT=8123", "TROUBADOUR_PORT=80")
+    result = failures({".env.example": example})
+    check("config: a shown value that differs from the source default fails",
+          only(result, "config", "TROUBADOUR_PORT=80 differs from its default '8123'"), result)
+    example = BASE[".env.example"].replace("TROUBADOUR_PORT=8123", "# TROUBADOUR_PORT=80")
+    result = failures({".env.example": example})
+    check("config: a commented-out value is still held to a non-empty default",
+          only(result, "config", "TROUBADOUR_PORT=80 differs"), result)
+    example = BASE[".env.example"].replace("# TROUBADOUR_SEARCH_URL=", "TROUBADOUR_SEARCH_URL=")
+    result = failures({".env.example": example})
+    check("config: an example value for an empty default must be commented out",
+          only(result, "config", "show an example commented out"), result)
+    code = BASE["server/config.py"].replace(
+        "MSG = f\"TROUBADOUR_PORT", "MSG = f\"TROUBADOUR_UNREAD")
+    result = failures({"server/config.py": code})
+    check("config: a name inside an f-string message is not a setting the runtime reads",
+          result == {}, result)
+    code = BASE["server/config.py"] + "OTHER = _env(\"TROUBADOUR_PORT\", \"9000\")\n"
+    result = failures({"server/config.py": code})
+    check("config: a setting given two different defaults is not value-checked",
+          result == {}, result)
+
+
+def test_journeys():
+    def graph(mutate):
+        data = json.loads(json.dumps(JOURNEY))
+        mutate(data)
+        return {"docs/journeys/J01-flow.json": json.dumps(data)}
+
+    result = failures(graph(lambda d: d["edges"].append(dict(d["edges"][0]))))
+    check("journeys: a duplicate edge id fails", only(result, "journeys", "duplicate edge J01-E01"),
+          result)
+    result = failures(graph(lambda d: d["edges"][1].update(to="V9")))
+    check("journeys: an edge to an unknown vertex fails", only(result, "journeys", "'V9'"), result)
+    result = failures(graph(lambda d: d["edges"][0].pop("oracle")))
+    check("journeys: an edge with no oracle fails", only(result, "journeys", "no oracle"), result)
+    result = failures({"docs/journeys/J01-flow.json": "{not json"})
+    check("journeys: a file that is not JSON fails instead of crashing",
+          only(result, "journeys", "not a journey graph"), result)
+
+
+def test_main_and_repo():
+    root = fixture({"docs/guide.md": "# Guide\n"})
+    out = io.StringIO()
+    with redirect_stdout(out):
+        code = check_docs.main([str(root)])
+    shutil.rmtree(root, ignore_errors=True)
+    check("main: exits 1 and prints a FAIL line naming the check",
+          code == 1 and "FAIL docs/links" in out.getvalue(), out.getvalue()[-200:])
+    out = io.StringIO()
+    with redirect_stdout(out):
+        code = check_docs.main([str(ROOT)])
+    check("this repository passes its own documentation gate", code == 0,
+          out.getvalue()[-400:])
+
+
+if __name__ == "__main__":
+    for fn in (test_clean_fixture, test_links, test_paths, test_canonical, test_config,
+               test_journeys, test_main_and_repo):
+        fn()
+    failed = sum(1 for _, ok in RESULTS if not ok)
+    print(f"TOTAL {len(RESULTS)} FAIL {failed}")
+    sys.exit(1 if failed else 0)
