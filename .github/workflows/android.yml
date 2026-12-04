@@ -73,12 +73,19 @@ jobs:
       - name: Load or build the Android images
         run: |
           dir="$RUNNER_TEMP/android-images"
-          # loaded images 10 GB + archive 2.8 GB + emulator data (README "In CI")
-          avail=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
-          if [ "$avail" -lt 15 ]; then
-            echo "::error::Only ${avail} GB free on /: the Android images need 15 GB or more (android/qa/README.md)."
-            exit 1
-          fi
+          # Docker's data dir holds the loaded images (10 GB) and the emulator's
+          # data; $RUNNER_TEMP the 2.8 GB archive, APK, Gradle cache and shots.
+          # Measured on GitHub's runner: android/qa/README.md, "In CI".
+          need() {   # need DIR GB
+            local avail
+            avail=$(df --output=avail -BG "$1" | tail -1 | tr -dc 0-9)
+            if [ "$avail" -lt "$2" ]; then
+              echo "::error::Only ${avail} GB free at $1; the Android job needs $2 GB there (android/qa/README.md)."
+              exit 1
+            fi
+          }
+          need "$(docker info -f '{{.DockerRootDir}}')" 12
+          need "$RUNNER_TEMP" 4
           if [ -f "$dir/images.tar.zst" ]; then
             zstd -dc "$dir/images.tar.zst" | docker load
           else
