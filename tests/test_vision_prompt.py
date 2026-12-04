@@ -34,6 +34,10 @@ Expected values, written before the fix:
    input, or says nothing, frames are claimed as before. The account's
    setting still wins: ``on`` is never turned off by metadata.
 
+6. only an "images not supported" refusal is remembered - a request-specific
+   refusal (too many images) still strips for the rest of that turn, but the
+   next turn sends images again and its prompt still claims frames.
+
 Script-style: PASS/FAIL per check, non-zero exit on any FAIL. Pure store +
 loop + a scripted client; no network.
 """
@@ -197,7 +201,11 @@ check("4c. the next turn's prompt says it cannot see, because of the endpoint",
       and "auto-attached" not in sys2, sys2[300:520])
 on_cfg = dict(store.settings_get(uid), vision="on")
 check("4d. vision on is not overridden by a remembered refusal",
-      loop._vision_mode(on_cfg) == "on")
+      loop._vision_mode(dict(on_cfg, _user_id=uid)) == "on")
+other = dict(store.settings_get(uid), vision="auto")
+check("4e. the refusal is this account's: another account on the same endpoint keeps auto",
+      loop._vision_mode(dict(other, _user_id=uid)) == "off"
+      and loop._vision_mode(dict(other, _user_id=uid + 999)) == "auto")
 client.chat = orig_fake
 
 # ---- 5. the /models probe
@@ -257,6 +265,54 @@ check("5e. the account setting wins: on stays on, off says the setting is off",
                                                     vision_why="setting"))
 client.chat = orig_fake
 srv.shutdown()
+
+# ---- 6. a request-specific refusal is not remembered
+client.reset_window_cache()
+store.settings_put(uid, {"base_url": "http://g/v1", "api_key": "k", "model": "m6",
+                         "context_window": 24000})
+REFUSE = {"left": 1}
+
+
+def fake3(cfg, messages, tools=None, on_delta=None, **kw):
+    if not tools:
+        return {"content": "summary", "reasoning": None, "tool_calls": [], "usage": {}}
+    SEEN.append(json.loads(json.dumps(messages)))
+    has_img = any(isinstance(m.get("content"), list)
+                  and any(p.get("type") == "image_url" for p in m["content"]) for m in messages)
+    CALLS.append(has_img)
+    if has_img and REFUSE["left"]:
+        REFUSE["left"] -= 1
+        raise client.LLMError("LLM HTTP 400: Too many images in request (max 5)")
+    n_tool = sum(1 for m in messages if m.get("role") == "tool")
+    last = next((str(m.get("content")) for m in reversed(messages)
+                 if m.get("role") == "user" and "[harness" not in str(m.get("content"))), "")
+    if "two screenshots" in last and n_tool < 2:
+        return {"content": None, "reasoning": None, "usage": {},
+                "tool_calls": [{"id": f"s{n_tool}", "name": "desktop.screenshot",
+                                "arguments": "{}"}]}
+    if "one screenshot" in last and n_tool < 1:
+        return {"content": None, "reasoning": None, "usage": {},
+                "tool_calls": [{"id": "t0", "name": "desktop.screenshot",
+                                "arguments": "{}"}]}
+    return {"content": "done", "reasoning": None, "tool_calls": [], "usage": {}}
+
+
+client.chat = fake3
+CALLS.clear()
+chat_e = store.chat_create(uid, "e", "side")["id"]
+turn(chat_e, "take two screenshots", "auto")
+errs6 = [e for e in store.events_after(chat_e, 0) if e["type"] == "error"]
+check("6a. a request-specific refusal strips for the rest of that turn",
+      CALLS.count(True) == 1 and not errs6, f"calls={CALLS}")
+check("6b. ... and is not remembered for the endpoint",
+      client.vision_known(dict(store.settings_get(uid), _user_id=uid)) is None)
+CALLS.clear()
+chat_f = store.chat_create(uid, "f", "side")["id"]
+turn(chat_f, "take one screenshot", "auto")
+sys6 = str(SEEN[0][0].get("content"))
+check("6c. a later turn still sends images and claims frames",
+      any(CALLS) and "auto-attached" in sys6, f"calls={CALLS}")
+client.chat = orig_fake
 
 failed = [n for n, ok in RESULTS if not ok]
 print(f"TOTAL {len(RESULTS)} FAIL {len(failed)}")

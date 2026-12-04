@@ -131,9 +131,31 @@ def _vision_mode(cfg) -> str:
     an endpoint had already refused, paying one failed call per turn, and
     the prompt kept promising frames that would be stripped."""
     v = _vision_setting(cfg)
-    if v == "auto" and client.vision_known(cfg) is False:
+    if v == "auto" and (cfg.get("_images_refused")
+                        or client.vision_known(cfg) is False):
         return "off"
     return v
+
+
+#: gh #6: a refusal that says the model cannot take images at all (as opposed
+#: to a request-specific one: too many images, an image too large, a rate
+#: limit). Only this kind is remembered across turns.
+_NO_IMAGE_SUPPORT = re.compile(
+    r"(?:does not|doesn't|do not|cannot|can't|not|no) (?:support|accept)\w*"
+    r"[^.]{0,40}(?:image|vision|multimodal|multi-modal)"
+    r"|(?:image|vision|multimodal|multi-modal)[^.]{0,40}"
+    r"(?:not supported|unsupported|not enabled|not available)"
+    r"|(?:image|vision)[^.]{0,40}only supported by"
+    r"|not an? (?:vision|multimodal|multi-modal) model"
+    r"|unsupported[^.]{0,20}image")
+
+
+def _endpoint_lacks_vision(exc) -> bool:
+    """gh #6: True when the endpoint's refusal says it takes no image input."""
+    s = str(exc)
+    m = re.match(r"LLM HTTP (\d+)", s)
+    return (bool(m) and m.group(1) in ("400", "415", "422")
+            and bool(_NO_IMAGE_SUPPORT.search(s.lower())))
 
 
 def _vision_why(cfg) -> str:
@@ -295,6 +317,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     cfg = dict(cfg)
     cfg["_gate"] = gate
     cfg["_depth"] = depth
+    cfg["_user_id"] = user_id  # gh #6: whose endpoint verdicts apply
     pending_cards = []
     cfg["_card_emit"] = lambda t, p: pending_cards.append((t, p))
     # gh #46: refresh the skills view before the prompt is built, so
@@ -446,10 +469,13 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                   str(exc).lower())):
                 _strip_img_parts(messages)
                 img_stripped = True
-                # gh #6: remember it. Later rounds of this turn and later
-                # turns resolve auto to off for this endpoint, so no frame
-                # is attached again only to be refused again.
-                client.vision_rejected(cfg)
+                # gh #6: no frame is attached again this turn only to be
+                # refused again (the one-shot strip is spent). When the
+                # refusal says the model takes no images at all, remember it
+                # for this endpoint, so later turns resolve auto to off too.
+                cfg["_images_refused"] = True
+                if _endpoint_lacks_vision(exc):
+                    client.vision_rejected(cfg)
                 emit("status", {"text": "model rejected images — "
                                         "sent text only"})
                 # The user was told; the model was not, and replay will not

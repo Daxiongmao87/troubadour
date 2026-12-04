@@ -37,9 +37,11 @@ _WINDOW_FIELDS = ("n_ctx", "max_model_len", "max_context_length",
 #: Output-token ceiling fields sniffed from /models metadata (#42).
 _OUTPUT_FIELDS = ("max_output_tokens", "max_completion_tokens",
                   "max_tokens")
-#: gh #6: endpoints that answered an image-bearing request with a 4xx
-# naming images, (base_url, model) -> expires_at. A learned "no" lives
-# as long as a discovered window: the model behind a name can change.
+#: gh #6: endpoints that refused image input outright, per account:
+# (base_url, model, account) -> expires_at. Per account because one
+# account's route or key to a gateway may differ from another's. A learned
+# "no" lives as long as a discovered window: the model behind a name can
+# change.
 _VISION_LOCK = threading.Lock()
 _vision_rejected: dict = {}
 
@@ -89,27 +91,31 @@ def _sniff_vision(sources):
     return None
 
 
+def _vision_key(cfg):
+    return (_bkey(cfg), str(cfg.get("model", "")), str(cfg.get("_user_id", "")))
+
+
 def vision_rejected(cfg) -> None:
-    """gh #6: remember that this endpoint refused image input, so later
-    requests and turns stop sending it images (and stop telling the model
-    they arrive) instead of failing once more per turn."""
-    key = (_bkey(cfg), str(cfg.get("model", "")))
+    """gh #6: remember that this endpoint refused image input for this
+    account (``cfg["_user_id"]``), so its later requests and turns stop
+    sending images (and stop telling the model they arrive) instead of
+    failing once more per turn."""
+    key = _vision_key(cfg)
     with _VISION_LOCK:
         _vision_rejected[key] = time.time() + _WINDOW_TTL
 
 
 def vision_known(cfg):
     """gh #6: what is known, without any network call, about whether cfg's
-    model takes images: False if it rejected them or /models says it does
-    not, True if /models says it does, None when nothing is known."""
-    key = (_bkey(cfg), str(cfg.get("model", "")))
+    model takes images: False if it refused them for this account or
+    /models says it does not, True if /models says it does, None when nothing is known."""
     now = time.time()
     with _VISION_LOCK:
-        until = _vision_rejected.get(key)
+        until = _vision_rejected.get(_vision_key(cfg))
         if until is not None and until > now:
             return False
     with _WINDOW_LOCK:
-        hit = _windows.get(key)
+        hit = _windows.get((_bkey(cfg), str(cfg.get("model", ""))))
         if hit is not None and hit[1] > now:
             return hit[0].get("vision")
     return None

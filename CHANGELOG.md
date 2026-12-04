@@ -70,15 +70,18 @@ fix bumps the patch.
   item count** (`show_feed_count`).
 
 ### Fixed
-- **Server boots on a fresh install again:** `opentelemetry-api` (a FastAPI
-  dependency with no upper bound) is pinned to 1.45.0. Version 1.46.0 changed
-  `_logs.get_logger`, and FastAPI 0.165.0 then answered every request with a
-  500.
-- **Vision `auto` learns when the model cannot see (`#6`):** an endpoint that
-  refuses image input is remembered (per base URL and model, for an hour), so
-  a second desktop action in the same turn no longer attaches a frame that is
-  refused again and fails the turn, and later turns send no images and tell
-  the model it cannot see because the endpoint does not accept images. The
+- **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
+  instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
+  configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI
+  pulls in with no upper bound, made FastAPI 0.165.0 treat telemetry as
+  configured and then fail every request with a 500.
+- **Vision `auto` learns when the model cannot see (`#6`):** after an endpoint
+  refuses images, the rest of the turn attaches no frame (a second desktop
+  action used to attach one, get refused again and fail the turn). A refusal
+  that says the model takes no images at all is remembered per base URL and
+  model for an hour, so later turns send no images and tell the model it
+  cannot see because the endpoint does not accept images; a request-specific
+  refusal (too many images, a rate limit) is not. The
   cached `GET /models` discovery now also reads whether the model takes images
   (`architecture.input_modalities` or `modality`, `supports_vision`,
   `capabilities`); a model listed as text only gets the "cannot see" prompt

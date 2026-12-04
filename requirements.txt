@@ -12,10 +12,6 @@
 # carry published advisories (pip-audit); the suites run on this version.
 starlette==1.10.0
 fastapi==0.165.0
-# opentelemetry-api: pulled in by FastAPI (>=1.44.0, unbounded). 1.46.0
-# (2026-12-04) changed _logs.get_logger, and FastAPI 0.165.0's telemetry
-# middleware then answers every request with a 500, so the server cannot boot.
-opentelemetry-api==1.45.0
 uvicorn==0.55.0
 websockets==17.4
 requests==2.34.2
