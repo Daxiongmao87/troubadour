@@ -10,7 +10,8 @@ fix bumps the patch.
 - **CI merge gate while main is red (`#83`):** the `CI no new failures` job
   (`scripts/ci_gate.py`) fails a pull request on any test failure or Bandit
   finding that main does not already have, against `.github/ci-baseline.json`
-  read from the base branch; `tests/run_all.py` writes `results.json` per run.
+  read from the base branch (`tests/test_ci_gate.py`); `tests/run_all.py`
+  writes `results.json` per run.
   The Android J13 job now reports on every pull request (it walks the emulator
   only when Android paths change), and `.github/rulesets/main.json` requires
   both. Patch.

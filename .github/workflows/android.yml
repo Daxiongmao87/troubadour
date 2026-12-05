@@ -28,14 +28,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2   # HEAD^1 is the base: the PR's merge commit, or the previous main
+          fetch-depth: 2   # on a pull request HEAD^1 is the base: HEAD is the PR's merge commit
       - name: Did anything the journey depends on change?
         id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ "${{ github.event_name }}" = workflow_dispatch ]; then
+          # A push compares with the commit main was at before it (one push can carry
+          # several commits). Whenever the comparison cannot be made, walk the journey.
+          base=HEAD^1
+          if [ "$EVENT" = push ]; then
+            base="$BEFORE"
+            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$base" || base=""
+          fi
+          if [ "$EVENT" = workflow_dispatch ] || [ -z "$base" ] \
+             || ! changed=$(git diff --name-only "$base" HEAD); then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          changed=$(git diff --name-only HEAD^1 HEAD)
           echo "$changed"
           if echo "$changed" | grep -qE '^(android/|web/|docs/journeys/J13-android-app\.json$|scripts/build_android\.sh$|scripts/android_stamp\.py$|\.github/workflows/android\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
