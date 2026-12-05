@@ -389,10 +389,14 @@ def routes_part():
                 break
             time.sleep(0.2)
         first = (runs.get("items") or [{}])[0]
+        # gh #90: a Run-now turn whose model endpoint is down closes
+        # 'unreachable' (not 'error') — still a closed row, so it
+        # belongs in the set of terminal statuses here.
         check("Run now records a manual history row that closes",
               len(runs.get("items", [])) >= 1
               and first.get("triggered_by") == "manual"
-              and first.get("status") in ("ok", "error", "silent")
+              and first.get("status") in ("ok", "error", "silent",
+                                          "unreachable")
               and first.get("finished_at") is not None, f"runs={runs}")
 
         r = s.delete(f"{base}/api/crons/{cid}", timeout=10)
