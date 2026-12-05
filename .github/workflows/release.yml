@@ -6,15 +6,24 @@ on:
 
 permissions:
   contents: write
+  checks: read  # the tagged commit's CI result
 
 jobs:
   github-release:
     name: GitHub release
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Most of this is waiting for CI on the tagged commit (below).
+    timeout-minutes: 60
+    env:
+      # The check that must have succeeded on the tagged commit: CI's
+      # no-new-failures gate (issue #83), which rolls up lint, docs, the tests and
+      # Bandit. Once main is green its baseline is empty and it fails on any
+      # failure. The step below refuses a name that ci.yml no longer defines.
+      REQUIRED_CHECK: CI no new failures
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0  # main's history, to check the tag is on it
           persist-credentials: false
       - name: The tag, the manifest and the changelog agree
         run: |
@@ -23,7 +32,65 @@ jobs:
           test "$version" = "$manifest" || { echo "tag $GITHUB_REF_NAME but pyproject.toml says $manifest"; exit 1; }
           awk -v v="$version" 'index($0, "## [" v "]") == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: The tagged commit is on main
+        run: |
+          commit="$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
+          git merge-base --is-ancestor "$commit" origin/main || { echo "$commit is not on main"; exit 1; }
+          echo "COMMIT=$commit" >> "$GITHUB_ENV"
+      - name: CI passed on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A check ci.yml no longer defines would never report: say so now
+          # rather than wait out the loop.
+          git show "$COMMIT:.github/workflows/ci.yml" | grep -qF "name: $REQUIRED_CHECK" \
+            || { echo "::error::ci.yml at $COMMIT defines no job named '$REQUIRED_CHECK'; update REQUIRED_CHECK"; exit 1; }
+          # Waits while CI is still running (the tag can follow its merge closely),
+          # and refuses anything but success: failed, cancelled or never run.
+          for _ in $(seq 1 100); do
+            if ! run="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$COMMIT/check-runs" \
+              -f check_name="$REQUIRED_CHECK" -f filter=latest --jq '.check_runs[0] // {} | "\(.status // "none") \(.conclusion // "")"')"; then
+              echo "could not read the check runs; trying again"
+              sleep 30
+              continue
+            fi
+            echo "$REQUIRED_CHECK: $run"
+            case "$run" in
+              "completed success") exit 0 ;;
+              completed*) echo "::error::$REQUIRED_CHECK did not succeed on $COMMIT"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "::error::$REQUIRED_CHECK has no result on $COMMIT; re-run this workflow once CI has finished"
+          exit 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build the archive, SBOM, provenance and checksums
+        run: |
+          # A fresh environment with only what a server installs, so the SBOM lists exactly that.
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" scripts/release_artifacts.py dist "$VERSION" "$COMMIT"
+      - name: Verify the files before publishing
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          # The archive is the tagged commit, byte for byte: rebuild it and compare.
+          rebuilt="$(git archive --format=tar.gz --prefix="troubadour-$VERSION/" "$COMMIT" | sha256sum | cut -d' ' -f1)"
+          grep -qx "$rebuilt  troubadour-$VERSION.tar.gz" dist/SHA256SUMS || { echo "the archive does not match the tagged commit"; exit 1; }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "Troubadour $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+        run: |
+          # A draft first, so a half-uploaded release is never public. A draft left by
+          # an earlier failed attempt was never published and is replaced.
+          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$GITHUB_REF_NAME" --yes
+          fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Troubadour $GITHUB_REF_NAME" --notes-file notes.md dist/*
+          # What GitHub now holds is what was verified.
+          gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/published"
+          (cd "$RUNNER_TEMP/published" && sha256sum -c SHA256SUMS)
+          gh release edit "$GITHUB_REF_NAME" --draft=false

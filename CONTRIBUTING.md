@@ -127,8 +127,10 @@ Maintainers:
 - A release: bump `version` in `pyproject.toml`, rename *Unreleased* in `CHANGELOG.md` to the new
   version and date (and start a fresh *Unreleased*), merge, then push an annotated tag:
   `git tag -a vX.Y.Z -m "Troubadour vX.Y.Z" && git push origin vX.Y.Z`. The *Release* workflow
-  refuses a tag that disagrees with the manifest or has no changelog section, and otherwise
-  publishes the GitHub release with that section as its notes.
+  refuses a tag that disagrees with the manifest, has no changelog section, is not on main, or
+  whose commit did not pass CI (it waits while CI runs). Otherwise it builds the source archive,
+  SBOM, provenance and `SHA256SUMS` (`scripts/release_artifacts.py`), verifies them, and
+  publishes the GitHub release with that section as its notes and those files attached.
 
 ## Security
 
