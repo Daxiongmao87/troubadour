@@ -219,8 +219,8 @@ offline hosts) and expose conditional owner-only indicators
 `POST /api/system/updates/apply`, surfaced under **Settings → System**).
 Updates execute outside the restarting server process via
 `scripts/apply_update.py` under an exclusive `fcntl.flock` lock: preflight
-checks, consistent `sqlite3` backup, verified tag fetch/checkout, dependency
-sync, migrations, conditional Android APK rebuild preserving signing keys,
+checks, verified tag fetch/checkout, dependency sync, a consistent `sqlite3`
+backup taken just before migrations, migrations, conditional Android APK rebuild preserving signing keys,
 service restart, `/healthz` verification, and automatic git + database rollback
 on failure with redacted state/logs. Unsupported installations receive safe
 manual update instructions instead of attempting an in-place mutation.

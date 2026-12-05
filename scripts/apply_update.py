@@ -7,17 +7,19 @@ Runs outside the restarting application process (launched via
 
 Stages:
   1. preflight       - verify git repo, target tag syntax, writable paths
-  2. backup          - consistent SQLite backup (sqlite3.Connection.backup) + prev git ref
-  3. fetch_verify    - fetch verified release tag from canonical remote
-  4. checkout        - switch checkout to verified release tag
-  5. dependencies    - update Python dependencies (optional/configurable)
+  2. fetch_verify    - fetch verified release tag from canonical remote
+  3. checkout        - switch checkout to verified release tag
+  4. dependencies    - update Python dependencies (optional/configurable)
+  5. backup          - consistent SQLite backup (sqlite3.Connection.backup), taken
+                       just before migrations so writes the server commits while
+                       the tag downloads and dependencies install are kept
   6. migrations      - verify SQLite schema migrations apply cleanly
   7. android_rebuild - rebuild signed APK if present and web/android changed (preserving signing key)
   8. restart         - run configured restart command (shell=False)
   9. health_check    - verify /healthz returns {"ok": true, "store": "ok"}
 
-On any failure after backup, rolls back the git checkout, restores the
-consistent SQLite backup, preserves config/credentials/user data/Android
+On any failure after checkout, rolls back the git checkout, restores the
+consistent SQLite backup once migrations have touched the database, preserves config/credentials/user data/Android
 signing keys, restarts the previous version if needed, and records durable
 status in ``<update_dir>/state.json``.
 """
@@ -310,18 +312,8 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         prev_rev = rev.stdout.strip()
         state["prev_rev"] = prev_rev
 
-        # 2. Consistent SQLite backup
-        step("backup", 25, "Creating consistent database backup…",
-             log_line=f"Backing up database (prev_rev={prev_rev[:12]})")
-        if db_path.is_file():
-            backup_file = updater.update_dir() / "backups" / job_id / "troubadour.db"
-            updater.backup_database(db_path, backup_file)
-            state["backup_path"] = str(backup_file)
-            step("backup", 32, "Database backup verified.",
-                 log_line=f"Consistent backup saved to {backup_file}")
-
-        # 3. Fetch & verify release tag from canonical remote
-        step("fetch_verify", 40, f"Fetching release {tag}…",
+        # 2. Fetch & verify release tag from canonical remote
+        step("fetch_verify", 30, f"Fetching release {tag}…",
              log_line=f"Fetching tag {tag} from origin")
         ft = _run_cmd(
             ["git", "-C", str(repo), "fetch", "--tags", "--force", "origin", f"refs/tags/{tag}:refs/tags/{tag}"],
@@ -340,17 +332,17 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         if _require_signed_tags() or _allowed_signers_file():
             _verify_tag_signature(repo, tag)
 
-        # 4. Checkout verified tag
-        step("checkout", 55, f"Checking out {tag}…",
+        # 3. Checkout verified tag
+        step("checkout", 45, f"Checking out {tag}…",
              log_line=f"Checking out verified commit {target_rev[:12]}")
         co = _run_cmd(["git", "-C", str(repo), "checkout", "--detach", target_rev], repo, timeout=60)
         if co.returncode != 0:
             raise RuntimeError(f"git checkout failed: {(co.stderr or co.stdout).strip()[:200]}")
         checked_out = True
 
-        # 5. Update pinned dependencies
+        # 4. Update pinned dependencies
         if not skip_deps and (repo / "requirements.txt").is_file():
-            step("dependencies", 68, "Updating Python dependencies…",
+            step("dependencies", 58, "Updating Python dependencies…",
                  log_line="Installing pinned requirements.txt")
             deps_updated = True
             dep = _run_cmd(
@@ -359,6 +351,22 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             )
             if dep.returncode != 0:
                 raise RuntimeError(f"dependency update failed: {(dep.stderr or dep.stdout).strip()[:200]}")
+
+        # 5. Consistent SQLite backup, taken as late as possible (#102 review):
+        # the server keeps serving while the tag is fetched and dependencies
+        # install, and anything it commits after the snapshot is reverted by a
+        # rollback. Nothing before this point touches the database, so a
+        # failure up to here needs no restore. The window left between the
+        # snapshot and the post-migration write watch below is the migration
+        # step itself.
+        if db_path.is_file():
+            step("backup", 68, "Creating consistent database backup…",
+                 log_line=f"Backing up database (prev_rev={prev_rev[:12]})")
+            backup_file = updater.update_dir() / "backups" / job_id / "troubadour.db"
+            updater.backup_database(db_path, backup_file)
+            state["backup_path"] = str(backup_file)
+            step("backup", 72, "Database backup verified.",
+                 log_line=f"Consistent backup saved to {backup_file}")
 
         # 6. Database migrations
         if db_path.is_file():
@@ -373,8 +381,9 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             # spot, stated rather than hidden: a user write that lands inside
             # the migration step itself is indistinguishable from a migration
             # write and is not attributed. The long exposure the reviewer
-            # described - dependency install and the up-to-ten-minute Android
-            # build - is covered, because both happen after this point.
+            # described - the up-to-ten-minute Android build and the restart -
+            # is covered, because both happen after this point; the tag fetch
+            # and dependency install happen before the snapshot is taken.
             # The server keeps serving through the update (dependency install,
             # migrations, up to a ten-minute APK build), so anything it commits
             # after this point is not in the snapshot and rollback would

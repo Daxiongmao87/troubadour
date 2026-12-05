@@ -314,6 +314,29 @@ def test_job_log_lines_bounded_before_append() -> None:
           logs[-1][:120])
 
 
+def test_backup_taken_just_before_migrations() -> None:
+    """#102 review: the snapshot used to be taken before the tag fetch and the
+    dependency install, while the server kept serving and the write watch only
+    opened after migrations, so writes from those minutes were reverted by a
+    rollback with no archive and no warning. The snapshot now comes after the
+    dependency install and right before migrations."""
+    src = (ROOT / "scripts" / "apply_update.py").read_text()
+    body = src[src.index("        # 1. Preflight"):src.index("    except Exception as exc:  # noqa: BLE001 - rollback")]
+    at = {k: body.find(k) for k in ('"fetch_verify"', '"pip", "install"',
+                                    "updater.backup_database(db_path, backup_file)",
+                                    "_run_migrations(db_path, repo)",
+                                    "_db_watch = sqlite3.connect")}
+    check("every step is present in the update path", all(v >= 0 for v in at.values()), str(at))
+    check("the backup follows the tag fetch and the dependency install",
+          at['"fetch_verify"'] < at["updater.backup_database(db_path, backup_file)"]
+          and at['"pip", "install"'] < at["updater.backup_database(db_path, backup_file)"], str(at))
+    between = body[at["updater.backup_database(db_path, backup_file)"]:at["_run_migrations(db_path, repo)"]]
+    check("nothing but progress lines between the backup and migrations",
+          "_run_cmd(" not in between and "subprocess" not in between, between[:160])
+    check("the write watch opens right after migrations",
+          at["_run_migrations(db_path, repo)"] < at["_db_watch = sqlite3.connect"], str(at))
+
+
 def test_indicators_refresh_on_lifecycle() -> None:
     """#52 review: navbar update indicators were computed once at boot, so a
     release published after load stayed invisible until a reload and a failed
@@ -342,6 +365,7 @@ def main() -> int:
     test_apk_requires_published_digest()
     test_apk_verification_uses_one_snapshot()
     test_job_log_lines_bounded_before_append()
+    test_backup_taken_just_before_migrations()
     test_indicators_refresh_on_lifecycle()
     bad = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
