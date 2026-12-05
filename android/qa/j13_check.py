@@ -487,14 +487,9 @@ def main() -> int:
             adb("shell", "am", "force-stop", PKG)
             launch()
             page = cdp()
-            # #43 replaced the floating update banner with a conditional navbar
-            # indicator plus a modal opened on tap, so assert the shipped surface:
-            # the phone glyph carrying its dot, and the offer that tapping it
-            # opens. The tap is part of the edge - an indicator nobody can act on
-            # is not an update being offered. (CSS attribute values here are bare
-            # identifiers, which is valid CSS and keeps the JS quoting simple.)
-            # Only a shown button counts: the dot is always in the DOM, and
-            # the button carries [hidden] when nothing can install.
+            # #43: a navbar glyph with a dot, whose tap opens the offer; the tap
+            # is part of the edge. Only a shown button counts: the dot is always
+            # in the DOM, and the button carries [hidden] when nothing installs.
             dot = ".header__update-btn[data-update-kind=app]:not([hidden]) .header__update-dot"
             offered = has(page, dot, 30000)
             app_btn = ".header__update-btn[data-update-kind=app]"
@@ -773,9 +768,18 @@ def main() -> int:
                 """Chrome's own first-run and save-password screens, whichever of
                 them this build shows. Never a bare "Never": it would also match the
                 page's own "Never show again"."""
-                return tap_text("Accept & continue", "Use without an account", "No thanks",
-                                "No, thanks", "Not now", "Got it", "Skip") \
+                t = tap_text("Accept & continue", "Use without an account", "No thanks",
+                             "No, thanks", "Not now", "Got it", "Skip") \
                     or tap_text("Never", exact=True)
+                # "Save password?" is a banner over the navbar with no Not now
+                # (CI: it covered the app glyph); a person swipes it away.
+                ban = next((n for n in ui().iter("node")
+                            if n.get("text") == "Save password?"), None)
+                if ban is not None:
+                    x, y = center(ban)
+                    adb("shell", "input", "swipe", str(x), str(y), str(x), "20", "250")
+                    t = t or "swiped away Save password?"
+                return t
 
             # Up to the server's sign-in page, through Chrome's first-run screens.
             for _ in range(10):
@@ -784,9 +788,7 @@ def main() -> int:
                 chrome_chores()
                 time.sleep(3)
             shot("E26_browser_loaded")
-            # Sign in the way a person does: tap each field of the page's form,
-            # type into it, and press Enter. #43 put the app offer in the signed-in
-            # navbar, so the signed-out page alone never shows it.
+            # Sign in as a person does: #43 put the offer in the signed-in navbar.
             steps = []
             fields = page_fields()
             steps.append(f"sign-in fields on the page: {len(fields)}")
@@ -837,20 +839,21 @@ def main() -> int:
             steps.append(f"signed in, navbar offers the app: {signed_in_chrome}")
             (SHOTS / "E26_screen_texts.txt").write_text("\n".join(screen_texts(bounds=True)))
             shot("E26_signed_in")
-            # The offer is the navbar phone-download glyph; tapping it opens the
-            # modal (Download / Dismiss / Never show again), and Download starts
-            # the APK download that the old page bar started in one tap.
+            # Tapping the navbar glyph opens the modal; its Download gets the APK.
             def tap_glyph():
                 """The navbar button itself, not the screen-reader announcement
                 of it (an off-screen live region with the same words)."""
                 root = ui()
                 area = web_area(root)
-                for n in root.iter("node"):
+                nodes = list(root.iter("node"))
+                for n in nodes:
                     label = (n.get("text") or n.get("content-desc") or "").strip()
-                    if glyph in label and n.get("class") == "android.widget.Button" \
-                            and inside(n, area):
-                        adb("shell", "input", "tap", *map(str, center(n)))
-                        return label
+                    if glyph in label and n.get("class") == "android.widget.Button":
+                        seen.append(f"{n.get('bounds')} inside={inside(n, area)}")
+                        if inside(n, area):
+                            adb("shell", "input", "tap", *map(str, center(n)))
+                            return label
+                seen.append(f"no glyph button among {len(nodes)} nodes")
                 return None
 
             def modal_controls():
@@ -859,10 +862,9 @@ def main() -> int:
 
             # Chrome's sheets ("Save password?") swallow the first tap after
             # sign-in (CI: glyph tapped, no modal). Clear them and tap again.
-            got = None
-            modal = []
+            got, modal, seen = None, [], []
             for attempt in range(4):
-                chrome_chores()
+                steps.append(f"round {attempt + 1}: chores={chrome_chores()!r}")
                 time.sleep(1)
                 got = wait(tap_glyph, 30 if attempt == 0 else 10)
                 if not got:
@@ -870,7 +872,7 @@ def main() -> int:
                 if wait(lambda: modal_controls(), 6):
                     modal = modal_controls()
                     break
-            steps.append(f"navbar glyph tapped: {got!r} (round {attempt + 1})")
+            steps.append(f"navbar glyph tapped: {got!r} (round {attempt + 1}); saw {seen[-3:]}")
             steps.append(f"modal controls on screen: {modal}")
             if got and modal:
                 got = tap_text("Download", exact=True, web=True) and got
