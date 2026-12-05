@@ -54,6 +54,19 @@ def card_action(chat_id: int, body: dict, request: Request):
     except cards.CardError as exc:
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
+    if body.get("validate_only"):
+        # #55 review (P2): preflight only — validate the submission
+        # without persisting anything and without requiring the secrets
+        # to be stored yet. The browser calls this before its vault
+        # writes so a rejected submission cannot rotate a working
+        # credential; the vault-has check below is skipped here because
+        # the secrets are stored only after this passes.
+        if store.paused(user["id"]):
+            return JSONResponse({"detail": "agent paused"}, status_code=409)
+        return {"ok": True, "validated": True, "card_seq": raw_seq,
+                "label": resolved_label, "values": clean_values,
+                "stored_secrets": stored}
+
     # #55: a secret_input is settled by the browser POSTing the value to
     # /api/vault before this call; the card_action itself never carries it.
     # Fail closed when the vault has no such name — the model must not be

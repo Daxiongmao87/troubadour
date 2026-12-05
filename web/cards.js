@@ -1,5 +1,10 @@
 /* Render model-authored data with a closed set of declarative display and input elements. */
 
+/* #55 review (P2): one counter for the page lifetime. Two cards asking
+   for the same secret name must not share a label id — the later
+   input's aria-labelledby would resolve to the first card's label. */
+let secretLabelSeq = 0;
+
 function cardLinked(tag, cls, text) {
   const node = el(tag, cls);
   if (typeof linkifyText === 'function') linkifyText(text, node);
@@ -261,8 +266,12 @@ const CARD_RENDERERS = {
     /* #55 review (High): explicit label association for screen readers.
        The wrap <label> gives implicit association, but a secret field
        needs its accessible name to be unambiguous, so the input also
-       names its label span via aria-labelledby. */
-    const lblId = `card-secret-label-${String(c.name).replace(/[^A-Za-z0-9_-]/g, '-')}`;
+       names its label span via aria-labelledby. The id is unique per
+       rendered field (#55 review P2): two cards asking for the same
+       secret name — an initial capture followed by a rotation — must
+       not share one, or the later input would announce the first
+       card's label. */
+    const lblId = `card-secret-label-${String(c.name).replace(/[^A-Za-z0-9_-]/g, '-')}-${++secretLabelSeq}`;
     lbl.id = lblId;
     const inp = el('input', 'card__input');
     inp.type = 'password';
@@ -453,6 +462,10 @@ function showCardError(card, msg) {
    rotates when the name already exists (the server answers 409 for a
    duplicate name); the server's own error (e.g. the name pattern) is
    thrown so the card shows it inline. */
+/* #55 review (P2): the vault name pattern, mirrored from the server
+   (server/routes.py `_VAULT_NAME`) so a bad name is caught before the
+   first write — the server stays the enforcer on every write. */
+const VAULT_NAME_RE = /^[a-z0-9_-]{1,40}$/;
 async function storeCardSecret(name, value) {
   try {
     await api('/api/vault', { method: 'POST', body: { name, value } });
@@ -481,12 +494,43 @@ async function submitCardAction(card, opts) {
     showCardError(card, error);
     return;
   }
+  const hasSecrets = Object.keys(secrets).length > 0;
+  if (hasSecrets) {
+    /* #55 review (P2): a bad secret name must abort before any vault
+       write — same message the server sends, so the inline error and
+       the existing invalid-name test stay identical. */
+    for (const name of Object.keys(secrets)) {
+      if (!VAULT_NAME_RE.test(name)) {
+        showCardError(card, 'name must match [a-z0-9_-]{1,40}');
+        return;
+      }
+    }
+  }
   showCardError(card, '');
   card.dataset.submitting = '1';
   const controls = [...card.querySelectorAll('input, textarea, select, button')];
   controls.forEach(c => { c.disabled = true; });
   try {
-    /* Secrets go to the vault first and never enter the card_action body;
+    if (hasSecrets) {
+      /* #55 review (P2): validate the whole submission server-side
+         BEFORE any vault mutation. A card with an existing secret and
+         an over-long ordinary field used to rotate the credential
+         first and only then fail validation in card_action, leaving
+         the working credential irreversibly replaced on a rejected
+         submission. The preflight carries no secret values — they
+         still go to /api/vault only, after this passes. */
+      await api(`/api/chats/${chatId}/card_action`, {
+        method: 'POST',
+        body: {
+          card_seq: seq,
+          action_label: opts.action_label,
+          form_id: opts.form_id || null,
+          values,
+          validate_only: true,
+        },
+      });
+    }
+    /* Secrets go to the vault and never enter the card_action body;
        a vault failure aborts before anything is submitted or persisted. */
     for (const [name, value] of Object.entries(secrets)) {
       await storeCardSecret(name, value);
