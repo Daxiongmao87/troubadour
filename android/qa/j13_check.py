@@ -479,7 +479,14 @@ def main() -> int:
         def seg_updates():
             page = signed_in()
             page.close()
-            (APKDIR / "build.json").write_text(json.dumps(dict(rec, web_build="f" * 16)))
+            # A newer APK means a higher version code: #43 compares APK
+            # metadata and deliberately ignores a web-build change alone (a
+            # live UI edit is not an app update), so bumping only web_build
+            # offered nothing and E18 passed only because it counted a dot
+            # inside a hidden button (measured on CI).
+            newer = dict(rec, web_build="f" * 16,
+                         version_code=int(rec.get("version_code") or 0) + 1)
+            (APKDIR / "build.json").write_text(json.dumps(newer))
             adb("shell", "am", "force-stop", PKG)
             launch()
             page = cdp()
@@ -856,8 +863,12 @@ def main() -> int:
                 return None
 
             got = wait(tap_glyph, 30)
+            steps.append(f"navbar glyph tapped: {got!r}")
             if got:
                 time.sleep(2)
+                modal = [t for t in screen_texts(bounds=True)
+                         if any(w in t for w in ("Download", "Dismiss", "Never show"))]
+                steps.append(f"modal controls on screen: {modal}")
                 got = tap_text("Download", exact=True, web=True) and got
             steps.append(f"tapped the offer and Download: {bool(got)}")
             link = None
@@ -913,6 +924,7 @@ def main() -> int:
                         link = None
                         continue
                     break
+            print("E26 steps: " + " | ".join(steps), flush=True)   # whole, unlike the edge detail
             (SHOTS / "E26_offer_texts.txt").write_text(
                 "\n".join(steps) + "\n---\n" + "\n".join(screen_texts(bounds=True)))
             signed = bool(got)
