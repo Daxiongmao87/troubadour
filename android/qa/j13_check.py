@@ -483,9 +483,33 @@ def main() -> int:
             adb("shell", "am", "force-stop", PKG)
             launch()
             page = cdp()
-            offered = has(page, ".app-offer:has-text('newer version')", 30000)
+            # #43 replaced the floating update banner with a conditional navbar
+            # indicator plus a modal opened on tap, so assert the shipped surface:
+            # the phone glyph carrying its dot, and the offer that tapping it
+            # opens. The tap is part of the edge - an indicator nobody can act on
+            # is not an update being offered. (CSS attribute values here are bare
+            # identifiers, which is valid CSS and keeps the JS quoting simple.)
+            dot = ".header__update-btn[data-update-kind=app] .header__update-dot"
+            offered = has(page, dot, 30000)
+            app_btn = ".header__update-btn[data-update-kind=app]"
+            named = page.evaluate(
+                "document.querySelector('" + app_btn + "')?.getAttribute('aria-label') || ''")
+            offer = ".update-modal:has-text('newer version')"
+            opened = has(page, offer, 1000)
+            if not opened:
+                page.evaluate("document.querySelector('" + app_btn + "')?.click()")
+                opened = has(page, offer, 15000)
+                if opened:
+                    # Leave it the way a reader would: Dismiss/Esc, not Install
+                    # (there is no real APK to install in this harness).
+                    page.evaluate("document.querySelectorAll('.update-modal__actions button,"
+                                  " .update-modal__link').forEach(b => { if (!/Install/i"
+                                  ".test(b.textContent)) b.click() })")
+                    time.sleep(1)
             shot("E18_update_offered")
-            edge("E18", offered, "update offered for a newer build with the same key")
+            edge("E18", bool(offered) and bool(opened),
+                 "dot=" + str(bool(offered)) + " name=" + repr(named)
+                 + " offer=" + str(bool(opened)))
             page.close()
             (APKDIR / "build.json").write_text(json.dumps(dict(rec, web_build="f" * 16,
                                                                signer="f" * 16)))
@@ -495,7 +519,11 @@ def main() -> int:
             has(page, ".composer__ta")
             app_ready(page)
             time.sleep(3)
-            no_offer = page.count(".app-offer") == 0
+            # Control: a foreign-signed build must offer no way to install over
+            # it. (#43 removed the .app-offer banner, so asserting its absence
+            # proves nothing; the shipped contract is "no install action".)
+            no_offer = page.count(".settings-android :is(a,button):has-text('Update the app')") == 0 \
+                and page.count(".header__update-btn[data-update-kind=app] .header__update-dot") == 0
             assert page.count(".composer__ta") == 1, "the app lost its session (not signed in)"
             page.evaluate("nav('settings')")
             has(page, ".settings-android .android-app__cmd")
@@ -634,7 +662,9 @@ def main() -> int:
         # ---------------------------------------------- S7: the phone browser's own tap (E26)
         def seg_browser():
             """The real route a person takes: the server's page in the phone's browser
-            offers the app; after "Get the app" it offers "Open the app"; tap it."""
+            offers the app; after downloading it the app can be opened with this
+            server's address filled in. (#43 moved both affordances: the offer is
+            the navbar phone glyph, and the hand-off lives in Settings.)"""
             pkgs = adb("shell", "pm", "list", "packages")
             chrome = "com.android.chrome"
             if chrome not in pkgs:
@@ -695,19 +725,27 @@ def main() -> int:
 
             # Chrome's first-run screens, whichever of them this build shows
             for _ in range(8):
-                if any("Get the app" in t for t in screen_texts()):
+                if any("App update available" in t for t in screen_texts()):
                     break
                 tap_text("Accept & continue", "Use without an account", "No thanks", "No, thanks",
                          "Got it", "Skip")     # not "Not now": that is the offer bar's own close
                 time.sleep(3)
-            wait(lambda: any("Get the app" in t for t in screen_texts()), 45)
+            # #43 replaced the page's floating "Get the app" bar with the navbar
+            # phone-download glyph, whose accessible name is this one.
+            wait(lambda: any("App update available" in t for t in screen_texts()), 45)
             shot("E26_browser_loaded")
             (SHOTS / "E26_screen_texts.txt").write_text("\n".join(screen_texts(bounds=True)))
             # The server's own page offers the app to a phone browser; once the download
             # starts the same bar offers "Open the app" with this server's address.
-            got = wait(lambda: tap_text("Get the app", exact=True, web=True), 20)
+            # The route is indicator -> modal (Download / Dismiss / Never show
+            # again) -> Download, where the old bar did both at once.
+            got = wait(lambda: tap_text("App update available", web=True), 45)
+            if got:
+                time.sleep(2)
+                got = tap_text("Download", exact=True, web=True) or got
             link = None
             steps = []
+            opened_settings = False
 
             def install_prompt():
                 return any("install unknown apps" in t for t in screen_texts())
@@ -732,7 +770,20 @@ def main() -> int:
                 if not resumed().startswith(chrome):      # a tap there would land elsewhere
                     steps.append(f"waiting, in front: {resumed()}")
                     continue
+                # The "Open the app" hand-off moved out of the page banner into
+                # Settings -> Android app (#43), so reach it there in the same
+                # browser rather than expecting it on the chat page.
                 link = tap_text("Open the app", exact=True, web=True)
+                if not link:
+                    if not opened_settings:
+                        adb("shell", "am", "start", "-a", "android.intent.action.VIEW",
+                            "-d", f"{A}/#settings", "-n",
+                            f"{chrome}/com.google.android.apps.chrome.Main")
+                        opened_settings = bool(wait(lambda: tap_text("Android app", web=True), 20))
+                        time.sleep(2)
+                    link = wait(lambda: tap_text("Open the app", exact=True, web=True), 20)
+                    if link:
+                        steps.append("hand-off taken from Settings -> Android app")
                 if link:
                     steps.append("tapped 'Open the app' in Chrome")
                     time.sleep(3)
@@ -749,7 +800,7 @@ def main() -> int:
             shot("E26_after_tap")
             handed = wait(lambda: on_setup() and text_of("address") == A, 20)
             edge("E26", bool(signed) and bool(link) and bool(handed),
-                 f"offered 'Get the app' on the server's page={bool(signed)}, tapped 'Open the app' in Chrome={bool(link)}, "
+                 f"offered the app on the server's page={bool(signed)}, tapped 'Open the app' in Chrome={bool(link)}, "
                  f"the app opened on setup with {text_of('address') or 'no address'}")
 
         only = {x for x in os.environ.get("J13_ONLY", "").split(",") if x}
