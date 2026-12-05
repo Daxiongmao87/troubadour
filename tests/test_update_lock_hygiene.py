@@ -439,6 +439,96 @@ def test_restore_gives_up_when_locked() -> None:
           and "restore_database(backup_file, db_path, _db_watch)" not in src)
 
 
+def test_restore_without_a_live_file() -> None:
+    """#102 review: with no database file at all, the restore places the
+    snapshot itself (copy, then rename) and must leave it owner-only."""
+    import sqlite3
+    import stat
+    from server import updater
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        src = d / "src.db"
+        c = sqlite3.connect(src)
+        c.execute("CREATE TABLE notes(body TEXT)")
+        c.execute("INSERT INTO notes VALUES ('kept')")
+        c.commit()
+        c.close()
+        snap = updater.backup_database(src, d / "backup.db")
+        db = d / "gone" / "troubadour.db"
+        db.parent.mkdir()
+        updater.restore_database(snap, db)
+        mode = stat.S_IMODE(db.stat().st_mode)
+        rows = [r[0] for r in sqlite3.connect(db).execute("SELECT body FROM notes")]
+        left = sorted(x.name for x in db.parent.iterdir())
+    check("a missing database is restored from the snapshot", rows == ["kept"], str(rows))
+    check("the restored file is owner-only (0600)", mode == 0o600, oct(mode))
+    check("no temporary restore file is left behind", left == ["troubadour.db"], str(left))
+
+
+def test_migrations_retry_while_locked() -> None:
+    """#102 review: the retry on "database is locked" was never exercised. A
+    real lock is held while the migration runs and released after its first
+    attempt; the second attempt must succeed. A lock that never clears must
+    fail with every attempt's error, not only the last one."""
+    import sqlite3
+    import apply_update
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        repo = d / "repo"
+        (repo / "server").mkdir(parents=True)
+        (repo / "server" / "__init__.py").write_text("")
+        (repo / "server" / "db.py").write_text(
+            "import sqlite3\n"
+            "class Store:\n"
+            "    def __init__(self, path, migrate_only=False):\n"
+            "        self._conn = sqlite3.connect(path, timeout=0.2)\n"
+            "        self._conn.execute('CREATE TABLE IF NOT EXISTS t(x)')\n"
+            "        self._conn.commit()\n")
+        db = d / "troubadour.db"
+        sqlite3.connect(db).close()
+        holder = sqlite3.connect(db, isolation_level=None)
+        holder.execute("BEGIN EXCLUSIVE")
+        real, calls = apply_update._run_cmd, []
+
+        def counting(cmd, cwd, timeout=0):
+            calls.append(1)
+            res = real(cmd, cwd, timeout=timeout)
+            if len(calls) == 1 and holder.in_transaction:
+                holder.execute("ROLLBACK")  # the old server finally lets go
+            return res
+
+        apply_update._run_cmd = counting
+        try:
+            err = ""
+            try:
+                apply_update._run_migrations(db, repo)
+            except RuntimeError as exc:
+                err = str(exc)
+            check("a lock that clears after the first attempt is retried through",
+                  not err and len(calls) == 2, f"calls={len(calls)} {err!r}")
+            calls.clear()
+            holder.execute("BEGIN EXCLUSIVE")
+            # held for every attempt now
+            apply_update._run_cmd = lambda cmd, cwd, timeout=0: (calls.append(1), real(cmd, cwd, timeout=timeout))[1]
+            orig_sleep = apply_update.time.sleep
+            apply_update.time.sleep = lambda s: None
+            try:
+                apply_update._run_migrations(db, repo)
+                err = ""
+            except RuntimeError as exc:
+                err = str(exc)
+            finally:
+                apply_update.time.sleep = orig_sleep
+            check("a lock that never clears fails with every attempt's error",
+                  len(calls) == 6 and "after 6 attempt(s)" in err
+                  and err.count("database is locked") == 6, f"calls={len(calls)} {err[:300]!r}")
+        finally:
+            apply_update._run_cmd = real
+            if holder.in_transaction:
+                holder.execute("ROLLBACK")
+            holder.close()
+
+
 def main() -> int:
     test_lock_released_when_setup_raises()
     test_verify_tag_omits_empty_signers_arg()
@@ -452,6 +542,8 @@ def main() -> int:
     test_indicators_refresh_on_lifecycle()
     test_restore_keeps_open_connections_writing()
     test_restore_gives_up_when_locked()
+    test_restore_without_a_live_file()
+    test_migrations_retry_while_locked()
     bad = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0
