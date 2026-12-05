@@ -6,7 +6,7 @@ import signal
 import sys
 from pathlib import Path
 
-from .client import NodeDaemon, load_instance_config
+from .client import NodeDaemon, load_instance_config, node_version
 from .service import install_service, uninstall_service
 
 
@@ -34,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
         server_url=cfg["server_url"],
         name=args.name,
         tls_verify=bool(cfg.get("tls_verify", True)),
+        version=node_version(cfg),
     )
 
     def _on_sig(_signum, _frame):

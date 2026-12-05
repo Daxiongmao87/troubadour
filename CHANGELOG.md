@@ -44,6 +44,12 @@ fix bumps the patch.
   system browser while the app stays on the chat, with no file preview.
 
 ### Fixed
+- **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
+  the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
+  its hello, so after a version bump Settings -> Nodes would still show v1.0.0.
+  It now reports the version in its package's `instance.json`, which the server
+  stamps from `pyproject.toml`; `VERSION` is only the fallback for a checkout run
+  (`tests/test_node_version.py`). Patch.
 - **A desktop auto-frame no longer tells the model the user sees it (`#5`):**
   the harness caption on an auto-attached frame (`agentcore/loop.py`)
   claimed "the user sees this same frame in their UI" even when the frame
