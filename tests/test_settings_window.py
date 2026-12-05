@@ -155,7 +155,7 @@ try:
     check("5d undiscoverable falls to the default and clears the cache",
           got == (config.CONTEXT_WINDOW_DEFAULT, "default") and det == 0,
           f"got={got} detected={det}")
-    client.discover_window = lambda cfg, timeout=5: (_ for _ in ()).throw(
+    client.discover_capabilities = lambda cfg, timeout=5: (_ for _ in ()).throw(
         RuntimeError("probe exploded"))
     try:
         got = eng._resolve_window(uid, {"context_window": 0})
