@@ -277,15 +277,35 @@ const CARD_RENDERERS = {
     inp.type = 'password';
     inp.name = c.name;
     inp.autocomplete = 'new-password';
-    inp.setAttribute('aria-labelledby', lblId);
+    /* #55 review (Medium): aria-labelledby overrides the wrapping
+       <label>'s implicit name, so the visible `*` alone no longer
+       carries the required-ness to a screen reader. Name a
+       visually-hidden "required" span alongside the label so the
+       accessible name says so explicitly; the explicit association
+       from the earlier High review is kept. */
+    let labelledBy = lblId;
+    let req = null;
+    if (c.required) {
+      req = el('span', 'sr-only', 'required');
+      req.id = `${lblId}-required`;
+      labelledBy = `${lblId} ${req.id}`;
+    }
+    inp.setAttribute('aria-labelledby', labelledBy);
     if (c.required) inp.required = true;
     if (c.hint) inp.placeholder = c.hint;
-    wrap.append(lbl, inp);
+    wrap.append(lbl, ...(req ? [req] : []), inp);
     /* #55 review (Medium): the pattern hint is field help, not a generic
        card caption — it gets its own class so its place in the hierarchy
        (label > input > persistent help, vs the hint placeholder inside
-       the input) stays explicit and can't blur with caption restyles. */
-    if (c.pattern_hint) wrap.appendChild(el('div', 'card__field-hint', c.pattern_hint));
+       the input) stays explicit and can't blur with caption restyles.
+       It also gets an id the input points at via aria-describedby, so
+       screen readers announce the format guidance on focus. */
+    if (c.pattern_hint) {
+      const hint = el('div', 'card__field-hint', c.pattern_hint);
+      hint.id = `${lblId}-hint`;
+      inp.setAttribute('aria-describedby', hint.id);
+      wrap.appendChild(hint);
+    }
     return wrap;
   },
   textarea(c) {

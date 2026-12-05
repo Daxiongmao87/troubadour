@@ -406,20 +406,34 @@ def test_secret_input_http_and_ui():
             # #55 review: explicit label association for screen readers, and
             # the pattern hint is a dedicated field hint below the input,
             # smaller than the label (hint placeholder lives inside it).
+            # Review-o-tron Mediums on #98: aria-labelledby overrides the
+            # wrapping label, so the required-ness must be named explicitly
+            # in the accessible name, and the hint must be reachable via
+            # aria-describedby.
             a11y = dpg.evaluate("""() => {
               const inp = document.querySelector(".chat-card input[type='password'][name='gmail_app']");
-              const lbl = inp && document.getElementById(inp.getAttribute('aria-labelledby'));
+              const ids = (inp && inp.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean);
+              const labelledText = ids.map((id) => { const e = document.getElementById(id); return e ? e.textContent : ''; }).join(' ');
+              const lbl = ids.length && document.getElementById(ids[0]);
               const hint = document.querySelector(".chat-card .card__field-hint");
+              const hintId = inp && inp.getAttribute('aria-describedby');
+              const hintEl = hintId && document.getElementById(hintId);
               const fs = (e) => e && parseFloat(getComputedStyle(e).fontSize);
               return { labelled: !!(lbl && lbl.textContent.includes('Gmail app password')),
+                       requiredAnnounced: labelledText.includes('Gmail app password') && labelledText.includes('required'),
                        hintText: hint ? hint.textContent : null,
-                       hintSmaller: !!(hint && lbl && fs(hint) < fs(lbl)) };
+                       hintSmaller: !!(hint && lbl && fs(hint) < fs(lbl)),
+                       hintDescribed: !!(hintEl && hintEl === hint) };
             }""")
             check("#55 secret input has an explicit aria-labelledby association with its label",
                   a11y["labelled"], str(a11y))
+            check("#55 secret input announces required in its accessible name",
+                  a11y["requiredAnnounced"], str(a11y))
             check("#55 pattern hint is a dedicated field hint, smaller than the label",
                   a11y["hintText"] == "lowercase, spaces are part of the value" and a11y["hintSmaller"],
                   str(a11y))
+            check("#55 pattern hint is programmatically associated via aria-describedby",
+                  a11y["hintDescribed"], str(a11y))
             dpg.fill(".chat-card input[name='gmail_app']", SECRET_VALUE)
             dpg.fill(".chat-card input[name='note']", "for the gmail login")
             dpg.locator(".chat-card button", has_text="Store secret").click()
@@ -633,7 +647,9 @@ def test_secret_input_duplicate_label_ids():
             ids = pg.evaluate("""() => {
               const inps = [...document.querySelectorAll(".chat-card input[type='password'][name='gmail_app']")];
               return inps.map(inp => {
-                const id = inp.getAttribute('aria-labelledby');
+                // aria-labelledby may name the label plus a visually-hidden
+                // "required" span; the label itself is always the first id.
+                const id = (inp.getAttribute('aria-labelledby') || '').split(/\\s+/)[0];
                 const lbl = id && document.getElementById(id);
                 return { id, label: lbl ? lbl.textContent : null };
               });
