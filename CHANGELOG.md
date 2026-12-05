@@ -7,6 +7,11 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+- **Verified release files (troubadour-ops `#7`):** the *Release* workflow now publishes, beside
+  the notes, a source archive built from the tagged commit, a CycloneDX SBOM of what a server
+  installs, SLSA provenance and `SHA256SUMS` (`scripts/release_artifacts.py`,
+  `tests/test_release_artifacts.py`). It refuses a tag that is not on main or whose commit did
+  not pass CI, and publishes only after the checksums verify, first as a draft. Minor.
 - **Acceptance ledger (`#93`):** every acceptance is listed on the Projects tab with the evidence claimed at submit time (criterion verdicts and cited command output), the owner's mark per acceptance (`good` / `reopened` / `overclaimed`), and a visible overclaim rate (overclaimed over marked). Acceptances are snapshotted in `project_acceptances` at accept time (`server/storage/schema.py`, `server/storage/projects.py`), served by `GET /api/projects/acceptance-ledger` and marked via `POST /api/projects/acceptances/{id}/mark` (`server/project_routes.py`); marks come from the owner only, and a mark is a record, not a status transition. A project already done when the ledger appears is backfilled from its retained proposal at its retained acceptance time, and the snapshot keeps the disclosed caveats (`not_done`, `notes`), shown on the ledger row beside the evidence. Tests: `tests/test_acceptance_ledger.py`, `tests/test_acceptance_ledger_ui.py`.
 - **CI merge gate while main is red (`#83`):** the `CI no new failures` job
   (`scripts/ci_gate.py`) fails a pull request on any test failure or Bandit
