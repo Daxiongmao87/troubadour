@@ -304,6 +304,14 @@ def test_links():
           "its text",
           result == {"links": ["README.md:3: no heading for #not-one in docs/guide.md#not-one"]},
           result)
+    result = failures({"docs/guide.md": "# Guide\n\n## Using ` foo ` now\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#using-foo-now)\n"})
+    check("links: a code span's padding spaces in a heading are not in its anchor",
+          result == {}, result)
+    result = failures({"README.md": "# Example\n    [example](missing.md)\n\n***\n"
+                                    "    [example](missing.md)\n\nProse\n    [real](gone.md)\n"})
+    check("indented code: follows a heading or thematic break directly; not a paragraph",
+          result == {"links": ["README.md:8: link to a missing file: gone.md"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

@@ -75,6 +75,7 @@ QUOTE_PREFIX_RE = re.compile(r"^(?: {0,3}> ?)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 BACKTICK_RE = re.compile(r"`([^`\s]+)`")
 HEADING_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+THEMATIC_BREAK_RE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)\s*$")
 NOT_PARAGRAPH_RE = re.compile(r"^(?: {4}|\t| {0,3}(?:[-*+>|]|\d+[.)]))")
 # [label]: dest, where <dest> may hold spaces and a bare dest may not
@@ -265,6 +266,7 @@ def _prose_lines(text: str, keep_html: bool = False):
     html_indent = 0  # the content indent of the list item an HTML block sits in
     nested_fence = indented = in_list = in_comment = html_comment = html_quoted = False
     blank_before = True
+    paragraph_open = False  # indented code cannot interrupt a paragraph, but follows any other block
     raw_lines = text.splitlines()
     spans = _span_ranges(raw_lines)
     for number, line in enumerate(raw_lines, 1):
@@ -272,7 +274,7 @@ def _prose_lines(text: str, keep_html: bool = False):
             close = _fence(line, nested_fence)
             if (close and close[0][0] == fence[0] and len(close[0]) >= len(fence)
                     and not close[1].strip()):
-                fence = None
+                fence, paragraph_open = None, False
                 continue
             # a fence with no closing line ends with its blockquote or list item
             if fence_quoted:
@@ -296,7 +298,7 @@ def _prose_lines(text: str, keep_html: bool = False):
             if indented and (code or not body.strip()):
                 continue
             indented = False
-            if code and blank_before:
+            if code and not paragraph_open:
                 indented = True
                 continue
         # an HTML block is read inside its blockquote or list item, and ends with it
@@ -336,7 +338,7 @@ def _prose_lines(text: str, keep_html: bool = False):
                 kept, html_comment = _uncomment(line, html_comment)
                 if html_end is None:
                     html_comment = False
-                blank_before = False
+                blank_before = paragraph_open = False
                 if keep_html:
                     yield number, kept
                 continue
@@ -360,7 +362,7 @@ def _prose_lines(text: str, keep_html: bool = False):
                 fence_indent = 0
             if item:
                 in_list, list_indent = True, fence_indent
-            blank_before = False
+            blank_before = paragraph_open = False
             continue
         item = LIST_ITEM_RE.match(line)
         if item:
@@ -378,6 +380,10 @@ def _prose_lines(text: str, keep_html: bool = False):
                                      else quoted_item.end())
             elif body.strip() and not body.startswith(("    ", "\t")) and blank_before:
                 quote_list_indent = None
+        content = _container_content(line)
+        paragraph_open = bool(body.strip()) and not (
+            HEADING_RE.match(content) or THEMATIC_BREAK_RE.match(content)
+            or (paragraph_open and SETEXT_RE.match(body)))
         blank_before = not body.strip()  # a bare ">" is a blank line in its quote
         yield number, line
 
@@ -550,7 +556,13 @@ def slug(heading: str, refs: frozenset[str] | set[str] = frozenset()) -> str:
     spans: list[str] = []  # code spans are literal: no links, tags or emphasis in them
 
     def hide(span: str) -> str:
-        spans.append(span)
+        # a span shows its content: line endings become spaces, and one space is
+        # stripped from each end when both ends have one (unless all spaces)
+        ticks = len(span) - len(span.lstrip("`"))
+        content = span[ticks:-ticks].replace("\n", " ")
+        if content.startswith(" ") and content.endswith(" ") and content.strip(" "):
+            content = content[1:-1]
+        spans.append(content)
         return f"\x00{len(spans) - 1}\x00"
 
     text = sub_code_spans(heading, hide)
