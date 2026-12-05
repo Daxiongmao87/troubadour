@@ -253,7 +253,10 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
 
     db_path = Path(os.environ.get("TROUBADOUR_DB_PATH", str(repo / "data" / "troubadour.db"))).resolve()
     android_dir = Path(os.environ.get("TROUBADOUR_ANDROID_DIR", str(repo / "data" / "android"))).resolve()
-    health_url = os.environ.get("TROUBADOUR_UPDATE_HEALTH_URL", "http://127.0.0.1:8123/healthz").strip()
+    # Same default as the parent (server.updater.start_update), from the
+    # configured port, so a standalone run does not poll 8123 (#102 review).
+    health_url = os.environ.get(
+        "TROUBADOUR_UPDATE_HEALTH_URL", f"http://127.0.0.1:{updater.config.PORT}/healthz").strip()
     health_timeout = float(os.environ.get("TROUBADOUR_UPDATE_HEALTH_TIMEOUT_S", "30"))
     restart_cmd_raw = os.environ.get("TROUBADOUR_UPDATE_RESTART_CMD", "")
     restart_cmd = restart_cmd_raw.strip()

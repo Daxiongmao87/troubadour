@@ -916,6 +916,10 @@ def test_live_api_and_ui() -> None:
                       "Get the Android app" in bm_txt and "Download" in bm_txt
                       and "Dismiss" in bm_txt and "Never show again" in bm_txt, bm_txt)
                 p7.screenshot(path=str(SHOTS / "08-tablet-browser-promo-modal-dark.png"))
+                # The changelog promises a 44 px tap target for this link (#102 review).
+                never_h = p7.locator(".update-modal button:has-text('Never show again')").evaluate(
+                    "el => el.getBoundingClientRect().height")
+                check("Never show again is at least 44 px tall", never_h >= 44, never_h)
                 p7.locator(".update-modal button:has-text('Dismiss')").click()
                 p7.wait_for_timeout(200)
                 check("browser Dismiss hides promo for current session while keeping server glyph",
