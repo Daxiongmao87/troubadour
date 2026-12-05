@@ -461,3 +461,9 @@ def ensure_paths():
 
 # Country used for the public Steam storefront when checking game sales.
 STEAM_WATCH_COUNTRY = _env("TROUBADOUR_STEAM_WATCH_COUNTRY", "US").upper()
+
+# --- Server update management (#43) -----------------------------------------
+#: Canonical GitHub repository checked for stable server releases.
+UPDATE_REPO = _env("TROUBADOUR_UPDATE_REPO", "Daxiongmao87/troubadour").strip()
+#: Cache duration (seconds) between automatic GitHub Releases checks.
+UPDATE_CHECK_TTL_S = max(60, int(_env("TROUBADOUR_UPDATE_CHECK_TTL_S", "3600")))

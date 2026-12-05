@@ -20,6 +20,7 @@ from .project_routes import router as project_router
 from .routes import router
 from .security import SecurityMiddleware
 from .static import CACHE_CONTROL, web_app
+from .update_routes import router as update_router
 from .ws import ws_chat
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -75,6 +76,7 @@ def create_app() -> FastAPI:
     app.include_router(android_router)
     app.include_router(card_router)
     app.include_router(node_router)
+    app.include_router(update_router)
 
     @app.websocket("/ws/chat/{chat_id}")
     async def ws_chat_route(ws: WebSocket, chat_id: int):

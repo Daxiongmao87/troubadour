@@ -69,6 +69,7 @@ def android_info():
     out = {"available": rec is not None, "web_build": web_build()}
     if rec:
         out.update(version=rec.get("version"),
+                   version_code=rec.get("version_code"),
                    app_build=rec.get("web_build"),
                    signer=rec.get("signer"),
                    size=rec.get("size"), sha256=rec.get("sha256"),

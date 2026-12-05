@@ -209,6 +209,89 @@ html.dark .header__toggle[aria-pressed="true"] { color: #9db8ff; }
 .header__takeover { flex: 0 0 auto; white-space: nowrap; }
 .header__takeover__short { display: none; }
 
+/* gh #43: conditional navbar update indicators (zero space when hidden) */
+.header__updates {
+  display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto;
+}
+.header__updates[hidden],
+.header__update-btn[hidden] { display: none !important; }
+.header__update-btn {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; padding: 0;
+  border: 1px solid transparent; background: transparent; color: var(--text);
+  border-radius: var(--radius-sm); cursor: pointer; flex: 0 0 auto;
+}
+.header__update-btn:hover { background: var(--surface); border-color: var(--border); }
+.header__update-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.header__update-dot {
+  position: absolute; top: 5px; right: 5px;
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #f59e0b; box-shadow: 0 0 0 2px var(--bg);
+}
+
+/* gh #43: update modals & Settings -> System */
+.update-modal { max-width: 340px; width: calc(100vw - 32px); }
+.update-modal__title { margin: 0 0 var(--s2); font-size: var(--fs-lg); font-weight: 700; }
+.update-modal__copy { margin: 0 0 var(--s4); color: var(--muted); font-size: var(--fs-md); line-height: 1.45; }
+.update-modal__actions { display: flex; flex-direction: column; gap: var(--s2); }
+.update-modal__btn { width: 100%; justify-content: center; min-height: 40px; }
+.update-modal__link {
+  width: 100%; justify-content: center; background: transparent; border: none;
+  color: var(--muted); font-size: var(--fs-sm); min-height: 44px; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.update-modal__link:hover { color: var(--text); text-decoration: underline; }
+.update-modal__status {
+  display: flex; flex-direction: column; gap: var(--s2);
+  margin: 0 0 var(--s3); padding: var(--s2) var(--s3);
+  border-radius: var(--radius-sm); border: 1px solid var(--border);
+  background: var(--surface);
+}
+.update-modal__status[hidden] { display: none !important; }
+.update-modal__status-text { margin: 0; font-size: var(--fs-sm); line-height: 1.4; color: var(--text); }
+.update-modal__status.is-error { border-color: var(--danger); background: var(--danger-soft); }
+.update-modal__status.is-error .update-modal__status-text { color: var(--danger); }
+.update-modal__status.is-warn { border-color: var(--warn); background: var(--warn-soft); }
+.update-modal__status.is-warn .update-modal__status-text { color: var(--warn); }
+.update-modal__bar[hidden] { display: none !important; }
+
+.sys-update { display: flex; flex-direction: column; gap: var(--s3); }
+.sys-update__versions { display: flex; flex-wrap: wrap; gap: var(--s3); font-size: var(--fs-md); font-weight: 550; }
+.sys-update__kv { padding: 4px 10px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border); }
+.sys-update__actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.sys-update__notes { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--s2) var(--s3); background: var(--surface); }
+.sys-update__notes summary { cursor: pointer; font-weight: 600; font-size: var(--fs-sm); }
+.sys-update__notes-body {
+  margin: var(--s2) 0 0; white-space: pre-wrap; word-break: break-word;
+  font-family: inherit; font-size: var(--fs-sm); color: var(--muted); max-height: 220px; overflow-y: auto;
+}
+.sys-update__progress {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: var(--s3); background: var(--surface); display: flex; flex-direction: column; gap: var(--s2);
+}
+.sys-update__progress-head { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-sm); }
+.sys-update__bar { height: 8px; border-radius: var(--pill); background: var(--surface-2); overflow: hidden; }
+.sys-update__bar-fill { height: 100%; background: var(--primary); transition: width 0.25s ease; }
+.sys-update__progress--rolled_back .sys-update__bar-fill,
+.sys-update__progress--failed .sys-update__bar-fill,
+.sys-update__progress--interrupted .sys-update__bar-fill { background: var(--danger); }
+.sys-update__err { color: var(--danger); }
+.sys-update__manual {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: var(--s3); background: var(--surface);
+}
+.sys-update__steps { margin: var(--s2) 0 0; padding-left: 20px; font-size: var(--fs-sm); color: var(--muted); }
+
+/* signature gate is OFF: the same tokens as --danger, light and dark */
+.sys-update__insecure {
+  border: 1px solid var(--danger); border-left-width: 3px;
+  border-radius: var(--radius-sm); padding: var(--s3);
+  background: var(--danger-soft);
+}
+.sys-update__insecure strong { color: var(--danger); }
+.sys-update__steps li { margin-bottom: 4px; }
+
 /* the sandbox pane takes 392 px: inactive tabs fall back to their icon
    (the name is on the tooltip and the active tab keeps its label) rather
    than scrolling half out of view */
