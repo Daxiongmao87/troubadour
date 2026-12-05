@@ -123,11 +123,11 @@ def main() -> int:
         if not ready:
             return 1
         requests.post(f"{base}/api/register",
-                      json={"email": "owner@example.com", "password": "owner-pass-123"},
+                      json={"email": "owner@example.com", "password": "pass-123"},
                       timeout=10)
         se = requests.Session()
         se.post(f"{base}/api/login",
-                json={"email": "owner@example.com", "password": "owner-pass-123"}, timeout=10)
+                json={"email": "owner@example.com", "password": "pass-123"}, timeout=10)
         cookie = se.cookies.get("tb_session")
         check("owner logged in for the browser contexts", bool(cookie))
         if not cookie:
