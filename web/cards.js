@@ -254,11 +254,15 @@ const CARD_RENDERERS = {
     const wrap = el('label', 'card__field');
     wrap.dataset.cardField = c.name;
     wrap.dataset.cardFieldType = 'secret_input';
-    const lbl = el('span', 'card__field-label', `${c.label} *`);
+    /* #55 review: the `*` marker is driven by the schema like every other
+       field — the server normalizes secret_input to required=true at emit,
+       so this can never drift from the always-required behavior. */
+    const lbl = el('span', 'card__field-label', c.label + (c.required ? ' *' : ''));
     const inp = el('input', 'card__input');
     inp.type = 'password';
     inp.name = c.name;
     inp.autocomplete = 'new-password';
+    if (c.required) inp.required = true;
     if (c.hint) inp.placeholder = c.hint;
     wrap.append(lbl, inp);
     if (c.pattern_hint) wrap.appendChild(el('div', 'card__text--caption', c.pattern_hint));

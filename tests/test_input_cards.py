@@ -304,7 +304,8 @@ SECRET_SPEC = {
                 {"type": "secret_input", "name": "gmail_app",
                  "label": "Gmail app password",
                  "hint": "email:abcd efgh ijkl mnop",
-                 "pattern_hint": "lowercase, spaces are part of the value"},
+                 "pattern_hint": "lowercase, spaces are part of the value",
+                 "required": True},
                 {"type": "input", "name": "note", "label": "Note for the agent"},
             ],
         },
@@ -357,6 +358,11 @@ def test_secret_input_http_and_ui():
             dpg = dctx.new_page()
             dpg.goto(env.base, wait_until="domcontentloaded")
             dpg.wait_for_selector(".chat-card input[type='password'][name='gmail_app']", timeout=15000)
+            # #55 review: the `*` marker is schema-driven (emit normalizes
+            # secret_input to required=true); the seeded spec carries it.
+            lbl = dpg.locator(".chat-card .card__field-label", has_text="Gmail app password").first.inner_text()
+            check("#55 secret field label carries the schema-driven required marker",
+                  lbl.strip() == "Gmail app password *", repr(lbl))
             dpg.fill(".chat-card input[name='gmail_app']", SECRET_VALUE)
             dpg.fill(".chat-card input[name='note']", "for the gmail login")
             dpg.locator(".chat-card button", has_text="Store secret").click()

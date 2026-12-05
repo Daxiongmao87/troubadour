@@ -378,6 +378,13 @@ def _normalize(node, store, user_id):
             raise CardError(f"{kind} option values must be unique")
         if "value" in node and node["value"] not in allowed:
             raise CardError(f"{kind} default value {node['value']!r} must match one of its option values")
+    elif kind == "secret_input":
+        # #55 review: a secret is inherently required — an empty secret can
+        # never be vaulted, and collectCardValues rejects it — so the stored
+        # spec always carries required=true and the `*` marker is driven by
+        # the schema, never hardcoded. A spec that says otherwise is
+        # normalized, not rejected, because the invariant is the server's.
+        node["required"] = True
     elif kind == "table":
         if any(len(row) != len(node["columns"]) for row in node["rows"]):
             raise CardError("each table row must have one cell per column")

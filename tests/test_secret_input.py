@@ -92,6 +92,18 @@ def check(root):
     assert ok, msg
     assert emitted[0][1]["spec"]["components"][0]["children"][0]["type"] == "secret_input"
     print("PASS secret_input card emits; spec carries name/label/hints, no value field")
+    # #55 review: the `*` marker is schema-driven, so emit normalizes a
+    # secret_input to required=true (an empty secret can never be vaulted).
+    assert emitted[0][1]["spec"]["components"][0]["children"][0].get("required") is True
+    print("PASS emitted secret_input spec carries required=true even when omitted")
+    not_required = json.loads(json.dumps(SECRET_SPEC))
+    not_required["components"][0]["children"][0]["required"] = False
+    emitted2 = []
+    ok2, msg2 = cards.emit_card(uid, {"spec": not_required}, store,
+                                lambda t, p: emitted2.append((t, p)))
+    assert ok2, msg2
+    assert emitted2[0][1]["spec"]["components"][0]["children"][0].get("required") is True
+    print("PASS an explicit required=false on secret_input is normalized to true at emit")
     assert "secret_input" in cards.SCHEMA["function"]["description"]
     print("PASS card.emit tool description advertises secret_input to the model")
 
