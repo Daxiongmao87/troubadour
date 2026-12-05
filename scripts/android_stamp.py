@@ -49,7 +49,7 @@ def main(argv: list[str]) -> int:
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())[
         "project"]["version"]
     # No server address: the app asks for it on first launch, so one APK
-    # serves any server on any route (docs/personas.md, "The Android app").
+    # serves any server on any route (android/README.md, "any server, on any route").
     out.write_text(json.dumps({"web_build": web_build(ROOT / "web"),
                                "csp": app_csp(),
                                "version": version,

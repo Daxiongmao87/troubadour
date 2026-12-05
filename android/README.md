@@ -33,8 +33,8 @@ One interface, several shells. The app is a thin native shell around the
   offered an update that can actually install (one signed with the same key).
 - **Everything else is the web UI.** Features are built once, in `web/`.
 
-Who it is for and every path through it: `docs/personas.md` (*The Android
-app*) and `docs/journeys/J13-android-app.json`.
+Who it is for and every path through it: the personas in
+`docs/journeys/README.md` and the edges in `docs/journeys/J13-android-app.json`.
 
 ## For the server's owner: build and offer the app
 
