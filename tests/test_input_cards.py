@@ -363,6 +363,23 @@ def test_secret_input_http_and_ui():
             lbl = dpg.locator(".chat-card .card__field-label", has_text="Gmail app password").first.inner_text()
             check("#55 secret field label carries the schema-driven required marker",
                   lbl.strip() == "Gmail app password *", repr(lbl))
+            # #55 review: explicit label association for screen readers, and
+            # the pattern hint is a dedicated field hint below the input,
+            # smaller than the label (hint placeholder lives inside it).
+            a11y = dpg.evaluate("""() => {
+              const inp = document.querySelector(".chat-card input[type='password'][name='gmail_app']");
+              const lbl = inp && document.getElementById(inp.getAttribute('aria-labelledby'));
+              const hint = document.querySelector(".chat-card .card__field-hint");
+              const fs = (e) => e && parseFloat(getComputedStyle(e).fontSize);
+              return { labelled: !!(lbl && lbl.textContent.includes('Gmail app password')),
+                       hintText: hint ? hint.textContent : null,
+                       hintSmaller: !!(hint && lbl && fs(hint) < fs(lbl)) };
+            }""")
+            check("#55 secret input has an explicit aria-labelledby association with its label",
+                  a11y["labelled"], str(a11y))
+            check("#55 pattern hint is a dedicated field hint, smaller than the label",
+                  a11y["hintText"] == "lowercase, spaces are part of the value" and a11y["hintSmaller"],
+                  str(a11y))
             dpg.fill(".chat-card input[name='gmail_app']", SECRET_VALUE)
             dpg.fill(".chat-card input[name='note']", "for the gmail login")
             dpg.locator(".chat-card button", has_text="Store secret").click()

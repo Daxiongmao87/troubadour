@@ -258,14 +258,25 @@ const CARD_RENDERERS = {
        field — the server normalizes secret_input to required=true at emit,
        so this can never drift from the always-required behavior. */
     const lbl = el('span', 'card__field-label', c.label + (c.required ? ' *' : ''));
+    /* #55 review (High): explicit label association for screen readers.
+       The wrap <label> gives implicit association, but a secret field
+       needs its accessible name to be unambiguous, so the input also
+       names its label span via aria-labelledby. */
+    const lblId = `card-secret-label-${String(c.name).replace(/[^A-Za-z0-9_-]/g, '-')}`;
+    lbl.id = lblId;
     const inp = el('input', 'card__input');
     inp.type = 'password';
     inp.name = c.name;
     inp.autocomplete = 'new-password';
+    inp.setAttribute('aria-labelledby', lblId);
     if (c.required) inp.required = true;
     if (c.hint) inp.placeholder = c.hint;
     wrap.append(lbl, inp);
-    if (c.pattern_hint) wrap.appendChild(el('div', 'card__text--caption', c.pattern_hint));
+    /* #55 review (Medium): the pattern hint is field help, not a generic
+       card caption — it gets its own class so its place in the hierarchy
+       (label > input > persistent help, vs the hint placeholder inside
+       the input) stays explicit and can't blur with caption restyles. */
+    if (c.pattern_hint) wrap.appendChild(el('div', 'card__field-hint', c.pattern_hint));
     return wrap;
   },
   textarea(c) {
