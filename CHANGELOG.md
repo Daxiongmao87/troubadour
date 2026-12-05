@@ -76,6 +76,16 @@ fix bumps the patch.
   system browser while the app stays on the chat, with no file preview.
 
 ### Fixed
+- **A desktop auto-frame no longer tells the model the user sees it (`#5`):**
+  the harness caption on an auto-attached frame (`agentcore/loop.py`)
+  claimed "the user sees this same frame in their UI" even when the frame
+  never reached the transcript — only an explicit screenshot is published
+  for the owner, an auto-frame reaches the model only. The caption now
+  states the truth for each case, and the explicit screenshot is published
+  before the frame is attached so the claim reflects the actual publish
+  result. Regression suite: `tests/test_provenance.py` (new check
+  `auto_frame_does_not_claim_ui_visibility`, red before the fix, and
+  `published_frame_claims_ui_visibility` pinning the explicit case).
 - **`.env.example` digest waits matched the source again:** it set
   `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
   `server/config.py` defaults both to 7200, so a server started from a copied
