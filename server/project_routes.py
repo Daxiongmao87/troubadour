@@ -139,6 +139,38 @@ def projects_ledger(request: Request):
     return store.project_ledger(user["id"])
 
 
+@router.get("/projects/acceptance-ledger")
+def acceptance_ledger(request: Request):
+    """Every acceptance with the evidence claimed, the owner's marks,
+    and the overclaim rate (gh #93)."""
+    user = user_from_request(request)
+    counts = store.project_acceptance_counts(user["id"])
+    return {**counts,
+            "acceptances": store.project_acceptance_list(user["id"])}
+
+
+@router.post("/projects/acceptances/{acceptance_id}/mark")
+async def acceptance_mark(acceptance_id: int, request: Request):
+    """The owner's mark on one acceptance: good / reopened / overclaimed.
+
+    Marks come from the owner, not the manager: the manager has no tool
+    for this, only this route, which is scoped to the caller's own
+    acceptances.
+    """
+    user = user_from_request(request)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    mark = str((body or {}).get("mark") or "")
+    if mark not in store.ACCEPTANCE_MARKS:
+        return _err(400, f"mark must be one of {list(store.ACCEPTANCE_MARKS)}")
+    row = store.project_acceptance_mark(user["id"], acceptance_id, mark)
+    if row is None:
+        return _err(404, "acceptance not found")
+    return row
+
+
 @router.post("/projects/{project_id}/decision")
 async def project_decision(project_id: int, request: Request):
     """The stakeholder's decision on a project the manager submitted.

@@ -275,6 +275,26 @@ class SchemaMixin:
                 review_rounds INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            /* gh #93: one row per acceptance, snapshotting the evidence
+               claimed at submit time so a later submission cannot rewrite
+               what the owner accepted; the owner's mark lives here too. */
+            CREATE TABLE IF NOT EXISTS project_acceptances (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                accepted_at REAL NOT NULL,
+                submitted_at REAL,
+                summary TEXT NOT NULL DEFAULT '',
+                evidence_json TEXT NOT NULL DEFAULT '[]',
+                evidence_detail_json TEXT NOT NULL DEFAULT '[]',
+                verdicts_json TEXT NOT NULL DEFAULT '[]',
+                mark TEXT,
+                marked_at REAL,
+                FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_project_acceptances_user
+                ON project_acceptances(user_id, accepted_at DESC);
             CREATE TABLE IF NOT EXISTS project_cycles (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project_id INTEGER NOT NULL,

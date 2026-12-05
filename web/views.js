@@ -528,10 +528,84 @@ function projectRow(p) {
   return item;
 }
 
+/* Acceptance ledger (gh #93): every acceptance with the evidence claimed,
+   the owner's mark, and the overclaim rate. Marks come from the owner: the
+   buttons post to the owner's mark route and the tab redraws. */
+function appendAcceptanceLedger(sec, data) {
+  const wrap = el('section', 'acceptance-ledger');
+  wrap.appendChild(el('div', 'group-title', 'Acceptance ledger'));
+  const rows = data.acceptances || [];
+  if (data.marked) {
+    const pct = Math.round((data.overclaim_rate || 0) * 100);
+    wrap.appendChild(el('div', 'field__hint',
+      `Overclaim rate: ${data.overclaimed} of ${data.marked} marked (${pct}%) · `
+      + `${data.good} good, ${data.reopened} reopened, ${data.overclaimed} overclaimed.`));
+  } else {
+    wrap.appendChild(el('div', 'field__hint',
+      rows.length
+        ? 'No acceptances marked yet — mark each one good, reopened or overclaimed and the overclaim rate appears here.'
+        : 'No acceptances yet — accepted projects will be listed here with the evidence claimed.'));
+  }
+  rows.forEach((a) => {
+    const row = el('div', 'acceptance-ledger__row');
+    const top = el('div', 'list-item__top');
+    const chip = el('span', 'chip', a.status || '');
+    chip.dataset.status = a.status || '';
+    top.append(el('div', 'list-item__tool', a.title || 'Project'), chip);
+    row.appendChild(top);
+    row.appendChild(el('div', 'list-item__meta',
+      `Accepted ${ago(a.accepted_at)}`
+      + (a.submitted_at ? ` · submitted ${ago(a.submitted_at)}` : '')));
+    if (a.summary) appendLinkified(row, a.summary, 'list-item__sub');
+    const tally = verdictSummaryText(a.verdicts);
+    if (tally) {
+      const tallyWrap = el('div', 'acceptance-ledger__tally');
+      tallyWrap.appendChild(el('span',
+        `chip ${tally.unmet ? 'chip--deny' : 'chip--allow'}`,
+        tally.label));
+      row.appendChild(tallyWrap);
+    }
+    if ((a.verdicts || []).length) {
+      row.appendChild(buildVerdictList(a.verdicts, { compact: true }));
+    }
+    if ((a.evidence || []).length) {
+      row.appendChild(el('div', 'list-item__meta',
+        `Checks it ran: ${a.evidence.join('; ')}`));
+    }
+    if ((a.evidence_detail || []).length) {
+      row.appendChild(buildEvidenceDisclosure(a.evidence_detail));
+    }
+    const marks = el('div', 'approval__actions acceptance-ledger__marks');
+    ['good', 'reopened', 'overclaimed'].forEach((mark) => {
+      const btn = el('button', 'btn btn--sm btn--ghost',
+        mark[0].toUpperCase() + mark.slice(1));
+      btn.setAttribute('aria-pressed', String(a.mark === mark));
+      if (a.mark === mark) btn.classList.add('acceptance-mark--active');
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await api(`/api/projects/acceptances/${a.id}/mark`,
+            { method: 'POST', body: { mark } });
+        } catch (e) {
+          btn.disabled = false;
+          toast(String(e.message || e), { error: true });
+          return;
+        }
+        if (state.view === 'projects') draw();
+      };
+      marks.appendChild(btn);
+    });
+    row.appendChild(marks);
+    wrap.appendChild(row);
+  });
+  sec.appendChild(wrap);
+}
+
 async function drawProjects(root) {
   const generation = draw.gen;
-  const [projects, led, archive] = await Promise.all([
+  const [projects, led, archive, accLedger] = await Promise.all([
     api('/api/projects'), api('/api/projects/ledger'), api('/api/projects?archived=1'),
+    api('/api/projects/acceptance-ledger'),
   ]);
   if (generation !== draw.gen) return;
   const rows = projects || [];
@@ -576,6 +650,7 @@ async function drawProjects(root) {
     sec.appendChild(el('div', 'group-title')).appendChild(toggle);
     if (open) archivedRows.forEach((p) => sec.appendChild(projectRow(p)));
   }
+  if (accLedger) appendAcceptanceLedger(sec, accLedger);
   root.appendChild(sec);
   if (focusId) {
     state.focusProjectId = null;
