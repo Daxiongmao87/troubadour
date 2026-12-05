@@ -43,13 +43,23 @@ def check(browser, width, theme):
         page.get_by_role("button", name="Archive", exact=True).click()
         toggle = page.get_by_role("button", name="Show archived")
         toggle.wait_for()
-        assert not page.get_by_text("Upgrade runner", exact=True).count()
+        # Archiving moves the project off the list; the acceptance ledger
+        # (gh #93) still names it — the archive keeps the verdict, and the
+        # ledger is the record of every acceptance — so scope the
+        # gone-from-the-list check to the project rows, not the page.
+        assert page.locator(".list-item.project-card",
+                            has_text="Upgrade runner").count() == 0
+        assert page.locator(".acceptance-ledger",
+                            has_text="Upgrade runner").count() == 1
         assert not page.get_by_text("No projects yet", exact=True).count()
         toggle.click()
         page.get_by_role("button", name="Restore", exact=True).wait_for()
         page.screenshot(path=f"shots/project-archive-{width}-{theme}.png")
         page.get_by_role("button", name="Restore", exact=True).click()
-        page.get_by_text("Upgrade runner", exact=True).wait_for()
+        # The title now matches twice on the page (project row and ledger
+        # row), so wait for the project row itself to come back.
+        page.locator(".list-item.project-card",
+                     has_text="Upgrade runner").wait_for()
         page.get_by_text("Verified the build.", exact=True).wait_for()
         print(f"PASS {width}px {theme}: briefing, proposal, archive and restore")
     finally:

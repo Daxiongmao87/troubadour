@@ -275,6 +275,28 @@ class SchemaMixin:
                 review_rounds INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            /* gh #93: one row per acceptance, snapshotting the evidence
+               claimed at submit time so a later submission cannot rewrite
+               what the owner accepted; the owner's mark lives here too. */
+            CREATE TABLE IF NOT EXISTS project_acceptances (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                accepted_at REAL NOT NULL,
+                submitted_at REAL,
+                summary TEXT NOT NULL DEFAULT '',
+                evidence_json TEXT NOT NULL DEFAULT '[]',
+                evidence_detail_json TEXT NOT NULL DEFAULT '[]',
+                verdicts_json TEXT NOT NULL DEFAULT '[]',
+                not_done TEXT NOT NULL DEFAULT '',
+                notes_json TEXT NOT NULL DEFAULT '[]',
+                mark TEXT,
+                marked_at REAL,
+                FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_project_acceptances_user
+                ON project_acceptances(user_id, accepted_at DESC);
             CREATE TABLE IF NOT EXISTS project_cycles (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project_id INTEGER NOT NULL,
@@ -711,11 +733,16 @@ class SchemaMixin:
                 "WHERE kind = 'side' AND COALESCE(internal, 0) = 0 "
                 "AND title = 'New chat'")
             self._conn.commit()
-        # #43 migrate_only: schema-only on a live DB; never expire live
-        # approvals or heal open turns while another process still owns them.
+        # #43 migrate_only: schema-only on a live DB. Skip every heal that
+        # touches rows another process may still own - expiring approvals,
+        # healing open turns, and main's acceptance-ledger backfill (#93),
+        # idempotent but still an INSERT into a live account's data. The normal
+        # boot path runs all three, so nothing is lost: the backfill is written
+        # by the restart that follows a successful update.
         if not migrate_only:
             self._expire_orphan_approvals()
             self._heal_interrupted_turns()
+            self._migrate_acceptance_backfill()
 
     @_rolls_back
     def _migrate_chat_kinds(self):

@@ -68,6 +68,19 @@ _REASON = {
         "whether it is making progress and should go again."),
 }
 
+
+class _LeaveMissing(dict):
+    """A mapping for ``str.format_map`` that leaves unknown fields literal.
+
+    ``_REASON`` templates are formatted with project rows; a future
+    reason whose template names a field the row lacks must not turn a
+    notification into an unhandled ``KeyError`` inside the announce
+    path. Unknown fields stay as ``{name}`` in the text instead.
+    """
+
+    def __missing__(self, key):
+        return "{" + key + "}"
+
 #: A stint's output this many times its budget is an overrun the human is
 #: told about, with the numbers (a deterministic floor, not a judgement).
 OVERRUN_FACTOR = 2
@@ -530,15 +543,38 @@ class ProjectSupervisor:
             account_jobs.spawn(f"project-attention:{p['id']}", p["user_id"],
                                self._consider_project_update, p, chat)
             return
-        # #38: routine stint reviews (done-claimed or stint cap) that the
-        # manager handles autonomously remain silent; only explicit needs-input
-        # or stakeholder-requested changes warrant waking the user.
+        # gh #8 rule 3: with nobody watching either chat, the stint
+        # ending is itself worth one card -- someone away should learn
+        # it ended without having to ask. The deterministic floor above
+        # already covered needs-input, overrun and stall, so this is
+        # only the routine remainder (a cap or a done claim), told with
+        # the reason's own first sentence and the worker's words.
+        # #38's "invisible by default" still holds wherever someone is
+        # watching: this branch is reached only when nobody is.
         if p.get("review_reason") == "changes-requested":
             self.notify_human(
                 p["user_id"], f"Project update: {p['title']}",
                 f"Stint {p['stint']} ended after requested changes. "
                 f"{(p['last_report'] or '')[:200]}".strip(),
                 chat_id=chat, kind="digest")
+            return
+        # The generic branch formats the reason's template with the
+        # project row. format_map with _LeaveMissing keeps a future
+        # template naming a field the row lacks from raising KeyError
+        # here (the changes-requested guard above already returns, but
+        # this branch must not depend on that ordering alone).
+        why = _REASON.get(p.get("review_reason") or "cap",
+                          _REASON["cap"]).format_map(_LeaveMissing(p))
+        # First sentence only. A template with no ". " separator is one
+        # sentence already, so do not append a second period.
+        why = why.split(". ", 1)[0]
+        if not why.endswith("."):
+            why += "."
+        self.notify_human(
+            p["user_id"], f"Project update: {p['title']}",
+            f"Stint {p['stint']} ended: {why} "
+            f"{(p['last_report'] or '')[:200]}".strip(),
+            chat_id=chat, kind="digest")
 
     def _consider_project_update(self, p: dict, chat: int) -> None:
         verdict = project_attention.decide(self._cfg(p["user_id"]), p)
