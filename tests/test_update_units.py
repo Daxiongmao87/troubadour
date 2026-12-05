@@ -358,6 +358,8 @@ def test_review_guards() -> None:
         repo = tmp / "repo"
         repo.mkdir()
         git(repo, "init")
+        git(repo, "config", "user.email", "t@example.invalid")  # CI has no identity
+        git(repo, "config", "user.name", "t")
         (repo / "a.txt").write_text("hi\n")
         git(repo, "add", "a.txt")
         git(repo, "commit", "-m", "init")
