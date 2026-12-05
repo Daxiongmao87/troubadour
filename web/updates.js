@@ -285,7 +285,7 @@ function _openUpdateModal(titleText, bodyNodes, actions, onClose) {
   const closeExisting = document.querySelector('.modal.update-modal-overlay');
   if (closeExisting) closeExisting.remove();
   const prevFocus = document.activeElement;
-  const overlay = el('div', 'modal update-modal-overlay');
+  const overlay = el('div', 'overlay modal update-modal-overlay');
   const card = el('div', 'modal__card update-modal');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-modal', 'true');
@@ -321,6 +321,9 @@ function _openUpdateModal(titleText, bodyNodes, actions, onClose) {
     'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
     .filter((n) => !n.disabled && !n.closest('[hidden]'));
   const onKey = (ev) => {
+    /* Another view can sweep every .overlay off the page (chat-rows.js), so
+       drop this listener rather than run close() for a dialog already gone. */
+    if (!overlay.isConnected) { document.removeEventListener('keydown', onKey); return; }
     if (ev.key === 'Escape') { close(); return; }
     if (ev.key !== 'Tab') return;
     const items = focusables();
@@ -741,6 +744,10 @@ function systemSettingsGroup() {
     if (!body.isConnected) { clearPoll(); return; }
     try {
       const data = await api('/api/system/updates');
+      /* sw.js and the Android shell no longer cache this endpoint, but an
+         older shell still may: a saved copy is not the server answering, so
+         count it as a failed poll and keep the bounded retry (#102 review). */
+      if (state.savedCopy) throw new Error('offline copy');
       _updState.pollRetries = 0;
       renderStatus(data);
     } catch (err) {

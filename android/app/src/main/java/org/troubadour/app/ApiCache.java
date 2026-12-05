@@ -61,7 +61,8 @@ final class ApiCache {
     private static final long DOWN_MS = 8000;
     private static final String TAG = "TBCache";
     /** Live or polled endpoints a saved copy would only mislead. */
-    private static final String[] SKIP = {"/api/notifications", "/api/android"};
+    private static final String[] SKIP = {"/api/notifications", "/api/android",
+            "/api/system/updates"};
 
     private ApiCache() {}
 
