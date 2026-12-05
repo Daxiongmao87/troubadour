@@ -14,7 +14,9 @@ fix bumps the patch.
   writes `results.json` per run.
   The Android J13 job now reports on every pull request (it walks the emulator
   only when Android paths change), and `.github/rulesets/main.json` requires
-  both. Patch.
+  both. The ruleset no longer requires a branch to be up to date with main
+  before merging: the gate already compares each PR with main, and forcing
+  every open PR to update after each merge restarts its review wait. Patch.
 - **Idle automatic chat naming (`#41`):** added an asynchronous idle background
   chore (`server/chat_titles.py`) that gives eligible visible side chats a
   concise context-based title at most once once sufficient conversation context
