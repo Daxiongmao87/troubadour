@@ -271,17 +271,18 @@ def _prose_lines(text: str, keep_html: bool = False):
     spans = _span_ranges(raw_lines)
     for number, line in enumerate(raw_lines, 1):
         if fence is not None:
-            close = _fence(line, nested_fence)
-            if (close and close[0][0] == fence[0] and len(close[0]) >= len(fence)
-                    and not close[1].strip()):
-                fence, paragraph_open = None, False
-                continue
-            # a fence with no closing line ends with its blockquote or list item
+            # a fence with no closing line ends with its blockquote or list item;
+            # a line past that container is read anew, even if it is a fence
             if fence_quoted:
                 ended = not QUOTE_PREFIX_RE.match(line)
             else:
                 ended = bool(line.strip()) and len(line) - len(line.lstrip(" ")) < fence_indent
             if not ended:
+                close = _fence(line, nested_fence)
+                if (close and close[0][0] == fence[0] and len(close[0]) >= len(fence)
+                        and not close[1].strip()):
+                    paragraph_open = False
+                    fence = None
                 continue
             fence = None
         body = QUOTE_PREFIX_RE.sub("", line)  # indentation counts inside a blockquote
@@ -322,6 +323,8 @@ def _prose_lines(text: str, keep_html: bool = False):
                 html_end = HTML_RAW_END_RE
             elif HTML_BLOCK_START_RE.match(target):
                 html_end = "blank"
+            elif HTML_TAG_LINE_RE.match(target) and (html_item or not paragraph_open):
+                html_end = "blank"  # a lone tag on its line, but not inside a paragraph
             if html_end is not None:
                 html_quoted, html_indent = quoted, item_indent
                 if html_item:
@@ -482,6 +485,9 @@ INLINE_TAG_RE = re.compile(
     r"<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*"
     r"(?:\s*=\s*(?:[^\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*\s*/?>"
     r"|</[A-Za-z][A-Za-z0-9-]*\s*>")
+
+# a line that is only one complete open or closing tag starts an HTML block too
+HTML_TAG_LINE_RE = re.compile(r"^ {0,3}(?:" + INLINE_TAG_RE.pattern + r")[ \t]*$")
 
 
 def _mask_inline_tags(text: str) -> str:

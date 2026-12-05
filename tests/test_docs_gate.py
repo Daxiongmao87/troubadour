@@ -322,6 +322,14 @@ def test_links():
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps)\n"})
     check("links: an escaped angle bracket in a heading is text, not a tag",
           result == {}, result)
+    result = failures({"README.md": "# Fixture\n\n> ```text\n> quoted code\n```\n"
+                                    "[example](missing.md)\n```\n\n[real](gone.md)\n"})
+    check("fences: an unquoted fence after an unclosed quoted one opens a new block",
+          result == {"links": ["README.md:9: link to a missing file: gone.md"]}, result)
+    result = failures({"README.md": "# Fixture\n\n<custom-element>\n[example](missing.md)\n"
+                                    "</custom-element>\n\nProse\n<span>\n[real](gone.md)\n"})
+    check("html blocks: a lone tag on its line starts a block, but not inside a paragraph",
+          result == {"links": ["README.md:9: link to a missing file: gone.md"]}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})
