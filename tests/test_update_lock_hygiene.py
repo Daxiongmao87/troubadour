@@ -24,6 +24,7 @@ No server, no sandbox, no network.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -148,6 +149,51 @@ def test_blank_restart_cmd_fails_loudly() -> None:
     check("whitespace-only RESTART_CMD fails the update instead of skipping restart",
           rc == 1 and "RESTART_CMD" in err,
           f"rc={rc} status={state.get('status')} err={err[:120]}")
+
+
+def test_launcher_pid_not_recorded() -> None:
+    """A launcher that exits at once must not make a starting job look dead.
+
+    With `systemd-run --no-block` the process start_update spawns is the
+    launcher, not the updater. Recording its PID skipped read_state()'s startup
+    grace, so the first poll after the launcher exited marked the job
+    interrupted (#102 review). /bin/true stands in for the launcher.
+    """
+    import server.updater as updater  # noqa: E402
+    tmp = Path(tempfile.mkdtemp(prefix="tblauncherpid-"))
+    keys = ("TROUBADOUR_UPDATE_DIR", "TROUBADOUR_UPDATE_LAUNCHER_CMD")
+    keep = {k: os.environ.get(k) for k in keys}
+    real = (updater.detect_install_method, updater.check_latest_release, updater.subprocess.Popen)
+    spawned = []
+
+    def _popen(*a, **kw):
+        proc = real[2](*a, **kw)
+        spawned.append(proc)
+        return proc
+
+    try:
+        os.environ["TROUBADOUR_UPDATE_DIR"] = str(tmp / "updates")
+        os.environ["TROUBADOUR_UPDATE_LAUNCHER_CMD"] = "/bin/true"
+        updater.detect_install_method = lambda root=None: {"supported": True}
+        updater.check_latest_release = lambda force=False, root=None: {
+            "installed_version": "1.0.0", "update_available": True,
+            "release": {"version": "1.1.0", "tag": "v1.1.0"}}
+        updater.subprocess.Popen = _popen
+        updater.start_update(root=tmp)
+        spawned[0].wait(timeout=10)  # the launcher has exited and been reaped
+        st = updater.read_state()
+        check("launcher PID is not recorded as the updater's",
+              st.get("pid") is None, str(st.get("pid")))
+        check("job stays starting after the launcher exits (startup grace kept)",
+              st.get("status") == "starting", str(st.get("status")))
+    finally:
+        updater.detect_install_method, updater.check_latest_release, updater.subprocess.Popen = real
+        for k, v in keep.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_launcher_cmd_forwarded_to_detached_child() -> None:
@@ -533,6 +579,7 @@ def main() -> int:
     test_lock_released_when_setup_raises()
     test_verify_tag_omits_empty_signers_arg()
     test_blank_restart_cmd_fails_loudly()
+    test_launcher_pid_not_recorded()
     test_launcher_cmd_forwarded_to_detached_child()
     test_updater_checks_its_own_writability()
     test_apk_requires_published_digest()

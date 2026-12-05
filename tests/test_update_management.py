@@ -461,6 +461,34 @@ def test_out_of_process_updater() -> None:
               and warned and archived.is_file(),
               f"rc={r_w.returncode} status={st_w.get('status')} live={rows_after} "
               f"archived={rows_arch} warned={warned}")
+
+        # Same write, but the archive cannot be written (a full disk, here a
+        # directory in its place). Restoring anyway would delete the write with
+        # no copy kept, so the DB must be left alone and the job must fail
+        # (#102 review).
+        git(work, "checkout", "--detach", rev_v100)
+        blocker = upd_dir / "backups" / "job-arc-fail" / "pre-rollback-live.db"
+        blocker.mkdir(parents=True, exist_ok=True)
+        (blocker / "keep").write_text("x")
+        r_af = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
+             "--repo", str(work), "--tag", "v1.1.0", "--job-id", "job-arc-fail"],
+            env=base_env, capture_output=True, text=True, timeout=90,
+        )
+        st_af = json.loads((upd_dir / "state.json").read_text())
+        live_af = sqlite3.connect(str(db_path))
+        try:
+            rows_af = [r[0] for r in live_af.execute("SELECT body FROM notes ORDER BY id")]
+        finally:
+            live_af.close()
+        check("rollback keeps the live DB when the pre-rollback archive fails",
+              r_af.returncode == 1 and st_af.get("status") == "failed"
+              and st_af.get("phase") == "rollback_failed"
+              and "DB not restored" in str(st_af.get("error", ""))
+              and "written during update" in rows_af
+              and not st_af.get("pre_rollback_backup"),
+              f"rc={r_af.returncode} status={st_af.get('status')} phase={st_af.get('phase')} "
+              f"live={rows_af} error={str(st_af.get('error', ''))[:300]}")
         build_write.unlink(missing_ok=True)
     finally:
         health_srv.shutdown()

@@ -850,13 +850,19 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
         # job that looks alive-but-stuck to every other reader. Fill the pid
         # without touching anything else, and only while it is still null, so a
         # child that has already begun writing progress is never clobbered.
-        try:
-            cur = read_state()
-            if cur.get("job_id") == job_id and cur.get("pid") is None:
-                write_state({**cur, "pid": proc.pid})
-        except Exception:  # noqa: BLE001 - the child is running; never undo that
-            pass
-        return {**initial, "pid": proc.pid}
+        # With a launcher (e.g. `systemd-run --no-block`) proc is the launcher,
+        # which can exit before the updater has started; recording its PID
+        # skipped the startup grace and marked a starting job interrupted
+        # (#102 review). Then the pid stays null until the updater writes its own.
+        updater_pid = None if launcher_cmd else proc.pid
+        if updater_pid is not None:
+            try:
+                cur = read_state()
+                if cur.get("job_id") == job_id and cur.get("pid") is None:
+                    write_state({**cur, "pid": updater_pid})
+            except Exception:  # noqa: BLE001 - the child is running; never undo that
+                pass
+        return {**initial, "pid": updater_pid}
     finally:
         if start_fd is not None:
             try:
