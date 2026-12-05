@@ -367,7 +367,10 @@ const CARD_RENDERERS = {
 
 function collectCardValues(scopeEl, formId) {
   const values = {};
-  const secrets = {};
+  /* #55 review: a null-prototype dict, so a secret named `__proto__`
+     (accepted by the vault's name pattern) is stored as data instead
+     of hitting Object.prototype's setter and vanishing. */
+  const secrets = Object.create(null);
   if (!scopeEl) return { values, secrets, error: null };
   const fields = scopeEl.querySelectorAll('[data-card-field]');
   for (const field of fields) {
@@ -432,13 +435,14 @@ function showCardError(card, msg) {
 }
 
 /* #55: store one captured secret straight to the vault. POST creates, PUT
-   rotates when the name already exists; the server's own error (e.g. the
-   name pattern) is thrown so the card shows it inline. */
+   rotates when the name already exists (the server answers 409 for a
+   duplicate name); the server's own error (e.g. the name pattern) is
+   thrown so the card shows it inline. */
 async function storeCardSecret(name, value) {
   try {
     await api('/api/vault', { method: 'POST', body: { name, value } });
   } catch (e) {
-    if (String(e.message || '').includes('secret exists')) {
+    if (e && e.status === 409) {
       await api(`/api/vault/${encodeURIComponent(name)}`, { method: 'PUT', body: { value } });
       return;
     }
@@ -453,6 +457,10 @@ async function submitCardAction(card, opts) {
     showCardError(card, 'Card cannot be submitted right now.');
     return;
   }
+  /* #55 review: capture the originating chat before the first await —
+     switching chats while a vault write is pending must not retarget
+     the settlement at the newly selected chat. */
+  const chatId = state.chatId;
   const { values, secrets, error } = collectCardValues(opts.scopeEl || card, opts.form_id || null);
   if (error) {
     showCardError(card, error);
@@ -468,7 +476,7 @@ async function submitCardAction(card, opts) {
     for (const [name, value] of Object.entries(secrets)) {
       await storeCardSecret(name, value);
     }
-    const res = await api(`/api/chats/${state.chatId}/card_action`, {
+    const res = await api(`/api/chats/${chatId}/card_action`, {
       method: 'POST',
       body: {
         card_seq: seq,

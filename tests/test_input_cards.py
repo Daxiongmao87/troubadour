@@ -445,6 +445,66 @@ def test_secret_input_http_and_ui():
     finally:
         env_bad.stop()
 
+    # Rotation: the name already exists, so the browser's POST 409s and the
+    # card must rotate via PUT (matched on the error status, not the message
+    # text) and settle instead of surfacing the duplicate error inline.
+    env_rot = Env(seed=seed, steps=[]).start()
+    try:
+        sess = requests.Session()
+        sess.cookies.set("tb_session", env_rot.cookie)
+        r = sess.post(f"{env_rot.base}/api/vault",
+                      json={"name": "gmail_app", "value": "old-value"}, timeout=10)
+        assert r.status_code == 201, r.text
+        with sync_playwright() as pw:
+            br = pw.chromium.launch()
+            ctx = br.new_context(viewport={"width": 1280, "height": 820}, service_workers="block")
+            ctx.add_cookies([{"name": "tb_session", "value": env_rot.cookie, "url": env_rot.base}])
+            pg = ctx.new_page()
+            pg.goto(env_rot.base, wait_until="domcontentloaded")
+            pg.wait_for_selector(".chat-card input[type='password'][name='gmail_app']", timeout=15000)
+            pg.fill(".chat-card input[name='gmail_app']", SECRET_VALUE)
+            pg.locator(".chat-card button", has_text="Store secret").click()
+            pg.wait_for_selector(".chat-card.is-settled .card__settled", timeout=15000)
+            check("#55 re-storing an existing name rotates via PUT and settles",
+                  "stored `gmail_app`" in pg.locator(".chat-card .card__settled").inner_text())
+            br.close()
+    finally:
+        env_rot.stop()
+
+    # `__proto__` is a valid vault name; the browser must store it as data
+    # (null-prototype dict), not lose it to Object.prototype's setter.
+    proto_spec = json.loads(json.dumps(SECRET_SPEC))
+    proto_spec["components"][0]["children"][0]["name"] = "__proto__"
+
+    def seed_proto(store, uid, chat):
+        store.settings_put(uid, {"context_window": 32768})
+        store.events_append(chat, "user_message", {"text": "Store my Gmail app password"})
+        store.events_append(chat, "card", {"spec": proto_spec, "source": "Agent"})
+        store.events_append(chat, "assistant_message", {"text": "Fill in the secret card."})
+
+    env_proto = Env(seed=seed_proto, steps=[]).start()
+    try:
+        sess = requests.Session()
+        sess.cookies.set("tb_session", env_proto.cookie)
+        with sync_playwright() as pw:
+            br = pw.chromium.launch()
+            ctx = br.new_context(viewport={"width": 1280, "height": 820}, service_workers="block")
+            ctx.add_cookies([{"name": "tb_session", "value": env_proto.cookie, "url": env_proto.base}])
+            pg = ctx.new_page()
+            pg.goto(env_proto.base, wait_until="domcontentloaded")
+            pg.wait_for_selector(".chat-card input[type='password'][name='__proto__']", timeout=15000)
+            pg.fill(".chat-card input[name='__proto__']", SECRET_VALUE)
+            pg.locator(".chat-card button", has_text="Store secret").click()
+            pg.wait_for_selector(".chat-card.is-settled .card__settled", timeout=15000)
+            names = sess.get(f"{env_proto.base}/api/vault", timeout=10).json()
+            check("#55 a secret named __proto__ is vaulted as data and the card settles",
+                  any(n.get("name") == "__proto__" for n in names.get("names", []))
+                  and "stored `__proto__`" in pg.locator(".chat-card .card__settled").inner_text(),
+                  str(names)[:120])
+            br.close()
+    finally:
+        env_proto.stop()
+
 
 def main():
     test_unit_replay_and_validation()
