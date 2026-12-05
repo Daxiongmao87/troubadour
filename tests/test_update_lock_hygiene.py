@@ -402,6 +402,43 @@ def test_restore_keeps_open_connections_writing() -> None:
           rows == ["before update", "after rollback"], str(rows))
 
 
+def test_restore_gives_up_when_locked() -> None:
+    """#102 review: the rollback restored into the updater's own write watch
+    and Python's backup waits for a held lock with no deadline (measured: still
+    waiting after 6 s). The rollback now restores through a connection of its
+    own and the wait is bounded; a timeout says how to restore by hand."""
+    import sqlite3
+    import time
+    from server import updater
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        db = d / "troubadour.db"
+        c = sqlite3.connect(db)
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("CREATE TABLE notes(body TEXT)")
+        c.commit()
+        snap = updater.backup_database(db, d / "backup.db")
+        holder = sqlite3.connect(db, isolation_level=None)
+        holder.execute("BEGIN EXCLUSIVE")  # the server mid-write
+        t0, err = time.monotonic(), ""
+        try:
+            updater.restore_database(snap, db, wait_s=1.0)
+        except updater.UpdateError as exc:
+            err = str(exc)
+        took = time.monotonic() - t0
+        holder.execute("ROLLBACK")
+        holder.close()
+        c.close()
+    check("a held lock ends the restore with an error, not a hang",
+          bool(err) and took < 10, f"{took:.1f}s {err!r}")
+    check("the error names the backup to restore by hand",
+          str(snap) in err and "-wal" in err, err)
+    src = (ROOT / "scripts" / "apply_update.py").read_text()
+    check("the rollback restores through a connection of its own",
+          "restore_database(backup_file, db_path)" in src
+          and "restore_database(backup_file, db_path, _db_watch)" not in src)
+
+
 def main() -> int:
     test_lock_released_when_setup_raises()
     test_verify_tag_omits_empty_signers_arg()
@@ -414,6 +451,7 @@ def main() -> int:
     test_backup_taken_just_before_migrations()
     test_indicators_refresh_on_lifecycle()
     test_restore_keeps_open_connections_writing()
+    test_restore_gives_up_when_locked()
     bad = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0

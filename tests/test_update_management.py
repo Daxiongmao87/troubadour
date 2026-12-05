@@ -804,6 +804,13 @@ def test_live_api_and_ui() -> None:
                       and p3.locator('.header__update-btn[data-update-kind="app"]').is_visible())
                 check_layout(p3, "portrait-phone-375-both-glyphs-light")
                 p3.screenshot(path=str(SHOTS / "03-portrait-phone-both-glyphs-light.png"))
+                # The narrowest phone width, both glyphs shown (#102 review).
+                p3.set_viewport_size({"width": 320, "height": 640})
+                p3.wait_for_timeout(300)
+                check_layout(p3, "narrowest-phone-320-both-glyphs-light")
+                p3.screenshot(path=str(SHOTS / "03b-phone-320-both-glyphs-light.png"))
+                p3.set_viewport_size({"width": 375, "height": 812})
+                p3.wait_for_timeout(300)
 
                 # Open native modal, verify mockup copy, click Close -> badge RETAINED
                 p3.locator('.header__update-btn[data-update-kind="app"]').click()

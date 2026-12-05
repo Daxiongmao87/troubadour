@@ -180,17 +180,26 @@ def _run_migrations(db_path: Path, repo: Path) -> None:
     res = _run_cmd(cmd, repo, timeout=120)
     # SQLite WAL + a still-shutting-down old process can transiently lock the
     # DB; retry briefly with backoff before treating it as a failed migration.
+    # A rerun is safe after a partial run: the schema code checks each column
+    # (PRAGMA table_info) before ALTER and creates with IF NOT EXISTS. Every
+    # attempt's error is kept, so a later one cannot hide the first (#102 review).
+    errors: list[str] = []
     for attempt in range(5):
         if res.returncode == 0:
             break
-        out = ((res.stderr or "") + (res.stdout or "")).lower()
-        if "database is locked" not in out and "database table is locked" not in out:
+        out = ((res.stderr or "") + (res.stdout or "")).strip()
+        errors.append(f"attempt {attempt + 1}: {(out.splitlines() or ['no output'])[-1][-160:]}")
+        if "database is locked" not in out.lower() and "database table is locked" not in out.lower():
             break
         time.sleep(0.4 * (attempt + 1))
         res = _run_cmd(cmd, repo, timeout=120)
+    else:
+        if res.returncode != 0:
+            out = ((res.stderr or "") + (res.stdout or "")).strip()
+            errors.append(f"attempt 6: {(out.splitlines() or ['no output'])[-1][-160:]}")
     if res.returncode != 0:
-        detail = (res.stderr or res.stdout).strip()
-        raise RuntimeError(f"database migration failed: {detail[-240:]}")
+        raise RuntimeError(f"database migration failed after {len(errors)} "
+                           f"attempt(s): {'; '.join(errors)}")
 
 
 def apply_update(repo: Path, tag: str, job_id: str) -> int:
@@ -303,6 +312,8 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             raise RuntimeError(
                 "TROUBADOUR_UPDATE_RESTART_CMD is set but blank/whitespace-only; "
                 "set it to an executable plus literal arguments, or unset it.")
+        if not skip_health and updater.health_url_problem(health_url):
+            raise RuntimeError(updater.health_url_problem(health_url))
         compat = updater.detect_install_method(repo)
         if not compat["supported"]:
             raise RuntimeError(compat["reason"])
@@ -533,7 +544,9 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                 _append_log(state, 
                     f"post-backup write check unavailable: {ver_exc}")
             try:
-                updater.restore_database(backup_file, db_path, _db_watch)
+                # A connection of its own, not the write watch (#102 review); it
+                # gives up after 30 s with the manual-restore steps.
+                updater.restore_database(backup_file, db_path)
                 _append_log(state, "Restored consistent database backup")
             except Exception as rb_exc:  # noqa: BLE001
                 rollback_errors.append(f"DB restore failed: {rb_exc}")

@@ -250,7 +250,20 @@ def reset_cache() -> None:
 def _release_api_url() -> str:
     override = os.environ.get("TROUBADOUR_UPDATE_API_URL", "").strip()
     if override:
-        return override
+        # https anywhere, plain http only to this host (tests, a local mirror);
+        # anything else falls back to the canonical feed (#102 review).
+        from urllib.parse import urlsplit
+        try:
+            parts = urlsplit(override)
+            scheme = parts.scheme
+        except ValueError:
+            scheme = ""
+        if scheme == "https" and parts.hostname:
+            return override
+        if scheme == "http" and health_url_problem(override) is None:
+            return override
+        log.warning("Ignoring TROUBADOUR_UPDATE_API_URL %r: it must be https, "
+                       "or http to localhost.", override)
     repo = os.environ.get("TROUBADOUR_UPDATE_REPO", config.UPDATE_REPO).strip()
     return f"https://api.github.com/repos/{repo}/releases/latest"
 
@@ -380,6 +393,30 @@ def _origin_matches_repo(remote_url: str, repo: str) -> bool:
     return raw.lower() in accepted
 
 
+def health_url_problem(url: str) -> str | None:
+    """Why the post-restart health URL is unacceptable, or None (#102 review).
+
+    The updater polls it after every restart, so only this host may answer:
+    http(s) to localhost, 127.0.0.0/8 or ::1."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(url.strip())
+        host = parts.hostname or ""
+    except ValueError:
+        return f"TROUBADOUR_UPDATE_HEALTH_URL is not a valid URL: {url!r}."
+    if parts.scheme not in ("http", "https") or not host:
+        return f"TROUBADOUR_UPDATE_HEALTH_URL must be an http(s) URL: {url!r}."
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = host.lower() == "localhost"
+    if not loopback:
+        return ("TROUBADOUR_UPDATE_HEALTH_URL must point at this host (localhost, "
+                f"127.0.0.1 or ::1); {host!r} is refused.")
+    return None
+
+
 def detect_install_method(root: Path | None = None) -> dict:
     """Validate whether this installation supports automated self-update."""
     base = (Path(root) if root is not None else REPO_ROOT).resolve()
@@ -389,6 +426,19 @@ def detect_install_method(root: Path | None = None) -> dict:
         "Update Python dependencies (pip install -r requirements.txt) and restart the Troubadour service.",
         "If you distribute the Android app, rebuild it with scripts/build_android.sh.",
     ]
+    if os.environ.get("TROUBADOUR_UPDATE_FORCE_UNSUPPORTED", "").strip():
+        # The kill switch's name before #102 (#102 review): an operator who set
+        # it must not get an Update button back silently after the rename.
+        log.warning("TROUBADOUR_UPDATE_FORCE_UNSUPPORTED was renamed to "
+                       "TROUBADOUR_UPDATE_DISABLE_SELF_UPDATE; self-update stays off.")
+        return {
+            "method": "unsupported",
+            "supported": False,
+            "reason": ("Automated self-update is disabled: TROUBADOUR_UPDATE_FORCE_UNSUPPORTED "
+                       "is set. That name was replaced by TROUBADOUR_UPDATE_DISABLE_SELF_UPDATE; "
+                       "set the new one (or unset both to allow updates)."),
+            "manual_guidance": manual,
+        }
     if os.environ.get("TROUBADOUR_UPDATE_DISABLE_SELF_UPDATE", "").lower() in ("1", "true", "yes"):
         return {
             "method": "unsupported",
@@ -499,12 +549,25 @@ def detect_install_method(root: Path | None = None) -> dict:
                 *manual,
             ],
         }
-    return {
+    health = os.environ.get("TROUBADOUR_UPDATE_HEALTH_URL", "").strip()
+    skip_health = os.environ.get("TROUBADOUR_UPDATE_SKIP_HEALTH", "").lower() in ("1", "true", "yes")
+    problem = None if skip_health or not health else health_url_problem(health)
+    if problem:
+        return {"method": "unsupported", "supported": False, "reason": problem,
+                "manual_guidance": manual}
+    result = {
         "method": "git",
         "supported": True,
         "reason": "Git checkout with verified canonical origin remote and restart configuration.",
         "manual_guidance": manual,
     }
+    if os.environ.get("TROUBADOUR_UPDATE_LAUNCHER_CMD", "").strip():
+        # The checks above ran as the server's user; a launcher such as
+        # systemd-run --uid runs the updater as another (#102 review).
+        result["note"] = ("Checked as the server's user. The updater runs through "
+                          "TROUBADOUR_UPDATE_LAUNCHER_CMD and checks again as its own "
+                          "user before it changes anything.")
+    return result
 
 
 def backup_database(db_path: Path, dest_path: Path) -> Path:
@@ -561,7 +624,8 @@ def db_data_version(conn: sqlite3.Connection) -> int | None:
 
 
 def restore_database(backup_path: Path, db_path: Path,
-                     conn: sqlite3.Connection | None = None) -> None:
+                     conn: sqlite3.Connection | None = None,
+                     wait_s: float = 30.0) -> None:
     """Restore a consistent SQLite backup INTO the live database file.
 
     The server keeps its own connections open while a rollback runs, so the
@@ -574,8 +638,12 @@ def restore_database(backup_path: Path, db_path: Path,
     any later write lands in the restored database, not in a ghost file.
 
     ``conn`` is an already-open connection to ``db_path`` to use as the
-    destination (the caller's write watch); one is opened when it is None. The
-    copy waits up to 30 s for the server's write lock.
+    destination; a dedicated one is opened when it is None, which is what the
+    updater does. The copy waits up to ``wait_s`` seconds in total for the
+    server's locks. Python's backup has no deadline of its own: measured here,
+    it kept waiting while another connection held a write lock, so the wait is
+    bounded through the progress callback and a timeout raises UpdateError
+    naming the backup to restore by hand.
     """
     if not backup_path.is_file():
         raise UpdateError(f"backup file missing: {backup_path}")
@@ -587,11 +655,24 @@ def restore_database(backup_path: Path, db_path: Path,
         os.replace(tmp_restore, db_path)
         return
     own = conn is None
-    dst = sqlite3.connect(str(db_path), timeout=30.0) if own else conn
+    # A short busy wait per step, so the deadline below is what bounds it.
+    dst = sqlite3.connect(str(db_path), timeout=1.0) if own else conn
     src = sqlite3.connect(backup_path.resolve().as_uri() + "?mode=ro", uri=True,
                           timeout=30.0)
+    deadline = time.monotonic() + wait_s
+
+    def _bounded(_status: int, _remaining: int, _total: int) -> None:
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"database still locked after {wait_s:.0f}s")
+
     try:
-        src.backup(dst)
+        src.backup(dst, sleep=0.25, progress=_bounded)
+    except (TimeoutError, sqlite3.OperationalError) as exc:
+        raise UpdateError(
+            f"could not restore the database from {backup_path}: {exc}. The code "
+            "was rolled back but the database was not; stop the server and copy "
+            f"that file over {db_path} (and delete its -wal and -shm files) before "
+            "starting it again.") from exc
     finally:
         src.close()
         if own:

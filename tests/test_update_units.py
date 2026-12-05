@@ -330,10 +330,73 @@ def test_launch_pid_handoff() -> None:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_review_guards() -> None:
+    """#102 review: health URL must be loopback, the feed override https (or
+    http to localhost), the old kill-switch name still disables self-update,
+    and a launcher-run install says the server's check is not the last one."""
+    bad = [u for u in ("http://127.0.0.1:8123/healthz", "http://localhost/h", "http://[::1]:9/")
+           if updater.health_url_problem(u)]
+    ok = [u for u in ("https://example.com/h", "http://10.0.0.2/", "ftp://127.0.0.1/",
+                      "http://localhost.evil.com/") if not updater.health_url_problem(u)]
+    check("health URL: loopback accepted, every other host refused", not bad and not ok, f"{bad} {ok}")
+    env_keys = ("TROUBADOUR_UPDATE_API_URL", "TROUBADOUR_UPDATE_FORCE_UNSUPPORTED",
+                "TROUBADOUR_UPDATE_HEALTH_URL", "TROUBADOUR_UPDATE_LAUNCHER_CMD",
+                "TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE", "TROUBADOUR_UPDATE_RESTART_CMD",
+                "INVOCATION_ID", "TROUBADOUR_UPDATE_DISABLE_SELF_UPDATE", "TROUBADOUR_UPDATE_SKIP_HEALTH")
+    saved = {k: os.environ.get(k) for k in env_keys}
+    tmp = Path(tempfile.mkdtemp(prefix="tbupd-guards-"))
+    try:
+        feeds = {}
+        for url in ("https://mirror.example/feed", "http://127.0.0.1:9/feed", "http://evil.example/feed"):
+            os.environ["TROUBADOUR_UPDATE_API_URL"] = url
+            feeds[url] = updater._release_api_url()
+        check("feed override: https or local http kept, plain http elsewhere ignored",
+              feeds["https://mirror.example/feed"] == "https://mirror.example/feed"
+              and feeds["http://127.0.0.1:9/feed"] == "http://127.0.0.1:9/feed"
+              and feeds["http://evil.example/feed"].startswith("https://api.github.com/"), str(feeds))
+        os.environ.pop("TROUBADOUR_UPDATE_API_URL")
+        repo = tmp / "repo"
+        repo.mkdir()
+        git(repo, "init")
+        (repo / "a.txt").write_text("hi\n")
+        git(repo, "add", "a.txt")
+        git(repo, "commit", "-m", "init")
+        git(repo, "remote", "add", "origin", str(tmp / "origin.git"))
+        os.environ.update({"TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE": "1",
+                           "TROUBADOUR_UPDATE_RESTART_CMD": "true"})
+        for k in ("INVOCATION_ID", "TROUBADOUR_UPDATE_DISABLE_SELF_UPDATE", "TROUBADOUR_UPDATE_SKIP_HEALTH"):
+            os.environ.pop(k, None)
+        base = updater.detect_install_method(repo)
+        os.environ["TROUBADOUR_UPDATE_FORCE_UNSUPPORTED"] = "1"
+        old = updater.detect_install_method(repo)
+        os.environ.pop("TROUBADOUR_UPDATE_FORCE_UNSUPPORTED")
+        os.environ["TROUBADOUR_UPDATE_HEALTH_URL"] = "http://10.0.0.2:8123/healthz"
+        far = updater.detect_install_method(repo)
+        os.environ.pop("TROUBADOUR_UPDATE_HEALTH_URL")
+        os.environ["TROUBADOUR_UPDATE_LAUNCHER_CMD"] = "sudo systemd-run --uid=tb --collect"
+        launched = updater.detect_install_method(repo)
+        check("the probe supports this checkout before any guard is set",
+              base["supported"] is True and "note" not in base, str(base))
+        check("old name TROUBADOUR_UPDATE_FORCE_UNSUPPORTED still turns self-update off",
+              old["supported"] is False and "DISABLE_SELF_UPDATE" in old["reason"], str(old))
+        check("a non-loopback health URL turns self-update off with the reason",
+              far["supported"] is False and "10.0.0.2" in far["reason"], str(far))
+        check("with a launcher the result says the updater checks again as its own user",
+              launched["supported"] is True and "own user" in launched.get("note", ""), str(launched))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     test_unit_helpers()
     test_android_native_contract()
     test_launch_pid_handoff()
+    test_review_guards()
     bad = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0

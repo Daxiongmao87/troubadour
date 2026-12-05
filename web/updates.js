@@ -718,6 +718,9 @@ function systemSettingsGroup() {
       row.appendChild(updBtn);
     }
     body.appendChild(row);
+    // The server checked as its own user; a launcher may run the updater as
+    // another, which checks again before it changes anything (#102 review).
+    if (compat.supported && compat.note) body.appendChild(el('p', 'field__hint', compat.note));
 
     if (!compat.supported) {
       const warn = el('div', 'sys-update__manual');
