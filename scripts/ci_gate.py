@@ -43,9 +43,26 @@ def load(path: str) -> dict:
         return json.load(fh)
 
 
+def check_name(raw: str) -> str:
+    """A FAIL name without the measured values some suites print after it.
+
+    ``cron digest stored important=0 [[]]`` and ``... got=(32768, 'default')``
+    carry values that move between runs; the words before them name the check.
+    Cut at the first bracket, parenthesis or brace, and at the first word that
+    holds ``=``.
+    """
+    name = re.split(r"\s[\[({]|[\[({]", raw, maxsplit=1)[0]
+    words = []
+    for word in name.split():
+        if "=" in word:
+            break
+        words.append(word)
+    return " ".join(words)[:100] or raw[:100]
+
+
 def suite_failures(entry: dict) -> set[str]:
     """Every failure a suite reported: its FAIL names, plus how it exited."""
-    names = set(entry.get("failed") or [])
+    names = {check_name(n) for n in entry.get("failed") or []}
     rc = entry.get("rc")
     if rc == "TIMEOUT":
         names.add("(timed out)")
@@ -90,7 +107,7 @@ def compare(base: dict, runs: dict[str, dict], bandit: dict | None) -> list[str]
                 for f in sorted(fails):
                     new.append(f"{kind}: {name}: {f}")
                 continue
-            for f in sorted(fails - set(known.get("failed", []))):
+            for f in sorted(fails - {check_name(n) for n in known.get("failed", [])}):
                 new.append(f"{kind}: {name}: {f} (main does not fail this)")
             if entry.get("pass", 0) < known.get("min_pass", 0):
                 new.append(f"{kind}: {name}: passed {entry.get('pass', 0)} checks, main passes "
