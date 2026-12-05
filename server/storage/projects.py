@@ -298,6 +298,8 @@ class ProjectsMixin:
             args = (str(note or "").strip()[:4000], int(pid), int(user_id))
         with self._lock:
             cur = self._conn.execute(sql, args)
+            if decision == "accept" and cur.rowcount == 1:
+                self._acceptance_insert(pid, user_id, now)
             self._conn.commit()
             if cur.rowcount == 0:
                 return None
@@ -320,6 +322,165 @@ class ProjectsMixin:
             "WHERE user_id = ?", (int(user_id),)).fetchone()
         return {"awaiting": r[0], "accepted": r[1], "as_submitted": r[2],
                 "needed_changes": r[3], "manager_review": r[4]}
+
+    def _acceptance_snapshot(self, pid, user_id, now):
+        """The row one acceptance writes: the evidence claimed at submit
+        time, including the disclosed caveats (``not_done``, ``notes``),
+        so a later submission cannot rewrite what the owner accepted.
+
+        Returns the column values; the caller supplies the accepted_at
+        (the decide time for a live accept, the retained ``finished_at``
+        for a backfilled one).
+        """
+        row = self.project_get(pid)
+        proposal = {}
+        try:
+            proposal = json.loads(row.get("proposal") or "{}") or {}
+        except (ValueError, TypeError):
+            proposal = {}
+        return {
+            "project_id": int(pid), "user_id": int(user_id),
+            "accepted_at": float(now),
+            "submitted_at": proposal.get("submitted_at"),
+            "summary": str(proposal.get("summary") or "")[:1500],
+            "evidence_json": json.dumps(proposal.get("evidence") or []),
+            "evidence_detail_json": json.dumps(
+                proposal.get("evidence_detail") or []),
+            "verdicts_json": json.dumps(proposal.get("verdicts") or []),
+            "not_done": str(proposal.get("not_done") or "")[:1500],
+            "notes_json": json.dumps(proposal.get("notes") or []),
+        }
+
+    @_rolls_back
+    def _acceptance_insert(self, pid, user_id, now):
+        """Snapshot one acceptance: the evidence claimed at submit time.
+
+        Called inside project_decide's lock, in the same transaction as
+        the accept, so an acceptance is never recorded without the
+        decision that made it, and the snapshot survives later
+        submissions overwriting the project's live proposal (gh #93).
+        A raise here rolls the accept back with it (gh #50).
+        """
+        snap = self._acceptance_snapshot(pid, user_id, now)
+        self._conn.execute(
+            "INSERT INTO project_acceptances (project_id, user_id, "
+            "accepted_at, submitted_at, summary, evidence_json, "
+            "evidence_detail_json, verdicts_json, not_done, notes_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (snap["project_id"], snap["user_id"], snap["accepted_at"],
+             snap["submitted_at"], snap["summary"],
+             snap["evidence_json"], snap["evidence_detail_json"],
+             snap["verdicts_json"], snap["not_done"],
+             snap["notes_json"]))
+
+    @_rolls_back
+    def _migrate_acceptance_backfill(self):
+        """Backfill the ledger for acceptances that predate it (gh #93).
+
+        A project already ``done`` when the ledger table appears has no
+        acceptance row: rows were only written on a subsequent accept.
+        One row per such project, snapshotted from its retained proposal
+        at its retained acceptance time (``finished_at``, falling back
+        to the proposal's ``submitted_at``), so the owner can audit and
+        mark it without reopening and reaccepting it. Idempotent: the
+        ``NOT IN`` guard skips projects that already have a row, so a
+        second boot writes nothing. Runs at boot from _create_schema,
+        like the other _migrate_* heals.
+        """
+        rows = self._conn.execute(
+            "SELECT id, user_id, finished_at FROM projects "
+            "WHERE status = 'done' AND id NOT IN "
+            "(SELECT project_id FROM project_acceptances)").fetchall()
+        for r in rows:
+            snap = self._acceptance_snapshot(r["id"], r["user_id"],
+                                            time.time())
+            snap["accepted_at"] = float(
+                r["finished_at"] or snap["submitted_at"] or time.time())
+            self._conn.execute(
+                "INSERT INTO project_acceptances (project_id, user_id, "
+                "accepted_at, submitted_at, summary, evidence_json, "
+                "evidence_detail_json, verdicts_json, not_done, "
+                "notes_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (snap["project_id"], snap["user_id"],
+                 snap["accepted_at"], snap["submitted_at"],
+                 snap["summary"], snap["evidence_json"],
+                 snap["evidence_detail_json"], snap["verdicts_json"],
+                 snap["not_done"], snap["notes_json"]))
+        self._conn.commit()
+
+    #: What the owner may say about an acceptance (gh #93). Marks come
+    #: from the owner, never the manager: there is no manager tool for
+    #: them, only the owner's route.
+    ACCEPTANCE_MARKS = ("good", "reopened", "overclaimed")
+
+    def project_acceptance_list(self, user_id):
+        """Every acceptance of one account's projects, newest first.
+
+        Each row carries the evidence claimed at submit time and the
+        owner's mark (or None), plus the project's live title and status
+        so a reopened acceptance still reads against the project it
+        came from.
+        """
+        rows = self._conn.execute(
+            "SELECT a.*, p.title, p.status FROM project_acceptances a "
+            "JOIN projects p ON p.id = a.project_id "
+            "WHERE a.user_id = ? ORDER BY a.accepted_at DESC, a.id DESC",
+            (int(user_id),)).fetchall()
+        return [self._acceptance_row(dict(r)) for r in rows]
+
+    @staticmethod
+    def _acceptance_row(r):
+        for key, field in (("evidence", "evidence_json"),
+                           ("evidence_detail", "evidence_detail_json"),
+                           ("verdicts", "verdicts_json"),
+                           ("notes", "notes_json")):
+            try:
+                r[key] = json.loads(r.pop(field) or "[]") or []
+            except (ValueError, TypeError):
+                r[key] = []
+        return r
+
+    @_rolls_back
+    def project_acceptance_mark(self, user_id, acceptance_id, mark, now=None):
+        """Mark one acceptance. Owner-only: the row must belong to the
+        caller's project. Returns the updated row, or None.
+
+        A mark is a record, not a status transition: marking reopened
+        does not move the project (the Request changes flow owns that);
+        the ledger row keeps showing the project's live status.
+        """
+        if mark not in self.ACCEPTANCE_MARKS:
+            raise StoreError(f"mark must be one of {self.ACCEPTANCE_MARKS}")
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE project_acceptances SET mark = ?, marked_at = ? "
+                "WHERE id = ? AND user_id = ?",
+                (mark, float(now if now is not None else time.time()),
+                 int(acceptance_id), int(user_id)))
+            self._conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = self._conn.execute(
+                "SELECT a.*, p.title, p.status FROM project_acceptances a "
+                "JOIN projects p ON p.id = a.project_id WHERE a.id = ?",
+                (int(acceptance_id),)).fetchone()
+            return self._acceptance_row(dict(row)) if row else None
+
+    def project_acceptance_counts(self, user_id):
+        """Ledger totals. The overclaim rate is overclaimed over marked,
+        not over accepted: an unmarked acceptance is unscored, not good.
+        """
+        r = self._conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(mark IS NOT NULL), 0), "
+            "COALESCE(SUM(mark = 'good'), 0), "
+            "COALESCE(SUM(mark = 'reopened'), 0), "
+            "COALESCE(SUM(mark = 'overclaimed'), 0) "
+            "FROM project_acceptances WHERE user_id = ?",
+            (int(user_id),)).fetchone()
+        marked = r[1]
+        return {"accepted": r[0], "marked": marked, "good": r[2],
+                "reopened": r[3], "overclaimed": r[4],
+                "overclaim_rate": (r[4] / marked) if marked else None}
 
     def project_review_pending(self):
         """Projects parked in review whose manager has not been told."""
