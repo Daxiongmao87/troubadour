@@ -1,0 +1,147 @@
+"""scripts/ci_gate.py: the merge gate while main is red (issue #83).
+
+A gate that only ever sees green proves nothing, so every rule gets a result
+that must pass and one that must fail. Expected values, written first:
+main's own failures pass; a new failing suite, a new FAIL name in a baseline
+suite, a timeout, a suite that stops early and a new or repeated Bandit
+finding each fail with the defect named; measured values after a FAIL name
+do not make it new; a moved Bandit line does not either; a missing results
+file is exit 2, never a pass; a fixed suite is reported as removable; and the
+committed baseline is well-formed.
+"""
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import ci_gate  # noqa: E402
+
+RESULTS: list[tuple[str, bool]] = []
+TMP = Path(tempfile.mkdtemp(prefix="ci-gate-"))
+
+BASE = {
+    "suites": {
+        "test_red.py": {"failed": ["(exited non-zero)", "cron digest stored"], "min_pass": 10},
+    },
+    "bandit": {"B108|sandboxctl/x.py|tmp=\"/tmp/a\"": 1},
+}
+
+
+def check(name: str, ok: bool, detail: object = "") -> None:
+    RESULTS.append((name, bool(ok)))
+    print(f"{'PASS' if ok else 'FAIL'} {name} {str(detail).replace(chr(10), ' | ')[:200]}")
+
+
+def suite(rc=0, passed=10, failed=()):
+    return {"rc": rc, "pass": passed, "fail": len(failed), "skip": 0, "failed": list(failed)}
+
+
+def bandit(*findings):
+    return {"results": [{"test_id": t, "filename": f, "line_number": n,
+                         "code": f"{n - 1} before\n{n} {code}\n{n + 1} after\n"}
+                        for t, f, n, code in findings]}
+
+
+MAIN_BANDIT = bandit(("B108", "sandboxctl/x.py", 7, 'tmp="/tmp/a"'))
+
+
+def run(fast: dict, bandit_report: dict | None = MAIN_BANDIT, baseline: dict = BASE) -> tuple[int, str]:
+    paths = {}
+    for name, data in (("baseline", baseline), ("fast", {"kind": "fast", "suites": fast}),
+                       ("bandit", bandit_report)):
+        if data is not None:
+            paths[name] = TMP / f"{name}.json"
+            paths[name].write_text(json.dumps(data))
+    argv = [str(paths["baseline"]), "--fast", str(paths["fast"])]
+    if "bandit" in paths:
+        argv += ["--bandit", str(paths["bandit"])]
+    out = io.StringIO()
+    with redirect_stdout(out):
+        code = ci_gate.main(argv)
+    return code, out.getvalue()
+
+
+def test_main_failures_pass() -> None:
+    code, out = run({"test_red.py": suite(1, 10, ["cron digest stored important=0 [[]]"]),
+                     "test_green.py": suite()})
+    check("main's own failures pass the gate", code == 0, out[-200:])
+
+
+def test_values_after_a_name_are_not_new() -> None:
+    code, out = run({"test_red.py": suite(1, 12, ["cron digest stored important=3 [['x']]"])})
+    check("a measured value after a FAIL name does not make it new", code == 0, out[-200:])
+    check("check_name cuts brackets and key=value words",
+          ci_gate.check_name("5c fills a chain got=(1, 'd') detected=2") == "5c fills a chain"
+          and ci_gate.check_name('runs on the anchor [{"ok"') == "runs on the anchor",
+          ci_gate.check_name("5c fills a chain got=(1, 'd') detected=2"))
+
+
+def test_new_failures_fail() -> None:
+    code, out = run({"test_red.py": suite(1, 10, ["cron digest stored"]),
+                     "test_green.py": suite(1, 9, ["the button renders"])})
+    check("a failure in a suite main passes fails the gate",
+          code == 1 and "test_green.py: the button renders" in out, out[-200:])
+    code, out = run({"test_red.py": suite(1, 10, ["cron digest stored", "a new check"])})
+    check("a new FAIL name in a suite main already fails fails the gate",
+          code == 1 and "a new check (main does not fail this)" in out, out[-200:])
+    code, out = run({"test_red.py": suite("TIMEOUT", 10, [])})
+    check("a timeout main does not have fails the gate", code == 1 and "(timed out)" in out,
+          out[-200:])
+    code, out = run({"test_red.py": suite(1, 3, ["cron digest stored"])})
+    check("a red suite that passes fewer checks than on main fails the gate",
+          code == 1 and "passed 3 checks, main passes 10" in out, out[-200:])
+    code, out = run({"test_green.py": suite(2, 5, [])})
+    check("a suite that exits non-zero without a FAIL line fails the gate",
+          code == 1 and "test_green.py: (exited non-zero)" in out, out[-200:])
+
+
+def test_bandit() -> None:
+    moved = bandit(("B108", "sandboxctl/x.py", 40, 'tmp="/tmp/a"'))
+    code, out = run({"test_green.py": suite()}, moved)
+    check("a Bandit finding main has, on another line, passes", code == 0, out[-200:])
+    twice = bandit(("B108", "sandboxctl/x.py", 7, 'tmp="/tmp/a"'),
+                   ("B108", "sandboxctl/x.py", 9, 'tmp="/tmp/a"'))
+    code, out = run({"test_green.py": suite()}, twice)
+    check("a Bandit finding repeated more often than on main fails",
+          code == 1 and "x2 (main allows 1)" in out, out[-200:])
+    new = bandit(("B108", "sandboxctl/x.py", 7, 'tmp="/tmp/a"'),
+                 ("B608", "server/y.py", 3, 'q = "SELECT " + t'))
+    code, out = run({"test_green.py": suite()}, new)
+    check("a new Bandit finding fails", code == 1 and "B608|server/y.py" in out, out[-200:])
+
+
+def test_inputs() -> None:
+    (TMP / "baseline.json").write_text(json.dumps(BASE))
+    out = io.StringIO()
+    with redirect_stdout(out):
+        code = ci_gate.main([str(TMP / "baseline.json"), "--fast", str(TMP / "absent.json")])
+    check("a missing results file is exit 2, not a pass", code == 2, out.getvalue()[-200:])
+    code, out = run({"test_red.py": suite()})
+    check("a fixed suite is reported as removable from the baseline",
+          code == 0 and "Fixed here (remove from .github/ci-baseline.json): test_red.py" in out,
+          out[-200:])
+
+
+def test_committed_baseline() -> None:
+    data = json.loads((ROOT / ".github" / "ci-baseline.json").read_text())
+    shape = (isinstance(data.get("suites"), dict) and isinstance(data.get("bandit"), dict)
+             and all(isinstance(v.get("failed"), list) and isinstance(v.get("min_pass"), int)
+                     for v in data["suites"].values())
+             and all(isinstance(n, int) and n > 0 for n in data["bandit"].values()))
+    check("the committed .github/ci-baseline.json is well-formed", shape, sorted(data))
+
+
+if __name__ == "__main__":
+    for fn in (test_main_failures_pass, test_values_after_a_name_are_not_new,
+               test_new_failures_fail, test_bandit, test_inputs, test_committed_baseline):
+        fn()
+    failed = sum(1 for _, ok in RESULTS if not ok)
+    print(f"TOTAL {len(RESULTS)} FAIL {failed}")
+    sys.exit(1 if failed else 0)

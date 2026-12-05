@@ -37,7 +37,6 @@ CANONICAL_FILES = (
     ".env.example",
     "android/README.md",
     "CONTRIBUTING.md",
-    "docs/personas.md",
     "docs/journeys/README.md",
     "CHANGELOG.md",
 )

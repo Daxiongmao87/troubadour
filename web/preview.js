@@ -21,17 +21,40 @@ const KIND_META = {
   file:     { badge: 'FILE',  label: 'File',     glyph: '📦' },
 };
 
+/* gh #47: the http(s) links the chat renders, found the way markdown.js
+   finds them: a Markdown link destination (to its first ")"), or a bare URL
+   up to the next space, quote, angle bracket or table pipe. Mirrors
+   _URL_SPAN_RE in server/file_preview.py. */
+const URL_SPAN_RE = /\[[^\]\n]+\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>"'`|]+/gi;
+
+/* Blank the URL itself (same length, so match offsets keep their order)
+   before looking for workspace paths in what is left. A Markdown link keeps
+   its label (minus any URL in it); a bare URL keeps the trailing punctuation
+   and unbalanced brackets that splitUrlTail (markdown.js) also leaves
+   outside the link. */
+function maskUrlSpans(s) {
+  return s.replace(URL_SPAN_RE, (m, dest) => {
+    if (dest !== undefined) {
+      const at = m.length - 1 - dest.length;
+      return maskUrlSpans(m.slice(0, at)) + ' '.repeat(dest.length) + ')';
+    }
+    const { url, tail } = splitUrlTail(m);
+    return ' '.repeat(url.length) + tail;
+  });
+}
+
 /* Extract candidate sandbox workspace paths from assistant prose or card specs.
    Only paths inside the sandbox workspace prefixes are probed; the server
-   verifies existence and owner jailing before anything is rendered. */
+   verifies existence and owner jailing before anything is rendered. A path
+   that sits inside an http(s) URL (bare or a Markdown link destination) is
+   part of that link and is never probed. */
 function extractWorkspacePaths(text) {
-  const s = String(text || '');
-  if (!s) return [];
+  const s = maskUrlSpans(String(text || ''));
+  if (!s.trim()) return [];
   const hits = [];
   const collect = (raw, idx) => {
     const p = String(raw || '').trim().replace(/[.,;:!?)'"`>\]]+$/g, '');
     if (!p || p.endsWith('/') || p.includes('..')) return;
-    if (/^https?:\/\//i.test(p)) return;
     hits.push({ idx, p });
   };
   const absRe = /(?:\/home\/guest\/workspace\/|\/config\/workspace\/|\/workspace\/)[^\s"'`<>()[\]{}|;,]+/g;

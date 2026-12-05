@@ -21,7 +21,9 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-app = FastAPI()
+# FastAPI 0.165 turns its OpenTelemetry middleware on whenever the API is
+# installed, and opentelemetry-api 1.46.0 breaks it (same as server/app.py).
+app = FastAPI(telemetry={"tracing": False, "metrics": False, "logs": False})
 _lock = threading.Lock()
 _step = 0
 

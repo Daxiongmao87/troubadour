@@ -63,6 +63,12 @@ CHAT_KINDS = ("assistant", "side", "agent")
 # write the closing line -- see Store._heal_interrupted_turns.
 # ``interrupted`` is written only by that heal, never by a live turn.
 TERMINAL_EVENT_TYPES = ("assistant_message", "error", "interrupted")
+# gh #22: stored rows that are written into a chat from outside any turn.
+# A notice (Supervisor.notify_human) lands in the manager or main chat
+# whenever background work has something to say, usually after that chat's
+# last turn closed. It neither opens nor closes a turn, so the boot heal
+# looks past it to the newest row that belongs to a turn.
+OUT_OF_TURN_EVENT_TYPES = ("notice",)
 
 
 class StoreError(RuntimeError):

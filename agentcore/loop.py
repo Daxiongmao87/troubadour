@@ -56,13 +56,15 @@ class _StopStream(Exception):
 
 
 def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
-                 emit=None):
+                 emit=None, user_sees: bool = False):
     """Append the screenshot at ``path`` as a vision part, text first;
     replace the previously attached shot so only the newest survives.
     The text part carries harness provenance (gh #19): the frame is
-    auto-attached by the harness, never user input, and the user is
-    watching the same stream — without this the model credits the
-    user with "their screenshot".
+    auto-attached by the harness, never user input — without this the
+    model credits the user with "their screenshot". Whether the user
+    sees this exact frame in their UI is the caller's ``user_sees``
+    (gh #5): only a published explicit screenshot is visible to them,
+    an auto-frame reaches the model only, and the caption must say so.
 
     gh #77: the bytes go through :func:`agentcore.vision.data_url`, the
     gh #45 <=1024px JPEG q85 contract uploads already obey, so a frame
@@ -98,11 +100,13 @@ def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
     if idx is not None:
         messages[idx] = {"role": "user",
                          "content": "[prior harness-attached frame]"}
+    seen = ("the user sees this same frame in their UI" if user_sees
+            else "the user does not see this frame in their UI; it is "
+                 "attached for the model only")
     messages.append({"role": "user", "content": [
         {"type": "text",
          "text": f"[harness auto-attached sandbox desktop frame: "
-                 f"{label}] — not user input; the user sees this same "
-                 f"frame in their UI"},
+                 f"{label}] — not user input; {seen}"},
         {"type": "image_url", "image_url": {"url": url}}]})
     if emit is not None:
         emit("status", {"text": f"desktop frame attached to this request "
@@ -110,8 +114,8 @@ def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
     return len(messages) - 1
 
 
-def _vision_mode(cfg) -> str:
-    """gh #45: the tri-state vision gate. Maps the legacy boolean
+def _vision_setting(cfg) -> str:
+    """gh #45: the tri-state vision setting. Maps the legacy boolean
     (True -> auto, False -> off) so cfg dicts written before the
     setting keep behaving; unknown values degrade to auto."""
     v = cfg.get("vision", "auto")
@@ -120,6 +124,82 @@ def _vision_mode(cfg) -> str:
     if v is False:
         return "off"
     return v if v in ("off", "auto", "on") else "auto"
+
+
+def _vision_mode(cfg) -> str:
+    """The vision gate as it applies to this request: the setting, except
+    that gh #6 resolves ``auto`` to ``off`` once the endpoint is known not
+    to take images (it rejected them, or /models says so; see
+    :func:`agentcore.client.vision_known`). Only cached knowledge is read
+    here, never the network. Without that, ``auto`` kept attaching images
+    an endpoint had already refused, paying one failed call per turn, and
+    the prompt kept promising frames that would be stripped."""
+    v = _vision_setting(cfg)
+    if v == "auto" and (cfg.get("_images_refused")
+                        or client.vision_known(cfg) is False):
+        return "off"
+    return v
+
+
+#: gh #6: a refusal that says the model cannot take images at all (as opposed
+#: to a request-specific one: too many images, an image too large, a rate
+#: limit). Only this kind is remembered across turns.
+_NO_IMAGE_SUPPORT = re.compile(
+    r"(?:does not|doesn't|do not|cannot|can't|not|no) (?:support|accept)\w*"
+    r"[^.]{0,40}(?:image|vision|multimodal|multi-modal)"
+    r"|(?:image|vision|multimodal|multi-modal)[^.]{0,40}"
+    r"(?:not supported|unsupported|not enabled|not available)"
+    r"|(?:image|vision)[^.]{0,40}only supported by"
+    r"|not an? (?:vision|multimodal|multi-modal) model"
+    r"|unsupported[^.]{0,20}image")
+
+# A refusal about this request's images, not the endpoint's ability to take
+# any: a format, MIME type, size or count limit ("image format webp is not
+# supported", "image too large"). Remembering one of those would blind the
+# account for an hour over one bad picture, so it only strips the turn.
+_IMAGE_REQUEST_LIMIT = re.compile(
+    r"\bformats?\b|\bmime\b|media.?type|image/[a-z]|\btoo (?:many|large|big)"
+    r"|\bsize\b|\bbytes?\b|dimension|resolution|exceed|\bmax(?:imum)?\b"
+    r"|per (?:request|message|turn)|\bencod|\bdecod|\bcorrupt|\binvalid")
+
+
+def _refusal_text(body: str) -> str:
+    """The human-readable part of an error body: the JSON ``message`` (or
+    ``detail``/``error`` string) when the body is an error envelope, so its
+    other fields (``"type": "invalid_request_error"``, ``"param"``) are not
+    read as part of the refusal. The body is an excerpt and may be cut
+    mid-JSON, so the ``"message"`` values are also pulled out by pattern."""
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        doc = None
+    if isinstance(doc, dict):
+        err = doc.get("error")
+        holder = err if isinstance(err, dict) else doc
+        for field in ("message", "detail", "error"):
+            v = holder.get(field)
+            if isinstance(v, str) and v:
+                return v
+    found = re.findall(r'"(?:message|detail)"\s*:\s*"((?:\\.|[^"\\])*)', body)
+    return " ".join(found) if found else body
+
+
+def _endpoint_lacks_vision(exc) -> bool:
+    """gh #6: True when the endpoint's refusal says it takes no image input
+    at all; False for a refusal of this request's particular images."""
+    s = str(exc)
+    m = re.match(r"LLM HTTP (\d+):?\s*", s)
+    if not m or m.group(1) not in ("400", "415", "422"):
+        return False
+    low = _refusal_text(s[m.end():]).lower()
+    return (bool(_NO_IMAGE_SUPPORT.search(low))
+            and not _IMAGE_REQUEST_LIMIT.search(low))
+
+
+def _vision_why(cfg) -> str:
+    """Why frames are off, for the prompt: the account's setting, or an
+    endpoint that does not take images (gh #6)."""
+    return "setting" if _vision_setting(cfg) == "off" else "endpoint"
 
 
 def _attach_turn_images(messages, head, turns, store, emit) -> None:
@@ -211,6 +291,20 @@ def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
 # text channel (live chat 405 seq 646); that text is not an answer.
 _PSEUDO_TC = re.compile(r"<tool_call|<function=|<parameter=")
 
+#: gh #21: what the model is told after it wrote a tool call as text. It
+#: rides the resend (so the retry is not the identical request that just
+#: produced the markup) and is stored as a kept engine row, so later turns
+#: still know that call was never run.
+_PSEUDO_NOTE = (
+    "[harness note] Your last reply wrote a tool call as plain text "
+    "(tool-call markup in the message body). Nothing was run and the user "
+    "has not been answered. Tools run only when you call them through the "
+    "structured tool-calling interface, never as text in your reply. Make "
+    "that call now as a structured tool call, or answer in words.")
+#: How much of the model's own markup a stored row keeps (the tool_result
+#: bound), so a declined completion stays reviewable without flooding the log.
+_PSEUDO_KEEP = 4000
+
 
 def subagent_cfg(main_cfg):
     """gh #75: the subagent's own endpoint, or exactly today's cfg.
@@ -261,6 +355,10 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     cfg = dict(cfg)
     cfg["_gate"] = gate
     cfg["_depth"] = depth
+    cfg["_user_id"] = user_id  # gh #6: whose endpoint verdicts apply
+    # gh #6: a refusal is turn-local; a subagent's turn (possibly another
+    # model) starts without its parent's.
+    cfg.pop("_images_refused", None)
     pending_cards = []
     cfg["_card_emit"] = lambda t, p: pending_cards.append((t, p))
     # gh #46: refresh the skills view before the prompt is built, so
@@ -276,6 +374,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     system = {"role": "system",
               "content": prompts.system(user_id, store,
                                         vision=_vision_mode(cfg),
+                                        vision_why=_vision_why(cfg),
                                         web=cfg.get("_web") is not None,
                                         capabilities=cfg.get("_engine") is not None)}
     if cfg.get("_project_brief"):
@@ -305,6 +404,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # continue partial output, or steer concise completion) instead of blind
     # identical retries, and progress detection halts runaway failure loops.
     blank_retried = False
+    # gh #21: a tool call written as plain text gets one corrected resend,
+    # then ends on a terminal error row -- never on a bare status row.
+    pseudo_retried = False
     req_max_tokens = budgets.initial_max_tokens(cfg)
     budget_lifted = False
     compacted_for_length = False
@@ -401,13 +503,20 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             check_stream_stop()
         except client.LLMError as exc:
             blocks.end(discard=True)
-            if (_vision_mode(cfg) == "auto" and not img_stripped
+            if (_vision_setting(cfg) == "auto" and not img_stripped
                     and _has_img_parts(messages)
                     and "LLM HTTP 4" in str(exc)
                     and re.search(r"image|modality|vision|multimodal",
                                   str(exc).lower())):
                 _strip_img_parts(messages)
                 img_stripped = True
+                # gh #6: no frame is attached again this turn only to be
+                # refused again (the one-shot strip is spent). When the
+                # refusal says the model takes no images at all, remember it
+                # for this endpoint, so later turns resolve auto to off too.
+                cfg["_images_refused"] = True
+                if _endpoint_lacks_vision(exc):
+                    client.vision_rejected(cfg)
                 emit("status", {"text": "model rejected images — "
                                         "sent text only"})
                 # The user was told; the model was not, and replay will not
@@ -537,10 +646,42 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if not calls:
             text = (content or "").strip()
             if text and _PSEUDO_TC.search(text):
-                # gh #55: a tool call rendered as plain text is not
-                # an answer - name it, run nothing, end the turn.
-                emit("status", {"text": "model emitted a tool call "
-                                        "as plain text - not run"})
+                # gh #55: a tool call rendered as plain text is not an
+                # answer, and nothing in it is run. gh #21: it is not the
+                # end of the turn either. The streamed markup leaves the
+                # screen, and the model gets one resend that differs from
+                # the request that produced it: its own text plus a note
+                # naming the mistake. The note is stored as a kept engine
+                # row, so a later turn knows the call never ran.
+                if blocks.id("text"):
+                    emit("block_end", {"block_id": blocks.id("text"),
+                                       "kind": "text", "discard": True})
+                if not pseudo_retried:
+                    pseudo_retried = True
+                    messages.append({"role": "assistant", "content": text})
+                    messages.append({"role": "user",
+                                     "content": _PSEUDO_NOTE})
+                    emit("user_message", {
+                        "text": _PSEUDO_NOTE, "source": "engine",
+                        "keep": True,
+                        "model_text": text[:_PSEUDO_KEEP],
+                        "row": "The model wrote a tool call as plain "
+                               "text, so nothing was run. Asked it to "
+                               "try again."})
+                    continue
+                # Twice in one turn: stop on a terminal row that says why
+                # and what to do, with the model's text kept for review.
+                if partial_parts:
+                    emit("assistant_partial",
+                         {"text": "".join(partial_parts)})
+                fr = resp.get("finish_reason")
+                emit("error", {
+                    "text": "The model wrote a tool call as plain text "
+                            "again after being corrected, so nothing was "
+                            "run and this turn stopped"
+                            + (f" (finish_reason={fr})" if fr else "")
+                            + ". Send your message again to retry.",
+                    "model_text": text[:_PSEUDO_KEEP]})
                 return
             if diag.cause == "length_partial_output":
                 partial_parts.append(content or "")
@@ -816,19 +957,22 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                         "attachments": [row],
                         "caption": str(args.get("caption") or "")[:200]})
             shot = _capture_path(out) if ok else None
-            if shot and _vision_mode(cfg) != "off":
-                shot_idx = _attach_shot(messages, sandbox, user_id, shot,
-                                        name, shot_idx, emit)
+            shown = False
             if shot and name == "desktop.screenshot":
-                # The caption in _attach_shot tells the model the user sees
-                # this frame; for an explicit screenshot it is now true. (Not
-                # every action's auto-frame: that would store hundreds.)
+                # An explicit screenshot is published for the owner; an
+                # auto-frame is not stored (every desktop action would
+                # store hundreds). Publish first so the caption
+                # _attach_shot writes states what is actually true.
                 shown, frame = tools.publish_file(
                     user_id, sandbox, store, cfg, chat_id, shot,
                     shot.rsplit("/", 1)[-1])
                 if shown:
                     emit("attachment", {"attachments": [frame],
                                         "kind": "frame"})
+            if shot and _vision_mode(cfg) != "off":
+                shot_idx = _attach_shot(messages, sandbox, user_id, shot,
+                                        name, shot_idx, emit,
+                                        user_sees=shown)
         if diag.finish_reason == "length" and diag.incomplete_tool_count > 0:
             if req_max_tokens is not None and not budget_lifted:
                 lift = budgets.plan_empty_length_recovery(

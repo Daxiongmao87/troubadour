@@ -366,6 +366,18 @@ class Engine(ProjectSupervisor):
                       {"text": "set the LLM base URL and model in Settings"})
             self._release(chat_id)
             return
+        if cfg.get("vision", "auto") not in (False, "off", "on"):
+            # gh #6: the cheap capability probe for vision "auto". The
+            # cached GET /models discovery (the same call that finds the
+            # window) also says, when the endpoint publishes it, whether
+            # the model takes images; the loop reads only that cache, so a
+            # model known to be text-only is told it cannot see from the
+            # first request instead of after a refused one.
+            from agentcore import client  # lazy, as with run_turn above
+            try:
+                client.discover_capabilities(cfg)
+            except Exception:  # noqa: BLE001 -- best-effort by contract
+                pass
         try:
             self.manager.ensure(user_id)
         except Exception as exc:  # noqa: BLE001 - surface sandbox failure
@@ -788,9 +800,20 @@ class Engine(ProjectSupervisor):
             self.store.cron_run_finish(run_id, "misconfigured")
             self._cron_outcome(uid, cron, "misconfigured")
             return chat_id
-        self.submit_user_message(uid, chat_id, cron["prompt"],
-                                 source="engine",
-                                 label="Scheduled task")
+        try:
+            self.submit_user_message(uid, chat_id, cron["prompt"],
+                                     source="engine",
+                                     label="Scheduled task")
+        except Exception:  # noqa: BLE001 - gh #90: a submit that raises
+            # must not leave the run row 'running' forever (no watcher
+            # was started); the turn never ran, so this is a task error.
+            log.exception("cron submit failed")
+            try:
+                self.store.cron_run_finish(run_id, "error")
+                self._cron_outcome(uid, cron, "error")
+            except Exception:  # noqa: BLE001 - never mask the submit failure
+                log.exception("could not close failed cron run")
+            return chat_id
         threading.Thread(target=self._watch_cron_run,
                          args=(uid, chat_id, seq0, run_id, cron),
                          daemon=True).start()
@@ -800,25 +823,46 @@ class Engine(ProjectSupervisor):
                  "timeout": "its turn was still running when its time ran out",
                  "error": "its turn ended in an error"}
 
-    def _cron_outcome(self, uid, cron, status):
+    @staticmethod
+    def _cron_name(cron):
+        """The task's name for a notification: its prompt's first line,
+        cut at a word boundary (gh #90: never truncated mid-word)."""
+        prompt = " ".join(str(cron.get("prompt") or "").split())
+        if len(prompt) <= 80:
+            return prompt
+        cut = prompt[:80].rsplit(" ", 1)[0]
+        return (cut or prompt[:80]) + "…"
+
+    def _cron_outcome(self, uid, cron, status, detail=None):
         """gh #12: record a run's outcome on the task (backoff, auto-off) and
-        tell its owner once on the first failure and once when it turns off."""
+        tell its owner once on the first failure and once when it turns off.
+
+        gh #90: 'unreachable' is recorded and backed off but never
+        notified — the endpoint is down, not the task, and there is
+        nothing for the owner to fix. ``detail`` is the last error text,
+        carried into the notification so the owner can see what failed.
+        """
         if cron is None:
             return
         r = self.store.cron_outcome(cron["id"], status, limit=config.CRON_FAIL_LIMIT,
                                     backoff_max=config.CRON_BACKOFF_MAX_S)
-        if not r or status not in self._CRON_WHY:
+        if not r:
             return
-        name = " ".join(str(cron.get("prompt") or "").split())[:80]
+        if status == "unreachable":
+            return
+        if status not in self._CRON_WHY:
+            return
+        name = self._cron_name(cron)
         why = self._CRON_WHY[status]
+        err = f" Last error: {detail[:200]}" if detail else ""
         if r["disabled"]:
             self.notify_human(uid, "Scheduled task turned off",
-                              f"\u201c{name}\u201d failed {r['failures']} times in a row "
-                              f"({why}), so it is off now. Turn it back on in Settings "
+                              f"\u201c{name}\u201d (task #{cron['id']}) failed {r['failures']} times in a row "
+                              f"({why}).{err} It is off now. Turn it back on in Settings "
                               "under Scheduled once that is fixed.")
         elif r["failures"] == 1:
             self.notify_human(uid, "Scheduled task failed",
-                              f"\u201c{name}\u201d failed ({why}). It will try again, "
+                              f"\u201c{name}\u201d (task #{cron['id']}) failed ({why}).{err} It will try again, "
                               "waiting longer after each failure, and turns itself off "
                               f"after {config.CRON_FAIL_LIMIT} failures in a row.")
 
@@ -838,9 +882,19 @@ class Engine(ProjectSupervisor):
             self._cron_outcome(uid, cron, "timeout")
             return
         evs = self.store.events_after(chat_id, seq0)
-        if any(e.get("type") == "error" for e in evs):
+        errs = [e for e in evs if e.get("type") == "error"]
+        if errs:
+            # gh #90: an endpoint-down turn is 'unreachable', not a task
+            # failure — it backs off without counting toward the fail
+            # limit. Any other error carries its text into the notice.
+            from agentcore import errtext
+            text = str((errs[0].get("payload") or {}).get("text") or "")
+            if errtext.is_endpoint_down(text):
+                self.store.cron_run_finish(run_id, "unreachable")
+                self._cron_outcome(uid, cron, "unreachable")
+                return
             self.store.cron_run_finish(run_id, "error")
-            self._cron_outcome(uid, cron, "error")
+            self._cron_outcome(uid, cron, "error", detail=text)
             return
         from .nightly import _digest_text
         verdict, text = _parse_notify(_digest_text(evs))
@@ -860,6 +914,16 @@ class Engine(ProjectSupervisor):
             if not config.CRON_ENABLED:
                 continue
             try:
+                # gh #90: close run rows whose watcher died with an old
+                # process (a daemon thread cannot finish them), so no run
+                # stays 'running' forever. A row is only stale once its
+                # watcher would have finished: CRON_WAIT_S plus grace.
+                # Duck-typed like internal_channel: minimal stores (the
+                # scripted fake in tests/test_cron_audit.py) need not
+                # implement the sweep.
+                sweep = getattr(self.store, "cron_runs_close_stale", None)
+                if sweep is not None:
+                    sweep(config.CRON_WAIT_S + 300)
                 for cron in self.store.crons_due(time.time()):
                     # gh #39: a paused user's due occurrence is skipped
                     # (next_run still advances, so unpausing does not

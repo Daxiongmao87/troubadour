@@ -7,6 +7,16 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+- **CI merge gate while main is red (`#83`):** the `CI no new failures` job
+  (`scripts/ci_gate.py`) fails a pull request on any test failure or Bandit
+  finding that main does not already have, against `.github/ci-baseline.json`
+  read from the base branch (`tests/test_ci_gate.py`); `tests/run_all.py`
+  writes `results.json` per run.
+  The Android J13 job now reports on every pull request (it walks the emulator
+  only when Android paths change), and `.github/rulesets/main.json` requires
+  both. The ruleset no longer requires a branch to be up to date with main
+  before merging: the gate already compares each PR with main, and forcing
+  every open PR to update after each merge restarts its review wait. Patch.
 - **Idle automatic chat naming (`#41`):** added an asynchronous idle background
   chore (`server/chat_titles.py`) that gives eligible visible side chats a
   concise context-based title at most once once sufficient conversation context
@@ -51,6 +61,11 @@ fix bumps the patch.
     fall back to the browser when the server publishes none, so a plain
     Settings update link is no longer intercepted and then refused for having
     no digest.
+  - `start_update()` now records the child updater's PID in `state.json`
+    before releasing `start.lock`. A state file reading `starting` with
+    `pid: null` is only reconciled after `read_state()`'s ten-second grace, so
+    a parent killed inside that window left a job every other reader saw as
+    alive-but-stuck.
   - An Android APK installed before this change reports no version code or
     version name, so the version comparisons in `compareApkUpdate` were both
     skipped and it always reported "current": the navbar indicator stayed
@@ -70,13 +85,95 @@ fix bumps the patch.
     Android's `PackageInstaller` system confirmation dialog; browser mobile
     promotion offers **Download / Dismiss / Never show again** with a reset
     control in **Settings → Android app**.
+- **Android emulator journey in CI (`#78`):** `.github/workflows/android.yml`
+  builds a test-only APK and walks every J13 edge on an Android 14 emulator for
+  pull requests that touch the app, the web UI or the Android build; the job
+  summary lists each edge's verdict and a failed or unreached edge fails it.
+  New edge J13-E27: an external `https://` link tapped in a chat opens in the
+  system browser while the app stays on the chat, with no file preview.
 
 ### Fixed
+- **A desktop auto-frame no longer tells the model the user sees it (`#5`):**
+  the harness caption on an auto-attached frame (`agentcore/loop.py`)
+  claimed "the user sees this same frame in their UI" even when the frame
+  never reached the transcript — only an explicit screenshot is published
+  for the owner, an auto-frame reaches the model only. The caption now
+  states the truth for each case, and the explicit screenshot is published
+  before the frame is attached so the claim reflects the actual publish
+  result. Regression suite: `tests/test_provenance.py` (new check
+  `auto_frame_does_not_claim_ui_visibility`, red before the fix, and
+  `published_frame_claims_ui_visibility` pinning the explicit case).
+- **`.env.example` digest waits matched the source again:** it set
+  `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
+  `server/config.py` defaults both to 7200, so a server started from a copied
+  `.env.example` gave up on a still-running nightly or cron digest after one or
+  two minutes instead of two hours. An existing `.env` keeps its own values.
+- **External links are no longer read as workspace files (`#47`):** the chat
+  file-card extractor (`web/preview.js`) and the project deliverables
+  extractor (`server/file_preview.py`) blank every `http(s)://` link, found
+  the way the chat renders links (Markdown destinations, bare URLs with their
+  trailing punctuation peeled, table pipes as cell edges), before looking for
+  workspace paths, so a link such as
+  `https://example.com/workspace/index.html` (bare, as a Markdown link
+  destination, or in a query or fragment) no longer probes
+  `/api/files/resolve` or shows a card for a same-named local file. Genuine
+  workspace paths next to links still resolve under the same owner scoping.
+  Regression suites: `tests/test_workspace_path_extract.py` (both extractors,
+  red before the fix) and journey J03-E24 (`tests/test_external_links_ui.py`).
+- **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
+  instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
+  configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI
+  pulls in with no upper bound, made FastAPI 0.165.0 treat telemetry as
+  configured and then fail every request with a 500. The test LLM stub
+  (`scripts/fake_llm.py`) gets the same switch, since the e2e and browser
+  suites talk to it.
+- **Vision `auto` learns when the model cannot see (`#6`):** after an endpoint
+  refuses images, the rest of the turn attaches no frame (a second desktop
+  action used to attach one, get refused again and fail the turn). A refusal
+  that says the model takes no images at all is remembered for an hour per
+  account, API key, base URL and model, so later turns send no images and
+  tell the model it cannot see because the endpoint does not accept images;
+  a request-specific refusal (too many images, an unsupported format or MIME
+  type, an image too large) is not. Only the error's message is read, not
+  the rest of its JSON envelope. The
+  cached `GET /models` discovery now also reads whether the model takes images
+  (`architecture.input_modalities` or `modality`, `supports_vision`,
+  `capabilities`); a model listed as text only gets the "cannot see" prompt
+  from its first request. Vision `on` and `off` are never changed by either.
+- **A tool call written as plain text no longer ends the turn (`#21`):** the
+  agent gets one resend that carries its own text and a note naming the
+  mistake, and the note is stored as a kept engine row so later turns know the
+  call never ran. A second plain-text tool call in the same turn ends on a
+  terminal `error` row that says what happened and to resend, instead of a
+  bare `status` row; the model's text is kept on the stored row for review.
+- **Every way a turn ends writes a closing row (`#22`):** the system prompt now
+  says tools run only as structured calls and to say so in words when one
+  cannot be made; `subagent.spawn` closes its transcript with an `error` row
+  when its turn raises, and reports a turn that ended on an error to the parent
+  instead of "(no answer)"; the boot heal looks past `notice` rows, so a
+  finished chat that last received a notice is no longer rewritten as an
+  interrupted turn at every restart. `tests/test_turn_tails.py` pins the class:
+  every `return` in `run_turn` follows a terminal emit, and every `run_turn`
+  call site writes an `error` row if it raises.
 - **Release, CI, and Security workflows (`#43`):** added the `1.0.0` changelog
   section required by `release.yml`, passed `GITLEAKS_CONFIG: .gitleaks.toml`
   in `security.yml`, resolved Bandit `B108`/`B608` static-analysis findings and
   `ruff` unused-import/variable warnings, and aligned stale pre-`#38` cron and
   project manager tests with shipped `v1.0.0` contracts.
+
+### Documentation
+- Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard
+  library only, also run by the pre-commit hook) fails a change whose relative
+  links or `#anchors` do not resolve, whose docs name a repository path that
+  does not exist, whose built-in docs skill lists a missing file, whose
+  `.env.example` omits a setting the runtime reads (or names one nothing reads,
+  or shows a value other than the source default), or whose journey maps are
+  not well-formed graphs. It replaces the hook's inline journey-graph check.
+  `.env.example` now documents the 34 settings it was missing (sandbox limits
+  and mode, private model hosts, background retry and cool-down, projects,
+  heartbeat and others) and every invite-only registration mode; the docs
+  skill no longer lists `docs/personas.md`, which is not in the repository (the
+  personas are in `docs/journeys/README.md`).
 
 ## [1.0.0] - 2026-12-02
 

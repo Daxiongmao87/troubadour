@@ -14,8 +14,13 @@ here with scripted fake endpoints, no network:
   finish_reason="length", usage frame, no content): error text names
   length - pins finish_reason capture on the stream path too; the
   usage frame must not crash the collector;
-- pseudo tool call rendered as plain text: a status event names it;
-  it is never rendered as an answer and is not an error;
+- pseudo tool call rendered as plain text (gh #21): never rendered as
+  an answer, and never the end of the turn. Once: a kept engine row
+  names it, the resend differs from the first request (it carries the
+  model's own text and the corrective note), and the agent answers.
+  Always: exactly two upstream calls, then a terminal error row that
+  names it, so the turn never ends on a bare status row. The model's
+  text is stored, and the next turn's request still carries the note;
 - control: a normal reply lands as one assistant_message with no
   status and no error, so the new branches cannot pass vacuously by
   swallowing every completion.
@@ -54,6 +59,8 @@ PSEUDO = ("<tool_call>\n<function=shell>\n"
           "<parameter=cmd>ls</parameter>\n</tool_call>")
 
 HITS: dict[str, int] = {}
+#: request bodies per model, in order, so resend checks read the upstream
+BODIES: dict[str, list[dict]] = {}
 LOCK = threading.Lock()
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -82,6 +89,7 @@ class Fake(BaseHTTPRequestHandler):
         with LOCK:
             HITS[model] = HITS.get(model, 0) + 1
             n = HITS[model]
+            BODIES.setdefault(model, []).append(body)
         if model == "blank-once":
             if n == 1:
                 self._send(blank_json(), "application/json")
@@ -98,6 +106,12 @@ class Fake(BaseHTTPRequestHandler):
         elif model == "fake-pseudo":
             self._send(json.dumps({"choices": [{
                 "message": {"role": "assistant", "content": PSEUDO},
+                "finish_reason": "stop"}]}).encode(),
+                "application/json")
+        elif model == "pseudo-once":
+            content = PSEUDO if n == 1 else RECOVERED
+            self._send(json.dumps({"choices": [{
+                "message": {"role": "assistant", "content": content},
                 "finish_reason": "stop"}]}).encode(),
                 "application/json")
         elif model == "fake-plain":
@@ -206,9 +220,24 @@ def set_model(s: requests.Session, model: str) -> None:
 
 def turn(s: requests.Session, model: str,
          end_types: set[str]) -> list[dict]:
+    return turn_in(s, model, end_types)[1]
+
+
+def turn_in(s: requests.Session, model: str,
+            end_types: set[str]) -> tuple[int, list[dict]]:
     set_model(s, model)
     cid = s.post(f"{BASE}/api/chats", json={}, timeout=10).json()["id"]
-    return drive(s, cid, "go", end_types)
+    return cid, drive(s, cid, "go", end_types)
+
+
+def stored(s: requests.Session, cid: int) -> list[dict]:
+    r = s.get(f"{BASE}/api/chats/{cid}/events", timeout=10)
+    return r.json() if r.status_code == 200 else []
+
+
+def wire(body: dict) -> str:
+    """Everything the endpoint was sent, as one searchable string."""
+    return json.dumps(body.get("messages") or [])
 
 
 def run_checks() -> None:
@@ -268,21 +297,67 @@ def run_checks() -> None:
           HITS.get("blank-stream") == 2,
           f"hits={HITS.get('blank-stream')}")
 
-    # pseudo tool call as text -> named status, never an answer
-    evs = turn(s, "fake-pseudo", {"status", "assistant_message",
-                                  "error"})
-    stat = [e for e in evs if e.get("type") == "status"
-            and "tool call" in
-            e["payload"].get("text", "").lower()]
-    check("pseudo_named_status", len(stat) >= 1,
-          str([e.get("type") for e in evs])[:120])
-    check("pseudo_not_rendered_as_answer",
-          not [e for e in evs if e.get("type")
-               == "assistant_message"],
-          str([e.get("type") for e in evs])[:120])
-    check("pseudo_not_an_error",
+    # gh #21: pseudo tool call once -> corrected resend, then the answer
+    cid, evs = turn_in(s, "pseudo-once", {"assistant_message", "error"})
+    types = [e.get("type") for e in evs]
+    msgs = [e for e in evs if e.get("type") == "assistant_message"]
+    check("pseudo_once_agent_answers",
+          len(msgs) == 1 and msgs[0]["payload"].get("text") == RECOVERED,
+          str(types)[:120])
+    check("pseudo_once_not_an_error",
           not [e for e in evs if e.get("type") == "error"],
-          str([e.get("type") for e in evs])[:120])
+          str(types)[:120])
+    check("pseudo_once_two_upstream_calls", HITS.get("pseudo-once") == 2,
+          f"hits={HITS.get('pseudo-once')}")
+    sent = BODIES.get("pseudo-once") or []
+    first = wire(sent[0]) if sent else ""
+    second = wire(sent[1]) if len(sent) > 1 else ""
+    check("pseudo_once_resend_differs",
+          len(sent) == 2 and first != second
+          and "plain text" in second and "<tool_call>" in second,
+          f"first={len(first)} second={len(second)}")
+    rows = stored(s, cid)
+    notes = [r for r in rows if r.get("type") == "user_message"
+             and r["payload"].get("source") == "engine"
+             and "plain text" in r["payload"].get("row", "")]
+    check("pseudo_once_named_kept_row",
+          len(notes) == 1 and notes[0]["payload"].get("keep") is True,
+          str([r.get("type") for r in rows])[:120])
+    check("pseudo_once_model_text_stored",
+          bool(notes) and "<tool_call>" in
+          notes[0]["payload"].get("model_text", ""),
+          str(notes[0]["payload"].get("model_text", ""))[:80]
+          if notes else "none")
+    # the next turn's request still says the earlier call never ran
+    set_model(s, "fake-plain")
+    before = HITS.get("fake-plain", 0)
+    drive(s, cid, "and now?", {"assistant_message", "error"})
+    later = (BODIES.get("fake-plain") or [])[before:]
+    check("pseudo_note_reaches_next_turn",
+          len(later) == 1 and "plain text" in wire(later[0]),
+          f"calls={len(later)}")
+
+    # gh #21: pseudo tool call every time -> capped, terminal error row
+    cid, evs = turn_in(s, "fake-pseudo", {"assistant_message", "error"})
+    types = [e.get("type") for e in evs]
+    errs = [e for e in evs if e.get("type") == "error"]
+    check("pseudo_not_rendered_as_answer",
+          not [e for e in evs if e.get("type") == "assistant_message"],
+          str(types)[:120])
+    check("pseudo_always_named_error",
+          len(errs) == 1 and "tool call as plain text" in
+          errs[0]["payload"].get("text", ""),
+          errs[0]["payload"].get("text", "")[:120] if errs else "none")
+    check("pseudo_always_retry_capped", HITS.get("fake-pseudo") == 2,
+          f"hits={HITS.get('fake-pseudo')}")
+    rows = stored(s, cid)
+    tail = rows[-1].get("type") if rows else None
+    check("pseudo_always_ends_on_terminal_row", tail == "error",
+          str([r.get("type") for r in rows])[:120])
+    check("pseudo_always_model_text_stored",
+          bool(rows) and "<tool_call>" in
+          rows[-1]["payload"].get("model_text", ""),
+          str(rows[-1]["payload"])[:120] if rows else "none")
 
 
 def write_stub(tmp: Path) -> Path:

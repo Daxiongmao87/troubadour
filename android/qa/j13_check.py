@@ -142,6 +142,13 @@ def on_setup() -> bool:
     return node("address") is not None
 
 
+def resumed() -> str:
+    """The activity in front, as package/.Activity ("" when none)."""
+    acts = adb("shell", "dumpsys", "activity", "activities")
+    m = re.search(r"topResumedActivity=ActivityRecord\{\S+ \S+ (\S+)", acts)
+    return m.group(1) if m else ""
+
+
 def launch(*extra) -> None:
     adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity", *extra)
     time.sleep(5)
@@ -526,6 +533,9 @@ def main() -> int:
             warned = wait(lambda: node("http_use") is not None, 30)
             tap("http_use")
             page = cdp()
+            # DevTools can attach before the server's page has loaded: an empty
+            # host then (measured on CI, run 47420047140), not a wrong one
+            page.wait_for("location.host !== ''", 20)
             host = page.evaluate("location.host")
             edge("E23", bool(warned) and host == "10.0.2.2:18971", f"host={host}")
             page.close()
@@ -559,6 +569,68 @@ def main() -> int:
                  "spoken output cannot be read headless: not verified)")
 
 
+        # ---------------------------------------------- S6b: an external link in chat (E27, gh #47)
+        def seg_external():
+            """A reply links to another site whose path looks like a workspace file,
+            while the account's sandbox really holds that file. Tapping the link
+            must hand it to the system browser: the WebView stays on the chat and
+            opens no file preview or card (MainActivity.shouldOverrideUrlLoading)."""
+            ext = "https://example.com/workspace/index.html"
+            ws = Path(env.tmp) / "sand" / str(uid) / "config" / "workspace"
+            ws.mkdir(parents=True, exist_ok=True)
+            (ws / "index.html").write_text("<!doctype html><h1>local twin</h1>")
+            env.store.events_append(env.chat, "assistant_message", {
+                "text": f"The demo lives at {ext} and the docs at "
+                        f"[the guide]({ext}?ref=workspace/notes.md)."})
+            browsers = adb("shell", "cmd", "package", "query-activities", "--brief",
+                           "-a", "android.intent.action.VIEW",
+                           "-c", "android.intent.category.BROWSABLE", "-d", ext)
+            page = signed_in()
+            sel = f'.bubble--agent a[href="{ext}"]'
+            if not has(page, sel, 45000):
+                page.evaluate("nav('chat')")
+            if not has(page, sel, 30000):
+                edge("E27", False, "the reply with the external link never appeared")
+                return
+            time.sleep(2)              # let file-card hydration finish before looking
+            before = page.evaluate("location.href")
+            cards_before = page.count(".bubble--agent .file-card")
+            # the link's centre in page pixels, mapped onto the WebView's screen bounds
+            r = page.evaluate(
+                "(() => { const a = [...document.querySelectorAll('.bubble--agent a')]"
+                f".find(n => n.getAttribute('href') === {json.dumps(ext)});"
+                " a.scrollIntoView({block: 'center'}); const b = a.getBoundingClientRect();"
+                " return {x: b.left + b.width / 2, y: b.top + b.height / 2,"
+                " w: innerWidth, h: innerHeight}; })()")
+            time.sleep(1)
+            wv = next((n for n in ui().iter("node")
+                       if n.get("class") == "android.webkit.WebView"
+                       and n.get("package") == PKG), None)
+            if wv is None:
+                edge("E27", False, "no WebView on screen to tap")
+                return
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", wv.get("bounds")))
+            tx = x1 + round(r["x"] * (x2 - x1) / r["w"])
+            ty = y1 + round(r["y"] * (y2 - y1) / r["h"])
+            adb("logcat", "-c")
+            adb("shell", "input", "tap", str(tx), str(ty))
+
+            front = wait(lambda: (lambda t: t if t and not t.startswith(PKG) else "")(resumed()), 15)
+            shot("E27_external_link")
+            starts = [ln for ln in adb("logcat", "-d", "-s", "ActivityTaskManager:I").splitlines()
+                      if "START" in ln and "android.intent.action.VIEW" in ln]
+            intent_ok = any(re.search(r"\bdat=https://example\.com/", ln) for ln in starts)
+            after = page.evaluate("location.href")
+            view = page.evaluate("typeof state === 'object' ? state.view : ''")
+            preview = page.count(".fprev-ov")
+            cards = page.count(".bubble--agent .file-card")
+            edge("E27", intent_ok and bool(front) and after == before and view == "chat"
+                 and preview == 0 and cards == cards_before == 0,
+                 f"VIEW intent={intent_ok} front={front or resumed()!r} webview stayed="
+                 f"{after == before} view={view!r} preview={preview} file cards={cards} "
+                 f"browsers={browsers.splitlines()[-1:] or 'none'}")
+            page.close()
+
         # ---------------------------------------------- S7: the phone browser's own tap (E26)
         def seg_browser():
             """The real route a person takes: the server's page in the phone's browser
@@ -571,24 +643,51 @@ def main() -> int:
             reset_app()                      # the app is installed, with no address yet
             adb("shell", "am", "force-stop", chrome)
             adb("shell", "pm", "clear", chrome)
-            adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", f"{A}/",
-                "-n", f"{chrome}/com.google.android.apps.chrome.Main")
+            # Right after boot the first start can leave the app's setup screen in
+            # front (measured on CI when this segment ran first): start Chrome
+            # again until it is the activity in front, and keep what am said.
+            starts = []
+            for _ in range(4):
+                starts.append(adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                                  "-d", f"{A}/", "-n", f"{chrome}/com.google.android.apps.chrome.Main"))
+                if wait(lambda: resumed().startswith(chrome), 20):
+                    break
+            (SHOTS / "E26_chrome_start.txt").write_text(
+                "\n---\n".join(starts) + f"\nin front: {resumed()}\n")
 
-            def screen_texts():
+            def screen_texts(bounds=False):
                 out = []
                 for n in ui().iter("node"):
                     for k in ("text", "content-desc"):
                         if n.get(k):
-                            out.append(n.get(k))
+                            out.append(f"{n.get(k)}  {n.get('bounds')} {n.get('class')}"
+                                       if bounds else n.get(k))
                 return out
 
-            def tap_text(*needles, exact=False):
-                for n in ui().iter("node"):
+            def tap_text(*needles, exact=False, web=False):
+                """Tap the first node labelled with one of the needles. web=True:
+                only inside the page Chrome draws (its WebView node), wherever the
+                page puts it; the offer bar sits just under the address bar, which
+                the fixed window below would miss (measured on CI: centre y=375)."""
+                root = ui()
+                area = (0, 420, 1080, 2300)          # native screens: below Chrome's toolbar
+                if web:
+                    page_node = next((n for n in root.iter("node")
+                                      if n.get("class") == "android.webkit.WebView"
+                                      and n.get("package") == chrome), None)
+                    if page_node is not None:
+                        area = tuple(map(int, re.findall(r"\d+", page_node.get("bounds"))))
+                    else:                            # below the toolbar, whatever draws the page
+                        menu = next((n for n in root.iter("node")
+                                     if n.get("content-desc") == "More options"), None)
+                        top = int(re.findall(r"\d+", menu.get("bounds"))[3]) if menu is not None else 280
+                        area = (0, top, 1080, 2340)
+                for n in root.iter("node"):
                     label = (n.get("text") or n.get("content-desc") or "").strip()
                     if label and any((label.lower() == x.lower()) if exact else (x.lower() in label.lower())
                                      for x in needles):
                         cx, cy = center(n)
-                        if not (0 < cx < 1080 and 420 < cy < 2300):   # off screen: not tappable
+                        if not (area[0] < cx < area[2] and area[1] < cy < area[3]):   # not tappable here
                             continue
                         adb("shell", "input", "tap", str(cx), str(cy))
                         return label
@@ -603,19 +702,48 @@ def main() -> int:
                 time.sleep(3)
             wait(lambda: any("Get the app" in t for t in screen_texts()), 45)
             shot("E26_browser_loaded")
-            (SHOTS / "E26_screen_texts.txt").write_text("\n".join(screen_texts()))
+            (SHOTS / "E26_screen_texts.txt").write_text("\n".join(screen_texts(bounds=True)))
             # The server's own page offers the app to a phone browser; once the download
             # starts the same bar offers "Open the app" with this server's address.
-            got = wait(lambda: tap_text("Get the app", exact=True), 20)
+            got = wait(lambda: tap_text("Get the app", exact=True, web=True), 20)
             link = None
+            steps = []
+
+            def install_prompt():
+                return any("install unknown apps" in t for t in screen_texts())
+
             for _ in range(15):
                 time.sleep(2)
-                # Chrome may ask about the download or about installing from the browser
-                tap_text("Download anyway", "Download", "Continue", "OK", "Allow", exact=True)
-                link = tap_text("Open the app", exact=True)
+                if install_prompt():
+                    # Chrome opened the downloaded APK and Android asks to allow
+                    # installs from Chrome. The app is installed already here, as
+                    # it is for someone back from installing it: return to Chrome.
+                    steps.append(f"install prompt: {tap_text('Cancel', exact=True)}")
+                    continue
+                # Chrome may ask about the download itself
+                t = tap_text("Download anyway", "Download", "Continue", "OK", "Allow", exact=True)
+                if t:
+                    steps.append(f"tapped {t!r} in {resumed()}")
+                    # when the download finishes Chrome opens the APK (measured on
+                    # CI): let that prompt come and go before 'Open the app'
+                    if wait(install_prompt, 30):
+                        steps.append(f"install prompt: {tap_text('Cancel', exact=True)}")
+                    continue
+                if not resumed().startswith(chrome):      # a tap there would land elsewhere
+                    steps.append(f"waiting, in front: {resumed()}")
+                    continue
+                link = tap_text("Open the app", exact=True, web=True)
                 if link:
+                    steps.append("tapped 'Open the app' in Chrome")
+                    time.sleep(3)
+                    steps.append(f"then in front: {resumed()}")
+                    if install_prompt():                   # it came late, over the hand-off
+                        steps.append(f"install prompt: {tap_text('Cancel', exact=True)}")
+                        link = None
+                        continue
                     break
-            (SHOTS / "E26_offer_texts.txt").write_text("\n".join(screen_texts()))
+            (SHOTS / "E26_offer_texts.txt").write_text(
+                "\n".join(steps) + "\n---\n" + "\n".join(screen_texts(bounds=True)))
             signed = bool(got)
             time.sleep(5)
             shot("E26_after_tap")
@@ -632,6 +760,7 @@ def main() -> int:
                 ("notify", ["E16", "E17", "E15"], seg_notify),
                 ("updates", ["E18", "E19", "E20", "E21"], seg_updates),
                 ("links", ["E22", "E23", "E24", "E25"], seg_links),
+                ("external", ["E27"], seg_external),
                 ("browser", ["E26"], seg_browser)):
             if only and name not in only:
                 continue

@@ -23,8 +23,8 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
   [journey coverage backlog](docs/journeys/README.md#journey-coverage-backlog).
   Link its acceptance criteria to existing edges or extend the map where a
   transition is missing. Install the local pre-commit hook with
-  `./scripts/install-hooks.sh` so file-size, JS syntax, secret-scan, and
-  Playwright journey checks run before each commit.
+  `./scripts/install-hooks.sh` so file-size, JS syntax, documentation,
+  secret-scan, and Playwright journey checks run before each commit.
 - **UI changes are looked at.** Run the page at 1280 px and 375 px, light and
   dark, and look at the result. Screenshots are never committed (`shots/` is
   ignored).
@@ -56,27 +56,56 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
   justify why no documentation changes are applicable. Reviewers must reject
   changes with missing, stale or inaccurate documentation; documentation work
   must not be deferred to a separate follow-up as a substitute for completion.
+  The `docs` check (`python3 scripts/check_docs.py`) enforces the parts a machine
+  can: links and `#anchors` resolve, repository paths named in docs exist, the
+  built-in docs skill's files exist, `.env.example` documents every
+  `TROUBADOUR_*` setting the runtime reads (and only those) at its source
+  default, and the journey maps are well-formed. A new setting goes in
+  `.env.example` in the same change.
 - **Changelog.** Add a short entry under *Unreleased* in `CHANGELOG.md`, with the
   SemVer class (pre-1.0: a new capability or contract is a minor bump, a fix a
   patch).
 
 ## Continuous integration
 
-Every pull request runs these checks (see `.github/workflows/`); all of them must be green
-to merge:
+Every pull request runs these checks (see `.github/workflows/`). The required ones are listed in
+`.github/rulesets/main.json`:
 
 | Check | What it does | Run it locally |
 |---|---|---|
 | `lint` | ruff for syntax errors and undefined names, `compileall`, `node --check` on `web/*.js` | `ruff check --select E9,F server agentcore sandboxctl scripts tests` |
+| `docs` | links, named paths, the docs skill's files, `.env.example` against the settings the runtime reads, journey graphs | `python3 scripts/check_docs.py` |
 | `tests (no browser)` | every suite that needs no Chromium | `python3 tests/run_all.py --fast` |
 | `tests (browser)` | the pixel and journey suites in headless Chromium | `python3 tests/run_all.py --browser` |
-| `CI ok` | one status that is green only when the three above are | |
+| `CI ok` | one status that is green only when the four above are | |
+| `CI no new failures` | fails on any failure main does not already have (below) | `python3 scripts/ci_gate.py .github/ci-baseline.json --fast OUT/results.json` |
 | `secrets` | gitleaks over the whole history (allowlist: `.gitleaks.toml`) | `gitleaks git .` |
 | `dependencies` | `pip-audit` on the pinned `requirements.txt`; also runs weekly | `pip-audit -r requirements.txt --no-deps` |
 | `static analysis` | bandit at medium and above | `bandit -r server agentcore sandboxctl scripts -ll` |
 | `dependency review` | a PR that adds a vulnerable dependency fails | |
 | `Analyze (...)` | CodeQL for Python and JavaScript | |
 | `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) | |
+
+**While main is red.** Main fails some suites and Bandit findings today (issue #77), so `CI ok`
+and `static analysis` cannot be required yet. The rule meanwhile is that a pull request may not
+add a failure: `CI no new failures` (`scripts/ci_gate.py`) compares each suite's FAIL names and
+each Bandit finding (test id, file and code line, not line number) with
+`.github/ci-baseline.json` as it stands on the base branch, so a pull request cannot widen it.
+A suite main fails must also pass at least as many checks as it does on main, so a suite that
+stops early cannot hide failures. A pull request that fixes a failure removes its entry; the
+job prints what to remove. Once the file is empty, require `CI ok` and `static analysis` in
+`.github/rulesets/main.json` and drop this job.
+
+The `Android emulator journey (J13)` check (`.github/workflows/android.yml`) reports on every
+pull request and push to `main`, and walks the journey only when one touches `android/`, `web/`,
+`docs/journeys/J13-android-app.json`, `scripts/build_android.sh`, `scripts/android_stamp.py` or
+the workflow itself; otherwise it passes without building anything. It builds a
+test-only APK (WebView debugging on, a throwaway signing key that is never uploaded), boots an
+Android 14 emulator on the runner's KVM and walks every J13 edge with `android/qa/j13_check.py`.
+A failed edge fails the check, and so does an edge the harness never reached because a segment
+crashed; an edge the emulator cannot show is listed as not run with its reason, never counted as
+a pass. The job summary has one row per edge, and the `j13-emulator` artifact holds
+`verdicts.json` and the screenshots. `android/qa/README.md` has the local recipe.
 
 CI reruns a failed suite once, alone (`RETRIES=1`), and says so loudly if it then passes:
 timing-sensitive suites on a shared runner are the reason, and a suite listed under

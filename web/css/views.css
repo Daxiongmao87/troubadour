@@ -470,6 +470,8 @@ html.dark .card__more { color: #9db8ff; }
 .node-card__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .node-status { text-transform: capitalize; font-size: 11px; }
 .node-status--online { border-color: var(--success); color: var(--success); }
+.node-status--offline { border-color: var(--muted); color: var(--muted); }
+.node-status--unknown { border-color: var(--warn); color: var(--warn); }
 .node-status--paused { border-color: var(--warn); color: var(--warn); }
 .node-status--revoked { border-color: var(--danger); color: var(--danger); }
 .node-perms { margin-top: 4px; font-size: var(--fs-sm); }

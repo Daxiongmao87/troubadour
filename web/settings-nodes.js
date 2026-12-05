@@ -20,6 +20,12 @@ const NODE_PERM_META = [
   ['desktop', 'Desktop interaction', 'Screenshots and user-session desktop access (exclusive lease).'],
 ];
 
+/* Presence refresh (#84): /api/nodes is fetched once when the panel mounts,
+   so a node that drops afterwards kept showing Online until the panel was
+   rebuilt. While the Nodes group is visible, presence is re-fetched every
+   NODE_PRESENCE_POLL_MS and patched in place (see nodesSettingsGroup). */
+const NODE_PRESENCE_POLL_MS = 15000;
+
 function nodesSettingsGroup() {
   const g = el('div', 'settings-group settings-nodes');
   g.appendChild(el('h3', null, 'Nodes'));
@@ -85,7 +91,12 @@ function nodesSettingsGroup() {
   const listWrap = el('div', 'node-list');
   listWrap.appendChild(el('p', 'field__hint', 'Loading nodes…'));
 
+  /* Bumped on every full list rebuild so an in-flight presence refresh can
+     tell its data is stale and drop it instead of patching a rebuilt list. */
+  let listSeq = 0;
+
   const loadNodes = async () => {
+    listSeq += 1;
     listWrap.textContent = '';
     let nodes = [];
     try {
@@ -102,6 +113,70 @@ function nodesSettingsGroup() {
     }
     nodes.forEach((n) => listWrap.appendChild(renderNodeRow(n, loadNodes)));
   };
+
+  /* Presence refresh (#84). A full rebuild would reset expanded cards,
+     in-progress edits, and armed confirmations, so presence updates patch
+     each card's status chip (and the Disconnect button's enabled state) in
+     place. The interval runs only while this group is visible, and stops
+     when it scrolls out of view, the tab is hidden, or the group leaves the
+     document. A refresh that fails marks every chip "Status unavailable"
+     instead of leaving a stale Online on screen; the next good refresh
+     restores the live status. If the node set itself changed (enrolled or
+     revoked elsewhere), fall back to a full rebuild, which is the same
+     refresh local actions already do. */
+  const applyPresence = (nodes) => {
+    const cards = Array.from(listWrap.querySelectorAll('.node-card'));
+    const byId = new Map(nodes.map((n) => [String(n.id), n]));
+    if (cards.length !== nodes.length
+      || cards.some((c) => !byId.has(c.dataset.nodeId))) return false;
+    cards.forEach((card) => {
+      const n = byId.get(card.dataset.nodeId);
+      const chip = card.querySelector('.node-status');
+      if (chip) {
+        chip.textContent = n.status;
+        chip.className = `chip node-status node-status--${n.status}`;
+      }
+      const disc = card.querySelector('[data-node-action="disconnect"]');
+      if (disc) disc.disabled = !n.online;
+    });
+    return true;
+  };
+  const markPresenceStale = () => {
+    listWrap.querySelectorAll('.node-status').forEach((chip) => {
+      chip.textContent = 'Status unavailable';
+      chip.className = 'chip node-status node-status--unknown';
+    });
+  };
+  let presenceTimer = null;
+  let groupVisible = false;
+  const stopPresencePoll = () => {
+    if (presenceTimer !== null) { clearInterval(presenceTimer); presenceTimer = null; }
+  };
+  const refreshPresence = async () => {
+    if (!g.isConnected) { stopPresencePoll(); presenceIO.disconnect(); return; }
+    if (document.hidden) return;
+    const seq = listSeq;
+    try {
+      const res = await api('/api/nodes');
+      if (seq !== listSeq || !g.isConnected) return;
+      const nodes = Array.isArray(res.nodes) ? res.nodes : [];
+      if (!applyPresence(nodes)) await loadNodes();
+    } catch (e) { markPresenceStale(); }
+  };
+  const startPresencePoll = () => {
+    if (presenceTimer !== null || !groupVisible || document.hidden) return;
+    refreshPresence();
+    presenceTimer = setInterval(refreshPresence, NODE_PRESENCE_POLL_MS);
+  };
+  const presenceIO = new IntersectionObserver((entries) => {
+    entries.forEach((en) => {
+      if (en.target !== g) return;
+      groupVisible = en.isIntersecting;
+      if (groupVisible) startPresencePoll();
+      else stopPresencePoll();
+    });
+  });
+  presenceIO.observe(g);
 
   pairBtn.onclick = async () => {
     const code = (codeInp.value || '').trim();
@@ -131,7 +206,11 @@ function nodesSettingsGroup() {
     }
   };
 
-  g.append(dlCard, pairCard, listWrap);
+  const presenceHint = el('p', 'field__hint',
+    'Presence refreshes every ' + (NODE_PRESENCE_POLL_MS / 1000)
+    + ' seconds while this section is visible. If a refresh fails, statuses '
+    + 'show as Status unavailable instead of the last known value.');
+  g.append(dlCard, pairCard, listWrap, presenceHint);
   loadNodes();
   return g;
 }
@@ -167,6 +246,7 @@ function renderNodeRow(node, refresh) {
     const discBtn = el('button', 'btn btn--sm btn--ghost', 'Disconnect');
     discBtn.type = 'button';
     discBtn.disabled = !node.online;
+    discBtn.dataset.nodeAction = 'disconnect';
     discBtn.onclick = async () => {
       try {
         await api(`/api/nodes/${node.id}/disconnect`, { method: 'POST', body: {} });

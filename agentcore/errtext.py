@@ -81,3 +81,24 @@ def explain(exc: BaseException, base_url: str = "") -> str:
                     "Your model endpoint answered something unexpected.")
         return f"{lead} ({_tail(raw)})"
     return f"That turn failed: {type(exc).__name__}: {_tail(raw)}"
+
+
+#: Leads :func:`explain` writes when the model endpoint itself is at
+#: fault: nothing answered at all, or a 5xx / 429 from upstream.
+_ENDPOINT_DOWN_LEADS = (
+    "Couldn't reach your model endpoint",
+    "Your model endpoint had an internal error (HTTP 5",
+    "Your model endpoint is rate-limiting requests (HTTP 429)",
+)
+
+
+def is_endpoint_down(text: str) -> bool:
+    """True when explain() output says the endpoint, not the task, failed.
+
+    A turn that dies this way is a transient upstream failure: the
+    scheduler must back off, not count it toward disabling the task
+    (gh #90). A 401/403/404 or any other refusal stays a task failure:
+    the request itself is wrong, and retrying will not fix it.
+    """
+    return any(str(text or "").startswith(lead)
+               for lead in _ENDPOINT_DOWN_LEADS)

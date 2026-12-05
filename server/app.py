@@ -62,7 +62,8 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Troubadour", lifespan=lifespan)
+    app = FastAPI(title="Troubadour", lifespan=lifespan,
+                  telemetry={"tracing": False, "metrics": False, "logs": False})
     errors.install(app)
     app.add_middleware(SecurityMiddleware)
     app.include_router(account_router)

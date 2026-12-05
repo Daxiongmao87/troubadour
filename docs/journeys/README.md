@@ -92,7 +92,8 @@ The audit inventoried maps and test bindings. It did not run the journeys.
    and agent-published files to preview and download. Include missing and
    unavailable files, account boundaries, text-only models, image context
    aging out, and desktop frames appearing on their capture turn. Start with
-   [preview UI checks](../../tests/test_preview_ui.py) and
+   [preview UI checks](../../tests/test_preview_ui.py),
+   [external link checks](../../tests/test_external_links_ui.py) and
    [image-turn checks](../../tests/test_image_turns.py).
 
 ### Extend next

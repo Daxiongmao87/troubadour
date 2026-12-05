@@ -45,10 +45,16 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/tb-android-XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 AS_ME=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
 
-echo "== toolchain image"
-# Host networking: the build needs the internet but no container network of
-# its own, and it keeps working on hosts whose docker0 bridge is down.
-docker build -q --network host -t "$IMAGE" -f "$ROOT/android/build.Dockerfile" "$ROOT/android" >/dev/null
+# TB_ANDROID_REUSE_IMAGE=1 uses an already loaded toolchain image as it is
+# (CI restores it from a cache keyed on android/build.Dockerfile).
+if [ "${TB_ANDROID_REUSE_IMAGE:-0}" = 1 ] && docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "== toolchain image (reusing $IMAGE)"
+else
+  echo "== toolchain image"
+  # Host networking: the build needs the internet but no container network of
+  # its own, and it keeps working on hosts whose docker0 bridge is down.
+  docker build -q --network host -t "$IMAGE" -f "$ROOT/android/build.Dockerfile" "$ROOT/android" >/dev/null
+fi
 
 if [ ! -f "$OUT/release.jks" ]; then
   echo "== creating this server's signing key (once; keep $OUT backed up)"
