@@ -277,6 +277,7 @@ def main() -> int:
         for k in ("window_animation_scale", "transition_animation_scale",
                   "animator_duration_scale"):
             adb("shell", "settings", "put", "global", k, "0")
+        adb("shell", "svc power stayon true; settings put system screen_off_timeout 1800000")
         adb("shell", "pm", "uninstall", PKG)
         print(adb("install", "-r", "/apk/troubadour.apk", timeout=300), flush=True)
         dpi = int(adb("shell", "wm", "density").split()[-1] or 420)
@@ -912,16 +913,15 @@ def main() -> int:
                     if not link and tap_text("Android app", exact=True, web=True):   # the section rail
                         time.sleep(2)
                         link = tap_text("Open the app", exact=True, web=True)
-                    # CI: the link was on the page but off screen; scroll as a person does.
-                    for down in ([True] * 5 + [False] * 10) if opened_settings is True else []:
+                    for down in ([True] * 15 + [False] * 15) if opened_settings is True else []:
                         if link:
                             break
                         ys = ("1700", "800") if down else ("800", "1700")
                         adb("shell", "input", "swipe", "540", ys[0], "540", ys[1], "300")
                         time.sleep(1)
                         link = tap_text("Open the app", exact=True, web=True)
-                    shown = [t for t in screen_texts(bounds=True) if "[0,0][0,0]" not in t]
-                    steps += [f"settings: {len(shown)} on screen, e.g. {shown[:4]}"] if opened_settings is True else []
+                    shown = [t for t in screen_texts(bounds=True) if "[0,0][0,0]" not in t or "Open the app" in t]
+                    steps += [f"settings: {len(shown)} on screen, e.g. {shown[:3]}, link {[t for t in shown if 'Open the' in t]}"] if opened_settings is True else []
                     opened_settings = 2                      # scrolled once; not on every pass
                     if link:
                         steps.append("hand-off taken from Settings -> Android app")
