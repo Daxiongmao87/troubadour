@@ -42,6 +42,55 @@ fix bumps the patch.
   `server/feed_notifications.py`, `server/acceptance.py`), kept internal
   background failures silent under `#38`, and added the canonical cap inventory
   in `docs/generation-caps.md` and `CONTRIBUTING.md`.
+- **Integrated server & Android update management (`#43`):**
+  - Replaced floating Android update banners/toasts with conditional top-navbar
+    glyphs (`serverStack` and `phoneDownload` with amber dots immediately before
+    the avatar and sandbox control) that hide completely when irrelevant without
+    reserving space.
+  - Added owner-only server update management (`server/updater.py`,
+    `server/update_routes.py`, `scripts/apply_update.py`, **Settings → System**)
+    with cached GitHub Releases polling, graceful network failure, installation
+    compatibility checks with safe manual guidance, a detached out-of-process
+    updater with `fcntl.flock` concurrency lock, consistent SQLite backups,
+    verified release checkout, migrations, conditional Android APK rebuild
+    preserving signing keys, health verification, automatic git+DB rollback,
+    and secret redaction.
+  - Exposed the release-signature policy to the owner: `system_status()` now
+    reports `require_signed_tags` (delegated to the same fail-closed rule the
+    detached updater enforces), and **Settings → System** renders a persistent
+    alert whenever it is off, because an update executes the release's own code
+    as the service user and the tag signature is the only control over which
+    code runs. `.env.example` states the same consequence instead of calling
+    the opt-out merely "not recommended".
+  - Android: same-origin APK links and downloads now fetch the server's
+    published `sha256`/`version_code`/`signer` before starting an install, and
+    fall back to the browser when the server publishes none, so a plain
+    Settings update link is no longer intercepted and then refused for having
+    no digest.
+  - `start_update()` now records the child updater's PID in `state.json`
+    before releasing `start.lock`. A state file reading `starting` with
+    `pid: null` is only reconciled after `read_state()`'s ten-second grace, so
+    a parent killed inside that window left a job every other reader saw as
+    alive-but-stuck.
+  - An Android APK installed before this change reports no version code or
+    version name, so the version comparisons in `compareApkUpdate` were both
+    skipped and it always reported "current": the navbar indicator stayed
+    hidden and **Settings → Android app** dropped the download action while
+    saying the app was up to date. The web build the installed APK carries is
+    now compared against the server's published APK build as the fallback, so a
+    stranded legacy app is offered the update again.
+  - Rollback restores the published Android APK and build record whenever the
+    rebuild was invoked at all, not only when it completed: the build script
+    replaces the APK before writing its record, so a build that dies in
+    between used to leave the rejected APK published next to the old record.
+  - Added native Android in-app APK updates (`AppUpdater.java`,
+    `UpdateInstallReceiver.java`, `Signer.java`, `TroubadourApp` bridge) that
+    download into app-private cache storage, verify SHA-256, package identity,
+    version monotonicity, and full signing-certificate match, guide/resume
+    `REQUEST_INSTALL_PACKAGES` permission when needed, and hand directly to
+    Android's `PackageInstaller` system confirmation dialog; browser mobile
+    promotion offers **Download / Dismiss / Never show again** with a reset
+    control in **Settings → Android app**.
 - **Android emulator journey in CI (`#78`):** `.github/workflows/android.yml`
   builds a test-only APK and walks every J13 edge on an Android 14 emulator for
   pull requests that touch the app, the web UI or the Android build; the job
@@ -118,6 +167,10 @@ fix bumps the patch.
   interrupted turn at every restart. `tests/test_turn_tails.py` pins the class:
   every `return` in `run_turn` follows a terminal emit, and every `run_turn`
   call site writes an `error` row if it raises.
+- **Secrets scan for this change (`#43`):** `security.yml` passes
+  `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
+  the two inert fixture-password findings left in this change's own commit
+  history.
 
 ### Documentation
 - Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard

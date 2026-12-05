@@ -1,0 +1,24 @@
+# Gitleaks fingerprints for findings that are inert and cannot be removed.
+#
+# How this was produced, so it can be re-derived rather than trusted:
+#   gitleaks git -v --config .gitleaks.toml --report-format=json \
+#     --report-path=/tmp/gl.json \
+#     --log-opts="--no-merges --first-parent <main>..<head>"
+# Each line is that report's "Fingerprint" field verbatim
+# (commit:file:rule:line), which is exactly the format gitleaks matches.
+#
+# Both entries are the same throwaway registration password typed into a form on
+# a temporary server by a test fixture. It was replaced by the shared 'pass-123'
+# convention in 6246058, so it appears in no tree that is checked out; but the
+# action scans the pull request's commit *range*, so it stays a finding in
+# history, and that history cannot be rewritten because the branch is under
+# review with thread anchors on its heads.
+#
+# Deliberately NOT done here: switching .gitleaks.toml's `[[allowlists]]` to the
+# `[allowlist]` key that gitleaks 8.24.3 actually reads. That allowlist is
+# currently dead code, and turning it on would silence generic-api-key for every
+# fixture password in every file under tests/ across the whole repository,
+# including secrets added later. That is a real (small) loosening of the gate and
+# is a separate, owner-visible change with its own test.
+344419ced26e6330574ca8c17211a883396deeb5:tests/test_legacy_apk_offer.py:generic-api-key:126
+344419ced26e6330574ca8c17211a883396deeb5:tests/test_legacy_apk_offer.py:generic-api-key:130

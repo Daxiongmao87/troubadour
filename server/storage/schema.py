@@ -20,7 +20,7 @@ class SchemaMixin:
     """Creates every table, applies the additive migrations, and heals state a crash left behind (interrupted turns, orphan approvals)."""
 
     @_rolls_back
-    def _create_schema(self):
+    def _create_schema(self, *, migrate_only: bool = False):
         had_topics_seen = self._conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'feed_topics_seen'"
         ).fetchone() is not None
@@ -733,9 +733,16 @@ class SchemaMixin:
                 "WHERE kind = 'side' AND COALESCE(internal, 0) = 0 "
                 "AND title = 'New chat'")
             self._conn.commit()
-        self._expire_orphan_approvals()
-        self._heal_interrupted_turns()
-        self._migrate_acceptance_backfill()
+        # #43 migrate_only: schema-only on a live DB. Skip every heal that
+        # touches rows another process may still own - expiring approvals,
+        # healing open turns, and main's acceptance-ledger backfill (#93),
+        # idempotent but still an INSERT into a live account's data. The normal
+        # boot path runs all three, so nothing is lost: the backfill is written
+        # by the restart that follows a successful update.
+        if not migrate_only:
+            self._expire_orphan_approvals()
+            self._heal_interrupted_turns()
+            self._migrate_acceptance_backfill()
 
     @_rolls_back
     def _migrate_chat_kinds(self):

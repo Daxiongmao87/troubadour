@@ -868,8 +868,9 @@ async function drawSettings(root) {
   const gacc = typeof accessSettingsGroup === 'function' ? accessSettingsGroup() : null;
   const gnot = typeof notificationsSettingsGroup === 'function' ? notificationsSettingsGroup() : null;
   const gnod = typeof nodesSettingsGroup === 'function' ? nodesSettingsGroup() : null;
+  const gsys = typeof systemSettingsGroup === 'function' ? systemSettingsGroup() : null;
   const gapp = androidSettingsGroup();
-  const groups = [g1, gag, gpro, gint, g3, gsec, ...(gacc ? [gacc] : []), ...(gnot ? [gnot] : []), ...(gnod ? [gnod] : []), gapp, g2];
+  const groups = [g1, gag, gpro, gint, g3, gsec, ...(gacc ? [gacc] : []), ...(gnot ? [gnot] : []), ...(gnod ? [gnod] : []), ...(gsys ? [gsys] : []), gapp, g2];
   const layout = el('div', 'settings-layout');
   const rail = el('nav', 'settings-nav');
   rail.setAttribute('aria-label', 'Settings sections');
@@ -899,5 +900,16 @@ async function drawSettings(root) {
   }, { root: $('.content'), rootMargin: '-8% 0px -75% 0px' });
   groups.forEach((g) => draw._io.observe(g));
   railBtns.get(g1).classList.add('is-active');
+  if (state.pendingSettingsSection) {
+    const secId = `settings-${state.pendingSettingsSection}`;
+    state.pendingSettingsSection = null;
+    const secEl = document.getElementById(secId);
+    if (secEl) {
+      secEl.scrollIntoView({ block: 'start' });
+      railBtns.forEach((btn) => btn.classList.remove('is-active'));
+      const rb = railBtns.get(secEl);
+      if (rb) rb.classList.add('is-active');
+    }
+  }
   load('MEMORY');
 }

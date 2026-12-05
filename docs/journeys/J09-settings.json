@@ -195,7 +195,7 @@
    "from": "J09-V01",
    "to": "J09-V01",
    "trigger": "open Settings and read it top to bottom",
-   "expected_before_capture": "eleven groups in the order LLM endpoint, Agent, Proactive, Interests, Memory files, Secrets, Access & invites, Notifications, Nodes, Android app, Appearance; the rail lists the same order; each group says in one line what it is for; a Save button never touches the next sub-section (>= 24 px clear); the API key and its Show share one row",
+   "expected_before_capture": "twelve groups in the order LLM endpoint, Agent, Proactive, Interests, Memory files, Secrets, Access & invites, Notifications, Nodes, System, Android app, Appearance; the rail lists the same order; each group says in one line what it is for; a Save button never touches the next sub-section (>= 24 px clear); the API key and its Show share one row",
    "oracle": [
     "structural",
     "pixel"

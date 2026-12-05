@@ -130,6 +130,14 @@ jobs:
           name: logs-browser
           path: ${{ runner.temp }}/run-browser/logs
           retention-days: 7
+      - name: Keep the update UI screenshots for review (#43)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-ui-screenshots
+          path: shots/issue43
+          if-no-files-found: ignore
+          retention-days: 14
 
   # One status to require in branch protection: green only when every job above is.
   ok:

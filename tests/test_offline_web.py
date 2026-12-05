@@ -176,54 +176,71 @@ try:
             p.wait_for_timeout(1200)
             return c, p
 
+        app_btn_sel = '.header__update-btn[data-update-kind="app"]'
+
         c, p = phone()
         check("no offer before the server has built an app",
-              p.locator(".app-offer").count() == 0)
+              p.locator(".app-offer").count() == 0
+              and not p.locator(app_btn_sel).is_visible())
         c.close()
 
         info = json.loads(__import__("requests").get(env.base + "/api/android",
                                                      timeout=10).text)
         (ANDROID_DIR / "troubadour.apk").write_bytes(b"PK-test")
         (ANDROID_DIR / "build.json").write_text(json.dumps({
-            "version": "0.1.0", "web_build": info["web_build"], "size": 7,
+            "version": "0.1.0", "version_code": 10, "web_build": info["web_build"], "size": 7,
             "signer": "aaaaaaaaaaaaaaaa", "sha256": "00" * 32, "built_at": time.time()}))
 
         c, p = phone()
-        offer = p.locator(".app-offer")
-        href = offer.locator("a").get_attribute("href") if offer.count() else None
-        check("an Android phone in the browser is offered the app",
-              offer.count() == 1 and href == "/android/troubadour.apk", str(href))
+        btn = p.locator(app_btn_sel)
+        check("an Android phone in the browser is offered the app via navbar indicator (#43)",
+              p.locator(".app-offer").count() == 0 and btn.is_visible())
         p.screenshot(path=str(Path(env.tmp) / "offer_375.png"))
-        if offer.count():
-            offer.locator(".app-offer__close").click()
+        if btn.is_visible():
+            btn.click()
+            p.wait_for_selector(".update-modal", timeout=4000)
+            p.locator(".update-modal button:has-text('Never show again')").click()
         p.reload(wait_until="domcontentloaded")
         p.wait_for_selector(".composer__ta", timeout=20000)
         p.wait_for_timeout(1200)
-        check("'not now' sticks across a reload", p.locator(".app-offer").count() == 0)
+        check("'Never show again' sticks across a reload (#43)",
+              not p.locator(app_btn_sel).is_visible())
         c.close()
 
         c, p = phone(ua="Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0", width=1280)
         check("a desktop browser is never offered the app",
-              p.locator(".app-offer").count() == 0)
+              p.locator(".app-offer").count() == 0
+              and not p.locator(app_btn_sel).is_visible())
         c.close()
 
         # ---------------------------------------------------- 5. in the app
         same = " TroubadourSigner/aaaaaaaaaaaaaaaa"
-        c, p = phone(ua=ANDROID_UA + f" TroubadourAndroid/{info['web_build']}" + same)
+        c, p = phone(ua=ANDROID_UA + f" TroubadourAndroid/{info['web_build']}" + same
+                     + " TroubadourAppCode/10")
         check("inside an up-to-date app there is no offer",
-              p.locator(".app-offer").count() == 0)
+              p.locator(".app-offer").count() == 0
+              and not p.locator(app_btn_sel).is_visible())
         c.close()
-        c, p = phone(ua=ANDROID_UA + " TroubadourAndroid/0000000000000000" + same)
-        check("inside an older app signed with the same key it offers the update",
-              p.locator(".app-offer:has-text('newer version')").count() == 1)
+        c, p = phone(ua=ANDROID_UA + " TroubadourAndroid/0000000000000000" + same
+                     + " TroubadourAppCode/5")
+        has_upd = p.locator(app_btn_sel).is_visible()
+        modal_ok = False
+        if has_upd:
+            p.locator(app_btn_sel).click()
+            p.wait_for_selector(".update-modal", timeout=4000)
+            modal_ok = "newer version" in p.locator(".update-modal").inner_text()
+            p.locator(".update-modal button:has-text('Close')").click()
+        check("inside an older app signed with the same key it offers the update (#43)",
+              has_upd and modal_ok and p.locator(app_btn_sel).is_visible())
         p.evaluate("nav('settings')")
         p.wait_for_selector(".settings-android .android-app__cmd", timeout=10000)
         change = p.locator(".settings-android a[href='troubadour://setup']").count()
         check("inside the app, Settings offers Change server", change == 1)
         c.close()
         c, p = phone(ua=ANDROID_UA + " TroubadourAndroid/0000000000000000"
-                     " TroubadourSigner/bbbbbbbbbbbbbbbb")
-        no_offer = p.locator(".app-offer").count() == 0
+                     " TroubadourSigner/bbbbbbbbbbbbbbbb TroubadourAppCode/5")
+        no_offer = (p.locator(".app-offer").count() == 0
+                    and not p.locator(app_btn_sel).is_visible())
         p.evaluate("nav('settings')")
         p.wait_for_selector(".settings-android .android-app__cmd", timeout=10000)
         txt = p.locator(".settings-android").text_content()
