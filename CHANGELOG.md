@@ -51,6 +51,13 @@ fix bumps the patch.
     fall back to the browser when the server publishes none, so a plain
     Settings update link is no longer intercepted and then refused for having
     no digest.
+  - An Android APK installed before this change reports no version code or
+    version name, so the version comparisons in `compareApkUpdate` were both
+    skipped and it always reported "current": the navbar indicator stayed
+    hidden and **Settings → Android app** dropped the download action while
+    saying the app was up to date. The web build the installed APK carries is
+    now compared against the server's published APK build as the fallback, so a
+    stranded legacy app is offered the update again.
   - Rollback restores the published Android APK and build record whenever the
     rebuild was invoked at all, not only when it completed: the build script
     replaces the APK before writing its record, so a build that dies in

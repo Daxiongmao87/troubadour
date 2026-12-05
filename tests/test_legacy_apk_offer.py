@@ -1,0 +1,209 @@
+"""A legacy Android APK must still be offered its update (#43, PR #52 review).
+
+An APK built before #43 announces itself with only the web-build and signer user-
+agent tokens - no TroubadourAppCode, no TroubadourAppVersion, and no
+TroubadourApp bridge. compareApkUpdate() therefore skipped both version
+comparisons and fell through to 'current', which hid the navbar update indicator
+and removed the Settings -> Android app action while telling the user their app
+was up to date. The fallback now compares the web build the installed APK carries
+against the build the server publishes for its APK.
+
+Lives in its own suite because the behaviour is Android-legacy-specific and
+tests/test_update_management.py is at the repo's 1000-line ceiling.
+"""
+from __future__ import annotations
+
+import hashlib
+import http.server
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+os.environ["TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS"] = "127.0.0.1,localhost"
+
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+RESULTS: list[tuple[str, bool, str]] = []
+SHOTS = ROOT / "shots" / "issue43"
+
+# A web build id is 16 hex digits (server/webbuild.py) and the client parses the
+# UA token with /[0-9a-f]+, so the fixture uses a realistic hex id.
+INSTALLED_BUILD = "aa11bb22cc33dd44"
+SERVED_BUILD = "cc33dd44ee55ff66"
+SIGNER = "aabbccdd11223344"
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((name, ok, detail))
+    print(("PASS" if ok else "FAIL"), name, detail)
+
+
+def free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class _FakeReleases(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps([{
+            "tag_name": "v1.4.0", "prerelease": False, "draft": False,
+            "html_url": "https://github.com/Daxiongmao87/troubadour/releases/tag/v1.4.0",
+            "published_at": "2026-12-03T00:00:00Z",
+            "body": "## Highlights\n- Integrated update management",
+        }]).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def main() -> int:
+    import requests
+
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="tblg-"))
+    ghp = free_port()
+    gsrv = http.server.ThreadingHTTPServer(("127.0.0.1", ghp), _FakeReleases)
+    threading.Thread(target=gsrv.serve_forever, daemon=True).start()
+
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    android = tmp / "android"
+    android.mkdir()
+    apk = b"PK\x03\x04legacy-fixture-payload"
+    (android / "troubadour.apk").write_bytes(apk)
+    (android / "build.json").write_text(json.dumps({
+        "version": "1.1.0", "version_code": 200, "web_build": SERVED_BUILD,
+        "signer": SIGNER, "size": len(apk),
+        "sha256": hashlib.sha256(apk).hexdigest(), "built_at": time.time(),
+    }))
+    env = dict(os.environ)
+    env.update({
+        "TROUBADOUR_BIND": "127.0.0.1", "TROUBADOUR_PORT": str(port),
+        "TROUBADOUR_DB_PATH": str(tmp / "t.db"),
+        "TROUBADOUR_SANDBOX_ROOT": str(tmp / "sb"),
+        "TROUBADOUR_UPLOAD_ROOT": str(tmp / "up"),
+        "TROUBADOUR_ANDROID_DIR": str(android),
+        "TROUBADOUR_UPDATE_DIR": str(tmp / "upd"),
+        "TROUBADOUR_UPDATE_API_URL": f"http://127.0.0.1:{ghp}/repos/x/y/releases",
+        "TROUBADOUR_UPDATE_CHECK_TTL_S": "3600",
+        "TROUBADOUR_REGISTRATION": "open", "TROUBADOUR_CRON_ENABLED": "false",
+    })
+    srv = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "server.app:app", "--host", "127.0.0.1",
+         "--port", str(port), "--log-level", "warning"],
+        cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        ready = False
+        for _ in range(80):
+            try:
+                if requests.get(f"{base}/healthz", timeout=2).status_code == 200:
+                    ready = True
+                    break
+            except Exception:
+                pass
+            time.sleep(0.25)
+        check("fixture server boots", ready)
+        if not ready:
+            return 1
+        requests.post(f"{base}/api/register",
+                      json={"email": "owner@example.com", "password": "owner-pass-123"},
+                      timeout=10)
+        se = requests.Session()
+        se.post(f"{base}/api/login",
+                json={"email": "owner@example.com", "password": "owner-pass-123"}, timeout=10)
+        cookie = se.cookies.get("tb_session")
+        check("owner logged in for the browser contexts", bool(cookie))
+        if not cookie:
+            return 1
+
+        # The legacy user agent: build + signer tokens only.
+        legacy_ua = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+                     "Mobile Safari/537.36 TroubadourAndroid/" + INSTALLED_BUILD
+                     + " TroubadourSigner/" + SIGNER)
+
+        def open_ctx(browser, *, route_same_build):
+            ctx = browser.new_context(viewport={"width": 375, "height": 812},
+                                      user_agent=legacy_ua)
+            ctx.add_cookies([{"name": "tb_session", "value": cookie, "url": base}])
+            ctx.add_init_script("localStorage.setItem('tb-theme', 'light');")
+            pg = ctx.new_page()
+            if route_same_build:
+                def _same(route):
+                    payload = route.fetch().json()
+                    payload["app_build"] = INSTALLED_BUILD
+                    route.fulfill(status=200, json=payload)
+                # Context-level, not page-level: the SPA's fetch is issued through
+                # the service worker and a page-level route never sees it (measured
+                # 2026-12-04: 0 vs 1 intercepted responses).
+                ctx.route("**/api/android", _same)
+            pg.goto(base, wait_until="networkidle")
+            pg.wait_for_selector(".header", timeout=10000)
+            pg.wait_for_timeout(500)
+            return ctx, pg
+
+        app_sel = '.header__update-btn[data-update-kind="app"]'
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                # 1. Installed build differs from the published one -> offer it.
+                c1, p1 = open_ctx(browser, route_same_build=False)
+                ind = p1.locator(app_sel)
+                check("legacy APK (no version metadata) gets the app update indicator",
+                      ind.is_visible(),
+                      "hidden means compareApkUpdate fell through to 'current'")
+                p1.screenshot(path=str(SHOTS / "07-legacy-apk-indicator.png"))
+                p1.goto(f"{base}/#settings", wait_until="networkidle")
+                p1.wait_for_selector(".settings-android", timeout=8000)
+                grp = p1.locator(".settings-android")
+                btns = grp.locator("a.btn, button.btn")
+                link_txt = " / ".join(btns.nth(k).inner_text() for k in range(btns.count()))
+                grp_txt = grp.inner_text().lower()
+                check("legacy APK is offered the app update in Settings, not 'up to date'",
+                      "up to date" not in grp_txt and "Update the app" in link_txt,
+                      f"link={link_txt!r}")
+                p1.screenshot(path=str(SHOTS / "07b-legacy-apk-settings.png"))
+                c1.close()
+
+                # 2. Control: publish the SAME build the installed APK reports.
+                #    Equality must read current, so the fallback is a real
+                #    comparison and not "metadata absent -> always newer".
+                c2, p2 = open_ctx(browser, route_same_build=True)
+                check("matching legacy APK build reports current (no false update)",
+                      not p2.locator(app_sel).is_visible(),
+                      "visible means equal builds compared as 'newer'")
+                p2.screenshot(path=str(SHOTS / "07c-legacy-apk-matching.png"))
+                c2.close()
+            finally:
+                browser.close()
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(timeout=10)
+        except Exception:
+            srv.kill()
+        gsrv.shutdown()
+
+    bad = sum(1 for _, ok, _ in RESULTS if not ok)
+    print(f"TOTAL {len(RESULTS)} FAIL {bad}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

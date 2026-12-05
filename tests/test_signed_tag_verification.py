@@ -22,8 +22,10 @@ def git(*a, cwd, env=None, check=True):
 
 def main() -> int:
     fails = 0
+    total = 0
     def check(label, cond, extra=""):
-        nonlocal fails
+        nonlocal fails, total
+        total += 1
         print(("PASS" if cond else "FAIL"), label, extra)
         if not cond: fails += 1
 
@@ -150,7 +152,7 @@ def main() -> int:
               f"migrate={ln_migrate} build={ln_build}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("TOTAL", 12, "FAIL", fails)
+    print("TOTAL", total, "FAIL", fails)
     return 1 if fails else 0
 
 if __name__ == "__main__":

@@ -101,6 +101,21 @@ function compareApkUpdate(info) {
   if (meta.version && info.version && _parseSemver(meta.version) && _parseSemver(info.version)) {
     return _semverGt(info.version, meta.version) ? 'newer' : 'current';
   }
+  /* Legacy build comparison (#52 review). An APK built before this change
+     exposes only the web-build and signer UA tokens - no version code and no
+     version name - so both comparisons above are skipped. Falling through to
+     'current' there hid the indicator AND removed the Settings download
+     action while telling the user their app was up to date, which is how a
+     user on a legacy APK got stranded. The web build the installed APK
+     carries is the pre-#43 signal, so use it.
+     Known consequence, stated rather than hidden: a differing build can also
+     mean the INSTALLED app is newer than what this server publishes, and this
+     then offers an update that cannot install. The native path refuses it with
+     version_mismatch rather than downgrading, so the failure direction is a
+     declined install, not a corrupted app. */
+  if (meta.webBuild && info.app_build) {
+    return meta.webBuild === info.app_build ? 'current' : 'newer';
+  }
   return 'current';
 }
 
