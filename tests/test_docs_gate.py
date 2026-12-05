@@ -312,6 +312,16 @@ def test_links():
                                     "    [example](missing.md)\n\nProse\n    [real](gone.md)\n"})
     check("indented code: follows a heading or thematic break directly; not a paragraph",
           result == {"links": ["README.md:8: link to a missing file: gone.md"]}, result)
+    result = failures({"README.md": "# Fixture\n[a]: missing.md\n\nTitle\n=====\n[b]: gone.md\n\n"
+                                    "***\n[c]: lost.md\n\n[x][a] [y][b] [z][c]\n"})
+    check("links: a reference definition right after a heading or break is checked",
+          result == {"links": ["README.md:2: link to a missing file: missing.md",
+                               "README.md:6: link to a missing file: gone.md",
+                               "README.md:9: link to a missing file: lost.md"]}, result)
+    result = failures({"docs/guide.md": "# Guide\n\n## First \\<steps>\n",
+                       "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps)\n"})
+    check("links: an escaped angle bracket in a heading is text, not a tag",
+          result == {}, result)
     result = failures({"docs/guide.md": "# Guide\n\n> ## First steps\n\n- ## Later\n",
                        "README.md": "# Fixture\n\n[a](docs/guide.md#first-steps) "
                                     "[b](docs/guide.md#later)\n"})

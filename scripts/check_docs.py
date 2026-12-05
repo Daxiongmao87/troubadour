@@ -498,6 +498,12 @@ def _mask_inline_tags(text: str) -> str:
     return INLINE_TAG_RE.sub(blank, text)
 
 
+def _escaped(text: str, index: int) -> bool:
+    """Whether the character at ``index`` follows an odd run of backslashes."""
+    before = text[:index]
+    return (len(before) - len(before.rstrip("\\"))) % 2 == 1
+
+
 def _ref_label(label: str) -> str:
     """A reference label as matched: case and runs of whitespace do not count."""
     return " ".join(label.split()).casefold()
@@ -524,6 +530,10 @@ def _definitions(block: list[tuple[int, str]]) -> list[tuple[list[int], int, re.
             prose = False  # a new paragraph starts here
         if not line.strip():
             index += 1
+            continue
+        if (HEADING_RE.match(line) or THEMATIC_BREAK_RE.match(line)
+                or (prose and SETEXT_RE.match(line))):
+            prose, index = False, index + 1  # a heading or break ends the paragraph
             continue
         if REF_LABEL_ONLY_RE.match(line) and index + 1 < len(block):
             line += " " + content[index + 1].lstrip()  # destination wrapped
@@ -571,7 +581,8 @@ def slug(heading: str, refs: frozenset[str] | set[str] = frozenset()) -> str:
         lambda m: m.group(1) if _ref_label(m.group(2) or m.group(1)) in refs else m.group(),
         text)
     text = AUTOLINK_RE.sub(r"\1", text)  # <https://x.org> shows its URL
-    text = re.sub(r"<[^>]+>", "", text)
+    # a tag shows nothing, but an escaped "\<" is a literal bracket
+    text = re.sub(r"<[^>]+>", lambda m: m.group() if _escaped(text, m.start()) else "", text)
     text = _strip_underscore_emphasis(text)
     text = CHAR_REF_RE.sub(lambda m: html.unescape(m.group()), text)  # not inside code
     text = re.sub("\x00(\\d+)\x00", lambda m: spans[int(m.group(1))], text)
