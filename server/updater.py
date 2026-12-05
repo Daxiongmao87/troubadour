@@ -32,6 +32,11 @@ from pathlib import Path
 import requests
 
 from . import config
+from .write_fence import (
+    WRITE_FENCE_MAX_MINUTES,
+    pid_alive,
+    write_fence_active,
+)
 
 log = logging.getLogger("troubadour.updater")
 
@@ -160,26 +165,6 @@ def cache_path() -> Path:
     return update_dir() / "release_cache.json"
 
 
-def _pid_alive(pid: int | None) -> bool:
-    if not pid or pid <= 0:
-        return False
-    try:
-        os.kill(int(pid), 0)
-    except PermissionError:
-        pass
-    except OSError:
-        return False
-    proc_cmd = Path(f"/proc/{int(pid)}/cmdline")
-    if proc_cmd.is_file():
-        try:
-            raw = proc_cmd.read_bytes().decode("utf-8", errors="ignore")
-            if raw and "apply_update.py" not in raw:
-                return False
-        except OSError:
-            pass
-    return True
-
-
 def is_lock_held() -> bool:
     """Non-blocking probe of whether an out-of-process updater holds the lock."""
     lp = lock_path()
@@ -229,7 +214,7 @@ def read_state() -> dict:
         pid = st.get("pid")
         age = time.time() - float(st.get("started_at") or 0)
         starting_grace = st.get("status") == "starting" and pid is None and age < 10.0
-        if not starting_grace and not is_lock_held() and not _pid_alive(pid):
+        if not starting_grace and not is_lock_held() and not pid_alive(pid):
             st["status"] = "interrupted"
             st["phase"] = "interrupted"
             st["error"] = (
@@ -708,6 +693,11 @@ def system_status(*, force_check: bool = False, root: Path | None = None) -> dic
         # migrations, build_android.sh) as the service user, so the signature
         # gate is the control that limits what code runs. Surface its state.
         "require_signed_tags": require_signed_tags(),
+        # #97: the write fence bound (minutes) the Settings screen states
+        # before the owner clicks Update, and the live fence while one is
+        # set, so the screen shows "writes paused" with its start time.
+        "write_fence_max_minutes": WRITE_FENCE_MAX_MINUTES,
+        "write_fence": write_fence_active(),
     }
 
 

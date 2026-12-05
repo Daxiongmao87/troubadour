@@ -10,13 +10,16 @@ Stages:
   2. fetch_verify    - fetch verified release tag from canonical remote
   3. checkout        - switch checkout to verified release tag
   4. dependencies    - update Python dependencies (optional/configurable)
-  5. backup          - consistent SQLite backup (sqlite3.Connection.backup), taken
+  5. fence           - set the write fence and drain in-flight writers (#97),
+                       so no acknowledged write can land after the snapshot
+                       and be reverted by a rollback
+  6. backup          - consistent SQLite backup (sqlite3.Connection.backup), taken
                        just before migrations so writes the server commits while
                        the tag downloads and dependencies install are kept
-  6. migrations      - verify SQLite schema migrations apply cleanly
-  7. android_rebuild - rebuild signed APK if present and web/android changed (preserving signing key)
-  8. restart         - run configured restart command (shell=False)
-  9. health_check    - verify /healthz returns {"ok": true, "store": "ok"}
+  7. migrations      - verify SQLite schema migrations apply cleanly
+  8. android_rebuild - rebuild signed APK if present and web/android changed (preserving signing key)
+  9. restart         - run configured restart command (shell=False)
+  10. health_check   - verify /healthz returns {"ok": true, "store": "ok"}
 
 On any failure after checkout, rolls back the git checkout, restores the
 consistent SQLite backup once migrations have touched the database, preserves config/credentials/user data/Android
@@ -43,7 +46,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from server import updater  # noqa: E402
+from server import updater, write_fence  # noqa: E402
 
 
 _LOG_LINE_MAX = 400
@@ -200,6 +203,45 @@ def _run_migrations(db_path: Path, repo: Path) -> None:
     if res.returncode != 0:
         raise RuntimeError(f"database migration failed after {len(errors)} "
                            f"attempt(s): {'; '.join(errors)}")
+
+
+def _drain_writers(db_path: Path, timeout_s: float = 60.0) -> None:
+    """Wait for in-flight writers to finish, then prove none remain (#97).
+
+    Called AFTER the fence is set, so no NEW write transaction can start
+    (every Store write method refuses first): a successful BEGIN IMMEDIATE
+    proves no in-flight writer remains. Bounded: a writer that never
+    commits fails the update instead of stalling it forever.
+    """
+    conn = sqlite3.connect(str(db_path), timeout=timeout_s)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.rollback()
+    except sqlite3.OperationalError as exc:
+        raise RuntimeError(
+            f"could not quiesce database writers within {timeout_s:.0f}s: {exc}"
+        ) from exc
+    finally:
+        conn.close()
+
+
+def _release_fence(state: dict) -> None:
+    """Release the write fence and record what it covered (#97).
+
+    No-op when no fence was set (a failure before step 5). The record
+    says what was fenced, for how long, and how many writes were
+    refused -- and that refused writes were never applied, so there is
+    nothing spooled to recover.
+    """
+    fence = write_fence.release_write_fence()
+    if fence is None:
+        return
+    state["write_fence"] = {
+        "fenced_at": fence.get("fenced_at"),
+        "released_at": time.time(),
+        "max_minutes": write_fence.WRITE_FENCE_MAX_MINUTES,
+        "writes_refused": write_fence.read_refused_writes(),
+    }
 
 
 def apply_update(repo: Path, tag: str, job_id: str) -> int:
@@ -366,7 +408,25 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             if dep.returncode != 0:
                 raise RuntimeError(f"dependency update failed: {(dep.stderr or dep.stdout).strip()[:200]}")
 
-        # 5. Consistent SQLite backup, taken as late as possible (#102 review):
+        # 5. Write fence + drain, then the consistent SQLite backup (#97):
+        # the fence is set AFTER dependency install and BEFORE the snapshot,
+        # so writes committed before the snapshot are kept and everything
+        # after it is refused until the fence is released (after the health
+        # check on success, after rollback completes on failure). The drain
+        # proves no in-flight writer remains before the snapshot is taken.
+        # The loss window is snapshot -> migrations -> Android build (up to
+        # 10 min) -> restart -> health; the fence covers exactly that.
+        if db_path.is_file():
+            step("fence", 66, "Pausing database writes for the update…",
+                 log_line="Setting write fence and draining in-flight writers")
+            write_fence.clear_refused_writes()
+            write_fence.set_write_fence(job_id)
+            _drain_writers(db_path)
+            step("fence", 67, "Database writes paused.",
+                 log_line=f"Write fence set for up to "
+                          f"{write_fence.WRITE_FENCE_MAX_MINUTES} minutes")
+
+        # 6. Consistent SQLite backup, taken as late as possible (#102 review):
         # the server keeps serving while the tag is fetched and dependencies
         # install, and anything it commits after the snapshot is reverted by a
         # rollback. Nothing before this point touches the database, so a
@@ -382,7 +442,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             step("backup", 72, "Database backup verified.",
                  log_line=f"Consistent backup saved to {backup_file}")
 
-        # 6. Database migrations
+        # 7. Database migrations
         if db_path.is_file():
             step("migrations", 78, "Running database migrations…",
                  log_line="Verifying SQLite migrations")
@@ -412,7 +472,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                 _append_log(state, 
                     f"post-migration write watch unavailable: {_dv_exc}")
 
-        # 7. Conditional Android APK rebuild (preserving signing key!)
+        # 8. Conditional Android APK rebuild (preserving signing key!)
         if (android_dir / "build.json").is_file() and keystore_path.is_file():
             diff = _run_cmd(
                 ["git", "-C", str(repo), "diff", "--name-only", prev_rev, target_rev, "--", "web", "android"],
@@ -440,7 +500,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         if keystore_before is not None and _file_sha256(keystore_path) != keystore_before:
             raise RuntimeError("Android signing key checksum changed unexpectedly.")
 
-        # 8. Service restart (executable + literal args, shell=False by design)
+        # 9. Service restart (executable + literal args, shell=False by design)
         if restart_cmd:
             step("restart", 92, "Restarting Troubadour service…",
                  log_line="Restarting application service")
@@ -449,13 +509,17 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                 raise RuntimeError(f"service restart failed: {(rc.stderr or rc.stdout).strip()[:200]}")
             restarted = True
 
-        # 9. Health verification
+        # 10. Health verification
         if not skip_health and health_url:
             step("health_check", 96, "Verifying server health…",
                  log_line=f"Checking health endpoint {health_url}")
             if not _wait_health(health_url, health_timeout):
                 raise RuntimeError("Updated server failed health check within timeout.")
 
+        # Health passed: the new server is serving, so the fence comes down
+        # now (#97). Writes refused during the update were never applied,
+        # and the record in state says so.
+        _release_fence(state)
         state["status"] = "succeeded"
         state["phase"] = "completed"
         state["progress"] = 100
@@ -598,6 +662,11 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             except Exception as rb_srv_exc:  # noqa: BLE001
                 rollback_errors.append(f"rollback service restart error: {rb_srv_exc}")
 
+        # The database is restored and the old code is serving again, so
+        # the fence comes down now (#97) -- never before the DB restore.
+        # Writes refused during the update were never applied, and the
+        # record in state says how many there were.
+        _release_fence(state)
         state["finished_at"] = time.time()
         if rollback_errors:
             state["status"] = "failed"

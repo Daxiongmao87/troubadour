@@ -570,7 +570,7 @@ function openBrowserAppModal(info) {
   ]);
 }
 
-function _confirmServerUpdate(rel, onConfirm) {
+function _confirmServerUpdate(rel, maxFenceMinutes, onConfirm) {
   const p1 = el('p', 'update-modal__copy',
     `Update this server to v${rel.version}? Troubadour will back up your `
     + 'database, install the verified release, run migrations, and restart '
@@ -579,7 +579,18 @@ function _confirmServerUpdate(rel, onConfirm) {
     'Expect a brief interruption while the server restarts. If health '
     + 'verification fails, the updater rolls back automatically while '
     + 'preserving your configuration, data, and Android signing keys.');
-  _openUpdateModal('Confirm server update', [p1, p2], [
+  /* #97: the write fence is an availability decision -- the owner must
+     see the pause and its bound BEFORE clicking Update, not discover it
+     from refused writes. The bound comes from the server, so the screen
+     and the enforcer share one constant. */
+  const bound = Number(maxFenceMinutes) > 0 ? Number(maxFenceMinutes) : 20;
+  const p3 = el('p', 'field__hint',
+    `Writes will be paused for up to ${bound} minutes while the update `
+    + 'runs (from the database backup until the new version passes its '
+    + 'health check). Chats and background work attempted during the pause '
+    + 'are refused with a clear error and can be retried after -- nothing '
+    + 'is applied and then reverted.');
+  _openUpdateModal('Confirm server update', [p1, p2, p3], [
     {
       label: `Update to v${rel.version}`,
       cls: 'btn btn--primary update-modal__btn',
@@ -674,6 +685,23 @@ function systemSettingsGroup() {
       track.appendChild(fill);
       box.append(head, track);
       if (job.message) box.appendChild(el('p', 'field__hint', job.message));
+      /* #97: while the fence is set, say writes are paused and since
+         when; after it releases, the job state records the window and
+         how many writes were refused (never applied, nothing spooled). */
+      if (data.write_fence && data.write_fence.fenced_at) {
+        const since = new Date(data.write_fence.fenced_at * 1000).toLocaleTimeString();
+        box.appendChild(el('p', 'field__hint',
+          `Writes paused since ${since} (up to ${data.write_fence_max_minutes || 20} minutes). `
+          + 'Attempts during the pause are refused with a clear error and can be retried after.'));
+      } else if (job.write_fence && job.write_fence.fenced_at) {
+        const mins = Math.max(1, Math.round(
+          ((job.write_fence.released_at || job.write_fence.fenced_at) - job.write_fence.fenced_at) / 60));
+        const refused = job.write_fence.writes_refused || 0;
+        box.appendChild(el('p', 'field__hint',
+          `Writes were paused for ${mins} minute${mins === 1 ? '' : 's'}; `
+          + `${refused} write${refused === 1 ? '' : 's'} refused during the pause `
+          + '(never applied, nothing spooled).'));
+      }
       if (job.error) {
         const err = el('p', 'field__hint sys-update__err', job.error);
         box.appendChild(err);
@@ -702,7 +730,7 @@ function systemSettingsGroup() {
       const updBtn = el('button', 'btn btn--sm btn--primary', 'Update server');
       updBtn.type = 'button';
       updBtn.disabled = active;
-      updBtn.onclick = () => _confirmServerUpdate(rel, async () => {
+      updBtn.onclick = () => _confirmServerUpdate(rel, data.write_fence_max_minutes, async () => {
         updBtn.disabled = true;
         try {
           await api('/api/system/updates/apply', {

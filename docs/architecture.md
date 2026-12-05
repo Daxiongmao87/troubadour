@@ -227,6 +227,31 @@ service restart, `/healthz` verification, and automatic git + database rollback
 on failure with redacted state/logs. Unsupported installations receive safe
 manual update instructions instead of attempting an in-place mutation.
 
+Write fence (#97): before the backup, the updater sets a fence
+(`<update_dir>/write-fence.json`: job id, start, bound, child pid) and drains
+in-flight writers with a bounded `BEGIN IMMEDIATE`, so no write acknowledged
+before the snapshot can be reverted by a rollback. While the fence is active
+every `Store` write method (all 110, via the `_rolls_back` choke point)
+refuses with `WriteFencedError` -- never applied, never spooled -- and the
+HTTP edge answers 503 with `Retry-After`. The fence is refused, not queued:
+a durable spool-and-replay queue across a server restart (ordering,
+conflicts, expiry) was judged a larger build than the guarantee needs.
+The bound is 20 minutes (dependencies 300 s + migrations 120 s + Android
+build 600 s + restart 60 s + health 30 s + margin), one constant
+(`WRITE_FENCE_MAX_MINUTES`) shared by the enforcer and the Settings screen,
+which states the pause before the owner clicks Update. The fence releases
+after the health check passes, or after rollback completes on failure;
+a SIGKILLed child leaves a fence that goes stale as soon as its pid is gone,
+and the TTL bounds it even if the pid were reused. Each refused write is
+counted, and the job state records the window and the count, so the failure
+path can say what was fenced, for how long, and that nothing was spooled.
+Boot-time schema/heal writes are exempt from the fence: a server restarting
+mid-update must be able to heal its own interrupted turns or it can never
+pass its health check, and the heals are idempotent, so a rollback that
+reverts them loses nothing. The pre-rollback archive + warning stays as the
+backstop for anything the fence cannot cover (a write that slipped through
+before the fence was set, a crashed fence, a writer outside the Store).
+
 ## Front end
 
 `web/` is a set of classic scripts loaded in order from `index.html` (shell,

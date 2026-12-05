@@ -28,6 +28,7 @@ from .storage.base import (  # noqa: F401  (re-exported: callers import these he
     MEMORY_NAMES,
     StoreError,
     TERMINAL_EVENT_TYPES,
+    WriteFencedError,
     _FEED_COLS,
     _FEED_SCHEMA,
     _rolls_back,
@@ -65,7 +66,15 @@ class Store(SchemaMixin, AccountsMixin, InvitesMixin, SettingsMixin, ChatsMixin,
         # the dead thread's connection.
         self._conns: list = []
         self._conns_lock = threading.Lock()
-        self._create_schema(migrate_only=migrate_only)
+        # #97: boot-time schema/heal writes are exempt from the write fence
+        # (see _rolls_back): a server restarting mid-update must be able to
+        # heal its own interrupted turns or it can never pass its health
+        # check. Set for _create_schema only, then cleared.
+        self._fence_exempt = True
+        try:
+            self._create_schema(migrate_only=migrate_only)
+        finally:
+            self._fence_exempt = False
         self._restrict_files()
 
     def _restrict_files(self):

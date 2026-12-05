@@ -13,6 +13,7 @@ import hmac
 import re
 import secrets
 import sqlite3
+import time
 
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -73,6 +74,26 @@ OUT_OF_TURN_EVENT_TYPES = ("notice",)
 
 class StoreError(RuntimeError):
     """Raised for store-level failures (auth, not-found, persistence)."""
+
+
+class WriteFencedError(RuntimeError):
+    """A write refused because an update's write fence is active (#97).
+
+    The write was refused, never applied: nothing was written and then
+    reverted, and nothing was spooled for later. ``retry_after_s`` is
+    how long the caller should wait before retrying (seconds until the
+    fence's bound); the HTTP edge maps this to 503 + Retry-After.
+
+    Deliberately NOT a StoreError: route handlers catch StoreError and
+    answer 400, which would swallow a fence refusal into a validation
+    error. A refused write is not a bad request -- the request is fine,
+    the server is briefly not accepting writes -- so it must reach the
+    app-level handler that answers 503.
+    """
+
+    def __init__(self, message: str, *, retry_after_s: int = 60):
+        super().__init__(message)
+        self.retry_after_s = max(1, int(retry_after_s))
 
 
 #: How stale ``users.last_seen`` may get before a request refreshes it.
@@ -142,10 +163,38 @@ def _rolls_back(fn):
     THIS thread's transaction back on any raise, then re-raise: the
     caller still sees the original error, and rollback on a clean
     connection is a no-op. Apply to every method that writes.
+
+    #97: also the write fence's enforcement seam. Before a write method
+    runs any SQL, an active fence refuses it with WriteFencedError --
+    never applied, never spooled. The check is lazy (``server.write_fence``
+    is imported here, never at module top: storage/base.py must not
+    import the updater package at import time) and fail-open only when
+    the fence module itself cannot be imported at all. Boot-time
+    schema/heal writes are exempt (``self._fence_exempt``, set while
+    Store.__init__ runs _create_schema): a restarted server must be
+    able to heal its own interrupted turns or it can never pass its
+    health check, and the heals are idempotent, so a rollback that
+    reverts them loses nothing -- the next boot re-heals.
     """
 
     @functools.wraps(fn)
     def inner(self, *a, **k):
+        if not getattr(self, "_fence_exempt", False):
+            try:
+                from server import write_fence as _fence
+            except ImportError:
+                _fence = None
+            if _fence is not None:
+                fence = _fence.write_fence_active()
+                if fence is not None:
+                    _fence.note_refused_write()
+                    retry = int(float(fence.get("fence_until") or 0) - time.time())
+                    raise WriteFencedError(
+                        "Writes are paused while the server updates "
+                        f"(job {fence.get('job_id')}); this write was refused, "
+                        "not applied -- retry after the update completes.",
+                        retry_after_s=retry if retry > 0 else 60,
+                    )
         try:
             return fn(self, *a, **k)
         except BaseException:
