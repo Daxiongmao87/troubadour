@@ -356,6 +356,52 @@ def test_indicators_refresh_on_lifecycle() -> None:
           "bindUpdateIndicatorRefresh();" in hdr, hdr[:120])
 
 
+def test_restore_keeps_open_connections_writing() -> None:
+    """#102 review: rollback restored the snapshot by swapping the database
+    file and deleting its WAL while the server still held connections. Those
+    connections kept the old, unlinked file, so a write the server committed
+    after the restore was acknowledged and then gone. The restore now writes
+    the snapshot through the live file, so a held-open connection sees the
+    restored data and its later writes land in the restored database."""
+    import sqlite3
+    from server import updater
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        db = d / "troubadour.db"
+        c = sqlite3.connect(db)
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("CREATE TABLE notes(body TEXT)")
+        c.execute("INSERT INTO notes VALUES ('before update')")
+        c.commit()
+        server = sqlite3.connect(db, timeout=5)  # the running server's handle
+        server.execute("SELECT count(*) FROM notes").fetchone()
+        snap = updater.backup_database(db, d / "backup.db")
+        c.execute("CREATE TABLE migrated(x)")  # a migration the rollback reverts
+        c.commit()
+        c.close()
+        server.execute("INSERT INTO notes VALUES ('during update')")
+        server.commit()
+        watch = sqlite3.connect(db, timeout=5)
+        try:
+            updater.restore_database(snap, db, watch)
+        finally:
+            watch.close()
+        server.execute("INSERT INTO notes VALUES ('after rollback')")
+        server.commit()
+        server.close()
+        fresh = sqlite3.connect(db)
+        try:
+            rows = [r[0] for r in fresh.execute("SELECT body FROM notes")]
+            tables = {r[0] for r in fresh.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            fresh.close()
+    check("restore reverts the migration and the in-update write",
+          "migrated" not in tables and "during update" not in rows, f"{tables} {rows}")
+    check("a write by a connection held across the restore survives it",
+          rows == ["before update", "after rollback"], str(rows))
+
+
 def main() -> int:
     test_lock_released_when_setup_raises()
     test_verify_tag_omits_empty_signers_arg()
@@ -367,6 +413,7 @@ def main() -> int:
     test_job_log_lines_bounded_before_append()
     test_backup_taken_just_before_migrations()
     test_indicators_refresh_on_lifecycle()
+    test_restore_keeps_open_connections_writing()
     bad = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0

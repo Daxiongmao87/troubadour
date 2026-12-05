@@ -560,21 +560,42 @@ def db_data_version(conn: sqlite3.Connection) -> int | None:
     return int(row[0]) if row and row[0] is not None else None
 
 
-def restore_database(backup_path: Path, db_path: Path) -> None:
-    """Restore a consistent SQLite backup atomically, clearing stale WAL sidecars."""
+def restore_database(backup_path: Path, db_path: Path,
+                     conn: sqlite3.Connection | None = None) -> None:
+    """Restore a consistent SQLite backup INTO the live database file.
+
+    The server keeps its own connections open while a rollback runs, so the
+    file must not be swapped underneath it (#102 review). Replacing it with
+    ``os.replace`` and deleting the WAL left those connections on the old,
+    unlinked inode: measured here, a write the server committed after such a
+    swap was acknowledged and then absent from the restored database. SQLite's
+    backup API writes the snapshot through the live file's own locks instead,
+    so open connections read the restored pages on their next transaction and
+    any later write lands in the restored database, not in a ghost file.
+
+    ``conn`` is an already-open connection to ``db_path`` to use as the
+    destination (the caller's write watch); one is opened when it is None. The
+    copy waits up to 30 s for the server's write lock.
+    """
     if not backup_path.is_file():
         raise UpdateError(f"backup file missing: {backup_path}")
-    tmp_restore = db_path.with_suffix(".db.restore")
-    shutil.copy2(str(backup_path), str(tmp_restore))
-    os.chmod(tmp_restore, 0o600)
-    os.replace(tmp_restore, db_path)
-    for suffix in ("-wal", "-shm"):
-        sidecar = Path(str(db_path) + suffix)
-        if sidecar.exists():
-            try:
-                sidecar.unlink()
-            except OSError:
-                pass
+    if not db_path.is_file():
+        # Nothing live to protect: place the snapshot as the database file.
+        tmp_restore = db_path.with_suffix(".db.restore")
+        shutil.copy2(str(backup_path), str(tmp_restore))
+        os.chmod(tmp_restore, 0o600)
+        os.replace(tmp_restore, db_path)
+        return
+    own = conn is None
+    dst = sqlite3.connect(str(db_path), timeout=30.0) if own else conn
+    src = sqlite3.connect(backup_path.resolve().as_uri() + "?mode=ro", uri=True,
+                          timeout=30.0)
+    try:
+        src.backup(dst)
+    finally:
+        src.close()
+        if own:
+            dst.close()
 
 
 def require_signed_tags() -> bool:

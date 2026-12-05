@@ -493,23 +493,39 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             except Exception as rb_git_exc:  # noqa: BLE001
                 rollback_errors.append(f"git rollback error: {rb_git_exc}")
         if db_mutated and backup_file is not None and backup_file.is_file() and db_path.parent.exists():
-            # Before overwriting, check whether the running server committed
-            # anything after the snapshot. If it did, rollback is a data-loss
-            # event, so archive the live database first and record it: silently
-            # reverting acknowledged writes is the failure this guards (#52
-            # review). Full quiesce of writers is a larger design change; this
-            # makes the loss visible and reversible instead of silent.
+            # The server is still running here and keeps its connections open,
+            # so the snapshot is restored INTO the live file through SQLite's
+            # backup API (#102 review): swapping the file underneath it let the
+            # server acknowledge writes into an unlinked copy that vanished.
+            # Before that, anything the server committed after migrations is
+            # reverted by the restore, so archive the live database first and
+            # say so (#52 review). When the write watch is unavailable the
+            # answer is unknown, and unknown is archived too. The archive is
+            # re-taken if a write lands while it is being copied; the
+            # remaining gap is the moment between the last check and the
+            # restore taking the write lock.
             try:
-                v_now = updater.db_data_version(_db_watch) if _db_watch else None
                 v_at = state.get("db_version_after_migrations")
-                if v_at is not None and v_now is not None and v_now != v_at:
+                v_now = updater.db_data_version(_db_watch) if _db_watch else None
+                if v_at is None or v_now is None or v_now != v_at:
                     live = updater.update_dir() / "backups" / job_id / "pre-rollback-live.db"
-                    updater.backup_database(db_path, live)
+                    for _attempt in range(3):
+                        updater.backup_database(db_path, live)
+                        v_after = updater.db_data_version(_db_watch) if _db_watch else None
+                        if v_after is None or v_after == v_now:
+                            break
+                        v_now = v_after
                     state["pre_rollback_backup"] = str(live)
-                    warn = (
-                        "Database writes landed after the update's migrations while "
-                        "the update was still running; they are reverted by this "
-                        f"rollback and preserved at {live} for manual recovery.")
+                    if v_at is not None and v_now is not None:
+                        warn = (
+                            "Database writes landed after the update's migrations while "
+                            "the update was still running; they are reverted by this "
+                            f"rollback and preserved at {live} for manual recovery.")
+                    else:
+                        warn = (
+                            "Could not tell whether the server wrote to the database "
+                            "during the update; anything it wrote is reverted by this "
+                            f"rollback and the live database was preserved at {live}.")
                     rollback_warnings.append(warn)
                     _append_log(state, f"Data-loss warning: {warn}")
             except Exception as ver_exc:  # noqa: BLE001
@@ -517,7 +533,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                 _append_log(state, 
                     f"post-backup write check unavailable: {ver_exc}")
             try:
-                updater.restore_database(backup_file, db_path)
+                updater.restore_database(backup_file, db_path, _db_watch)
                 _append_log(state, "Restored consistent database backup")
             except Exception as rb_exc:  # noqa: BLE001
                 rollback_errors.append(f"DB restore failed: {rb_exc}")
