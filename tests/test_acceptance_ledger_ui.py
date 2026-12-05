@@ -131,6 +131,11 @@ def run():
                     check(f"{width} {theme}: the evidence disclosure shows real output",
                           row.get_by_text(MARKER, exact=True).is_visible())
                     good = row.get_by_role("button", name="Good")
+                    check(f"{width} {theme}: the mark buttons name the "
+                          "project they mark",
+                          good.count() == 1
+                          and good.first.get_attribute("aria-label")
+                          == "Good: Second import")
                     check(f"{width} {theme}: marking good updates the rate line",
                           good.count() == 1)
                     if good.count():

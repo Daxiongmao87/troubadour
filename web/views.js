@@ -598,6 +598,10 @@ function appendAcceptanceLedger(sec, data) {
     ['good', 'reopened', 'overclaimed'].forEach((mark) => {
       const btn = el('button', 'btn btn--sm btn--ghost',
         mark[0].toUpperCase() + mark.slice(1));
+      /* the same three buttons repeat on every row: name each one with
+         its project so a screen reader hears which acceptance it marks. */
+      btn.setAttribute('aria-label',
+        `${mark[0].toUpperCase() + mark.slice(1)}: ${a.title || 'Project'}`);
       btn.setAttribute('aria-pressed', String(a.mark === mark));
       if (a.mark === mark) btn.classList.add('acceptance-mark--active');
       btn.onclick = async () => {
