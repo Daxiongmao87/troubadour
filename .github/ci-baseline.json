@@ -1,0 +1,78 @@
+{
+ "_about": "Failures main already has (issue #77; test_matrix_ui.py fails on main intermittently, issue #60). scripts/ci_gate.py reads this file from the pull request's base branch; remove an entry in the PR that fixes it. Empty means main is green.",
+ "suites": {
+  "test_feed_signal.py": {
+   "failed": [
+    "(exited non-zero)",
+    "control",
+    "cron digest stored"
+   ],
+   "min_pass": 28
+  },
+  "test_persona.py": {
+   "failed": [
+    "(exited non-zero)",
+    "cron run targets the anchor, not the newer chat",
+    "scheduled turn landed on the anchor chat"
+   ],
+   "min_pass": 34
+  },
+  "test_proactive.py": {
+   "failed": [
+    "(exited non-zero)",
+    "cron-completion digest feed row"
+   ],
+   "min_pass": 39
+  },
+  "test_project_acceptance.py": {
+   "failed": [
+    "(exited non-zero)",
+    "9b. the same transition with nobody watching"
+   ],
+   "min_pass": 39
+  },
+  "test_project_manager.py": {
+   "failed": [
+    "(exited non-zero)",
+    "one 'ready for your review' Feed row, from the submission 0",
+    "only state ended it",
+    "stint 2 ends in a done CLAIM and the manager is woken to verify it Project 1 \"write the report\" is w",
+    "the manager SAW the worker's report and the reason in its request ched its stint ca",
+    "the manager submits",
+    "the stakeholder's accept makes it done",
+    "the submission's summary is the project's final report report.md is written at /work/report.md."
+   ],
+   "min_pass": 5
+  },
+  "test_settings_window.py": {
+   "failed": [
+    "(exited non-zero)",
+    "5c discovery fills an unset chain and is written through"
+   ],
+   "min_pass": 19
+  },
+  "test_matrix_ui.py": {
+   "failed": [
+    "(exited non-zero)",
+    "suite ran without crash"
+   ],
+   "min_pass": 0
+  },
+  "test_proactive_ui.py": {
+   "failed": [
+    "(exited non-zero)",
+    "cron"
+   ],
+   "min_pass": 44
+  }
+ },
+ "bandit": {
+  "B108|sandboxctl/desktop_sessions.py|chrome_dir=f\"/tmp/tb-chrome-{dnum}\",": 1,
+  "B108|sandboxctl/desktop_sessions.py|firefox_dir=f\"/tmp/tb-ff-{dnum}\",": 1,
+  "B108|sandboxctl/desktop_sessions.py|home_dir=f\"/tmp/tb-home-{dnum}\",": 1,
+  "B108|sandboxctl/desktop_sessions.py|runtime_dir=f\"/tmp/tb-run-{dnum}\",": 1,
+  "B108|sandboxctl/desktop_sessions.py|tmp_dir=f\"/tmp/tb-tmp-{dnum}\",": 1,
+  "B108|sandboxctl/desktop_sessions.py|xauth=f\"/tmp/tb-xauth-{dnum}\",": 1,
+  "B608|server/storage/chats.py|\"SELECT c.id, c.title, c.kind, COALESCE(c.internal, 0) AS internal, \"": 1
+ }
+}

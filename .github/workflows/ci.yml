@@ -54,6 +54,8 @@ jobs:
   tests-fast:
     name: tests (no browser)
     runs-on: ubuntu-24.04
+    outputs:
+      results: ${{ steps.results.outputs.results }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,6 +72,14 @@ jobs:
           J: "4"
           RETRIES: "1"
         run: python tests/run_all.py --fast "$RUNNER_TEMP/run-fast"
+      # Per-suite results for the "CI no new failures" job (scripts/ci_gate.py).
+      - name: Hand the results to the gate
+        id: results
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/run-fast/results.json"
+          [ -f "$f" ] || exit 0
+          { echo 'results<<RESULTS_EOF'; python -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' "$f"; echo RESULTS_EOF; } >> "$GITHUB_OUTPUT"
       - name: Keep the logs when something failed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -81,6 +91,8 @@ jobs:
   tests-browser:
     name: tests (browser)
     runs-on: ubuntu-24.04
+    outputs:
+      results: ${{ steps.results.outputs.results }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,6 +115,14 @@ jobs:
           J: "4"
           RETRIES: "1"
         run: python tests/run_all.py --browser "$RUNNER_TEMP/run-browser"
+      # Per-suite results for the "CI no new failures" job (scripts/ci_gate.py).
+      - name: Hand the results to the gate
+        id: results
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/run-browser/results.json"
+          [ -f "$f" ] || exit 0
+          { echo 'results<<RESULTS_EOF'; python -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' "$f"; echo RESULTS_EOF; } >> "$GITHUB_OUTPUT"
       - name: Keep the logs when something failed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -126,3 +146,55 @@ jobs:
           test "${{ needs.docs.result }}" = success
           test "${{ needs.tests-fast.result }}" = success
           test "${{ needs.tests-browser.result }}" = success
+
+  # The merge gate while main is red (issue #83): fails on any failure main does
+  # not already have. .github/ci-baseline.json is read from the pull request's
+  # base, never from the pull request, so a pull request cannot widen it. Once
+  # main is green the baseline is empty, and `CI ok` plus `static analysis` can
+  # be required directly in place of this job.
+  gate:
+    name: CI no new failures
+    if: always()
+    needs: [lint, docs, tests-fast, tests-browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The baseline as it stands on the base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: base
+          sparse-checkout: .github/ci-baseline.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Lint and docs pass (they pass on main)
+        run: |
+          echo "lint=${{ needs.lint.result }} docs=${{ needs.docs.result }}"
+          test "${{ needs.lint.result }}" = success
+          test "${{ needs.docs.result }}" = success
+      - name: Bandit, as the static analysis job runs it
+        run: |
+          pip install bandit==1.9.4
+          bandit -q -r server agentcore sandboxctl scripts -ll -f json -o "$RUNNER_TEMP/bandit.json" || true
+      - name: No failure that main does not have
+        env:
+          FAST: ${{ needs.tests-fast.outputs.results }}
+          BROWSER: ${{ needs.tests-browser.outputs.results }}
+        run: |
+          baseline=base/.github/ci-baseline.json
+          if [ ! -f "$baseline" ]; then
+            # Only the pull request that adds the file meets this: its base has none yet.
+            echo "::warning::the base branch has no .github/ci-baseline.json yet; using this pull request's copy"
+            baseline=.github/ci-baseline.json
+          fi
+          [ -z "$FAST" ] || printf '%s' "$FAST" > "$RUNNER_TEMP/fast.json"
+          [ -z "$BROWSER" ] || printf '%s' "$BROWSER" > "$RUNNER_TEMP/browser.json"
+          python scripts/ci_gate.py "$baseline" \
+            --fast "$RUNNER_TEMP/fast.json" --browser "$RUNNER_TEMP/browser.json" \
+            --bandit "$RUNNER_TEMP/bandit.json"

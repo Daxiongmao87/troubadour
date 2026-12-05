@@ -3,24 +3,13 @@ name: Android
 # The J13 journey (docs/journeys/J13-android-app.json) on a real Android 14
 # emulator: android/qa/j13_check.py drives a test-only APK against private
 # test servers on the runner. android/qa/README.md says how to run it locally.
+# It reports on every pull request so it can be a required check: when nothing
+# below changed, the job passes in seconds without building or booting anything
+# (a required check that a path filter skips would stay pending forever).
 on:
   pull_request:
-    paths:
-      - "android/**"
-      - "web/**"
-      - "docs/journeys/J13-android-app.json"
-      - "scripts/build_android.sh"
-      - "scripts/android_stamp.py"
-      - ".github/workflows/android.yml"
   push:
     branches: [main]
-    paths:
-      - "android/**"
-      - "web/**"
-      - "docs/journeys/J13-android-app.json"
-      - "scripts/build_android.sh"
-      - "scripts/android_stamp.py"
-      - ".github/workflows/android.yml"
   workflow_dispatch:
 
 permissions:
@@ -39,7 +28,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2   # on a pull request HEAD^1 is the base: HEAD is the PR's merge commit
+      - name: Did anything the journey depends on change?
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A push compares with the commit main was at before it (one push can carry
+          # several commits). Whenever the comparison cannot be made, walk the journey.
+          base=HEAD^1
+          if [ "$EVENT" = push ]; then
+            base="$BEFORE"
+            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$base" || base=""
+          fi
+          if [ "$EVENT" = workflow_dispatch ] || [ -z "$base" ] \
+             || ! changed=$(git diff --name-only "$base" HEAD); then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "$changed"
+          if echo "$changed" | grep -qE '^(android/|web/|docs/journeys/J13-android-app\.json$|scripts/build_android\.sh$|scripts/android_stamp\.py$|\.github/workflows/android\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing under android/, web/ or the J13 files changed: the emulator journey is not needed." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.changes.outputs.run == 'true'
         with:
           python-version: "3.12"
           cache: pip
@@ -48,6 +63,7 @@ jobs:
       # The emulator needs hardware acceleration. GitHub's Linux runners have
       # /dev/kvm, but only root can open it until a udev rule opens it up.
       - name: Open /dev/kvm to the runner user
+        if: steps.changes.outputs.run == 'true'
         run: |
           if [ ! -e /dev/kvm ]; then
             echo "::error::This runner has no /dev/kvm, so the emulator cannot run. Use a Linux runner with KVM (android/qa/README.md)."
@@ -65,12 +81,14 @@ jobs:
       # restore and save are separate steps so a run whose journey fails
       # still saves what it built.
       - name: Restore the Android images
+        if: steps.changes.outputs.run == 'true'
         id: images
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/android-images
           key: android-images-${{ hashFiles('android/build.Dockerfile', 'android/qa/emulator.Dockerfile') }}
       - name: Load or build the Android images
+        if: steps.changes.outputs.run == 'true'
         run: |
           dir="$RUNNER_TEMP/android-images"
           # Docker's data dir holds the loaded images (10 GB) and the emulator's
@@ -98,13 +116,14 @@ jobs:
           docker image ls 'troubadour-android-*'
           df -h /
       - name: Save the Android images
-        if: steps.images.outputs.cache-hit != 'true'
+        if: steps.images.outputs.cache-hit != 'true' && steps.changes.outputs.run == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/android-images
           key: ${{ steps.images.outputs.cache-primary-key }}
 
       - name: Restore the Gradle cache
+        if: steps.changes.outputs.run == 'true'
         id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -112,11 +131,13 @@ jobs:
           key: android-gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle.properties') }}
 
       - run: pip install -r requirements-dev.txt
+        if: steps.changes.outputs.run == 'true'
 
       # A test-only APK: WebView debugging on (so DevTools can drive it) and a
       # throwaway signing key made in this run's temp directory. Neither the
       # APK nor the key is uploaded.
       - name: Build the test APK
+        if: steps.changes.outputs.run == 'true'
         env:
           TB_ANDROID_WEBVIEW_DEBUG: "1"
           TB_ANDROID_REUSE_IMAGE: "1"
@@ -125,13 +146,14 @@ jobs:
           TROUBADOUR_ANDROID_CACHE="$RUNNER_TEMP/gradle-cache" \
             scripts/build_android.sh
       - name: Save the Gradle cache
-        if: steps.gradle.outputs.cache-hit != 'true'
+        if: steps.gradle.outputs.cache-hit != 'true' && steps.changes.outputs.run == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gradle-cache
           key: ${{ steps.gradle.outputs.cache-primary-key }}
 
       - name: Walk J13 on the emulator
+        if: steps.changes.outputs.run == 'true'
         id: j13
         run: |
           start=$(date +%s)
@@ -144,11 +166,11 @@ jobs:
           done
 
       - name: Verdicts
-        if: always()
+        if: always() && steps.changes.outputs.run == 'true'
         run: python android/qa/j13_summary.py "$RUNNER_TEMP/j13" "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the verdicts and screenshots
-        if: always()
+        if: always() && steps.changes.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: j13-emulator

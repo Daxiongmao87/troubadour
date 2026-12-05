@@ -68,8 +68,8 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
 
 ## Continuous integration
 
-Every pull request runs these checks (see `.github/workflows/`); all of them must be green
-to merge:
+Every pull request runs these checks (see `.github/workflows/`). The required ones are listed in
+`.github/rulesets/main.json`:
 
 | Check | What it does | Run it locally |
 |---|---|---|
@@ -78,6 +78,7 @@ to merge:
 | `tests (no browser)` | every suite that needs no Chromium | `python3 tests/run_all.py --fast` |
 | `tests (browser)` | the pixel and journey suites in headless Chromium | `python3 tests/run_all.py --browser` |
 | `CI ok` | one status that is green only when the four above are | |
+| `CI no new failures` | fails on any failure main does not already have (below) | `python3 scripts/ci_gate.py .github/ci-baseline.json --fast OUT/results.json` |
 | `secrets` | gitleaks over the whole history (allowlist: `.gitleaks.toml`) | `gitleaks git .` |
 | `dependencies` | `pip-audit` on the pinned `requirements.txt`; also runs weekly | `pip-audit -r requirements.txt --no-deps` |
 | `static analysis` | bandit at medium and above | `bandit -r server agentcore sandboxctl scripts -ll` |
@@ -85,17 +86,26 @@ to merge:
 | `Analyze (...)` | CodeQL for Python and JavaScript | |
 | `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) | |
 
-The `Android emulator journey (J13)` check (`.github/workflows/android.yml`) runs only on pull
-requests and pushes to `main` that touch `android/`, `web/`, `docs/journeys/J13-android-app.json`,
-`scripts/build_android.sh`, `scripts/android_stamp.py` or the workflow itself. It builds a
+**While main is red.** Main fails some suites and Bandit findings today (issue #77), so `CI ok`
+and `static analysis` cannot be required yet. The rule meanwhile is that a pull request may not
+add a failure: `CI no new failures` (`scripts/ci_gate.py`) compares each suite's FAIL names and
+each Bandit finding (test id, file and code line, not line number) with
+`.github/ci-baseline.json` as it stands on the base branch, so a pull request cannot widen it.
+A suite main fails must also pass at least as many checks as it does on main, so a suite that
+stops early cannot hide failures. A pull request that fixes a failure removes its entry; the
+job prints what to remove. Once the file is empty, require `CI ok` and `static analysis` in
+`.github/rulesets/main.json` and drop this job.
+
+The `Android emulator journey (J13)` check (`.github/workflows/android.yml`) reports on every
+pull request and push to `main`, and walks the journey only when one touches `android/`, `web/`,
+`docs/journeys/J13-android-app.json`, `scripts/build_android.sh`, `scripts/android_stamp.py` or
+the workflow itself; otherwise it passes without building anything. It builds a
 test-only APK (WebView debugging on, a throwaway signing key that is never uploaded), boots an
 Android 14 emulator on the runner's KVM and walks every J13 edge with `android/qa/j13_check.py`.
 A failed edge fails the check, and so does an edge the harness never reached because a segment
 crashed; an edge the emulator cannot show is listed as not run with its reason, never counted as
 a pass. The job summary has one row per edge, and the `j13-emulator` artifact holds
-`verdicts.json` and the screenshots. It is not in `.github/rulesets/main.json`: a required check
-that a path filter skips stays pending and blocks the PR, so making it required needs that
-settled first. `android/qa/README.md` has the local recipe.
+`verdicts.json` and the screenshots. `android/qa/README.md` has the local recipe.
 
 CI reruns a failed suite once, alone (`RETRIES=1`), and says so loudly if it then passes:
 timing-sensitive suites on a shared runner are the reason, and a suite listed under

@@ -22,13 +22,16 @@
       "parameters": {
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
-          { "context": "CI ok" },
+          { "context": "CI no new failures" },
+          { "context": "lint" },
+          { "context": "docs" },
           { "context": "secrets" },
           { "context": "dependencies" },
-          { "context": "static analysis" },
+          { "context": "dependency review" },
           { "context": "conventional title" },
           { "context": "Analyze (python)" },
-          { "context": "Analyze (javascript-typescript)" }
+          { "context": "Analyze (javascript-typescript)" },
+          { "context": "Android emulator journey (J13)" }
         ]
       }
     }
