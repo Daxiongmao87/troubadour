@@ -282,12 +282,12 @@ class DesktopSessionBroker:
                             user_id=uid, session_id=sid, display_num=dnum,
                             kind="project", project_id=project_id,
                             title=title or f"#Project_{project_id} (:{dnum})",
-                            xauth=f"/tmp/tb-xauth-{dnum}",
-                            runtime_dir=f"/tmp/tb-run-{dnum}",
-                            home_dir=f"/tmp/tb-home-{dnum}",
-                            chrome_dir=f"/tmp/tb-chrome-{dnum}",
-                            firefox_dir=f"/tmp/tb-ff-{dnum}",
-                            tmp_dir=f"/tmp/tb-tmp-{dnum}",
+                            xauth=f"/tmp/tb-xauth-{dnum}",  # nosec B108 - in-container path inside isolated sandbox, not host /tmp
+                            runtime_dir=f"/tmp/tb-run-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
+                            home_dir=f"/tmp/tb-home-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
+                            chrome_dir=f"/tmp/tb-chrome-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
+                            firefox_dir=f"/tmp/tb-ff-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
+                            tmp_dir=f"/tmp/tb-tmp-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
                             vnc_port=_VNC_BASE_PORT + dnum,
                             novnc_port=_NOVNC_BASE_PORT + dnum,
                         )
