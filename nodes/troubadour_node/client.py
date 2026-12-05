@@ -30,6 +30,12 @@ def load_instance_config(config_path: Path | None = None) -> dict:
     return data
 
 
+def node_version(config: dict) -> str:
+    """The version this node reports: its package's, else the daemon's fallback."""
+    version = str(config.get("version") or "").strip()
+    return version or VERSION
+
+
 def _http_json(url: str, body: dict, tls_verify: bool = True, timeout: float = 15.0) -> tuple[int, dict]:
     req = urllib.request.Request(
         url,
@@ -59,8 +65,12 @@ class NodeDaemon:
 
     def __init__(self, server_url: str, name: str | None = None,
                  keystore: NodeKeystore | None = None, tls_verify: bool = True,
-                 heartbeat_s: float = 20.0):
+                 heartbeat_s: float = 20.0, version: str | None = None):
         self.server_url = server_url.rstrip("/")
+        # The release this daemon came from: the downloaded package's instance.json
+        # carries the server's pyproject version (node_version()); VERSION is only
+        # the fallback for a checkout run with no such file.
+        self.version = str(version or VERSION)
         self.name = name or socket.gethostname() or "My computer"
         self.keystore = keystore or NodeKeystore()
         self.tls_verify = tls_verify
@@ -88,7 +98,7 @@ class NodeDaemon:
                 "name": self.name,
                 "os": os_name,
                 "arch": arch,
-                "version": VERSION,
+                "version": self.version,
                 "capabilities": detect_capabilities(),
             },
             tls_verify=self.tls_verify,
@@ -205,7 +215,7 @@ class NodeDaemon:
                 "type": "hello",
                 "os": os_name,
                 "arch": arch,
-                "version": VERSION,
+                "version": self.version,
                 "capabilities": detect_capabilities(),
             })
 
