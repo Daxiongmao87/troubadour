@@ -743,8 +743,18 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
             write_state({**initial, "status": "failed", "phase": "launch",
                          "error": "Could not start the detached updater process."})
             raise UpdateError("Could not start the detached updater process.", code="launch_failed")
-        # Hand off state.json ownership cleanly to the detached child (do not rewrite
-        # state.json here so we never race with or clobber child progress writes).
+        # Persist the launch intent before the lock drops (#52 review): a state
+        # file reading "starting" with pid=null is reconciled only after the
+        # 10 s grace in read_state(), so a parent killed in this window leaves a
+        # job that looks alive-but-stuck to every other reader. Fill the pid
+        # without touching anything else, and only while it is still null, so a
+        # child that has already begun writing progress is never clobbered.
+        try:
+            cur = read_state()
+            if cur.get("job_id") == job_id and cur.get("pid") is None:
+                write_state({**cur, "pid": proc.pid})
+        except Exception:  # noqa: BLE001 - the child is running; never undo that
+            pass
         return {**initial, "pid": proc.pid}
     finally:
         if start_fd is not None:

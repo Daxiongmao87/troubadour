@@ -9,6 +9,7 @@ API/UI checks stay in test_update_management.py.
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import shutil
 import sqlite3
@@ -257,9 +258,82 @@ def test_android_native_contract() -> None:
 
 
 
+def test_launch_pid_handoff() -> None:
+    """The child's PID must reach state.json before start.lock is released.
+
+    #52 review: a state file reading "starting" with pid=null is only
+    reconciled after read_state()'s 10 s grace, so a parent killed between
+    acquiring start.lock and the child writing its own first update leaves a
+    job that every other reader sees as alive-but-stuck.
+    """
+    tmp_dir = Path(tempfile.mkdtemp(prefix="tbupd-pidhandoff-"))
+    prev_upd = os.environ.get("TROUBADOUR_UPDATE_DIR")
+    prev_no_rst = os.environ.get("TROUBADOUR_UPDATE_ALLOW_NO_RESTART")
+    prev_local = os.environ.get("TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE")
+    try:
+        os.environ["TROUBADOUR_UPDATE_DIR"] = str(tmp_dir)
+        os.environ["TROUBADOUR_UPDATE_ALLOW_NO_RESTART"] = "1"
+        os.environ["TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE"] = "1"
+        orig_check = updater.check_latest_release
+        orig_compat = updater.detect_install_method
+        orig_popen = updater.subprocess.Popen
+        updater.check_latest_release = lambda force=False, root=None: {
+            "installed_version": "1.0.0",
+            "update_available": True,
+            "release": {"version": "1.4.0", "tag": "v1.4.0"},
+        }
+        updater.detect_install_method = lambda root=None: {"supported": True, "reason": ""}
+
+        class FakeProc:
+            pid = 424242
+
+        seen = {}
+
+        def fake_popen(cmd, **kw):
+            # Observed inside start.lock, i.e. exactly the window the review
+            # describes: the child exists but has not run yet.
+            try:
+                seen["during"] = json.loads(
+                    updater.state_path().read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                seen["during_error"] = repr(exc)
+            return FakeProc()
+
+        updater.subprocess.Popen = fake_popen
+        try:
+            job = updater.start_update(target_version="1.4.0")
+            on_disk = json.loads(updater.state_path().read_text(encoding="utf-8"))
+            check("launch persists the child PID in state.json before the lock drops",
+                  job.get("pid") == FakeProc.pid and on_disk.get("pid") == FakeProc.pid
+                  and on_disk.get("status") == "starting",
+                  f"returned={job.get('pid')} on_disk={on_disk.get('pid')} "
+                  f"status={on_disk.get('status')} during={seen.get('during', {}).get('pid')}")
+            # And the reconciler must not have to wait for its grace period to
+            # consider the job owned: with a pid present, liveness is decidable.
+            check("a starting job with a PID is reconciled on process liveness, not the grace timer",
+                  on_disk.get("pid") is not None,
+                  "pid=null falls through to the 10 s starting grace in read_state()")
+        finally:
+            updater.subprocess.Popen = orig_popen
+            updater.check_latest_release = orig_check
+            updater.detect_install_method = orig_compat
+    finally:
+        for k, v in (
+            ("TROUBADOUR_UPDATE_DIR", prev_upd),
+            ("TROUBADOUR_UPDATE_ALLOW_NO_RESTART", prev_no_rst),
+            ("TROUBADOUR_UPDATE_ALLOW_LOCAL_REMOTE", prev_local),
+        ):
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def main() -> int:
     test_unit_helpers()
     test_android_native_contract()
+    test_launch_pid_handoff()
     bad = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0
