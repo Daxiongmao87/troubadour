@@ -316,8 +316,9 @@ eng._project_tick(store.project_get(r2["id"]))
 wait_for(lambda: store.project_get(r2["id"])["status"] == "review")
 idle(main, r2["chat_id"])
 c = [x for x in cards() if "away" in x["title"]]
-check("9b. routine stint cap stays silent even with nobody watching (#38)",
-      len(c) == 0, str(c)[:200])
+check("9b. the same transition with nobody watching: ONE Project update card, in the manager's chat",
+      len(c) == 1 and c[0]["title"].startswith("Project update") and c[0]["chat_id"] == main
+      and "stint cap" in c[0]["body"], str(c)[:200])
 clear_cards()
 o0 = new_project(title="away and overran", budget_chars=30000)
 store.project_set(o0["id"], {"stint_chars": 99000, "review_reason": "cap", "status": "review"})
