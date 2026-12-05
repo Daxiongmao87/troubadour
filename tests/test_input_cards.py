@@ -289,9 +289,167 @@ def test_http_and_ui():
         env.stop()
 
 
+SECRET_VALUE = "daxiongmao87@gmail.com:abcd efgh ijkl mnop"
+SECRET_SPEC = {
+    "version": 1,
+    "title": "Store your Gmail app password",
+    "size": "normal",
+    "components": [
+        {
+            "type": "form",
+            "id": "secret_form",
+            "submit_label": "Store secret",
+            "message": "Secret stored",
+            "children": [
+                {"type": "secret_input", "name": "gmail_app",
+                 "label": "Gmail app password",
+                 "hint": "email:abcd efgh ijkl mnop",
+                 "pattern_hint": "lowercase, spaces are part of the value"},
+                {"type": "input", "name": "note", "label": "Note for the agent"},
+            ],
+        },
+    ],
+}
+
+
+def test_secret_input_http_and_ui():
+    """#55: secret_input is vaulted by the browser and never enters events.
+
+    UI submits the password through POST /api/vault, the card settles with
+    ``stored `gmail_app` ``, the event log and server log hold zero copies of
+    the literal, the follow-up model note names the secret only, reload
+    shows the stored name with an empty password field, and an invalid
+    vault name surfaces the server's own error inline without settling.
+    """
+
+    def seed(store, uid, chat):
+        store.settings_put(uid, {"context_window": 32768})
+        store.events_append(chat, "user_message", {"text": "Store my Gmail app password"})
+        store.events_append(chat, "card", {"spec": SECRET_SPEC, "source": "Agent"})
+        store.events_append(chat, "assistant_message", {"text": "Fill in the secret card."})
+
+    steps = [{"content": "Stored — I'll use the Gmail secret when you ask."}]
+    env = Env(seed=seed, steps=steps).start()
+    try:
+        sess = requests.Session()
+        sess.cookies.set("tb_session", env.cookie)
+
+        out = Path(os.environ.get("TB_SHOT_DIR") or tempfile.mkdtemp(prefix="tbsecret55-"))
+        out.mkdir(parents=True, exist_ok=True)
+        with sync_playwright() as pw:
+            br = pw.chromium.launch()
+
+            # Mobile 375px dark: the secret card renders with zero overflow.
+            mctx = br.new_context(viewport={"width": 375, "height": 812}, service_workers="block")
+            mctx.add_cookies([{"name": "tb_session", "value": env.cookie, "url": env.base}])
+            mpg = mctx.new_page()
+            mpg.goto(env.base, wait_until="domcontentloaded")
+            mpg.wait_for_selector(".chat-card input[type='password'][name='gmail_app']", timeout=15000)
+            mpg.evaluate("() => setTheme(true)")
+            mpg.wait_for_timeout(120)
+            ov_m = mpg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
+            mpg.screenshot(path=str(out / "secret-card-375-dark.png"))
+            check("#55 375px dark secret card renders with zero horizontal overflow", ov_m)
+            mctx.close()
+
+            dctx = br.new_context(viewport={"width": 1280, "height": 820}, service_workers="block")
+            dctx.add_cookies([{"name": "tb_session", "value": env.cookie, "url": env.base}])
+            dpg = dctx.new_page()
+            dpg.goto(env.base, wait_until="domcontentloaded")
+            dpg.wait_for_selector(".chat-card input[type='password'][name='gmail_app']", timeout=15000)
+            dpg.fill(".chat-card input[name='gmail_app']", SECRET_VALUE)
+            dpg.fill(".chat-card input[name='note']", "for the gmail login")
+            dpg.locator(".chat-card button", has_text="Store secret").click()
+
+            dpg.wait_for_selector(".chat-card.is-settled .card__settled", timeout=15000)
+            dpg.wait_for_function(
+                "() => document.body.innerText.includes(\"Stored — I'll use the Gmail secret\")",
+                timeout=15000,
+            )
+            badge = dpg.locator(".chat-card .card__settled").inner_text()
+            pw_value = dpg.input_value(".chat-card input[name='gmail_app']")
+            pw_disabled = dpg.locator(".chat-card input[name='gmail_app']").is_disabled()
+            stored_note = dpg.locator(".chat-card .card__stored-note").inner_text()
+            check("#55 submitting a secret card settles with stored name, empty password field",
+                  "stored `gmail_app`" in badge and "Stored `gmail_app`" in stored_note
+                  and pw_value == "" and pw_disabled,
+                  f"badge={badge!r} note={stored_note!r} val={pw_value!r}")
+
+            # The vault holds the name; the event log holds zero copies of the value.
+            vault_names = sess.get(f"{env.base}/api/vault", timeout=10).json()
+            check("#55 vault lists the card-stored secret by name only",
+                  any(n.get("name") == "gmail_app" for n in vault_names.get("names", [])),
+                  str(vault_names)[:120])
+            evs_after = sess.get(f"{env.base}/api/chats/{env.chat}/events", timeout=10).json()
+            blob = json.dumps(evs_after, ensure_ascii=False)
+            check("#55 full scan of chat events finds zero copies of the submitted literal",
+                  SECRET_VALUE not in blob)
+            action = next(e for e in evs_after if e["type"] == "card_action")
+            payload = action.get("payload") or {}
+            check("#55 card_action event records stored name only, no value",
+                  payload.get("stored_secrets") == ["gmail_app"]
+                  and payload.get("values") == {"note": "for the gmail login"}
+                  and SECRET_VALUE not in json.dumps(payload), str(payload)[:200])
+            um = [e for e in evs_after if e["type"] == "user_message"][-1]
+            note = (um.get("payload") or {}).get("note") or ""
+            check("#55 follow-up model note names the secret and never the value",
+                  "User stored secret 'gmail_app'" in note and SECRET_VALUE not in note,
+                  note[:160])
+            server_log = (env.tmp / "server.log").read_text(errors="replace")
+            check("#55 server log holds no copy of the submitted literal",
+                  SECRET_VALUE not in server_log)
+
+            # Reload: the card stays settled, the password field stays empty.
+            dpg.reload(wait_until="domcontentloaded")
+            dpg.wait_for_selector(".chat-card.is-settled .card__settled", timeout=15000)
+            check("#55 reload shows stored name with an empty password field",
+                  "stored `gmail_app`" in dpg.locator(".chat-card .card__settled").inner_text()
+                  and dpg.input_value(".chat-card input[name='gmail_app']") == ""
+                  and dpg.locator(".chat-card input[name='gmail_app']").is_disabled())
+            br.close()
+    finally:
+        env.stop()
+
+    # Invalid vault name: the server's own error surfaces inline, nothing settles.
+    bad_spec = json.loads(json.dumps(SECRET_SPEC))
+    bad_spec["components"][0]["children"][0]["name"] = "Bad Name!"
+
+    def seed_bad(store, uid, chat):
+        store.settings_put(uid, {"context_window": 32768})
+        store.events_append(chat, "user_message", {"text": "Store my Gmail app password"})
+        store.events_append(chat, "card", {"spec": bad_spec, "source": "Agent"})
+        store.events_append(chat, "assistant_message", {"text": "Fill in the secret card."})
+
+    env_bad = Env(seed=seed_bad, steps=[]).start()
+    try:
+        with sync_playwright() as pw:
+            br = pw.chromium.launch()
+            ctx = br.new_context(viewport={"width": 1280, "height": 820}, service_workers="block")
+            ctx.add_cookies([{"name": "tb_session", "value": env_bad.cookie, "url": env_bad.base}])
+            pg = ctx.new_page()
+            pg.goto(env_bad.base, wait_until="domcontentloaded")
+            pg.wait_for_selector(".chat-card input[type='password'][name='Bad Name!']", timeout=15000)
+            pg.fill(".chat-card input[name='Bad Name!']", SECRET_VALUE)
+            pg.locator(".chat-card button", has_text="Store secret").click()
+            pg.wait_for_selector(".chat-card .card__error", timeout=15000)
+            err_text = pg.locator(".chat-card .card__error").inner_text()
+            settled = pg.locator(".chat-card.is-settled").count()
+            check("#55 invalid secret name surfaces the server error inline without settling",
+                  "name must match [a-z0-9_-]{1,40}" in err_text and settled == 0, err_text[:160])
+            br.close()
+        sess = requests.Session()
+        sess.cookies.set("tb_session", env_bad.cookie)
+        evs_bad = sess.get(f"{env_bad.base}/api/chats/{env_bad.chat}/events", timeout=10).json()
+        check("#55 rejected secret submission persists no card_action event",
+              not any(e["type"] == "card_action" for e in evs_bad))
+    finally:
+        env_bad.stop()
+
+
 def main():
     test_unit_replay_and_validation()
     test_http_and_ui()
+    test_secret_input_http_and_ui()
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")
     return 1 if failed else 0

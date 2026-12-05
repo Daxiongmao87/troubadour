@@ -10,6 +10,7 @@
   overflow-wrap: anywhere; }
 .card__image img { cursor: zoom-in; }
 .card__text--caption, .card__sample, .card__label, .card__meta, .chat-card small { color: var(--muted); }
+.card__field .card__text--caption { font-size: var(--fs-xs); }
 .card__meta { font-size: var(--fs-xs); padding-top: var(--s2); border-top: 1px solid var(--border); }
 .card__layout { display: grid; gap: var(--s3); min-width: 0; }
 .card__layout > * { min-width: 0; }

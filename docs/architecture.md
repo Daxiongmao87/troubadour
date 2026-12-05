@@ -109,7 +109,9 @@ the managed sandbox under one explicit-target execution-environment surface
 (`web/cards.schema.json`, `agentcore/cards.py`, `web/cards.js`,
 `server/card_routes.py`) support both display and interactive input components
 (`form`, `input`, `textarea`, `select`, `choice`, `checkbox`, `button` with
-closed `send`/`open` actions), bounded replay in `agentcore/loop.py` and
+closed `send`/`open` actions, plus `secret_input`, whose value the browser
+POSTs straight to the vault and never enters a `card_action` payload or the
+event log), bounded replay in `agentcore/loop.py` and
 `agentcore/fold.py`, and server-validated `POST /api/chats/{chat_id}/card_action`
 submission that settles in place via non-terminal `card_action` events. Memory
 files live under the account's sandbox directory and are read

@@ -10,7 +10,7 @@ _CATALOG = json.loads((Path(__file__).resolve().parent.parent /
                        "web" / "cards.schema.json").read_text())
 _TYPES = _CATALOG["$defs"]
 _COMPONENT_NAMES = [k for k in _TYPES if k not in ("component", "action")]
-_INPUT_TYPES = ("input", "textarea", "select", "choice", "checkbox")
+_INPUT_TYPES = ("input", "textarea", "select", "choice", "checkbox", "secret_input")
 _POINT_CAP = 120
 _CARD_BYTES = 100_000
 _COMPONENT_CAP = 48
@@ -546,7 +546,12 @@ def validate_card_action(spec: dict, body: dict):
 
     Rejects undeclared field names, out-of-range/unknown option values, missing
     required fields, unknown action targets, and oversized payloads (> 8 KB).
-    Returns ``(display_text, model_note, clean_values, resolved_label, form_id)``.
+    Returns ``(display_text, model_note, clean_values, resolved_label, form_id,
+    stored_secrets)``. A ``secret_input`` value must never arrive here (#55):
+    the browser POSTs it to ``/api/vault`` directly, so any value present in
+    ``raw_values`` for a secret field is rejected outright, and the field's
+    name is recorded in ``stored_secrets`` (never its value) for the event
+    payload and the model note.
     """
     if not isinstance(spec, dict) or not isinstance(spec.get("components"), list):
         raise CardError("stored card spec is invalid")
@@ -610,13 +615,25 @@ def validate_card_action(spec: dict, body: dict):
         raise CardError(f"undeclared field(s): {', '.join(unknown_keys)}")
 
     clean_values: dict = {}
+    stored_secrets: list[str] = []
     for name, fnode in scoped_fields.items():
         ftype = fnode["type"]
         required = bool(fnode.get("required"))
         present = name in raw_values
         val = raw_values.get(name)
 
-        if ftype in ("input", "textarea"):
+        if ftype == "secret_input":
+            # #55: the value travels browser -> /api/vault and must have no
+            # path into this payload, the event log, or the model turn.
+            # Fail closed on any value that shows up here anyway.
+            if present and isinstance(val, str) and val:
+                raise CardError(
+                    f"field {name!r} is a secret and must be stored via the vault, "
+                    "not submitted with the card")
+            if present and val not in (None, ""):
+                raise CardError(f"field {name!r} must be text")
+            stored_secrets.append(name)
+        elif ftype in ("input", "textarea"):
             if val is None:
                 val = ""
             if not isinstance(val, str):
@@ -672,7 +689,9 @@ def validate_card_action(spec: dict, body: dict):
     note_lines = [f"User chose: {resolved_label}"]
     if clean_values:
         note_lines.append("Form values: " + json.dumps(clean_values, ensure_ascii=False))
+    for secret_name in stored_secrets:
+        note_lines.append(f"User stored secret '{secret_name}'")
     if action_context:
         note_lines.append("Action context: " + json.dumps(action_context, ensure_ascii=False))
     model_note = "\n\n" + "\n".join(note_lines)
-    return display_text, model_note, clean_values, resolved_label, scope_form
+    return display_text, model_note, clean_values, resolved_label, scope_form, stored_secrets
