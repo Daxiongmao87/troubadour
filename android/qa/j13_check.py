@@ -479,11 +479,8 @@ def main() -> int:
         def seg_updates():
             page = signed_in()
             page.close()
-            # A newer APK means a higher version code: #43 compares APK
-            # metadata and deliberately ignores a web-build change alone (a
-            # live UI edit is not an app update), so bumping only web_build
-            # offered nothing and E18 passed only because it counted a dot
-            # inside a hidden button (measured on CI).
+            # A newer APK is a higher version code: #43 ignores a web-build
+            # change alone (a live UI edit is not an app update).
             newer = dict(rec, web_build="f" * 16,
                          version_code=int(rec.get("version_code") or 0) + 1)
             (APKDIR / "build.json").write_text(json.dumps(newer))
@@ -496,10 +493,8 @@ def main() -> int:
             # opens. The tap is part of the edge - an indicator nobody can act on
             # is not an update being offered. (CSS attribute values here are bare
             # identifiers, which is valid CSS and keeps the JS quoting simple.)
-            # Only a SHOWN button counts: the dot is always in the DOM and
-            # the button is hidden (the [hidden] attribute) when there is
-            # nothing to install, so counting the dot alone passed E18 and
-            # failed E19 whatever the page decided (measured on CI).
+            # Only a shown button counts: the dot is always in the DOM, and
+            # the button carries [hidden] when nothing can install.
             dot = ".header__update-btn[data-update-kind=app]:not([hidden]) .header__update-dot"
             offered = has(page, dot, 30000)
             app_btn = ".header__update-btn[data-update-kind=app]"
@@ -800,13 +795,9 @@ def main() -> int:
                 time.sleep(1)
                 adb("shell", "input", "text", env.email)
                 time.sleep(1)
-                # The keyboard opened with the first tap and the page moved
-                # under it, so the second field's first-read position landed on
-                # the email field, and a fresh read found it no better: Chrome
-                # lists an empty field only by its label, and both values still
-                # went into the email field (measured on CI, two runs). Move on
-                # the way a keyboard user does, with Tab, and check where the
-                # focus landed before typing the password.
+                # The keyboard moves the form, so a tap at a position read
+                # before it opened lands on the email field (measured on CI).
+                # Move on with Tab, and check where the focus landed.
                 adb("shell", "input", "keyevent", "61")
                 time.sleep(1)
 
@@ -862,14 +853,29 @@ def main() -> int:
                         return label
                 return None
 
-            got = wait(tap_glyph, 30)
-            steps.append(f"navbar glyph tapped: {got!r}")
-            if got:
-                time.sleep(2)
-                modal = [t for t in screen_texts(bounds=True)
-                         if any(w in t for w in ("Download", "Dismiss", "Never show"))]
-                steps.append(f"modal controls on screen: {modal}")
+            def modal_controls():
+                return [t for t in screen_texts(bounds=True)
+                        if any(w in t for w in ("Download", "Dismiss", "Never show"))]
+
+            # Chrome's sheets ("Save password?") swallow the first tap after
+            # sign-in (CI: glyph tapped, no modal). Clear them and tap again.
+            got = None
+            modal = []
+            for attempt in range(4):
+                chrome_chores()
+                time.sleep(1)
+                got = wait(tap_glyph, 30 if attempt == 0 else 10)
+                if not got:
+                    continue
+                if wait(lambda: modal_controls(), 6):
+                    modal = modal_controls()
+                    break
+            steps.append(f"navbar glyph tapped: {got!r} (round {attempt + 1})")
+            steps.append(f"modal controls on screen: {modal}")
+            if got and modal:
                 got = tap_text("Download", exact=True, web=True) and got
+            else:
+                got = None
             steps.append(f"tapped the offer and Download: {bool(got)}")
             link = None
             opened_settings = False
