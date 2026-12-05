@@ -550,8 +550,7 @@ def detect_install_method(root: Path | None = None) -> dict:
             ],
         }
     health = os.environ.get("TROUBADOUR_UPDATE_HEALTH_URL", "").strip()
-    skip_health = os.environ.get("TROUBADOUR_UPDATE_SKIP_HEALTH", "").lower() in ("1", "true", "yes")
-    problem = None if skip_health or not health else health_url_problem(health)
+    problem = health_url_problem(health) if health else None
     if problem:
         return {"method": "unsupported", "supported": False, "reason": problem,
                 "manual_guidance": manual}

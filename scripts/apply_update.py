@@ -312,7 +312,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             raise RuntimeError(
                 "TROUBADOUR_UPDATE_RESTART_CMD is set but blank/whitespace-only; "
                 "set it to an executable plus literal arguments, or unset it.")
-        if not skip_health and updater.health_url_problem(health_url):
+        if updater.health_url_problem(health_url):
             raise RuntimeError(updater.health_url_problem(health_url))
         compat = updater.detect_install_method(repo)
         if not compat["supported"]:
