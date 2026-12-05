@@ -10,8 +10,8 @@
    The network answer still lands in the cache when it arrives.
 
    Never cached: writes (anything but GET), live and binary paths (sockets,
-   the desktop relay, uploads, artifacts, the APK, notification polling) and
-   ranged reads. tb-data holds one account's data: it is dropped on sign-out
+   the desktop relay, uploads, artifacts, the APK, notification polling,
+   update progress polling) and ranged reads. tb-data holds one account's data: it is dropped on sign-out
    (the page posts 'tb-forget') and whenever the server answers 401.
 
    In the Android app the static files come from the APK itself (the shell
@@ -22,7 +22,7 @@ const STATIC_WAIT_MS = 3000;
 const DATA_WAIT_MS = 4000;
 const PASS_THROUGH = ['/ws/', '/desktop', '/websockify', '/uploads',
   '/artifacts', '/android/', '/api/notifications', '/api/attachments/',
-  '/api/files/'];
+  '/api/files/', '/api/system/updates'];
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));

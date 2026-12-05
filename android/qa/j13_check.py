@@ -277,6 +277,7 @@ def main() -> int:
         for k in ("window_animation_scale", "transition_animation_scale",
                   "animator_duration_scale"):
             adb("shell", "settings", "put", "global", k, "0")
+        adb("shell", "svc power stayon true; settings put system screen_off_timeout 1800000")
         adb("shell", "pm", "uninstall", PKG)
         print(adb("install", "-r", "/apk/troubadour.apk", timeout=300), flush=True)
         dpi = int(adb("shell", "wm", "density").split()[-1] or 420)
@@ -449,8 +450,7 @@ def main() -> int:
                 adb("shell", "input", "tap", *map(str, center(target)))
                 time.sleep(5)
                 page = cdp()
-                # a notification opens where it lives: this one (no approval
-                # behind it) is a notice in the chat, not a Feed post
+                # a notification with no approval behind it opens in the chat
                 on_chat = page.wait_for(
                     "typeof state !== 'undefined' && state.view === 'chat'", 30)
                 shot("E17_opened_chat")
@@ -479,13 +479,37 @@ def main() -> int:
         def seg_updates():
             page = signed_in()
             page.close()
-            (APKDIR / "build.json").write_text(json.dumps(dict(rec, web_build="f" * 16)))
+            # A newer APK is a higher version code (#43 ignores web_build alone).
+            newer = dict(rec, web_build="f" * 16,
+                         version_code=int(rec.get("version_code") or 0) + 1)
+            (APKDIR / "build.json").write_text(json.dumps(newer))
             adb("shell", "am", "force-stop", PKG)
             launch()
             page = cdp()
-            offered = has(page, ".app-offer:has-text('newer version')", 30000)
+            # #43: a navbar glyph with a dot, whose tap opens the offer; the tap
+            # is part of the edge. Only a shown button counts: the dot is always
+            # in the DOM, and the button carries [hidden] when nothing installs.
+            dot = ".header__update-btn[data-update-kind=app]:not([hidden]) .header__update-dot"
+            offered = has(page, dot, 30000)
+            app_btn = ".header__update-btn[data-update-kind=app]"
+            named = page.evaluate(
+                "document.querySelector('" + app_btn + "')?.getAttribute('aria-label') || ''")
+            offer = ".update-modal:has-text('newer version')"
+            opened = has(page, offer, 1000)
+            if not opened:
+                page.evaluate("document.querySelector('" + app_btn + "')?.click()")
+                opened = has(page, offer, 15000)
+                if opened:
+                    # Leave it the way a reader would: Dismiss/Esc, not Install
+                    # (there is no real APK to install in this harness).
+                    page.evaluate("document.querySelectorAll('.update-modal__actions button,"
+                                  " .update-modal__link').forEach(b => { if (!/Install/i"
+                                  ".test(b.textContent)) b.click() })")
+                    time.sleep(1)
             shot("E18_update_offered")
-            edge("E18", offered, "update offered for a newer build with the same key")
+            edge("E18", bool(offered) and bool(opened),
+                 "dot=" + str(bool(offered)) + " name=" + repr(named)
+                 + " offer=" + str(bool(opened)))
             page.close()
             (APKDIR / "build.json").write_text(json.dumps(dict(rec, web_build="f" * 16,
                                                                signer="f" * 16)))
@@ -495,15 +519,31 @@ def main() -> int:
             has(page, ".composer__ta")
             app_ready(page)
             time.sleep(3)
-            no_offer = page.count(".app-offer") == 0
+            # Control: a foreign-signed build must offer no way to install over
+            # it. (#43 removed the .app-offer banner, so asserting its absence
+            # proves nothing; the shipped contract is "no install action".)
+            no_dot = page.count(dot) == 0
             assert page.count(".composer__ta") == 1, "the app lost its session (not signed in)"
             page.evaluate("nav('settings')")
             has(page, ".settings-android .android-app__cmd")
+            # cdp.py splits a selector list on commas, each part css:has-text.
+            offers = page.count(
+                ".settings-android a:has-text('Update the app'),"
+                " .settings-android button:has-text('Update the app')")
+            no_offer = no_dot and offers == 0
             txt = page.text(".settings-android")
+            # What the page itself concluded, so a failure names its cause.
+            seen = page.evaluate(
+                "api('/api/android').then(i => { const m = nativeAppMeta() || {};"
+                " return 'state=' + compareApkUpdate(i) + ' server_signer=' + i.signer"
+                " + ' app_signer=' + (m.signer || '') + ' code=' + i.version_code"
+                " + '/' + (m.versionCode || 0) }).catch(e => 'api failed: ' + e)")
             page.evaluate("document.querySelector('.settings-android').scrollIntoView()")
             time.sleep(1)
             shot("E19_foreign_key")
-            edge("E19", no_offer and "different server" in txt, txt[:160])
+            hint = txt[txt.find("This server offers"):][:220] if "This server offers" in txt else txt[-220:]
+            edge("E19", no_offer and "different server" in txt,
+                 f"dot={not no_dot} update_actions={offers} {seen} | {hint}")
             (APKDIR / "build.json").write_text(json.dumps(rec))
             page.click(".settings-android a[href='troubadour://setup']")
             page.close()
@@ -634,7 +674,9 @@ def main() -> int:
         # ---------------------------------------------- S7: the phone browser's own tap (E26)
         def seg_browser():
             """The real route a person takes: the server's page in the phone's browser
-            offers the app; after "Get the app" it offers "Open the app"; tap it."""
+            offers the app; after downloading it the app can be opened with this
+            server's address filled in. (#43 moved both affordances: the offer is
+            the navbar phone glyph, and the hand-off lives in Settings.)"""
             pkgs = adb("shell", "pm", "list", "packages")
             chrome = "com.android.chrome"
             if chrome not in pkgs:
@@ -664,24 +706,30 @@ def main() -> int:
                                        if bounds else n.get(k))
                 return out
 
+            def web_area(root):
+                """The part of the screen the page itself occupies: Chrome's
+                WebView node, or else everything below its toolbar."""
+                page_node = next((n for n in root.iter("node")
+                                  if n.get("class") == "android.webkit.WebView"
+                                  and n.get("package") == chrome), None)
+                if page_node is not None:
+                    return tuple(map(int, re.findall(r"\d+", page_node.get("bounds"))))
+                menu = next((n for n in root.iter("node")
+                             if n.get("content-desc") == "More options"), None)
+                top = int(re.findall(r"\d+", menu.get("bounds"))[3]) if menu is not None else 280
+                return (0, top, 1080, 2340)
+
+            def inside(n, area):
+                cx, cy = center(n)
+                return area[0] < cx < area[2] and area[1] < cy < area[3]
+
             def tap_text(*needles, exact=False, web=False):
                 """Tap the first node labelled with one of the needles. web=True:
                 only inside the page Chrome draws (its WebView node), wherever the
-                page puts it; the offer bar sits just under the address bar, which
+                page puts it; the navbar sits just under the address bar, which
                 the fixed window below would miss (measured on CI: centre y=375)."""
                 root = ui()
-                area = (0, 420, 1080, 2300)          # native screens: below Chrome's toolbar
-                if web:
-                    page_node = next((n for n in root.iter("node")
-                                      if n.get("class") == "android.webkit.WebView"
-                                      and n.get("package") == chrome), None)
-                    if page_node is not None:
-                        area = tuple(map(int, re.findall(r"\d+", page_node.get("bounds"))))
-                    else:                            # below the toolbar, whatever draws the page
-                        menu = next((n for n in root.iter("node")
-                                     if n.get("content-desc") == "More options"), None)
-                        top = int(re.findall(r"\d+", menu.get("bounds"))[3]) if menu is not None else 280
-                        area = (0, top, 1080, 2340)
+                area = web_area(root) if web else (0, 420, 1080, 2300)   # native: below the toolbar
                 for n in root.iter("node"):
                     label = (n.get("text") or n.get("content-desc") or "").strip()
                     if label and any((label.lower() == x.lower()) if exact else (x.lower() in label.lower())
@@ -693,21 +741,141 @@ def main() -> int:
                         return label
                 return None
 
-            # Chrome's first-run screens, whichever of them this build shows
-            for _ in range(8):
-                if any("Get the app" in t for t in screen_texts()):
+            def page_fields():
+                """Where to tap for the page's Email and Password fields, top to
+                bottom: the fields themselves when Chrome lists them, else their
+                <label>s, which focus their field when tapped (an empty field has
+                no text, and the CI dump listed only the labels, as Views)."""
+                root = ui()
+                area = web_area(root)
+                fields = [n for n in root.iter("node")
+                          if n.get("class") == "android.widget.EditText"
+                          and n.get("package") == chrome and inside(n, area)]
+                if len(fields) < 2:
+                    fields = [n for n in root.iter("node")
+                              if (n.get("text") or n.get("content-desc") or "").strip()
+                              in ("Email", "Password") and inside(n, area)]
+                return sorted(fields, key=lambda n: center(n)[1])[:2]
+
+            glyph = "Get the Android app"       # the navbar indicator's name in a phone browser
+
+            def chrome_chores():
+                """Chrome's own first-run and save-password screens, whichever of
+                them this build shows. Never a bare "Never": it would also match the
+                page's own "Never show again"."""
+                t = tap_text("Accept & continue", "Use without an account", "No thanks",
+                             "No, thanks", "Not now", "Got it", "Skip") \
+                    or tap_text("Never", exact=True)
+                # "Save password?" is a banner over the navbar with no Not now
+                # (CI: it covered the app glyph); a person swipes it away.
+                ban = next((n for n in ui().iter("node")
+                            if n.get("text") == "Save password?"), None)
+                if ban is not None:
+                    x, y = center(ban)
+                    adb("shell", "input", "swipe", str(x), str(y), str(x), "20", "250")
+                    t = t or "swiped away Save password?"
+                return t
+
+            # Up to the server's sign-in page, through Chrome's first-run screens.
+            for _ in range(10):
+                if len(page_fields()) >= 2 or any(glyph in t for t in screen_texts()):
                     break
-                tap_text("Accept & continue", "Use without an account", "No thanks", "No, thanks",
-                         "Got it", "Skip")     # not "Not now": that is the offer bar's own close
+                chrome_chores()
                 time.sleep(3)
-            wait(lambda: any("Get the app" in t for t in screen_texts()), 45)
             shot("E26_browser_loaded")
-            (SHOTS / "E26_screen_texts.txt").write_text("\n".join(screen_texts(bounds=True)))
-            # The server's own page offers the app to a phone browser; once the download
-            # starts the same bar offers "Open the app" with this server's address.
-            got = wait(lambda: tap_text("Get the app", exact=True, web=True), 20)
-            link = None
+            # Sign in as a person does: #43 put the offer in the signed-in navbar.
             steps = []
+            fields = page_fields()
+            steps.append(f"sign-in fields on the page: {len(fields)}")
+            if len(fields) >= 2:
+                adb("shell", "input", "tap", *map(str, center(fields[0])))
+                time.sleep(1)
+                adb("shell", "input", "text", env.email)
+                time.sleep(1)
+                # The keyboard moves the form, so a tap at a position read
+                # before it opened lands on the email field (measured on CI).
+                # Move on with Tab, and check where the focus landed.
+                adb("shell", "input", "keyevent", "61")
+                time.sleep(1)
+
+                def focused_field():
+                    root = ui()
+                    area = web_area(root)
+                    for n in root.iter("node"):
+                        if n.get("class") == "android.widget.EditText" \
+                                and n.get("package") == chrome and n.get("focused") == "true" \
+                                and inside(n, area):
+                            return n
+                    return None
+
+                f = focused_field()
+                still_email = f is not None and env.email in (f.get("text") or "")
+                steps.append("after Tab the focus is on "
+                             + ("the email field" if still_email else
+                                "another field" if f is not None else "no listed field"))
+                if still_email:
+                    again = page_fields()
+                    if len(again) >= 2:
+                        adb("shell", "input", "tap", *map(str, center(again[1])))
+                        time.sleep(1)
+                        f = focused_field()
+                        steps.append("tapped the password label; focus now on "
+                                     + ("the email field" if f is not None and env.email
+                                        in (f.get("text") or "") else "another field"))
+                adb("shell", "input", "text", env.password)
+                time.sleep(1)
+                adb("shell", "input", "keyevent", "66")
+            for _ in range(15):
+                if any(glyph in t for t in screen_texts()):
+                    break
+                chrome_chores()                  # "Save password?" comes up here
+                time.sleep(3)
+            signed_in_chrome = any(glyph in t for t in screen_texts())
+            steps.append(f"signed in, navbar offers the app: {signed_in_chrome}")
+            (SHOTS / "E26_screen_texts.txt").write_text("\n".join(screen_texts(bounds=True)))
+            shot("E26_signed_in")
+            # Tapping the navbar glyph opens the modal; its Download gets the APK.
+            def tap_glyph():
+                """The navbar button itself, not the screen-reader announcement
+                of it (an off-screen live region with the same words)."""
+                root = ui()
+                area = web_area(root)
+                nodes = list(root.iter("node"))
+                for n in nodes:
+                    label = (n.get("text") or n.get("content-desc") or "").strip()
+                    if glyph in label and n.get("class") == "android.widget.Button":
+                        seen.append(f"{n.get('bounds')} inside={inside(n, area)}")
+                        if inside(n, area):
+                            adb("shell", "input", "tap", *map(str, center(n)))
+                            return label
+                seen.append(f"no glyph button among {len(nodes)} nodes")
+                return None
+
+            def modal_controls():
+                return [t for t in screen_texts(bounds=True)
+                        if any(w in t for w in ("Download", "Dismiss", "Never show"))]
+
+            # Chrome's sheets ("Save password?") swallow the first tap after
+            # sign-in (CI: glyph tapped, no modal). Clear them and tap again.
+            got, modal, seen = None, [], []
+            for attempt in range(4):
+                steps.append(f"round {attempt + 1}: chores={chrome_chores()!r}")
+                time.sleep(1)
+                got = wait(tap_glyph, 30 if attempt == 0 else 10)
+                if not got:
+                    continue
+                if wait(lambda: modal_controls(), 6):
+                    modal = modal_controls()
+                    break
+            steps.append(f"navbar glyph tapped: {got!r} (round {attempt + 1}); saw {seen[-3:]}")
+            steps.append(f"modal controls on screen: {modal}")
+            if got and modal:
+                got = tap_text("Download", exact=True, web=True) and got
+            else:
+                got = None
+            steps.append(f"tapped the offer and Download: {bool(got)}")
+            link = None
+            opened_settings = False
 
             def install_prompt():
                 return any("install unknown apps" in t for t in screen_texts())
@@ -732,7 +900,31 @@ def main() -> int:
                 if not resumed().startswith(chrome):      # a tap there would land elsewhere
                     steps.append(f"waiting, in front: {resumed()}")
                     continue
+                # #43 moved the "Open the app" hand-off to Settings -> Android app.
                 link = tap_text("Open the app", exact=True, web=True)
+                if not link:
+                    if not opened_settings:                  # deep link to that group
+                        adb("shell", "am", "start", "-a", "android.intent.action.VIEW",
+                            "-d", f"{A}/#settings/android-app", "-n",
+                            f"{chrome}/com.google.android.apps.chrome.Main")
+                        opened_settings = True
+                        time.sleep(4)
+                    link = wait(lambda: tap_text("Open the app", exact=True, web=True), 20)
+                    if not link and tap_text("Android app", exact=True, web=True):   # the section rail
+                        time.sleep(2)
+                        link = tap_text("Open the app", exact=True, web=True)
+                    for down in ([True] * 15 + [False] * 15) if opened_settings is True else []:
+                        if link:
+                            break
+                        ys = ("1700", "800") if down else ("800", "1700")
+                        adb("shell", "input", "swipe", "540", ys[0], "540", ys[1], "300")
+                        time.sleep(1)
+                        link = tap_text("Open the app", exact=True, web=True)
+                    shown = [t for t in screen_texts(bounds=True) if "[0,0][0,0]" not in t or "Open the app" in t]
+                    steps += [f"settings: {len(shown)} on screen, e.g. {shown[:3]}, link {[t for t in shown if 'Open the' in t]}"] if opened_settings is True else []
+                    opened_settings = 2                      # scrolled once; not on every pass
+                    if link:
+                        steps.append("hand-off taken from Settings -> Android app")
                 if link:
                     steps.append("tapped 'Open the app' in Chrome")
                     time.sleep(3)
@@ -742,6 +934,7 @@ def main() -> int:
                         link = None
                         continue
                     break
+            print("E26 steps: " + " | ".join(steps), flush=True)   # whole, unlike the edge detail
             (SHOTS / "E26_offer_texts.txt").write_text(
                 "\n".join(steps) + "\n---\n" + "\n".join(screen_texts(bounds=True)))
             signed = bool(got)
@@ -749,8 +942,9 @@ def main() -> int:
             shot("E26_after_tap")
             handed = wait(lambda: on_setup() and text_of("address") == A, 20)
             edge("E26", bool(signed) and bool(link) and bool(handed),
-                 f"offered 'Get the app' on the server's page={bool(signed)}, tapped 'Open the app' in Chrome={bool(link)}, "
-                 f"the app opened on setup with {text_of('address') or 'no address'}")
+                 f"offered the app on the server's page={bool(signed)}, tapped 'Open the app' in Chrome={bool(link)}, "
+                 f"the app opened on setup with {text_of('address') or 'no address'}"
+                 f" [{'; '.join(steps[:4])}]")
 
         only = {x for x in os.environ.get("J13_ONLY", "").split(",") if x}
         for name, edges, fn in (

@@ -554,7 +554,7 @@ def j09_e12(ctx):
                gap: next.top - save.bottom,
                sameRow: Math.abs(key.getBoundingClientRect().top - row.querySelector('input').getBoundingClientRect().top) < 4,
                over: document.documentElement.scrollWidth - innerWidth }; }""")
-    want = ["LLM endpoint", "Agent", "Proactive", "Interests", "Memory files", "Secrets", "Access & invites", "Notifications", "Nodes", "Android app", "Appearance"]
+    want = ["LLM endpoint", "Agent", "Proactive", "Interests", "Memory files", "Secrets", "Access & invites", "Notifications", "Nodes", "System", "Android app", "Appearance"]
     ctx.shot(pg)
     ok = m["order"] == want and m["rail"] == want and m["ledes"] and m["gap"] >= 24 and m["sameRow"] and m["over"] <= 0
     return ok, json.dumps({k: v for k, v in m.items() if k != "rail"})

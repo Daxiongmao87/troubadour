@@ -39,7 +39,7 @@ NOVNC_PORT = int(os.environ.get("TB_NOVNC_PORT", "8956"))
 PASSWORD = "mtx-pass-1-xyz"
 EVID = Path("/tmp/evidence_upl45m")
 RESULTS: list[tuple[str, bool, str]] = []
-SCRIPT: list[dict] = []
+ATTACH_PROMPT = "agent attach please"
 
 PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00"
        b"\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc"
@@ -68,12 +68,17 @@ class OkHandler(BaseHTTPRequestHandler):
 
 
 class FakeLLM(BaseHTTPRequestHandler):
-    """Replies from SCRIPT (message dicts); plain text when empty."""
+    """Route the fixture by turn, not by the next request to arrive."""
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
-        self.rfile.read(length)
-        msg = SCRIPT.pop(0) if SCRIPT else {"content": "done here"}
+        messages = json.loads(self.rfile.read(length))["messages"]
+        prompt = next((m.get("content") for m in reversed(messages)
+                       if m["role"] == "user"), None)
+        msg = {"content": "done here"}
+        if prompt == ATTACH_PROMPT:
+            msg = ({"content": "made it"} if messages[-1]["role"] == "tool"
+                   else tool_call("workspace/shot.png"))
         body = {
             "id": "c", "object": "chat.completion", "model": "fake",
             "choices": [{"index": 0, "finish_reason": "stop",
@@ -180,7 +185,9 @@ def wait_bubbles(pg, n: int, timeout: int = 12000) -> None:
 def run_matrix(pg) -> None:
     # M1: png lazily inline, click opens lightbox, click closes.
     open_chat = pg.locator("button:has-text('New chat')")
+    previous_composer = pg.locator(".composer__ta").element_handle()
     open_chat.first.click()
+    pg.wait_for_function("(old) => !old.isConnected", arg=previous_composer)
     pg.wait_for_selector(".composer__ta", timeout=10000)
     pick_file(pg, "photo.png", PNG)
     pg.wait_for_selector(".attach-chip:has-text('photo.png')", timeout=8000)
@@ -280,13 +287,26 @@ def run_matrix(pg) -> None:
           f"row={pdfrow.inner_text()[:60] if pdfrow.count() else 'none'}")
 
     # M6: message.attach rows render inside the AGENT bubble.
-    SCRIPT[:] = [tool_call("workspace/shot.png"), {"content": "made it"}]
-    send(pg, "agent attach please")
+    send(pg, ATTACH_PROMPT)
     agent_strip = pg.locator(".bubble--agent .b__attach img")
     try:
         agent_strip.first.wait_for(state="visible", timeout=12000)
+        pg.get_by_text("made it", exact=True).wait_for(timeout=12000)
+        events = pg.evaluate("async () => (await fetch(`/api/chats/${state.chatId}/events`)).json()")
+        requested = next(e for e in events if e["type"] == "user_message"
+                         and e["payload"]["text"] == ATTACH_PROMPT)
+        finished = next(e for e in events if e["type"] == "assistant_message"
+                        and e["payload"].get("text") == "made it")
+        final_rows = finished["payload"].get("attachments", [])
+        immediate_rows = [a for e in events if e["type"] == "attachment"
+                          and requested["seq"] < e["seq"] < finished["seq"]
+                          for a in e["payload"]["attachments"]]
         check("assistant_message attachment renders in agent bubble",
-              True)
+              len(immediate_rows) == len(final_rows) == 1
+              and immediate_rows[0]["id"] == final_rows[0]["id"]
+              and final_rows[0]["name"] == "shot.png"
+              and agent_strip.count() == 1,
+              "same file on the immediate and final events, rendered once")
     except Exception as exc:
         check("assistant_message attachment renders in agent bubble",
               False, repr(exc)[:120])

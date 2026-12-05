@@ -72,6 +72,7 @@ function parseDeepLink(raw) {
   const id = parts[1] ? Number(parts[1]) : NaN;
   if (head === 'chat' && Number.isSafeInteger(id) && id > 0) out.chatId = id;
   if (head === 'projects' && Number.isSafeInteger(id) && id > 0) out.projectId = id;
+  if (head === 'settings' && parts[1]) out.section = parts[1].toLowerCase().replace(/[^a-z0-9-]+/g, '');
   return out;
 }
 
@@ -114,11 +115,19 @@ async function applyDeepLink(raw) {
   if (link.enrollCode) {
     state.pendingEnrollCode = link.enrollCode;
   }
+  if (link.section) {
+    state.pendingSettingsSection = link.section;
+  }
   nav(link.view);
   if (link.enrollCode) {
     setTimeout(() => {
       const elNode = document.getElementById('settings-nodes');
       if (elNode) elNode.scrollIntoView({ block: 'start' });
+    }, 80);
+  } else if (link.section) {
+    setTimeout(() => {
+      const target = document.getElementById(`settings-${link.section}`);
+      if (target) target.scrollIntoView({ block: 'start' });
     }, 80);
   }
   return true;
@@ -132,9 +141,10 @@ async function appInfo() {
   try { return await api('/api/android'); } catch (e) { return null; }
 }
 
-/* Inside the app: can the server's APK install over this one? Only when it
-   is newer AND signed with the same key (J13 V13, V14). */
+/* Inside the app: can the server's APK install over this one? Compares actual
+   APK version/build metadata and signing key compatibility (#43, J13 V13/V14). */
 function updateState(info) {
+  if (typeof compareApkUpdate === 'function') return compareApkUpdate(info);
   const inApp = inAndroidApp();
   if (!inApp || !info || !info.available) return 'none';
   if (info.app_build === inApp) return 'current';
@@ -142,49 +152,11 @@ function updateState(info) {
   return 'newer';
 }
 
+/* Conditional top-navbar update indicators replace floating update toasts/banners (#43). */
 async function offerApp() {
-  const inApp = inAndroidApp();
-  const phone = /Android/i.test(navigator.userAgent)
-    && window.matchMedia('(max-width: 767px)').matches;
-  if (!inApp && (!phone || localStorage.getItem(OFFER_DISMISSED))) return;
-  const info = await appInfo();
-  if (!info || !info.available) return;
-  if (inApp) {
-    if (updateState(info) !== 'newer' || sessionStorage.getItem(OFFER_DISMISSED)) return;
-    showOffer('A newer version of the app is ready.', 'Update', info.url,
-      () => sessionStorage.setItem(OFFER_DISMISSED, '1'));
-    return;
+  if (typeof refreshUpdateIndicators === 'function') {
+    await refreshUpdateIndicators();
   }
-  showOffer('Get this server’s Android app: notifications, and it opens '
-    + 'even on a bad connection.', 'Get the app', info.url,
-  () => localStorage.setItem(OFFER_DISMISSED, '1'), true);
-}
-
-/* withOpen: after the download starts, the same bar offers to open the app
-   with this server's address, so the person never types it (J13 E22). */
-function showOffer(text, label, href, dismiss, withOpen = false) {
-  if (document.querySelector('.app-offer')) return;
-  const bar = el('div', 'app-offer');
-  bar.setAttribute('role', 'status');
-  const msg = el('span', 'app-offer__text', text);
-  const get = el('a', 'btn btn--primary btn--sm', label);
-  get.href = href;
-  if (withOpen) {
-    get.addEventListener('click', () => {
-      setTimeout(() => {
-        msg.textContent = 'Installed it? Open the app, and it connects to this '
-          + 'server for you.';
-        get.textContent = 'Open the app';
-        get.href = connectLink();
-      }, 0);
-    }, { once: true });
-  }
-  const close = el('button', 'app-offer__close', '✕');
-  close.setAttribute('aria-label', 'Not now');
-  close.onclick = () => { dismiss(); bar.remove(); };
-  bar.append(msg, get, close);
-  if (typeof mountShellBanner === 'function') mountShellBanner(bar, 'app-offer--floating');
-  else document.body.appendChild(bar);
 }
 
 /* Inside the app, the sign-in card also offers to change server: an address
@@ -236,15 +208,35 @@ function androidSettingsGroup() {
         }[up] || ''));
       }
       if (!inApp || up === 'newer') {
-        const a = el('a', 'btn btn--primary btn--sm',
-          inApp ? 'Update the app' : 'Download the app');
-        a.href = info.url;
-        body.appendChild(a);
+        const hasNativeBridge = !!(window.TroubadourApp
+          && typeof window.TroubadourApp.installUpdate === 'function');
+        if (inApp && hasNativeBridge && typeof openNativeUpdateModal === 'function') {
+          const btn = el('button', 'btn btn--primary btn--sm', 'Update the app');
+          btn.type = 'button';
+          btn.onclick = () => openNativeUpdateModal(info);
+          body.appendChild(btn);
+        } else {
+          const a = el('a', 'btn btn--primary btn--sm',
+            inApp ? 'Update the app' : 'Download the app');
+          a.href = info.url;
+          body.appendChild(a);
+        }
       }
       if (!inApp) {
         const open = el('a', 'btn btn--sm', 'Open the app');
         open.href = connectLink();
         body.append(' ', open);
+        if (typeof hasBrowserPromoNever === 'function' && hasBrowserPromoNever()) {
+          const resetBtn = el('button', 'btn btn--sm btn--ghost android-promo-reset',
+            'Show mobile app prompt again');
+          resetBtn.type = 'button';
+          resetBtn.onclick = () => {
+            resetBrowserPromoDismissal();
+            resetBtn.remove();
+            toast('Mobile app prompt restored');
+          };
+          body.append(' ', resetBtn);
+        }
         body.appendChild(el('p', 'field__hint', 'Already installed? Open the '
           + 'app from here and it connects to this server for you. Android asks '
           + 'once to allow installs from your browser. Notifications arrive within '

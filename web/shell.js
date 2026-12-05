@@ -181,7 +181,9 @@ async function renderShell() {
   /* phones: the tab strip moves to a bottom bar, so the header names
      where you are instead */
   const hTitle = el('span', 'header__title', 'Chat');
-  header.append(burger, hTitle, tabs, tkChip, av, paneBtn);
+  const updIndicators = typeof createNavbarUpdateIndicators === 'function'
+    ? createNavbarUpdateIndicators() : el('div', 'header__updates');
+  header.append(burger, hTitle, tabs, tkChip, updIndicators, av, paneBtn);
   main.appendChild(header);
   const banners = el('div', 'shell-banners');
   main.appendChild(banners);
