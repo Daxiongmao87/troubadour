@@ -146,6 +146,30 @@ def run():
                     if good.count():
                         good.press("Enter")
                         page.wait_for_timeout(500)
+                    # gh #93 review-o-tron: the active mark used to share
+                    # the inactive button's border and a ~1.06:1 background,
+                    # so bold was its only cue. Pin the computed styles apart.
+                    styles = page.evaluate("""() => {
+                      const row = document.querySelector(
+                        '.acceptance-ledger__row');
+                      const active = row.querySelector(
+                        '.acceptance-mark--active');
+                      const inactive = row.querySelector(
+                        '.btn--ghost:not(.acceptance-mark--active)');
+                      if (!active || !inactive) return null;
+                      const a = getComputedStyle(active);
+                      const b = getComputedStyle(inactive);
+                      return { activeBorder: a.borderTopColor,
+                               inactiveBorder: b.borderTopColor,
+                               activeBg: a.backgroundColor,
+                               inactiveBg: b.backgroundColor };
+                    }""")
+                    check(f"{width} {theme}: the active mark is visibly "
+                          "distinct from inactive marks",
+                          styles is not None
+                          and styles["activeBorder"]
+                          != styles["inactiveBorder"]
+                          and styles["activeBg"] != styles["inactiveBg"])
                     marked = 2
                     pct = round(overclaimed / marked * 100)
                     expected = (f"Overclaim rate: {overclaimed} of {marked} "
