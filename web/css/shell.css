@@ -238,7 +238,8 @@ html.dark .header__toggle[aria-pressed="true"] { color: #9db8ff; }
 .update-modal__btn { width: 100%; justify-content: center; min-height: 40px; }
 .update-modal__link {
   width: 100%; justify-content: center; background: transparent; border: none;
-  color: var(--muted); font-size: var(--fs-sm); min-height: 36px; cursor: pointer;
+  color: var(--muted); font-size: var(--fs-sm); min-height: 44px; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 2px;
 }
 .update-modal__link:hover { color: var(--text); text-decoration: underline; }
 .update-modal__status {

@@ -389,7 +389,7 @@ def detect_install_method(root: Path | None = None) -> dict:
         "Update Python dependencies (pip install -r requirements.txt) and restart the Troubadour service.",
         "If you distribute the Android app, rebuild it with scripts/build_android.sh.",
     ]
-    if os.environ.get("TROUBADOUR_UPDATE_FORCE_UNSUPPORTED", "").lower() in ("1", "true", "yes"):
+    if os.environ.get("TROUBADOUR_UPDATE_DISABLE_SELF_UPDATE", "").lower() in ("1", "true", "yes"):
         return {
             "method": "unsupported",
             "supported": False,

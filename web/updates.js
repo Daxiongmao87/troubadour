@@ -222,6 +222,34 @@ function _applyIndicatorDom() {
   }
   appBtn.hidden = !showApp;
   _syncUpdateWrapVisibility();
+  _announceIndicators(showServer && srvBtn.getAttribute('aria-label'),
+    showApp && appBtn.getAttribute('aria-label'));
+}
+
+/* The amber dot is visual only and the buttons' names exist only while they
+   are shown, so a screen-reader user would learn of an update only by
+   happening onto the button (#52 review). Announce each indicator once, when
+   it appears - not on every refresh while it stays, which would be the
+   background noise #43 rules out. The region sits on <body> because the
+   header wrapper is hidden whenever neither indicator applies. */
+function _announceIndicators(serverLabel, appLabel) {
+  const said = _updState.announced || (_updState.announced = { server: '', app: '' });
+  const fresh = [];
+  if (serverLabel && serverLabel !== said.server) fresh.push(serverLabel);
+  if (appLabel && appLabel !== said.app) fresh.push(appLabel);
+  said.server = serverLabel || '';
+  said.app = appLabel || '';
+  if (!fresh.length) return;
+  let region = document.getElementById('update-announcer');
+  if (!region) {
+    region = el('div', 'sr-only');
+    region.id = 'update-announcer';
+    region.setAttribute('role', 'status');
+    region.setAttribute('aria-live', 'polite');
+    region.setAttribute('aria-atomic', 'true');
+    document.body.appendChild(region);
+  }
+  region.textContent = fresh.join('. ');
 }
 
 /* gh #43 review: indicators used to be computed once, at boot, so a release
@@ -266,6 +294,15 @@ function _openUpdateModal(titleText, bodyNodes, actions, onClose) {
   card.setAttribute('aria-labelledby', heading.id);
   card.appendChild(heading);
   (bodyNodes || []).forEach((n) => card.appendChild(n));
+  /* The dialog's description is its copy, so a screen reader announces what
+     the dialog is about with its title, not just the title (#52 review). */
+  const copyNodes = card.querySelectorAll('.update-modal__copy');
+  const descIds = [];
+  copyNodes.forEach((n, i) => {
+    if (!n.id) n.id = `update-modal-copy-${i}`;
+    descIds.push(n.id);
+  });
+  if (descIds.length) card.setAttribute('aria-describedby', descIds.join(' '));
   const actWrap = el('div', 'update-modal__actions');
   let closed = false;
   const close = () => {
@@ -276,7 +313,29 @@ function _openUpdateModal(titleText, bodyNodes, actions, onClose) {
     if (typeof onClose === 'function') onClose();
     if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
   };
-  const onKey = (ev) => { if (ev.key === 'Escape') close(); };
+  /* aria-modal alone does not stop Tab from walking into the page behind the
+     overlay, so keep keyboard focus inside the dialog (#52 review, WCAG
+     2.4.3): Tab past the last control returns to the first, and Shift+Tab
+     before the first goes to the last. */
+  const focusables = () => Array.from(card.querySelectorAll(
+    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+    .filter((n) => !n.disabled && !n.closest('[hidden]'));
+  const onKey = (ev) => {
+    if (ev.key === 'Escape') { close(); return; }
+    if (ev.key !== 'Tab') return;
+    const items = focusables();
+    if (!items.length) { ev.preventDefault(); return; }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const inside = card.contains(document.activeElement);
+    if (ev.shiftKey && (document.activeElement === first || !inside)) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && (document.activeElement === last || !inside)) {
+      ev.preventDefault();
+      first.focus();
+    }
+  };
   document.addEventListener('keydown', onKey);
   overlay.addEventListener('click', (ev) => { if (ev.target === overlay) close(); });
   actions.forEach((a) => {
@@ -309,7 +368,15 @@ function openNativeUpdateModal(info) {
 
   const statusWrap = el('div', 'update-modal__status');
   statusWrap.hidden = true;
-  statusWrap.setAttribute('aria-live', 'polite');
+  /* A live region that starts hidden and is unhidden at the same moment its
+     text changes is announced unreliably, and download progress repaints
+     every ~150 ms. So the announcement lives in its own always-present,
+     visually hidden region that changes once per phase (#52 review). */
+  const announce = el('p', 'sr-only');
+  announce.setAttribute('role', 'status');
+  announce.setAttribute('aria-live', 'polite');
+  announce.setAttribute('aria-atomic', 'true');
+  let announcedPhase = '';
 
   const statusText = el('p', 'update-modal__status-text', '');
   const barTrack = el('div', 'sys-update__bar update-modal__bar');
@@ -326,6 +393,7 @@ function openNativeUpdateModal(info) {
   const applyNativeState = (st) => {
     if (!st || !st.status || st.status === 'idle') {
       statusWrap.hidden = true;
+      announcedPhase = '';
       if (installBtn) {
         installBtn.disabled = false;
         installBtn.textContent = 'Install';
@@ -342,6 +410,10 @@ function openNativeUpdateModal(info) {
     statusWrap.classList.toggle('is-error', isErr);
     statusWrap.classList.toggle('is-warn', isCancel || phase === 'permission_required');
     statusText.textContent = st.message || 'Preparing update…';
+    if (phase !== announcedPhase) {
+      announcedPhase = phase;
+      announce.textContent = statusText.textContent;
+    }
 
     const pct = Number(st.percent);
     if (active && pct >= 0) {
@@ -368,7 +440,7 @@ function openNativeUpdateModal(info) {
     }
   };
 
-  const close = _openUpdateModal('App update available', [copy, statusWrap], [
+  const close = _openUpdateModal('App update available', [copy, statusWrap, announce], [
     {
       label: 'Install',
       cls: 'btn btn--primary update-modal__btn',

@@ -247,14 +247,14 @@ def test_apk_requires_published_digest() -> None:
     java = (ROOT / "android" / "app" / "src" / "main" / "java" / "org"
             / "troubadour" / "app" / "AppUpdater.java").read_text()
     at = java.find("private String verifyDownloadedApk")
-    body = java[at:at + 900]
-    # A bare "pendingSha256.isEmpty()" also appears in the OLD negated condition
-    # `if (!pendingSha256.isEmpty() && !...equalsIgnoreCase(...))`, which is the
+    body = java[at:at + 1000]
+    # A bare "expectedSha256.isEmpty()" also appears in the OLD negated condition
+    # `if (!...Sha256.isEmpty() && !...equalsIgnoreCase(...))`, which is the
     # defect itself, so the guard form is what has to be asserted.
     check("empty expected SHA-256 is its own guard, not part of the comparison",
-          "if (pendingSha256.isEmpty()) {" in body
-          and "(!pendingSha256.isEmpty() &&" not in body
-          and body.index("if (pendingSha256.isEmpty()) {")
+          "if (expectedSha256.isEmpty()) {" in body
+          and "(!expectedSha256.isEmpty() &&" not in body
+          and body.index("if (expectedSha256.isEmpty()) {")
           < body.index("equalsIgnoreCase(computedSha256)"),
           body[:220])
     # and ownership still transfers on the commit() line, with nothing in between
@@ -262,6 +262,56 @@ def test_apk_requires_published_digest() -> None:
     check("nothing between session.commit() and the ownership transfer",
           java[commit_at:commit_at + 120].split("\n")[1].strip() == "committed = true;",
           repr(java[commit_at:commit_at + 130]))
+
+
+def test_apk_verification_uses_one_snapshot() -> None:
+    """#52 review: verifyDownloadedApk read the pending fields without LOCK
+    while cancel() (or cancel() + a new start()) could change them, and a
+    verified file was committed without re-checking that the request still
+    stood. The worker now snapshots the request under LOCK and checks its
+    generation after verifying and before committing."""
+    java = (ROOT / "android" / "app" / "src" / "main" / "java" / "org"
+            / "troubadour" / "app" / "AppUpdater.java").read_text()
+    v_at = java.index("private String verifyDownloadedApk")
+    verify = java[v_at:java.index("private void commitVerifiedApk")]
+    check("verification reads only the snapshot it is handed, never the shared fields",
+          not any(f in verify for f in ("pendingSha256", "pendingSigner",
+                                        "pendingVersionCode")), verify[:160])
+    w_at = java.index("private void downloadVerifyAndInstall")
+    work = java[w_at:java.index("private boolean stillCurrent")]
+    snap = work.index("gen = generation;")
+    lock_before = work.rfind("synchronized (LOCK)", 0, snap)
+    check("the worker snapshots generation and expectations under LOCK",
+          lock_before != -1 and "expectedSha256 = pendingSha256" in work[lock_before:]
+          and work.index("expectedSha256 = pendingSha256") < work.index("downloadSameOriginApk("),
+          work[:200])
+    after_verify = work[work.index("verifyDownloadedApk("):]
+    check("a cancelled or replaced request is dropped right after verification",
+          after_verify.index("stillCurrent(gen)") < after_verify.index("if (verifyErr != null)"))
+    check("and again immediately before the commit",
+          "if (!stillCurrent(gen)) {" in work[work.rindex("commitVerifiedApk(dest)") - 160:])
+    start = java[java.index("boolean start("):java.index("void cancel()")]
+    cancel = java[java.index("void cancel()"):java.index("void onPermissionReturn()")]
+    check("start() and cancel() both move the generation under LOCK",
+          "generation++;" in start and "generation++;" in cancel)
+
+
+def test_job_log_lines_bounded_before_append() -> None:
+    """#52 review: one huge pip/build stderr line was held whole in memory and
+    re-redacted on every state write. _append_log bounds it once, after
+    redaction, so a secret is never left half-visible by the cut."""
+    import apply_update as au  # noqa: E402 - scripts/ is on sys.path above
+    st: dict = {}
+    secret = "ghp_" + "A" * 36
+    for i in range(60):
+        au._append_log(st, f"line {i} token={secret} " + "x" * 5000)
+    logs = st["logs"]
+    check("job log keeps the newest 40 lines", len(logs) == 40 and logs[-1].startswith("line 59"),
+          f"n={len(logs)} last={logs[-1][:20]!r}")
+    check("each line is cut to 400 characters", all(len(ln) <= 400 for ln in logs),
+          str(max(len(ln) for ln in logs)))
+    check("the cut never leaves part of a secret", not any("ghp_" in ln or "AAAA" in ln for ln in logs),
+          logs[-1][:120])
 
 
 def test_indicators_refresh_on_lifecycle() -> None:
@@ -290,6 +340,8 @@ def main() -> int:
     test_launcher_cmd_forwarded_to_detached_child()
     test_updater_checks_its_own_writability()
     test_apk_requires_published_digest()
+    test_apk_verification_uses_one_snapshot()
+    test_job_log_lines_bounded_before_append()
     test_indicators_refresh_on_lifecycle()
     bad = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")

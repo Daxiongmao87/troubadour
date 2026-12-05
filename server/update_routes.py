@@ -9,6 +9,8 @@ from .auth import user_from_request
 
 router = APIRouter(prefix="/api")
 
+_MAX_VERSION_LEN = 64
+
 
 def _is_owner(user: dict) -> bool:
     return (user or {}).get("role") == "owner"
@@ -64,7 +66,16 @@ def system_updates_apply(body: dict, request: Request):
     user = user_from_request(request)
     if not _is_owner(user):
         return JSONResponse({"detail": "owner access required"}, status_code=403)
-    target = str((body or {}).get("version") or "").strip() or None
+    raw = (body or {}).get("version")
+    # A stable X.Y.Z tag is a handful of characters; refuse anything longer at
+    # the boundary instead of stripping and parsing an arbitrarily large body
+    # field (#52 review).
+    if raw is not None and (not isinstance(raw, str) or len(raw) > _MAX_VERSION_LEN):
+        return JSONResponse(
+            {"detail": updater.public_error_message("version_mismatch")},
+            status_code=400,
+        )
+    target = (raw or "").strip() or None
     try:
         job = updater.start_update(target_version=target)
     except updater.UpdateConflictError:

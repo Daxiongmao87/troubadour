@@ -577,6 +577,9 @@ def test_live_api_and_ui() -> None:
               member_s.post(f"{base}/api/system/updates/check", json={}, timeout=10).status_code == 403)
         check("member POST /api/system/updates/apply -> 403",
               member_s.post(f"{base}/api/system/updates/apply", json={"version": "1.4.0"}, timeout=10).status_code == 403)
+        check("owner POST apply with an oversized version -> 400 at the boundary",
+              owner_s.post(f"{base}/api/system/updates/apply", json={"version": "1." + "9" * 100},
+                           timeout=10).status_code == 400)
 
         # Owner /api/system/updates returns release notes & compatibility
         sys_o = owner_s.get(f"{base}/api/system/updates", timeout=10).json()

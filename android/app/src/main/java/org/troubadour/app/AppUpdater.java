@@ -69,6 +69,11 @@ final class AppUpdater {
     private String pendingSigner;
     private long pendingVersionCode;
     private File pendingVerifiedApk;
+    /* Bumped under LOCK by every start() and cancel(). A worker thread
+       remembers the value it began with, so it can tell that the request it
+       is verifying was cancelled - or cancelled and replaced by a new one -
+       while it worked (#52 review). */
+    private long generation;
     private JSONObject lastState;
 
     AppUpdater(Activity activity, long installedVersionCode, StateListener listener) {
@@ -116,6 +121,7 @@ final class AppUpdater {
             awaitingConfirm = false;
             receivedTerminalStatus = false;
             cancelled.set(false);
+            generation++;
             pendingUrl = target.toString();
             pendingSha256 = expectedSha256 == null ? "" : expectedSha256.trim().toLowerCase(Locale.US);
             pendingSigner = expectedSigner == null ? "" : expectedSigner.trim().toLowerCase(Locale.US);
@@ -132,6 +138,7 @@ final class AppUpdater {
     void cancel() {
         synchronized (LOCK) {
             cancelled.set(true);
+            generation++;
             awaitingPermission = false;
             awaitingConfirm = false;
             busy = false;
@@ -218,9 +225,28 @@ final class AppUpdater {
             return;
         }
         File dest = new File(dir, "update-" + System.currentTimeMillis() + ".apk");
+        /* One consistent snapshot of the request, taken under LOCK (#52
+           review): verification used to read the pending fields unlocked, so
+           a cancel() - or a cancel() followed by a new start() - between the
+           digest and the signature checks could verify one request's file
+           against another request's expectations, and the verified file was
+           then committed without anyone asking whether the request still
+           stood. */
+        final long gen;
+        final String url;
+        final String expectedSha256;
+        final String expectedSigner;
+        final long expectedVersionCode;
+        synchronized (LOCK) {
+            gen = generation;
+            url = pendingUrl;
+            expectedSha256 = pendingSha256 == null ? "" : pendingSha256;
+            expectedSigner = pendingSigner == null ? "" : pendingSigner;
+            expectedVersionCode = pendingVersionCode;
+        }
         String sha256;
         try {
-            sha256 = downloadSameOriginApk(pendingUrl, dest);
+            sha256 = downloadSameOriginApk(url, dest);
         } catch (CancelledException e) {
             deleteFileQuietly(dest);
             return;
@@ -231,13 +257,20 @@ final class AppUpdater {
             return;
         }
 
-        if (cancelled.get()) {
+        if (!stillCurrent(gen)) {
             deleteFileQuietly(dest);
             return;
         }
 
         emit("verifying", "Verifying package identity and signature…", 0, 0, 100, "", false);
-        String verifyErr = verifyDownloadedApk(dest, sha256);
+        String verifyErr = verifyDownloadedApk(dest, sha256,
+                expectedSha256, expectedSigner, expectedVersionCode);
+        if (!stillCurrent(gen)) {
+            /* Cancelled while verifying: cancel() already told the user and
+               cleared the temp dir, so neither report a failure nor install. */
+            deleteFileQuietly(dest);
+            return;
+        }
         if (verifyErr != null) {
             deleteFileQuietly(dest);
             String code = verifyErr.split(":", 2)[0];
@@ -248,6 +281,10 @@ final class AppUpdater {
 
         if (!appCtx.getPackageManager().canRequestPackageInstalls()) {
             synchronized (LOCK) {
+                if (gen != generation || cancelled.get()) {
+                    deleteFileQuietly(dest);
+                    return;
+                }
                 pendingVerifiedApk = dest;
                 awaitingPermission = true;
             }
@@ -259,7 +296,18 @@ final class AppUpdater {
             return;
         }
 
+        if (!stillCurrent(gen)) {
+            deleteFileQuietly(dest);
+            return;
+        }
         commitVerifiedApk(dest);
+    }
+
+    /** True while the request this worker began with is neither cancelled nor replaced. */
+    private boolean stillCurrent(long gen) {
+        synchronized (LOCK) {
+            return gen == generation && !cancelled.get();
+        }
     }
 
     private void openUnknownSourcesSettings() {
@@ -367,21 +415,22 @@ final class AppUpdater {
     }
 
     @SuppressWarnings("deprecation")
-    private String verifyDownloadedApk(File apkFile, String computedSha256) {
+    private String verifyDownloadedApk(File apkFile, String computedSha256,
+            String expectedSha256, String expectedSigner, long expectedVersionCode) {
         /* A missing expected digest is a metadata/bridge failure, not a licence to
            install whatever the origin served (#52 review): the signature and
            package checks below would still pass for a *different* APK from the
            same server. Require the digest the server published. */
-        if (pendingSha256.isEmpty()) {
+        if (expectedSha256.isEmpty()) {
             return "verification_failed:This server did not publish an APK SHA-256, "
                     + "so the download cannot be verified. Rebuild the app with "
                     + "scripts/build_android.sh or install manually.";
         }
-        if (!pendingSha256.equalsIgnoreCase(computedSha256)) {
+        if (!expectedSha256.equalsIgnoreCase(computedSha256)) {
             return "verification_failed:Downloaded APK failed SHA-256 integrity verification.";
         }
-        if (!pendingSigner.isEmpty()
-                && !pendingSigner.equalsIgnoreCase(Signer.id(appCtx))) {
+        if (!expectedSigner.isEmpty()
+                && !expectedSigner.equalsIgnoreCase(Signer.id(appCtx))) {
             return "signature_mismatch:Server APK was signed by a different key than this app.";
         }
         PackageManager pm = appCtx.getPackageManager();
@@ -397,7 +446,7 @@ final class AppUpdater {
         if (apkVersionCode <= installedVersionCode) {
             return "version_mismatch:Downloaded APK is not newer than the installed version.";
         }
-        if (pendingVersionCode > 0 && apkVersionCode < pendingVersionCode) {
+        if (expectedVersionCode > 0 && apkVersionCode < expectedVersionCode) {
             return "version_mismatch:Downloaded APK version does not match server metadata.";
         }
         if (!Signer.signaturesMatch(appCtx, pm, apkFile.getAbsolutePath())) {

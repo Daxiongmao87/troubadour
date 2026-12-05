@@ -44,6 +44,22 @@ if str(ROOT) not in sys.path:
 from server import updater  # noqa: E402
 
 
+_LOG_LINE_MAX = 400
+_LOG_KEEP = 40
+
+
+def _append_log(state: dict, line: object) -> None:
+    """Append one bounded, redacted line to the job log (#52 review).
+
+    write_state() already trims each line when it serialises, but the
+    in-memory list held every line whole until then, so one huge pip or build
+    stderr was carried (and redacted again) on every later write. Redact first,
+    then cut, so a secret is never left half-visible by the cut."""
+    logs = state.setdefault("logs", [])
+    logs.append(updater.redact_secrets(str(line))[:_LOG_LINE_MAX])
+    del logs[:-_LOG_KEEP]
+
+
 def _run_cmd(cmd: list[str], cwd: Path, timeout: int = 300) -> subprocess.CompletedProcess:
     return subprocess.run(
         cmd, cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
@@ -221,7 +237,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         state["progress"] = progress
         state["message"] = msg
         if log_line:
-            state.setdefault("logs", []).append(log_line)
+            _append_log(state, log_line)
         updater.write_state(state)
 
     db_path = Path(os.environ.get("TROUBADOUR_DB_PATH", str(repo / "data" / "troubadour.db"))).resolve()
@@ -370,7 +386,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                 _db_watch = sqlite3.connect(str(db_path), timeout=5.0)
                 state["db_version_after_migrations"] = updater.db_data_version(_db_watch)
             except sqlite3.Error as _dv_exc:
-                state.setdefault("logs", []).append(
+                _append_log(state, 
                     f"post-migration write watch unavailable: {_dv_exc}")
 
         # 7. Conditional Android APK rebuild (preserving signing key!)
@@ -423,7 +439,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         state["finished_at"] = time.time()
         state["error"] = None
         state["message"] = f"Updated cleanly to {tag}."
-        state.setdefault("logs", []).append(f"Update succeeded ({tag})")
+        _append_log(state, f"Update succeeded ({tag})")
         if _db_watch is not None:
             # Release the read snapshot: holding it would keep the WAL from
             # being fully checkpointed by the restarted service.
@@ -441,7 +457,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         state["phase"] = "rollback"
         state["error"] = err_msg
         state["message"] = f"Update failed ({err_msg}); rolling back…"
-        state.setdefault("logs", []).append(f"Failure: {err_msg}; starting rollback")
+        _append_log(state, f"Failure: {err_msg}; starting rollback")
         updater.write_state(state)
 
         rollback_errors: list[str] = []
@@ -452,7 +468,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                 if rb_git.returncode != 0:
                     rollback_errors.append(f"git rollback failed: {rb_git.stderr.strip()[:120]}")
                 else:
-                    state.setdefault("logs", []).append(f"Restored checkout to {prev_rev[:12]}")
+                    _append_log(state, f"Restored checkout to {prev_rev[:12]}")
                     if deps_updated and not skip_deps and (repo / "requirements.txt").is_file():
                         try:
                             rb_dep = _run_cmd(
@@ -462,7 +478,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                             if rb_dep.returncode != 0:
                                 rollback_errors.append("failed to restore previous Python dependencies")
                             else:
-                                state.setdefault("logs", []).append("Restored previous pinned Python dependencies")
+                                _append_log(state, "Restored previous pinned Python dependencies")
                         except Exception as rb_dep_exc:  # noqa: BLE001
                             rollback_errors.append(f"dependency rollback failed: {rb_dep_exc}")
             except Exception as rb_git_exc:  # noqa: BLE001
@@ -486,14 +502,14 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                         "the update was still running; they are reverted by this "
                         f"rollback and preserved at {live} for manual recovery.")
                     rollback_warnings.append(warn)
-                    state.setdefault("logs", []).append(f"Data-loss warning: {warn}")
+                    _append_log(state, f"Data-loss warning: {warn}")
             except Exception as ver_exc:  # noqa: BLE001
                 # Detection is best effort; never let it stop the restore.
-                state.setdefault("logs", []).append(
+                _append_log(state, 
                     f"post-backup write check unavailable: {ver_exc}")
             try:
                 updater.restore_database(backup_file, db_path)
-                state.setdefault("logs", []).append("Restored consistent database backup")
+                _append_log(state, "Restored consistent database backup")
             except Exception as rb_exc:  # noqa: BLE001
                 rollback_errors.append(f"DB restore failed: {rb_exc}")
         if android_artifacts_may_have_changed:
@@ -507,7 +523,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                     # Nothing was published before this update; un-publish the
                     # rejected build instead of leaving it downloadable.
                     apk_published.unlink()
-                state.setdefault("logs", []).append(
+                _append_log(state, 
                     "Restored previously published Android APK and build record")
             except Exception as rb_apk_exc:  # noqa: BLE001
                 rollback_errors.append(f"Android artifact restore failed: {rb_apk_exc}")
