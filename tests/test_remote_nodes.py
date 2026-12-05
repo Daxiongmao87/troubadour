@@ -338,6 +338,104 @@ def test_live_server_and_daemon_e2e():
         env.stop()
 
 
+def test_nodes_presence_refresh():
+    """#84: Nodes Settings refreshes presence while visible, without
+    resetting expanded cards or in-progress edits, and marks a failed
+    refresh as Status unavailable instead of a stale Online."""
+    tmp = Path(tempfile.mkdtemp(prefix="tbnodepresence-"))
+    env = Env().start()
+    try:
+        uid = env.store.create_user("presence@example.test", "secret-presence-123")
+        cookie = env.store.new_session(uid)
+        sess = requests.Session()
+        sess.cookies.set("tb_session", cookie)
+
+        ks = NodeKeystore(state_dir=tmp / "ks", use_os_keyring=False)
+        daemon = NodeDaemon(server_url=env.base, name="Presence Box", keystore=ks,
+                            tls_verify=False, heartbeat_s=5.0)
+        started = daemon.enroll_start()
+        # Approve via the same endpoint the Settings UI calls
+        rap = sess.post(f"{env.base}/api/nodes/enroll/approve",
+                        json={"user_code": started["user_code"], "name": "Presence Box"},
+                        timeout=10)
+        check("#84 enrollment approval via API succeeds", rap.status_code == 200,
+              str(rap.status_code))
+        c1, r1 = daemon.enroll_poll_once(started["enroll_id"])
+        node_id = r1["node_id"]
+        ks.save_token(env.base, r1["device_token"], node_id, r1.get("expires_at") or 0)
+        t_daemon = threading.Thread(target=daemon.run_forever, daemon=True)
+        t_daemon.start()
+        connected = daemon.connected_event.wait(timeout=10.0)
+        check("#84 presence daemon connects over /ws/nodes", connected)
+
+        with sync_playwright() as pw:
+            br = pw.chromium.launch()
+            ctx = br.new_context(viewport={"width": 1280, "height": 820},
+                                 service_workers="block")
+            ctx.add_cookies([{"name": "tb_session", "value": cookie, "url": env.base}])
+            pg = ctx.new_page()
+            pg.goto(f"{env.base}/#settings", wait_until="domcontentloaded")
+            pg.wait_for_selector(".node-card .node-status--online", timeout=15000)
+            # Scroll the Nodes group into view so the presence observer starts polling
+            pg.locator(".settings-nodes").scroll_into_view_if_needed()
+            pg.wait_for_timeout(300)
+
+            # Expand permissions and start an edit: both must survive presence refreshes
+            pg.locator(".node-card .node-perms summary").click()
+            pg.locator(".node-card .node-paths__ta").fill("/tmp/presence-draft")
+
+            # Stop the daemon so the node stays offline, then disconnect server-side
+            daemon.stop()
+            t_daemon.join(timeout=5.0)
+            rd = sess.post(f"{env.base}/api/nodes/{node_id}/disconnect", json={}, timeout=10)
+            check("#84 owner disconnect succeeds for presence test", rd.status_code == 200,
+                  str(rd.status_code))
+            api_off = sess.get(f"{env.base}/api/nodes", timeout=10).json()["nodes"][0]["status"]
+            check("#84 fresh /api/nodes reports offline after disconnect",
+                  api_off == "offline", api_off)
+            pg.wait_for_selector(".node-card .node-status--offline", timeout=40000)
+            # textContent, not innerText: CSS capitalizes the rendered chip text
+            chip_off = pg.locator(".node-card .node-status").evaluate("el => el.textContent")
+            check("#84 panel flips to offline with the panel open (no reload)",
+                  chip_off == "offline", chip_off)
+            details_open = pg.locator(".node-card .node-perms").evaluate("el => el.open")
+            draft = pg.input_value(".node-card .node-paths__ta")
+            check("#84 presence refresh keeps expanded card and in-progress edit",
+                  details_open and draft == "/tmp/presence-draft",
+                  f"open={details_open} draft={draft!r}")
+
+            # Reconnect: the same node id comes back online and the chip follows
+            daemon2 = NodeDaemon(server_url=env.base, name="Presence Box", keystore=ks,
+                                 tls_verify=False, heartbeat_s=5.0)
+            t_d2 = threading.Thread(target=daemon2.run_forever, daemon=True)
+            t_d2.start()
+            reconnected = daemon2.connected_event.wait(timeout=10.0)
+            check("#84 presence daemon reconnects after restart", reconnected)
+            pg.wait_for_selector(".node-card .node-status--online", timeout=40000)
+            api_on = sess.get(f"{env.base}/api/nodes", timeout=10).json()["nodes"][0]["status"]
+            chip_on = pg.locator(".node-card .node-status").evaluate("el => el.textContent")
+            check("#84 panel flips back to online and agrees with fresh /api/nodes",
+                  api_on == "online" and chip_on == "online", f"api={api_on} chip={chip_on}")
+
+            # A refresh that cannot reach the server must not leave a stale Online
+            pg.route("**/api/nodes", lambda route: route.abort())
+            pg.wait_for_function(
+                "() => document.querySelector('.node-card .node-status')"
+                ".textContent === 'Status unavailable'",
+                timeout=40000,
+            )
+            check("#84 failed presence refresh shows Status unavailable, not stale Online", True)
+            pg.unroute("**/api/nodes")
+            pg.wait_for_selector(".node-card .node-status--online", timeout=40000)
+            check("#84 status recovers to online once refreshes succeed again", True)
+            ctx.close()
+            br.close()
+            daemon2.stop()
+            t_d2.join(timeout=5.0)
+    finally:
+        env.stop()
+
+
 def test_inprocess_live_rpc_and_cancellation():
     """Run an in-process uvicorn server + real NodeDaemon to exercise live broker RPC,
     permissions, file transfer, command cancellation, and expired credentials."""
@@ -470,6 +568,7 @@ def test_inprocess_live_rpc_and_cancellation():
 def main():
     test_unit_node_side_and_services()
     test_live_server_and_daemon_e2e()
+    test_nodes_presence_refresh()
     test_inprocess_live_rpc_and_cancellation()
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")
