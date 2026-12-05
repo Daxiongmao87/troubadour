@@ -86,6 +86,11 @@ fix bumps the patch.
   result. Regression suite: `tests/test_provenance.py` (new check
   `auto_frame_does_not_claim_ui_visibility`, red before the fix, and
   `published_frame_claims_ui_visibility` pinning the explicit case).
+- **`.env.example` digest waits matched the source again:** it set
+  `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
+  `server/config.py` defaults both to 7200, so a server started from a copied
+  `.env.example` gave up on a still-running nightly or cron digest after one or
+  two minutes instead of two hours. An existing `.env` keeps its own values.
 - **External links are no longer read as workspace files (`#47`):** the chat
   file-card extractor (`web/preview.js`) and the project deliverables
   extractor (`server/file_preview.py`) blank every `http(s)://` link, found
@@ -135,6 +140,18 @@ fix bumps the patch.
   call site writes an `error` row if it raises.
 
 ### Documentation
+- Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard
+  library only, also run by the pre-commit hook) fails a change whose relative
+  links or `#anchors` do not resolve, whose docs name a repository path that
+  does not exist, whose built-in docs skill lists a missing file, whose
+  `.env.example` omits a setting the runtime reads (or names one nothing reads,
+  or shows a value other than the source default), or whose journey maps are
+  not well-formed graphs. It replaces the hook's inline journey-graph check.
+  `.env.example` now documents the 34 settings it was missing (sandbox limits
+  and mode, private model hosts, background retry and cool-down, projects,
+  heartbeat and others) and every invite-only registration mode; the docs
+  skill no longer lists `docs/personas.md`, which is not in the repository (the
+  personas are in `docs/journeys/README.md`).
 - Non-release-affecting: recorded the user-journey coverage backlog, mapped 17
   new executable web journey edges (reconciling `J04-E09`, `J09-E12`, and
   `J13-E17`), added `tests/test_journeys_backlog.py`, and added a tracked
