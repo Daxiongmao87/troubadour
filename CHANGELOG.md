@@ -36,48 +36,6 @@ fix bumps the patch.
   `server/feed_notifications.py`, `server/acceptance.py`), kept internal
   background failures silent under `#38`, and added the canonical cap inventory
   in `docs/generation-caps.md` and `CONTRIBUTING.md`.
-- **Cross-platform remote execution nodes (`docs/remote-nodes.md`):** added
-  outbound authenticated WebSocket multiplexed RPC (`/ws/nodes`),
-  instance-branded signed package downloads (`GET /api/nodes/package`) with
-  zero embedded credentials, browser-based single-use pairing (`/#enroll=<code>`),
-  OS-native revocable device credential storage (`nodes/troubadour_node/`),
-  optional `systemd`/`launchd`/Windows service installers, **Settings → Nodes**
-  management UI (`web/settings-nodes.js`) with least-privilege permissions and
-  explicit unrestricted-shell disclosure, dual server+node authorization, audit
-  logging, exclusive desktop leases, immediate local interruption, and unified
-  agent execution-environment discovery/targeting (`env.list`, `node.exec`).
-- **Interactive declarative chat cards & bounded card replay:** extended
-  `web/cards.schema.json`, `agentcore/cards.py`, and `web/cards.js` with
-  input-capable components (`form`, `input`, `textarea`, `select`, `choice`,
-  `checkbox`, `button` with closed `send`/`open` actions), server-validated
-  `POST /api/chats/{chat_id}/card_action` (`server/card_routes.py`) with
-  single-submit settle-in-place via non-terminal `card_action` events, and
-  bounded card-spec replay in `agentcore/loop.py` and `agentcore/fold.py`
-  (replacing the legacy blanked replay placeholder).
-- **Built-in offline Troubadour documentation skill (`troubadour-docs`):**
-  shipped automatically with every install (`agentcore/builtin_docs.py`),
-  indexing the repository's canonical docs directly from disk with targeted
-  section search/retrieval (`docs.lookup`), file+line citations,
-  untrusted-reference prompt-injection framing, and live instance capability
-  snapshots without exposing secrets.
-- **Quiet background & inter-agent channels:** scheduled tasks, routine
-  heartbeats, autonomous project stints, and spawned subagent conversations now
-  stay in invisible internal channels (`chats.internal = 1`) with zero
-  user-visible messages, unread badges, or alerts unless explicitly escalated
-  or actionably failing; history remains persisted for authorized diagnostics
-  (`GET /api/chats?include_internal=1` and agent `chat.list`/`chat.read`).
-- **Granular Android notification preferences & native channels:** added
-  owner-scoped **Settings → Notifications** (`GET`/`PUT /api/notifications/preferences`)
-  with a master switch, 7 independent category toggles mapped to native Android
-  `NotificationChannel`s (`tb_chat_reply`, `tb_project_updates`,
-  `tb_project_complete`, `tb_approvals`, `tb_failures`, `tb_scheduled_updates`,
-  `tb_feed_items`), pre-dispatch + local filtering, batch deduplication, and
-  deep links into Android OS notification channel settings.
-- **UX & Feed polish:** enlarged mobile `New chat` target (`>= 48px`),
-  default-collapsed Agent chats persisted per browser, compact fixed-height
-  single-line glyph activity status bar, color-only newly-added Feed topic
-  highlighting (`POST /api/feed/topics/seen`), and **Settings → Show new Feed
-  item count** (`show_feed_count`).
 - **Android emulator journey in CI (`#78`):** `.github/workflows/android.yml`
   builds a test-only APK and walks every J13 edge on an Android 14 emulator for
   pull requests that touch the app, the web UI or the Android build; the job
@@ -162,6 +120,54 @@ fix bumps the patch.
   heartbeat and others) and every invite-only registration mode; the docs
   skill no longer lists `docs/personas.md`, which is not in the repository (the
   personas are in `docs/journeys/README.md`).
+
+## [1.0.0] - 2026-12-02
+
+### Added
+- **Cross-platform remote execution nodes (`docs/remote-nodes.md`):** added
+  outbound authenticated WebSocket multiplexed RPC (`/ws/nodes`),
+  instance-branded signed package downloads (`GET /api/nodes/package`) with
+  zero embedded credentials, browser-based single-use pairing (`/#enroll=<code>`),
+  OS-native revocable device credential storage (`nodes/troubadour_node/`),
+  optional `systemd`/`launchd`/Windows service installers, **Settings → Nodes**
+  management UI (`web/settings-nodes.js`) with least-privilege permissions and
+  explicit unrestricted-shell disclosure, dual server+node authorization, audit
+  logging, exclusive desktop leases, immediate local interruption, and unified
+  agent execution-environment discovery/targeting (`env.list`, `node.exec`).
+- **Interactive declarative chat cards & bounded card replay:** extended
+  `web/cards.schema.json`, `agentcore/cards.py`, and `web/cards.js` with
+  input-capable components (`form`, `input`, `textarea`, `select`, `choice`,
+  `checkbox`, `button` with closed `send`/`open` actions), server-validated
+  `POST /api/chats/{chat_id}/card_action` (`server/card_routes.py`) with
+  single-submit settle-in-place via non-terminal `card_action` events, and
+  bounded card-spec replay in `agentcore/loop.py` and `agentcore/fold.py`
+  (replacing the legacy blanked replay placeholder).
+- **Built-in offline Troubadour documentation skill (`troubadour-docs`):**
+  shipped automatically with every install (`agentcore/builtin_docs.py`),
+  indexing the repository's canonical docs directly from disk with targeted
+  section search/retrieval (`docs.lookup`), file+line citations,
+  untrusted-reference prompt-injection framing, and live instance capability
+  snapshots without exposing secrets.
+- **Quiet background & inter-agent channels:** scheduled tasks, routine
+  heartbeats, autonomous project stints, and spawned subagent conversations now
+  stay in invisible internal channels (`chats.internal = 1`) with zero
+  user-visible messages, unread badges, or alerts unless explicitly escalated
+  or actionably failing; history remains persisted for authorized diagnostics
+  (`GET /api/chats?include_internal=1` and agent `chat.list`/`chat.read`).
+- **Granular Android notification preferences & native channels:** added
+  owner-scoped **Settings → Notifications** (`GET`/`PUT /api/notifications/preferences`)
+  with a master switch, 7 independent category toggles mapped to native Android
+  `NotificationChannel`s (`tb_chat_reply`, `tb_project_updates`,
+  `tb_project_complete`, `tb_approvals`, `tb_failures`, `tb_scheduled_updates`,
+  `tb_feed_items`), pre-dispatch + local filtering, batch deduplication, and
+  deep links into Android OS notification channel settings.
+- **UX & Feed polish:** enlarged mobile `New chat` target (`>= 48px`),
+  default-collapsed Agent chats persisted per browser, compact fixed-height
+  single-line glyph activity status bar, color-only newly-added Feed topic
+  highlighting (`POST /api/feed/topics/seen`), and **Settings → Show new Feed
+  item count** (`show_feed_count`).
+
+### Documentation
 - Non-release-affecting: recorded the user-journey coverage backlog, mapped 17
   new executable web journey edges (reconciling `J04-E09`, `J09-E12`, and
   `J13-E17`), added `tests/test_journeys_backlog.py`, and added a tracked
