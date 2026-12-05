@@ -530,15 +530,28 @@ class ProjectSupervisor:
             account_jobs.spawn(f"project-attention:{p['id']}", p["user_id"],
                                self._consider_project_update, p, chat)
             return
-        # #38: routine stint reviews (done-claimed or stint cap) that the
-        # manager handles autonomously remain silent; only explicit needs-input
-        # or stakeholder-requested changes warrant waking the user.
+        # gh #8 rule 3: with nobody watching either chat, the stint
+        # ending is itself worth one card -- someone away should learn
+        # it ended without having to ask. The deterministic floor above
+        # already covered needs-input, overrun and stall, so this is
+        # only the routine remainder (a cap or a done claim), told with
+        # the reason's own first sentence and the worker's words.
+        # #38's "invisible by default" still holds wherever someone is
+        # watching: this branch is reached only when nobody is.
         if p.get("review_reason") == "changes-requested":
             self.notify_human(
                 p["user_id"], f"Project update: {p['title']}",
                 f"Stint {p['stint']} ended after requested changes. "
                 f"{(p['last_report'] or '')[:200]}".strip(),
                 chat_id=chat, kind="digest")
+            return
+        why = _REASON.get(p.get("review_reason") or "cap",
+                          _REASON["cap"]).format(**p).split(". ", 1)[0] + "."
+        self.notify_human(
+            p["user_id"], f"Project update: {p['title']}",
+            f"Stint {p['stint']} ended: {why} "
+            f"{(p['last_report'] or '')[:200]}".strip(),
+            chat_id=chat, kind="digest")
 
     def _consider_project_update(self, p: dict, chat: int) -> None:
         verdict = project_attention.decide(self._cfg(p["user_id"]), p)
