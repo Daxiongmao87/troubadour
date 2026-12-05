@@ -17,8 +17,8 @@ OUTDIR (which must be empty or missing):
 * ``troubadour-VERSION.provenance.json`` -- an in-toto v1 statement with a
   SLSA v1 provenance predicate naming the two files above by SHA-256, the
   commit and repository they came from, and the workflow run that built them.
-  It is unsigned here; the digests are authenticated separately (signed tags
-  and checksums, troubadour-ops docs/RELEASE-TAG-SIGNING.md).
+  It is unsigned here; the release's signed tag, made by the maintainers'
+  release tooling, is what authenticates the commit these digests come from.
 * ``SHA256SUMS`` -- ``sha256sum -c`` format, one line per file above.
 
 The Android app is not here on purpose: each server builds and signs its own

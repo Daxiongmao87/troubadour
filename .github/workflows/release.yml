@@ -15,8 +15,10 @@ jobs:
     # Most of this is waiting for CI on the tagged commit (below).
     timeout-minutes: 60
     env:
-      # The check that must have succeeded on the tagged commit. While main is red
-      # it is the no-new-failures gate (issue #83); once main is green, CI ok.
+      # The check that must have succeeded on the tagged commit: CI's
+      # no-new-failures gate (issue #83), which rolls up lint, docs, the tests and
+      # Bandit. Once main is green its baseline is empty and it fails on any
+      # failure. The step below refuses a name that ci.yml no longer defines.
       REQUIRED_CHECK: CI no new failures
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,11 +42,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A check ci.yml no longer defines would never report: say so now
+          # rather than wait out the loop.
+          git show "$COMMIT:.github/workflows/ci.yml" | grep -qF "name: $REQUIRED_CHECK" \
+            || { echo "::error::ci.yml at $COMMIT defines no job named '$REQUIRED_CHECK'; update REQUIRED_CHECK"; exit 1; }
           # Waits while CI is still running (the tag can follow its merge closely),
           # and refuses anything but success: failed, cancelled or never run.
           for _ in $(seq 1 100); do
-            run="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$COMMIT/check-runs" \
-              -f check_name="$REQUIRED_CHECK" -f filter=latest --jq '.check_runs[0] // {} | "\(.status // "none") \(.conclusion // "")"')"
+            if ! run="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$COMMIT/check-runs" \
+              -f check_name="$REQUIRED_CHECK" -f filter=latest --jq '.check_runs[0] // {} | "\(.status // "none") \(.conclusion // "")"')"; then
+              echo "could not read the check runs; trying again"
+              sleep 30
+              continue
+            fi
             echo "$REQUIRED_CHECK: $run"
             case "$run" in
               "completed success") exit 0 ;;
