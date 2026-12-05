@@ -7,6 +7,7 @@ drive the sandbox X display through :mod:`agentcore.desktop`.
 import base64
 import io
 import json
+import os
 import re
 import shlex
 import threading
@@ -912,7 +913,16 @@ def publish_file(user_id, sandbox, store, cfg, chat_id, path, title=None):
     if res.get("rc") != 0:
         return _out(res)
     data = base64.b64decode((res.get("out") or "").strip())
-    name = title or str(path).rstrip("/").rsplit("/", 1)[-1]
+    stem = str(path).rstrip("/").rsplit("/", 1)[-1]
+    ext = os.path.splitext(stem)[1].lower()
+    name = title or stem
+    if title and ext and not os.path.splitext(title)[1]:
+        # gh #62: a title without an extension (e.g. identity.set's
+        # hardcoded "agent-avatar") must not discard the real one: the
+        # upload allow-list keys acceptance off the name's extension, so
+        # an extensionless title rejected every file. A title that
+        # already carries an extension is stored exactly as given.
+        name = title + ext
     try:
         fields = up.save_upload(user_id, name, io.BytesIO(data))
     except up.UploadError as exc:
