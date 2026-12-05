@@ -156,11 +156,10 @@ fix bumps the patch.
   interrupted turn at every restart. `tests/test_turn_tails.py` pins the class:
   every `return` in `run_turn` follows a terminal emit, and every `run_turn`
   call site writes an `error` row if it raises.
-- **Release, CI, and Security workflows (`#43`):** added the `1.0.0` changelog
-  section required by `release.yml`, passed `GITLEAKS_CONFIG: .gitleaks.toml`
-  in `security.yml`, resolved Bandit `B108`/`B608` static-analysis findings and
-  `ruff` unused-import/variable warnings, and aligned stale pre-`#38` cron and
-  project manager tests with shipped `v1.0.0` contracts.
+- **Secrets scan for this change (`#43`):** `security.yml` passes
+  `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
+  the two inert fixture-password findings left in this change's own commit
+  history.
 
 ### Documentation
 - Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard

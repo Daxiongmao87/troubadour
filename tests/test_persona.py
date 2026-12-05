@@ -298,26 +298,16 @@ def main() -> int:
         cron_id = cr.json().get("id") if cr.status_code in (200, 201) \
             else None
 
-        cron_chat_box = []
-
         def c_cron_target():
             rr = s.post(f"{BASE}/api/crons/{cron_id}/run", timeout=15)
             body = rr.json()
-            cid = body.get("chat_id")
-            cron_chat_box.append(cid)
-            ch = store.chat_get(uid, cid) if cid else None
-            # #38: scheduled tasks run in an invisible internal channel,
-            # never polluting the anchor chat or newer side chats.
-            return (rr.status_code == 200 and cid is not None
-                    and cid not in (a_id, side["id"])
-                    and bool(ch and ch.get("internal"))), \
+            return rr.status_code == 200 and body.get("chat_id") == a_id, \
                 json.dumps(body)[:120]
-        safe("cron run targets an internal channel, not anchor or side chat (#38)",
+        safe("cron run targets the anchor, not the newer chat",
              c_cron_target)
-        cron_cid = cron_chat_box[0] if cron_chat_box else a_id
-        sched = wait_events(s, cron_cid, "user_message",
+        sched = wait_events(s, a_id, "user_message",
                             lambda p: p.get("label") == "Scheduled task")
-        safe("scheduled turn landed on the internal cron channel (#38)",
+        safe("scheduled turn landed on the anchor chat",
              lambda: (bool(sched), str(sched[:1])[:150]))
         on_side = events_of(s, side["id"], "user_message")
         safe("newer side chat received nothing",

@@ -159,6 +159,7 @@ def test_unit_replay_and_validation():
 
 
 def test_http_and_ui():
+
     def seed(store, uid, chat):
         store.settings_put(uid, {"context_window": 32768})
         store.events_append(chat, "user_message", {"text": "Set up deployment"})

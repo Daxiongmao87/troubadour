@@ -174,27 +174,22 @@ def main() -> int:
         check("only-important: cron digest suppressed",
               len(oi_digests) == 0, f"rows={len(oi_digests)}")
 
-        # #38: routine cron completion stays quiet even under proactive='all'
-        # (it runs in an invisible internal channel; explicit feed.post surfaces).
+        # control: dial 'all' posts the same digest.
         store.settings_put(uid, {"proactive": "all"})
         cr2 = s.post(f"{BASE}/api/crons",
                      json={"prompt": "cron all", "cron": "1"}, timeout=10)
         check("cron created (all)", cr2.status_code in (200, 201),
               cr2.text[:80])
-        ran_internal = False
+        posted = False
         for _ in range(40):
-            time.sleep(0.25)
-            internal_chats = [c for c in store.chats_list(uid, include_internal=True)
-                              if c.get("internal")]
-            if any(any(e.get("type") == "assistant_message"
-                       for e in store.events_after(c["id"], 0))
-                   for c in internal_chats):
-                ran_internal = True
+            time.sleep(0.5)
+            if feed_rows(store, uid, "digest"):
+                posted = True
                 break
-        check("control: all runs cron quietly in internal channel (#38)", ran_internal)
+        check("control: all stores cron digest", posted)
         rows = feed_rows(store, uid, "digest")
-        check("routine cron does not post unrequested digest rows (#38)",
-              ran_internal and len(rows) == 0,
+        check("cron digest stored important=0",
+              posted and all(not x["important"] for x in rows),
               str([x["important"] for x in rows]))
 
         # --- 2. feed.post tool --------------------------------------

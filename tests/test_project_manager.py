@@ -73,7 +73,7 @@ _deps.store = store
 uid = store.create_user("mgr@e.dev", "pass-123")
 store.settings_put(uid, {"base_url": "http://f/v1", "api_key": "k",
                          "model": "m", "proactive": "all",
-                         "context_window": 32768})
+                         "context_window": 16384})
 eng = Engine(store, Sandbox(), Hub())
 tools.SUBAGENT_ENABLED = True
 
