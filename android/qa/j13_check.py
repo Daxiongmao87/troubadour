@@ -489,7 +489,11 @@ def main() -> int:
             # opens. The tap is part of the edge - an indicator nobody can act on
             # is not an update being offered. (CSS attribute values here are bare
             # identifiers, which is valid CSS and keeps the JS quoting simple.)
-            dot = ".header__update-btn[data-update-kind=app] .header__update-dot"
+            # Only a SHOWN button counts: the dot is always in the DOM and
+            # the button is hidden (the [hidden] attribute) when there is
+            # nothing to install, so counting the dot alone passed E18 and
+            # failed E19 whatever the page decided (measured on CI).
+            dot = ".header__update-btn[data-update-kind=app]:not([hidden]) .header__update-dot"
             offered = has(page, dot, 30000)
             app_btn = ".header__update-btn[data-update-kind=app]"
             named = page.evaluate(
@@ -522,7 +526,7 @@ def main() -> int:
             # Control: a foreign-signed build must offer no way to install over
             # it. (#43 removed the .app-offer banner, so asserting its absence
             # proves nothing; the shipped contract is "no install action".)
-            no_dot = page.count(".header__update-btn[data-update-kind=app] .header__update-dot") == 0
+            no_dot = page.count(dot) == 0
             assert page.count(".composer__ta") == 1, "the app lost its session (not signed in)"
             page.evaluate("nav('settings')")
             has(page, ".settings-android .android-app__cmd")
@@ -790,18 +794,39 @@ def main() -> int:
                 adb("shell", "input", "text", env.email)
                 time.sleep(1)
                 # The keyboard opened with the first tap and the page moved
-                # under it (measured on CI: the password field rose ~660px), so
-                # the second field's first-read position now lands on the email
-                # field and both values went into it. Read the form again where
-                # it is now; if it can't be found, Tab is how a person moves on.
-                again = page_fields()
-                if len(again) >= 2:
-                    adb("shell", "input", "tap", *map(str, center(again[1])))
-                    steps.append("password field found again after the keyboard opened")
-                else:
-                    adb("shell", "input", "keyevent", "61")
-                    steps.append("password field reached with Tab")
+                # under it, so the second field's first-read position landed on
+                # the email field, and a fresh read found it no better: Chrome
+                # lists an empty field only by its label, and both values still
+                # went into the email field (measured on CI, two runs). Move on
+                # the way a keyboard user does, with Tab, and check where the
+                # focus landed before typing the password.
+                adb("shell", "input", "keyevent", "61")
                 time.sleep(1)
+
+                def focused_field():
+                    root = ui()
+                    area = web_area(root)
+                    for n in root.iter("node"):
+                        if n.get("class") == "android.widget.EditText" \
+                                and n.get("package") == chrome and n.get("focused") == "true" \
+                                and inside(n, area):
+                            return n
+                    return None
+
+                f = focused_field()
+                still_email = f is not None and env.email in (f.get("text") or "")
+                steps.append("after Tab the focus is on "
+                             + ("the email field" if still_email else
+                                "another field" if f is not None else "no listed field"))
+                if still_email:
+                    again = page_fields()
+                    if len(again) >= 2:
+                        adb("shell", "input", "tap", *map(str, center(again[1])))
+                        time.sleep(1)
+                        f = focused_field()
+                        steps.append("tapped the password label; focus now on "
+                                     + ("the email field" if f is not None and env.email
+                                        in (f.get("text") or "") else "another field"))
                 adb("shell", "input", "text", env.password)
                 time.sleep(1)
                 adb("shell", "input", "keyevent", "66")
@@ -896,7 +921,8 @@ def main() -> int:
             handed = wait(lambda: on_setup() and text_of("address") == A, 20)
             edge("E26", bool(signed) and bool(link) and bool(handed),
                  f"offered the app on the server's page={bool(signed)}, tapped 'Open the app' in Chrome={bool(link)}, "
-                 f"the app opened on setup with {text_of('address') or 'no address'}")
+                 f"the app opened on setup with {text_of('address') or 'no address'}"
+                 f" [{'; '.join(steps[:4])}]")
 
         only = {x for x in os.environ.get("J13_ONLY", "").split(",") if x}
         for name, edges, fn in (
