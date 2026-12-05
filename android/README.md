@@ -57,6 +57,15 @@ It takes no arguments. It:
 3. bundles `web/`, builds and signs the APK, verifies the signature, and
    publishes it at `/android/troubadour.apk`.
 
+The app's version name is the server's version (`pyproject.toml`) followed by
+the bundled web UI's build id, as `1.1.0+<web build>`. Its version code only
+ever grows for the signing directory (`scripts/android_version.py`): it starts
+from the minutes since the epoch, stays above every code that directory has
+used even when the clock is set back, and is allocated under a lock, so two
+builds never share a code and a slower build never replaces a newer APK. It
+follows the builds, not the release, so after rolling a server back to an older
+release and rebuilding, installed apps still accept the APK as an update.
+
 From then on the web UI shows a conditional top-navbar smartphone indicator to
 supported Android mobile browsers (with **Download**, **Dismiss** for the
 session, and **Never show again**, resettable in **Settings → Android app**).

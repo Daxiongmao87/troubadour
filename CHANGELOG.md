@@ -7,6 +7,12 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+- **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
+  now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
+  every code the signing directory has used (a clock set back, or two builds in one minute,
+  no longer reuse one), allocates it under a lock, and refuses to publish an APK over one a
+  newer build already published (`tests/test_android_version.py`). Codes still start from the
+  minutes since the epoch, so installed apps keep updating. Patch.
 - **Verified release files (troubadour-ops `#7`):** the *Release* workflow now publishes, beside
   the notes, a source archive built from the tagged commit, a CycloneDX SBOM of what a server
   installs, SLSA provenance and `SHA256SUMS` (`scripts/release_artifacts.py`,
