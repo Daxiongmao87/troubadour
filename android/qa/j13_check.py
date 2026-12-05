@@ -529,14 +529,25 @@ def main() -> int:
             # Counted once Settings has drawn its Android group, where the
             # install action would be. cdp.py splits a selector list on commas
             # (so no :is(a,button)) and reads each part as css:has-text.
-            no_offer = no_dot and page.count(
+            offers = page.count(
                 ".settings-android a:has-text('Update the app'),"
-                " .settings-android button:has-text('Update the app')") == 0
+                " .settings-android button:has-text('Update the app')")
+            no_offer = no_dot and offers == 0
             txt = page.text(".settings-android")
+            # What the page itself concluded, so a failure names its cause
+            # (the Settings text alone hid whether the key compare or the
+            # offer count went wrong).
+            seen = page.evaluate(
+                "api('/api/android').then(i => { const m = nativeAppMeta() || {};"
+                " return 'state=' + compareApkUpdate(i) + ' server_signer=' + i.signer"
+                " + ' app_signer=' + (m.signer || '') + ' code=' + i.version_code"
+                " + '/' + (m.versionCode || 0) }).catch(e => 'api failed: ' + e)")
             page.evaluate("document.querySelector('.settings-android').scrollIntoView()")
             time.sleep(1)
             shot("E19_foreign_key")
-            edge("E19", no_offer and "different server" in txt, txt[:160])
+            hint = txt[txt.find("This server offers"):][:220] if "This server offers" in txt else txt[-220:]
+            edge("E19", no_offer and "different server" in txt,
+                 f"dot={not no_dot} update_actions={offers} {seen} | {hint}")
             (APKDIR / "build.json").write_text(json.dumps(rec))
             page.click(".settings-android a[href='troubadour://setup']")
             page.close()
@@ -774,11 +785,25 @@ def main() -> int:
             fields = page_fields()
             steps.append(f"sign-in fields on the page: {len(fields)}")
             if len(fields) >= 2:
-                for fld, value in ((fields[0], env.email), (fields[1], env.password)):
-                    adb("shell", "input", "tap", *map(str, center(fld)))
-                    time.sleep(1)
-                    adb("shell", "input", "text", value)
-                    time.sleep(1)
+                adb("shell", "input", "tap", *map(str, center(fields[0])))
+                time.sleep(1)
+                adb("shell", "input", "text", env.email)
+                time.sleep(1)
+                # The keyboard opened with the first tap and the page moved
+                # under it (measured on CI: the password field rose ~660px), so
+                # the second field's first-read position now lands on the email
+                # field and both values went into it. Read the form again where
+                # it is now; if it can't be found, Tab is how a person moves on.
+                again = page_fields()
+                if len(again) >= 2:
+                    adb("shell", "input", "tap", *map(str, center(again[1])))
+                    steps.append("password field found again after the keyboard opened")
+                else:
+                    adb("shell", "input", "keyevent", "61")
+                    steps.append("password field reached with Tab")
+                time.sleep(1)
+                adb("shell", "input", "text", env.password)
+                time.sleep(1)
                 adb("shell", "input", "keyevent", "66")
             for _ in range(15):
                 if any(glyph in t for t in screen_texts()):
