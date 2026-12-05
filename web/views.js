@@ -534,8 +534,10 @@ function projectRow(p) {
 function appendAcceptanceLedger(sec, data) {
   const wrap = el('section', 'acceptance-ledger');
   /* a section heading, not a project group: .group-title is the
-     journey contract for project groups (J07-E05 counts four). */
-  wrap.appendChild(el('div', 'acceptance-ledger__title', 'Acceptance ledger'));
+     journey contract for project groups (J07-E05 counts four). An h3
+     under the page's h2, so the ledger is visible in the document
+     outline and screen-reader heading navigation. */
+  wrap.appendChild(el('h3', 'acceptance-ledger__title', 'Acceptance ledger'));
   const rows = data.acceptances || [];
   if (data.marked) {
     const pct = Math.round((data.overclaim_rate || 0) * 100);

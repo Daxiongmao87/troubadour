@@ -114,6 +114,11 @@ def run():
                     ledger_el.wait_for()
                     check(f"{width} {theme}: the ledger section is on the Projects tab",
                           ledger_el.count() == 1)
+                    title = ledger_el.locator('.acceptance-ledger__title')
+                    check(f"{width} {theme}: the ledger title is a heading "
+                          "in the document outline",
+                          title.count() == 1
+                          and title.evaluate("el => el.tagName") == "H3")
                     check(f"{width} {theme}: the rate line shows the overclaim rate",
                           expected in ledger_el.inner_text())
                     check(f"{width} {theme}: the ledger names the accepted projects",
