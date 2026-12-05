@@ -34,6 +34,7 @@ CI uses 1): rerun a failed suite once, alone, and report a pass-on-retry loudly.
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import signal
@@ -76,6 +77,17 @@ def scratch_dir() -> str:
 def listening() -> set[int]:
     out = subprocess.run(["ss", "-tln"], capture_output=True, text=True).stdout
     return {int(m) for m in re.findall(r":(\d+)\s", out)}
+
+
+def fail_name(line: str) -> str:
+    """The name of the check a ``FAIL`` line reports: the text before its first colon.
+
+    Suites print ``FAIL name: detail``; the detail carries measured values that move
+    from run to run, the name does not. scripts/ci_gate.py compares these names with
+    the failures main already has.
+    """
+    rest = line[4:].strip()
+    return rest.split(":", 1)[0].strip()[:160] or "(unnamed)"
 
 
 def free_blocks(n: int) -> list[int]:
@@ -167,8 +179,11 @@ def main() -> int:
             rc = "TIMEOUT"
         return name, rc, time.time() - started
 
+    def log_lines(name: str, retry: bool = False) -> list[str]:
+        return open(f"{out}/logs/{name}{'.retry' if retry else ''}.log", errors="replace").read().splitlines()
+
     def tally(name: str, retry: bool = False):
-        lines = open(f"{out}/logs/{name}{'.retry' if retry else ''}.log", errors="replace").read().splitlines()
+        lines = log_lines(name, retry)
         return tuple(sum(l.startswith(tag) for l in lines) for tag in ("PASS", "FAIL", "SKIP"))
 
     with ThreadPoolExecutor(max_workers=int(os.environ.get("J", "6"))) as pool:
@@ -181,20 +196,28 @@ def main() -> int:
     retries = int(os.environ.get("RETRIES", "0"))
     flaky: list[str] = []
     final = []
+    record: dict[str, dict] = {}   # results.json: what scripts/ci_gate.py compares with main
     for i, (name, rc, took) in enumerate(results):
         first = tally(name)
+        last_log = False           # which log holds the final attempt
         if rc != 0 and retries > 0:
             for attempt in range(2, retries + 2):
                 _, rc2, took2 = run(i, attempt)
+                last_log = True
                 if rc2 == 0:
                     flaky.append(name)
                     final.append((name, 0, tally(name, retry=True), took + took2,
                                   f" (passed on retry; first run: fail={first[1]})"))
+                    rc = 0
                     break
             else:
                 final.append((name, rc, first, took, " (still failing after retry)"))
         else:
             final.append((name, rc, first, took, ""))
+        p, f, k = tally(name, retry=last_log)
+        record[name] = {"rc": rc, "pass": p, "fail": f, "skip": k,
+                        "failed": sorted({fail_name(line) for line in log_lines(name, retry=last_log)
+                                          if line.startswith("FAIL")}) if rc != 0 else []}
 
     total = {"pass": 0, "fail": 0, "skip": 0, "bad": 0}
     for name, rc, (p, f, k), took, note in final:
@@ -205,6 +228,8 @@ def main() -> int:
         print(f"{name:42} rc={rc} pass={p} fail={f} skip={k} {took:.0f}s{note}", flush=True)
     if flaky:
         print("PASSED ONLY ON RETRY (flaky under load, fix these): " + ", ".join(flaky), flush=True)
+    with open(out + "/results.json", "w") as fh:
+        json.dump({"kind": kind or "all", "suites": record}, fh, indent=1, sort_keys=True)
     srv.send_signal(signal.SIGTERM)
     print("DONE suites=%d pass=%d fail=%d skip=%d nonzero_rc=%d"
           % (len(suites), total["pass"], total["fail"], total["skip"], total["bad"]), flush=True)

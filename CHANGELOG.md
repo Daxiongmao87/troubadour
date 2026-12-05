@@ -7,6 +7,13 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+- **CI merge gate while main is red (`#83`):** the `CI no new failures` job
+  (`scripts/ci_gate.py`) fails a pull request on any test failure or Bandit
+  finding that main does not already have, against `.github/ci-baseline.json`
+  read from the base branch; `tests/run_all.py` writes `results.json` per run.
+  The Android J13 job now reports on every pull request (it walks the emulator
+  only when Android paths change), and `.github/rulesets/main.json` requires
+  both. Patch.
 - **Idle automatic chat naming (`#41`):** added an asynchronous idle background
   chore (`server/chat_titles.py`) that gives eligible visible side chats a
   concise context-based title at most once once sufficient conversation context
