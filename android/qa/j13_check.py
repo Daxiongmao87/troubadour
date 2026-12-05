@@ -449,8 +449,7 @@ def main() -> int:
                 adb("shell", "input", "tap", *map(str, center(target)))
                 time.sleep(5)
                 page = cdp()
-                # a notification opens where it lives: this one (no approval
-                # behind it) is a notice in the chat, not a Feed post
+                # a notification with no approval behind it opens in the chat
                 on_chat = page.wait_for(
                     "typeof state !== 'undefined' && state.view === 'chat'", 30)
                 shot("E17_opened_chat")
@@ -479,8 +478,7 @@ def main() -> int:
         def seg_updates():
             page = signed_in()
             page.close()
-            # A newer APK is a higher version code: #43 ignores a web-build
-            # change alone (a live UI edit is not an app update).
+            # A newer APK is a higher version code (#43 ignores web_build alone).
             newer = dict(rec, web_build="f" * 16,
                          version_code=int(rec.get("version_code") or 0) + 1)
             (APKDIR / "build.json").write_text(json.dumps(newer))
@@ -527,17 +525,13 @@ def main() -> int:
             assert page.count(".composer__ta") == 1, "the app lost its session (not signed in)"
             page.evaluate("nav('settings')")
             has(page, ".settings-android .android-app__cmd")
-            # Counted once Settings has drawn its Android group, where the
-            # install action would be. cdp.py splits a selector list on commas
-            # (so no :is(a,button)) and reads each part as css:has-text.
+            # cdp.py splits a selector list on commas, each part css:has-text.
             offers = page.count(
                 ".settings-android a:has-text('Update the app'),"
                 " .settings-android button:has-text('Update the app')")
             no_offer = no_dot and offers == 0
             txt = page.text(".settings-android")
-            # What the page itself concluded, so a failure names its cause
-            # (the Settings text alone hid whether the key compare or the
-            # offer count went wrong).
+            # What the page itself concluded, so a failure names its cause.
             seen = page.evaluate(
                 "api('/api/android').then(i => { const m = nativeAppMeta() || {};"
                 " return 'state=' + compareApkUpdate(i) + ' server_signer=' + i.signer"
@@ -905,13 +899,10 @@ def main() -> int:
                 if not resumed().startswith(chrome):      # a tap there would land elsewhere
                     steps.append(f"waiting, in front: {resumed()}")
                     continue
-                # The "Open the app" hand-off moved out of the page banner into
-                # Settings -> Android app (#43), so reach it there in the same
-                # browser rather than expecting it on the chat page.
+                # #43 moved the "Open the app" hand-off to Settings -> Android app.
                 link = tap_text("Open the app", exact=True, web=True)
                 if not link:
-                    if not opened_settings:
-                        # the deep link scrolls Settings to its Android app group
+                    if not opened_settings:                  # deep link to that group
                         adb("shell", "am", "start", "-a", "android.intent.action.VIEW",
                             "-d", f"{A}/#settings/android-app", "-n",
                             f"{chrome}/com.google.android.apps.chrome.Main")
@@ -921,6 +912,17 @@ def main() -> int:
                     if not link and tap_text("Android app", exact=True, web=True):   # the section rail
                         time.sleep(2)
                         link = tap_text("Open the app", exact=True, web=True)
+                    # CI: the link was on the page but off screen; scroll as a person does.
+                    for down in ([True] * 5 + [False] * 10) if opened_settings is True else []:
+                        if link:
+                            break
+                        ys = ("1700", "800") if down else ("800", "1700")
+                        adb("shell", "input", "swipe", "540", ys[0], "540", ys[1], "300")
+                        time.sleep(1)
+                        link = tap_text("Open the app", exact=True, web=True)
+                    shown = [t for t in screen_texts(bounds=True) if "[0,0][0,0]" not in t]
+                    steps += [f"settings: {len(shown)} on screen, e.g. {shown[:4]}"] if opened_settings is True else []
+                    opened_settings = 2                      # scrolled once; not on every pass
                     if link:
                         steps.append("hand-off taken from Settings -> Android app")
                 if link:
