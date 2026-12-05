@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from agentcore import cards
 
 from .auth import user_from_request
-from .deps import engine, store
+from .deps import engine, store, vault
 
 router = APIRouter()
 
@@ -48,11 +48,33 @@ def card_action(chat_id: int, body: dict, request: Request):
 
     spec = (card_ev.get("payload") or {}).get("spec")
     try:
-        display_text, model_note, clean_values, resolved_label, scope_form = (
+        display_text, model_note, clean_values, resolved_label, scope_form, stored = (
             cards.validate_card_action(spec, body)
         )
     except cards.CardError as exc:
         return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    if body.get("validate_only"):
+        # #55 review (P2): preflight only — validate the submission
+        # without persisting anything and without requiring the secrets
+        # to be stored yet. The browser calls this before its vault
+        # writes so a rejected submission cannot rotate a working
+        # credential; the vault-has check below is skipped here because
+        # the secrets are stored only after this passes.
+        if store.paused(user["id"]):
+            return JSONResponse({"detail": "agent paused"}, status_code=409)
+        return {"ok": True, "validated": True, "card_seq": raw_seq,
+                "label": resolved_label, "values": clean_values,
+                "stored_secrets": stored}
+
+    # #55: a secret_input is settled by the browser POSTing the value to
+    # /api/vault before this call; the card_action itself never carries it.
+    # Fail closed when the vault has no such name — the model must not be
+    # told a secret was stored when it was not.
+    for secret_name in stored:
+        if not vault.has(user["id"], secret_name):
+            return JSONResponse(
+                {"detail": f"secret '{secret_name}' was not stored"}, status_code=400)
 
     if store.paused(user["id"]):
         return JSONResponse({"detail": "agent paused"}, status_code=409)
@@ -64,14 +86,19 @@ def card_action(chat_id: int, body: dict, request: Request):
     }
     if scope_form:
         action_payload["form_id"] = scope_form
-
+    if stored:
+        # Names and outcome only: a value has no path into this event.
+        action_payload["stored_secrets"] = stored
     # card_action is intentionally NOT in TERMINAL_EVENT_TYPES so it never
     # corrupts unfinished-turn recovery on restart.
     engine.emit(chat_id, "card_action", action_payload)
     engine.submit_user_message(user["id"], chat_id, display_text, note=model_note)
-    return {
+    response = {
         "ok": True,
         "card_seq": raw_seq,
         "label": resolved_label,
         "values": clean_values,
     }
+    if stored:
+        response["stored_secrets"] = stored
+    return response

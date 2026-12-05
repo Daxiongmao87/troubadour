@@ -149,9 +149,15 @@ async function api(path, opts = {}) {
         state.user = null;
         renderAuth('Your session ended. Sign in again to continue.');
       }
-      throw new Error(d || 'not signed in');
+      const err = new Error(d || 'not signed in');
+      err.status = res.status;
+      throw err;
     }
-    throw new Error(d || res.statusText || String(res.status));
+    /* Callers match on err.status (e.g. a vault 409 means "exists, rotate")
+       instead of substring-matching the message text. */
+    const err = new Error(d || res.statusText || String(res.status));
+    err.status = res.status;
+    throw err;
   }
   return res.status === 204 ? null : res.json();
 }

@@ -1,5 +1,10 @@
 /* Render model-authored data with a closed set of declarative display and input elements. */
 
+/* #55 review (P2): one counter for the page lifetime. Two cards asking
+   for the same secret name must not share a label id — the later
+   input's aria-labelledby would resolve to the first card's label. */
+let secretLabelSeq = 0;
+
 function cardLinked(tag, cls, text) {
   const node = el(tag, cls);
   if (typeof linkifyText === 'function') linkifyText(text, node);
@@ -246,6 +251,63 @@ const CARD_RENDERERS = {
     wrap.append(lbl, inp);
     return wrap;
   },
+  secret_input(c) {
+    /* #55: agent-requested secret capture. The value is POSTed to /api/vault
+       on submit and never enters the card_action payload, the event log, or
+       a model turn; the spec carries no value, so a re-render can never
+       repopulate it. */
+    const wrap = el('label', 'card__field');
+    wrap.dataset.cardField = c.name;
+    wrap.dataset.cardFieldType = 'secret_input';
+    /* #55 review: the `*` marker is driven by the schema like every other
+       field — the server normalizes secret_input to required=true at emit,
+       so this can never drift from the always-required behavior. */
+    const lbl = el('span', 'card__field-label', c.label + (c.required ? ' *' : ''));
+    /* #55 review (High): explicit label association for screen readers.
+       The wrap <label> gives implicit association, but a secret field
+       needs its accessible name to be unambiguous, so the input also
+       names its label span via aria-labelledby. The id is unique per
+       rendered field (#55 review P2): two cards asking for the same
+       secret name — an initial capture followed by a rotation — must
+       not share one, or the later input would announce the first
+       card's label. */
+    const lblId = `card-secret-label-${String(c.name).replace(/[^A-Za-z0-9_-]/g, '-')}-${++secretLabelSeq}`;
+    lbl.id = lblId;
+    const inp = el('input', 'card__input');
+    inp.type = 'password';
+    inp.name = c.name;
+    inp.autocomplete = 'new-password';
+    /* #55 review (Medium): aria-labelledby overrides the wrapping
+       <label>'s implicit name, so the visible `*` alone no longer
+       carries the required-ness to a screen reader. Name a
+       visually-hidden "required" span alongside the label so the
+       accessible name says so explicitly; the explicit association
+       from the earlier High review is kept. */
+    let labelledBy = lblId;
+    let req = null;
+    if (c.required) {
+      req = el('span', 'sr-only', 'required');
+      req.id = `${lblId}-required`;
+      labelledBy = `${lblId} ${req.id}`;
+    }
+    inp.setAttribute('aria-labelledby', labelledBy);
+    if (c.required) inp.required = true;
+    if (c.hint) inp.placeholder = c.hint;
+    wrap.append(lbl, ...(req ? [req] : []), inp);
+    /* #55 review (Medium): the pattern hint is field help, not a generic
+       card caption — it gets its own class so its place in the hierarchy
+       (label > input > persistent help, vs the hint placeholder inside
+       the input) stays explicit and can't blur with caption restyles.
+       It also gets an id the input points at via aria-describedby, so
+       screen readers announce the format guidance on focus. */
+    if (c.pattern_hint) {
+      const hint = el('div', 'card__field-hint', c.pattern_hint);
+      hint.id = `${lblId}-hint`;
+      inp.setAttribute('aria-describedby', hint.id);
+      wrap.appendChild(hint);
+    }
+    return wrap;
+  },
   textarea(c) {
     const wrap = el('label', 'card__field');
     wrap.dataset.cardField = c.name;
@@ -349,7 +411,11 @@ const CARD_RENDERERS = {
 
 function collectCardValues(scopeEl, formId) {
   const values = {};
-  if (!scopeEl) return { values, error: null };
+  /* #55 review: a null-prototype dict, so a secret named `__proto__`
+     (accepted by the vault's name pattern) is stored as data instead
+     of hitting Object.prototype's setter and vanishing. */
+  const secrets = Object.create(null);
+  if (!scopeEl) return { values, secrets, error: null };
   const fields = scopeEl.querySelectorAll('[data-card-field]');
   for (const field of fields) {
     const ownerForm = field.closest('[data-card-form-id]');
@@ -357,35 +423,44 @@ function collectCardValues(scopeEl, formId) {
     if (formId ? ownerId !== formId : ownerId !== null) continue;
     const name = field.dataset.cardField;
     const ftype = field.dataset.cardFieldType;
-    if (ftype === 'input' || ftype === 'textarea' || ftype === 'select') {
+    if (ftype === 'secret_input') {
+      /* #55: kept out of `values` entirely — it is POSTed to /api/vault
+         by submitCardAction and never reaches card_action. */
+      const ctrl = field.querySelector('input');
+      const val = ctrl ? ctrl.value : '';
+      if (!String(val).trim()) {
+        return { values, secrets, error: `Please fill in ${name}.` };
+      }
+      secrets[name] = val;
+    } else if (ftype === 'input' || ftype === 'textarea' || ftype === 'select') {
       const ctrl = field.querySelector('input, textarea, select');
       const val = ctrl ? ctrl.value : '';
       if (ctrl && ctrl.required && !String(val).trim()) {
-        return { values, error: `Please fill in ${name}.` };
+        return { values, secrets, error: `Please fill in ${name}.` };
       }
       values[name] = val;
     } else if (ftype === 'choice-single') {
       const checked = field.querySelector('input[type="radio"]:checked');
       if (field.dataset.cardRequired === '1' && !checked) {
-        return { values, error: `Please choose an option for ${name}.` };
+        return { values, secrets, error: `Please choose an option for ${name}.` };
       }
       if (checked) values[name] = checked.value;
     } else if (ftype === 'choice-multi') {
       const picked = [...field.querySelectorAll('input[type="checkbox"]:checked')].map(i => i.value);
       if (field.dataset.cardRequired === '1' && !picked.length) {
-        return { values, error: `Please select at least one option for ${name}.` };
+        return { values, secrets, error: `Please select at least one option for ${name}.` };
       }
       values[name] = picked;
     } else if (ftype === 'checkbox') {
       const cb = field.querySelector('input[type="checkbox"]');
       const checked = !!(cb && cb.checked);
       if (field.dataset.cardRequired === '1' && !checked) {
-        return { values, error: `Please check ${name}.` };
+        return { values, secrets, error: `Please check ${name}.` };
       }
       values[name] = checked;
     }
   }
-  return { values, error: null };
+  return { values, secrets, error: null };
 }
 
 function showCardError(card, msg) {
@@ -403,6 +478,26 @@ function showCardError(card, msg) {
   err.textContent = msg;
 }
 
+/* #55: store one captured secret straight to the vault. POST creates, PUT
+   rotates when the name already exists (the server answers 409 for a
+   duplicate name); the server's own error (e.g. the name pattern) is
+   thrown so the card shows it inline. */
+/* #55 review (P2): the vault name pattern, mirrored from the server
+   (server/routes.py `_VAULT_NAME`) so a bad name is caught before the
+   first write — the server stays the enforcer on every write. */
+const VAULT_NAME_RE = /^[a-z0-9_-]{1,40}$/;
+async function storeCardSecret(name, value) {
+  try {
+    await api('/api/vault', { method: 'POST', body: { name, value } });
+  } catch (e) {
+    if (e && e.status === 409) {
+      await api(`/api/vault/${encodeURIComponent(name)}`, { method: 'PUT', body: { value } });
+      return;
+    }
+    throw e;
+  }
+}
+
 async function submitCardAction(card, opts) {
   if (!card || card.classList.contains('is-settled') || card.dataset.submitting === '1') return;
   const seq = Number(card.dataset.cardSeq || 0);
@@ -410,17 +505,57 @@ async function submitCardAction(card, opts) {
     showCardError(card, 'Card cannot be submitted right now.');
     return;
   }
-  const { values, error } = collectCardValues(opts.scopeEl || card, opts.form_id || null);
+  /* #55 review: capture the originating chat before the first await —
+     switching chats while a vault write is pending must not retarget
+     the settlement at the newly selected chat. */
+  const chatId = state.chatId;
+  const { values, secrets, error } = collectCardValues(opts.scopeEl || card, opts.form_id || null);
   if (error) {
     showCardError(card, error);
     return;
+  }
+  const hasSecrets = Object.keys(secrets).length > 0;
+  if (hasSecrets) {
+    /* #55 review (P2): a bad secret name must abort before any vault
+       write — same message the server sends, so the inline error and
+       the existing invalid-name test stay identical. */
+    for (const name of Object.keys(secrets)) {
+      if (!VAULT_NAME_RE.test(name)) {
+        showCardError(card, 'name must match [a-z0-9_-]{1,40}');
+        return;
+      }
+    }
   }
   showCardError(card, '');
   card.dataset.submitting = '1';
   const controls = [...card.querySelectorAll('input, textarea, select, button')];
   controls.forEach(c => { c.disabled = true; });
   try {
-    const res = await api(`/api/chats/${state.chatId}/card_action`, {
+    if (hasSecrets) {
+      /* #55 review (P2): validate the whole submission server-side
+         BEFORE any vault mutation. A card with an existing secret and
+         an over-long ordinary field used to rotate the credential
+         first and only then fail validation in card_action, leaving
+         the working credential irreversibly replaced on a rejected
+         submission. The preflight carries no secret values — they
+         still go to /api/vault only, after this passes. */
+      await api(`/api/chats/${chatId}/card_action`, {
+        method: 'POST',
+        body: {
+          card_seq: seq,
+          action_label: opts.action_label,
+          form_id: opts.form_id || null,
+          values,
+          validate_only: true,
+        },
+      });
+    }
+    /* Secrets go to the vault and never enter the card_action body;
+       a vault failure aborts before anything is submitted or persisted. */
+    for (const [name, value] of Object.entries(secrets)) {
+      await storeCardSecret(name, value);
+    }
+    const res = await api(`/api/chats/${chatId}/card_action`, {
       method: 'POST',
       body: {
         card_seq: seq,
@@ -433,6 +568,7 @@ async function submitCardAction(card, opts) {
       card_seq: seq,
       label: res.label || opts.action_label,
       values: res.values || values,
+      stored_secrets: res.stored_secrets || [],
     });
   } catch (e) {
     delete card.dataset.submitting;
@@ -446,11 +582,21 @@ function settleCardAction(payload) {
   const card = document.querySelector(`.chat-card[data-card-seq="${payload.card_seq}"]`);
   if (!card) return;
   const vals = (payload.values && typeof payload.values === 'object') ? payload.values : {};
+  const stored = Array.isArray(payload.stored_secrets) ? payload.stored_secrets : [];
   /* Reflect persisted values into controls so reload shows exact submitted state. */
   card.querySelectorAll('[data-card-field]').forEach((field) => {
     const name = field.dataset.cardField;
-    if (!Object.hasOwn(vals, name)) return;
     const ftype = field.dataset.cardFieldType;
+    if (ftype === 'secret_input' && stored.includes(name)) {
+      /* #55: never repopulate a secret — show the stored name instead. */
+      const ctrl = field.querySelector('input');
+      if (ctrl) ctrl.value = '';
+      if (!field.querySelector('.card__stored-note')) {
+        field.appendChild(el('div', 'card__text--caption card__stored-note', `Stored \`${name}\``));
+      }
+      return;
+    }
+    if (!Object.hasOwn(vals, name)) return;
     const v = vals[name];
     if (ftype === 'input' || ftype === 'textarea' || ftype === 'select') {
       const ctrl = field.querySelector('input, textarea, select');
@@ -477,6 +623,7 @@ function settleCardAction(payload) {
     const txt = Array.isArray(v) ? v.join(', ') : String(v);
     return `${k}: ${txt.length > 80 ? txt.slice(0, 77) + '…' : txt}`;
   });
+  for (const name of stored) summaryBits.push(`stored \`${name}\``);
   badge.textContent = `Submitted: ${payload.label || 'Done'}`
     + (summaryBits.length ? ' · ' + summaryBits.join(' · ') : '');
 }

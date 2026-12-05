@@ -93,6 +93,9 @@
           "$ref": "#/$defs/input"
         },
         {
+          "$ref": "#/$defs/secret_input"
+        },
+        {
           "$ref": "#/$defs/textarea"
         },
         {
@@ -672,6 +675,19 @@
         "placeholder": { "type": "string", "maxLength": 200 },
         "value": { "type": "string", "maxLength": 2000 },
         "input_type": { "type": "string", "enum": ["text", "email", "number", "date", "url"] },
+        "required": { "type": "boolean" }
+      },
+      "required": ["type", "name", "label"],
+      "additionalProperties": false
+    },
+    "secret_input": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "secret_input" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "hint": { "type": "string", "maxLength": 200 },
+        "pattern_hint": { "type": "string", "maxLength": 200 },
         "required": { "type": "boolean" }
       },
       "required": ["type", "name", "label"],
