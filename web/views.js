@@ -533,7 +533,9 @@ function projectRow(p) {
    buttons post to the owner's mark route and the tab redraws. */
 function appendAcceptanceLedger(sec, data) {
   const wrap = el('section', 'acceptance-ledger');
-  wrap.appendChild(el('div', 'group-title', 'Acceptance ledger'));
+  /* a section heading, not a project group: .group-title is the
+     journey contract for project groups (J07-E05 counts four). */
+  wrap.appendChild(el('div', 'acceptance-ledger__title', 'Acceptance ledger'));
   const rows = data.acceptances || [];
   if (data.marked) {
     const pct = Math.round((data.overclaim_rate || 0) * 100);
@@ -557,6 +559,23 @@ function appendAcceptanceLedger(sec, data) {
       `Accepted ${ago(a.accepted_at)}`
       + (a.submitted_at ? ` · submitted ${ago(a.submitted_at)}` : '')));
     if (a.summary) appendLinkified(row, a.summary, 'list-item__sub');
+    /* the disclosed caveats travel with the snapshot (gh #93): what
+       was still undone and the submission's notes, as the review card
+       showed them before the owner accepted. */
+    if (a.not_done) {
+      const nd = el('div', 'proj-review__notdone');
+      nd.appendChild(el('strong', null, 'Not done: '));
+      const span = el('span');
+      if (typeof linkifyText === 'function') linkifyText(String(a.not_done), span);
+      else span.textContent = String(a.not_done);
+      nd.appendChild(span);
+      row.appendChild(nd);
+    }
+    if ((a.notes || []).length) {
+      const notes = el('div', 'proj-review__notes');
+      a.notes.forEach((n) => appendLinkified(notes, n, 'list-item__meta'));
+      row.appendChild(notes);
+    }
     const tally = verdictSummaryText(a.verdicts);
     if (tally) {
       const tallyWrap = el('div', 'acceptance-ledger__tally');

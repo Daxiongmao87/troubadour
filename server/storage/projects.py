@@ -323,6 +323,34 @@ class ProjectsMixin:
         return {"awaiting": r[0], "accepted": r[1], "as_submitted": r[2],
                 "needed_changes": r[3], "manager_review": r[4]}
 
+    def _acceptance_snapshot(self, pid, user_id, now):
+        """The row one acceptance writes: the evidence claimed at submit
+        time, including the disclosed caveats (``not_done``, ``notes``),
+        so a later submission cannot rewrite what the owner accepted.
+
+        Returns the column values; the caller supplies the accepted_at
+        (the decide time for a live accept, the retained ``finished_at``
+        for a backfilled one).
+        """
+        row = self.project_get(pid)
+        proposal = {}
+        try:
+            proposal = json.loads(row.get("proposal") or "{}") or {}
+        except (ValueError, TypeError):
+            proposal = {}
+        return {
+            "project_id": int(pid), "user_id": int(user_id),
+            "accepted_at": float(now),
+            "submitted_at": proposal.get("submitted_at"),
+            "summary": str(proposal.get("summary") or "")[:1500],
+            "evidence_json": json.dumps(proposal.get("evidence") or []),
+            "evidence_detail_json": json.dumps(
+                proposal.get("evidence_detail") or []),
+            "verdicts_json": json.dumps(proposal.get("verdicts") or []),
+            "not_done": str(proposal.get("not_done") or "")[:1500],
+            "notes_json": json.dumps(proposal.get("notes") or []),
+        }
+
     @_rolls_back
     def _acceptance_insert(self, pid, user_id, now):
         """Snapshot one acceptance: the evidence claimed at submit time.
@@ -333,23 +361,52 @@ class ProjectsMixin:
         submissions overwriting the project's live proposal (gh #93).
         A raise here rolls the accept back with it (gh #50).
         """
-        row = self.project_get(pid)
-        proposal = {}
-        try:
-            proposal = json.loads(row.get("proposal") or "{}") or {}
-        except (ValueError, TypeError):
-            proposal = {}
+        snap = self._acceptance_snapshot(pid, user_id, now)
         self._conn.execute(
             "INSERT INTO project_acceptances (project_id, user_id, "
             "accepted_at, submitted_at, summary, evidence_json, "
-            "evidence_detail_json, verdicts_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (int(pid), int(user_id), float(now),
-             proposal.get("submitted_at"),
-             str(proposal.get("summary") or "")[:1500],
-             json.dumps(proposal.get("evidence") or []),
-             json.dumps(proposal.get("evidence_detail") or []),
-             json.dumps(proposal.get("verdicts") or [])))
+            "evidence_detail_json, verdicts_json, not_done, notes_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (snap["project_id"], snap["user_id"], snap["accepted_at"],
+             snap["submitted_at"], snap["summary"],
+             snap["evidence_json"], snap["evidence_detail_json"],
+             snap["verdicts_json"], snap["not_done"],
+             snap["notes_json"]))
+
+    @_rolls_back
+    def _migrate_acceptance_backfill(self):
+        """Backfill the ledger for acceptances that predate it (gh #93).
+
+        A project already ``done`` when the ledger table appears has no
+        acceptance row: rows were only written on a subsequent accept.
+        One row per such project, snapshotted from its retained proposal
+        at its retained acceptance time (``finished_at``, falling back
+        to the proposal's ``submitted_at``), so the owner can audit and
+        mark it without reopening and reaccepting it. Idempotent: the
+        ``NOT IN`` guard skips projects that already have a row, so a
+        second boot writes nothing. Runs at boot from _create_schema,
+        like the other _migrate_* heals.
+        """
+        rows = self._conn.execute(
+            "SELECT id, user_id, finished_at FROM projects "
+            "WHERE status = 'done' AND id NOT IN "
+            "(SELECT project_id FROM project_acceptances)").fetchall()
+        for r in rows:
+            snap = self._acceptance_snapshot(r["id"], r["user_id"],
+                                            time.time())
+            snap["accepted_at"] = float(
+                r["finished_at"] or snap["submitted_at"] or time.time())
+            self._conn.execute(
+                "INSERT INTO project_acceptances (project_id, user_id, "
+                "accepted_at, submitted_at, summary, evidence_json, "
+                "evidence_detail_json, verdicts_json, not_done, "
+                "notes_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (snap["project_id"], snap["user_id"],
+                 snap["accepted_at"], snap["submitted_at"],
+                 snap["summary"], snap["evidence_json"],
+                 snap["evidence_detail_json"], snap["verdicts_json"],
+                 snap["not_done"], snap["notes_json"]))
+        self._conn.commit()
 
     #: What the owner may say about an acceptance (gh #93). Marks come
     #: from the owner, never the manager: there is no manager tool for
@@ -375,7 +432,8 @@ class ProjectsMixin:
     def _acceptance_row(r):
         for key, field in (("evidence", "evidence_json"),
                            ("evidence_detail", "evidence_detail_json"),
-                           ("verdicts", "verdicts_json")):
+                           ("verdicts", "verdicts_json"),
+                           ("notes", "notes_json")):
             try:
                 r[key] = json.loads(r.pop(field) or "[]") or []
             except (ValueError, TypeError):

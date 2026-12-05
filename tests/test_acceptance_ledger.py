@@ -54,7 +54,8 @@ PROPOSAL = {
     "evidence_detail": [{"cmd": 'shell {"cmd": "import-check"}', "out": MARKER, "ok": True}],
     "verdicts": [{"text": "Import all 40", "origin": "owner",
                   "verdict": "met", "how": "Checked the import log"}],
-    "notes": [],
+    "notes": ["Open objection from the independent reader: the export "
+              "was not verified."],
     "submitted_at": time.time(),
 }
 
@@ -89,6 +90,11 @@ def run():
           rows[0]["verdicts"]
           == [{"text": "Import all 40", "origin": "owner",
                "verdict": "met", "how": "Checked the import log"}])
+    check("the snapshot keeps the disclosed caveats: not_done and notes",
+          rows[0]["not_done"] == "No exports were requested."
+          and rows[0]["notes"]
+          == ["Open objection from the independent reader: the export "
+              "was not verified."])
     check("an acceptance starts unmarked", rows[0]["mark"] is None)
     counts = store.project_acceptance_counts(uid)
     check("one acceptance, none marked, no rate yet",
@@ -165,6 +171,33 @@ def run():
           counts["reopened"] == 1 and counts["overclaimed"] == 1
           and counts["marked"] == 3
           and abs(counts["overclaim_rate"] - 1 / 3) < 1e-9)
+
+    # Backfill (gh #93 review): a project accepted before the ledger
+    # existed has a done status and a retained proposal but no row.
+    # Reopening the store runs the boot backfill once.
+    legacy = Path(tempfile.mkdtemp(prefix="tbacc-legacy-"))
+    store1 = Store(str(legacy / "d.db"))
+    luid = store1.create_user("legacy@example.test", "pass-1")
+    lpid = store1.project_add(luid, "Legacy import", "Import all records",
+                              now, 5, 1000)["id"]
+    store1.project_submit(lpid, dict(PROPOSAL), now)
+    accept_at = now + 30
+    store1.project_set(lpid, {"status": "done", "finished_at": accept_at})
+    check("a pre-ledger done project has no acceptance row yet",
+          store1.project_acceptance_list(luid) == [])
+    store2 = Store(str(legacy / "d.db"))
+    lrows = store2.project_acceptance_list(luid)
+    check("reopening the store backfills the legacy acceptance",
+          len(lrows) == 1 and lrows[0]["project_id"] == lpid)
+    check("the backfilled row keeps the acceptance time and caveats",
+          lrows[0]["accepted_at"] == accept_at
+          and lrows[0]["not_done"] == "No exports were requested."
+          and lrows[0]["notes"]
+          == ["Open objection from the independent reader: the export "
+              "was not verified."])
+    store3 = Store(str(legacy / "d.db"))
+    check("the backfill is idempotent: a third open adds no row",
+          len(store3.project_acceptance_list(luid)) == 1)
 
     failed = [name for name, ok in RESULTS if not ok]
     print(f"acceptance ledger: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed")

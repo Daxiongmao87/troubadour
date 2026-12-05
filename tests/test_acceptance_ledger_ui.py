@@ -30,7 +30,9 @@ def seed(store, uid, manager):
                              "out": MARKER, "ok": True}],
         "verdicts": [{"text": "Import all 40", "origin": "owner",
                       "verdict": "met", "how": "Checked the import log"}],
-        "notes": [], "submitted_at": now,
+        "notes": ["Open objection from the independent reader: the export "
+                  "was not verified."],
+        "submitted_at": now,
     }
     first = store.project_add(uid, "Import audit", "Import all records",
                               now, 5, 1000)
@@ -117,6 +119,9 @@ def run():
                     check(f"{width} {theme}: the ledger names the accepted projects",
                           "Import audit" in ledger_el.inner_text()
                           and "Second import" in ledger_el.inner_text())
+                    check(f"{width} {theme}: the ledger shows the disclosed caveats",
+                          "Not done: No exports were requested." in ledger_el.inner_text()
+                          and "Open objection from the independent reader" in ledger_el.inner_text())
                     row = ledger_el.locator('.acceptance-ledger__row').first
                     disclosure = row.get_by_text("Check output", exact=False).first
                     check(f"{width} {theme}: the evidence disclosure is on the ledger row",

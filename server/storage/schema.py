@@ -288,6 +288,8 @@ class SchemaMixin:
                 evidence_json TEXT NOT NULL DEFAULT '[]',
                 evidence_detail_json TEXT NOT NULL DEFAULT '[]',
                 verdicts_json TEXT NOT NULL DEFAULT '[]',
+                not_done TEXT NOT NULL DEFAULT '',
+                notes_json TEXT NOT NULL DEFAULT '[]',
                 mark TEXT,
                 marked_at REAL,
                 FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -733,6 +735,7 @@ class SchemaMixin:
             self._conn.commit()
         self._expire_orphan_approvals()
         self._heal_interrupted_turns()
+        self._migrate_acceptance_backfill()
 
     @_rolls_back
     def _migrate_chat_kinds(self):
