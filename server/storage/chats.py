@@ -22,8 +22,7 @@ class ChatsMixin:
     # -- chats + events ------------------------------------------------------------
 
     def chats_list(self, user_id, include_internal=False):
-        vis = "" if include_internal else " AND COALESCE(c.internal, 0) = 0"
-        rows = self._conn.execute(
+        sql = (
             "SELECT c.id, c.title, c.kind, COALESCE(c.internal, 0) AS internal, "
             "COALESCE(c.title_source, 'legacy') AS title_source, "
             "COALESCE(c.auto_titled_at, 0) AS auto_titled_at, "
@@ -41,9 +40,12 @@ class ChatsMixin:
             "         COALESCE(json_extract(payload, '$.kind'), '') != 'frame') "
             "  GROUP BY chat_id"
             ") a ON a.chat_id = c.id "
-            f"WHERE c.user_id = ?{vis} ORDER BY CASE WHEN c.kind = 'assistant' "
-            "THEN 0 ELSE 1 END, c.updated_at DESC",
-            (user_id,)).fetchall()
+            "WHERE c.user_id = ? "
+            "  AND (? = 1 OR COALESCE(c.internal, 0) = 0) "
+            "ORDER BY CASE WHEN c.kind = 'assistant' THEN 0 ELSE 1 END, "
+            "c.updated_at DESC"
+        )
+        rows = self._conn.execute(sql, (user_id, 1 if include_internal else 0)).fetchall()
         out = []
         for r in rows:
             d = dict(r)
