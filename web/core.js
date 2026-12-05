@@ -812,6 +812,26 @@ async function refreshApprovalBadge() {
   setApprovalBadge(n);
 }
 
+/* gh #65: what the shell paints at boot is a snapshot of /api/me taken
+   once, and the frame that announces a change is transient -- never
+   stored, so nothing replays it. A tab that missed that frame (a second
+   window, a phone reopened from the task switcher, a socket that was down
+   at the moment of the change) would otherwise keep the old face for the
+   rest of its life. The poll that already keeps the badges honest
+   re-reads the two identity fields; comparing first means the common case
+   repaints nothing and costs no layout. */
+async function refreshAgentIdentity() {
+  if (!state.user) return;
+  let me = null;
+  try { me = await api('/api/me'); } catch (e) { return; }
+  if (!me) return;
+  const name = me.agent_name, avatar = me.agent_avatar ?? null;
+  if ((name ?? '') === (state.user.agent_name ?? '')
+      && avatar === (state.user.agent_avatar ?? null)) return;
+  if (typeof paintAgentIdentity === 'function') paintAgentIdentity(name, avatar);
+  else { state.user.agent_name = name; state.user.agent_avatar = avatar; }
+}
+
 function showFeedCountEnabled() {
   return state.user?.show_feed_count !== false;
 }

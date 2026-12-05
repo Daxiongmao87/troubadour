@@ -106,6 +106,25 @@ fix bumps the patch.
 
 ### Fixed
 - **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
+- **An agent-driven name or avatar change now reaches every open surface
+  (`#65`):** `identity_updated` was published only to the socket subscribed to
+  the chat where the agent happened to call `identity.set` / `persona.write`,
+  and being transient it is never stored, so no reconnect or reload could
+  recover it either. One tab repainted and everything else -- a second window,
+  the Android app -- kept the old face until it was restarted. The frame is now
+  addressed to the account instead of the chat: `server/fanout.py` resolves the
+  chat's owner from the stored row (`Store.chat_owner`) and publishes to every
+  one of that user's chats with a live subscriber, the shape `chat_renamed`
+  already used, still transient (no stored row, no unread, no Feed row, and a
+  different user's socket gets nothing). Because a broadcast is still one-shot,
+  the shell's existing 8-second poll also re-reads `/api/me` and repaints only
+  on a difference (`refreshAgentIdentity`, `web/core.js`), which heals a surface
+  that was offline at the instant of the change. Tests:
+  `tests/test_identity_broadcast.py` (two clients on two chats, plus a
+  cross-tenant control) and `tests/test_identity_propagation_ui.py` (the
+  issue's acceptance steps: repaint without reload, a fresh `/api/me` agreeing
+  with the DB, and the avatar still matching the DB after a socket reconnect).
+  Patch.
 - **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
   the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
   its hello, so after a version bump Settings -> Nodes would still show v1.0.0.

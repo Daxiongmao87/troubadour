@@ -294,6 +294,10 @@ function startShellPollers() {
     refreshApprovalBadge();
     syncTakeover();
     loadChats().catch(() => {});
+    /* gh #65: identity rides this poll rather than a third timer: the
+       frame that announces a change is transient, so the poll is what
+       makes the header self-healing instead of one-shot. */
+    refreshAgentIdentity();
   }, APPROVAL_POLL_MS);
   setInterval(() => {
     if (!state.user) return;

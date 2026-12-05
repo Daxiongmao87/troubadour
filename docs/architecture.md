@@ -52,6 +52,19 @@ container per account.
 5. Approved calls run in the account's sandbox through `docker exec`; the result
    is appended as a `tool_result` event and the loop continues until the model
    stops calling tools.
+6. Two kinds of frame never enter the log at all (`engine._TRANSIENT`): stream
+   deltas and queue frames, which are pure paint, and the two "something
+   changed" notices -- `identity_updated` and `chat_renamed`. Because they are
+   never stored, a reload or a reconnect replays no copy of them, so each needs
+   its own fan-out and its own recovery. `server/fanout.py` decides WHO a frame
+   is addressed to: a frame that describes the account (what the agent is
+   called, what it looks like) goes to every chat of that chat's owner that has
+   a live socket, not to the chat where the agent happened to change it
+   (`#65`); the owner is read from the stored chat row, never asserted by the
+   caller, so a frame cannot cross tenants. Fan-out alone is still one-shot --
+   a surface that was offline at that instant misses it for good -- so the
+   shell's 8-second poll re-reads `/api/me` and repaints only on a difference,
+   which makes the header self-healing rather than lucky.
 
 ## The sandbox
 
@@ -298,3 +311,9 @@ chat, feed, `project-cycle.js`, `project-review.js`, `updates.js`, views,
 selector) over a design-token stylesheet set in `web/css/`. There is no bundler
 and no framework; the page is served with `Cache-Control: no-cache` and a
 strict Content-Security-Policy.
+
+The shell keeps its own state honest on a timer rather than trusting frames it
+may not have received: approvals, the feed badge, the chat list and the agent's
+name and avatar all ride `APPROVAL_POLL_MS` in `startShellPollers`
+(`web/sandbox.js`), each comparing before it paints (`refreshAgentIdentity` in
+`web/core.js`, `#65`).

@@ -151,6 +151,18 @@ class ChatsMixin:
             return int(row["id"])
         return int(self._insert_chat(user_id, title, "agent", internal=True)["id"])
 
+    def chat_owner(self, chat_id):
+        """The user a chat belongs to, or None if there is no such chat.
+
+        gh #65: a user-wide frame needs the audience, and the audience
+        must come from the stored row, never from whatever the caller
+        asserts -- a fan-out keyed on a caller-supplied user id is how a
+        private name change would leak into someone else's open tab.
+        """
+        row = self._conn.execute(
+            "SELECT user_id FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return None if row is None else int(row["user_id"])
+
     def chat_get(self, user_id, chat_id):
         row = self._conn.execute(
             "SELECT id, user_id, title, kind, COALESCE(internal, 0) AS internal, "
