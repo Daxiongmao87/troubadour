@@ -13,6 +13,10 @@ PUBLISH (agentcore/loop.py + tools.publish_file)
  4. a failed attach (no such file) emits nothing
  5. a worker that stops at its cap has still shown what it made (the event
     does not wait for a final message)
+ 6. gh #62: identity.set avatar_from_path sets the avatar from a sandbox
+    image (publish_file keeps the path's extension when the title has
+    none); message.attach keeps the human title it was given, and a title
+    that already carries an extension is stored exactly
 
 LIBRARY (artifact.save from_path + the raw route)
  6. artifact.save with from_path keeps a binary file; with neither content nor
@@ -160,6 +164,30 @@ CALLS[:] = [("message.attach", {"path": "/home/guest/workspace/out.png"}), ("des
 loop.run_turn(uid, chat2, "go", store=store, sandbox=Sandbox(), cfg=cfg2, emit=emit2, gate=lambda *a: "allow")
 shown = [e for e in store.events_after(chat2, 0) if e["type"] == "attachment"]
 check("5. a turn cut off right after the attach has still shown the file", len(shown) == 1, f"{len(shown)}")
+
+# ---------------------------------------------------------------- gh #62
+# identity.set avatar_from_path was deterministically dead: publish_file
+# stored the hardcoded title "agent-avatar" as the name, so the upload
+# allow-list saw no extension and rejected every image.
+ok62, out62 = tools.execute(uid, "identity.set", {"avatar_from_path": "/home/guest/workspace/out.png"},
+                            store, Sandbox(), cfg, chat)
+av62 = store.settings_get(uid).get("agent_avatar")
+att62 = store.attachment_get(av62) if av62 else None
+check("8. identity.set avatar_from_path sets the avatar from a sandbox PNG",
+      ok62 and out62.startswith("identity updated: avatar=#")
+      and att62 is not None and att62["mime"] == "image/png", out62)
+ok62b, out62b = tools.execute(uid, "message.attach",
+                              {"path": "/home/guest/workspace/out.png", "title": "My Frame"},
+                              store, Sandbox(), cfg, chat)
+row62b = json.loads(out62b) if ok62b else {}
+check("8b. message.attach with an extensionless title still stores the human title",
+      ok62b and row62b.get("name", "").startswith("My Frame") and row62b.get("mime") == "image/png", out62b)
+ok62c, out62c = tools.execute(uid, "message.attach",
+                              {"path": "/home/guest/workspace/out.png", "title": "vigil-avatar.png"},
+                              store, Sandbox(), cfg, chat)
+row62c = json.loads(out62c) if ok62c else {}
+check("8c. a title that already carries an extension is stored exactly",
+      ok62c and row62c.get("name") == "vigil-avatar.png", out62c)
 
 # ---------------------------------------------------------------- LIBRARY
 CALLS[:] = []
