@@ -3,7 +3,7 @@
 import json
 import time
 
-from agentcore import client
+from agentcore import client, llm_gate
 
 from . import config, quiet
 
@@ -71,7 +71,13 @@ def flush(store, user_id, now=None):
     visible = [row for row in rows if row["dismissed_at"] is None]
     body = ""
     if visible and settings["proactive"] != "off":
-        body = _compose(settings, visible)
+        try:
+            body = _compose(settings, visible)
+        except llm_gate.Preempted:
+            # gh #99: a live user request took the slot mid-compose.
+            # Not a failure: the window stays due and the next tick
+            # composes it again.
+            return False
     # If synthesis took time, use the actual completion time in production
     # so the phone's delivery cursor cannot move past a newly written digest.
     now = max(now, time.time())

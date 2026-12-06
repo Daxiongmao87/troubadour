@@ -2,7 +2,7 @@
 
 import json
 
-from agentcore import client
+from agentcore import client, llm_gate
 from agentcore.loop import subagent_cfg
 from . import config
 
@@ -35,7 +35,11 @@ def decide(cfg, project):
             {"role": "user", "content": json.dumps(context)},
         ])
         result = json.loads(response.get("content") or "")
-    except (client.LLMError, KeyError, TypeError, ValueError):
+    except (client.LLMError, llm_gate.Preempted, KeyError, TypeError,
+            ValueError):
+        # gh #99: preemption is not a failure and not a verdict -- the
+        # check simply did not happen; staying silent this time leaves
+        # the next stint end to decide again.
         return None
     if not isinstance(result, dict) or result.get("notify") is not True:
         return None

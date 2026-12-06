@@ -7,11 +7,16 @@ person typing should not wait behind a worker's long call. This gate sits in
 endpoint address:
 
 * **User first (pause).** While a *user turn* is active on an endpoint,
-  background requests to the same endpoint wait at the next call boundary: a
-  call already running is never cut off, it simply is not followed by another
-  until the person's turn is over (plus a short grace so two quick turns do
-  not let a worker in between). A turn waiting on the person's approval does
-  not hold anyone back. An endpoint nobody is chatting on is never paused, and
+  background requests to the same endpoint wait at the next call boundary
+  -- but only when the endpoint has no free slot for the user (gh #80):
+  while it is under its limit, background requests may go, and a user
+  request that finds it full preempts instead (see below). With no limit
+  (0) there is no free slot to measure, so the historic pause stands: any
+  background request waits for the turn to end. A call already running is
+  never cut off, it simply is not followed by another until the person's
+  turn is over (plus a short grace so two quick turns do not let a worker
+  in between). A turn waiting on the person's approval does not hold
+  anyone back. An endpoint nobody is chatting on is never paused, and
   a different endpoint is never affected: nothing competes there.
 * **A limit on simultaneous requests**, per endpoint (0 = none). Waiting
   requests are served user-first, then in arrival order.
@@ -185,8 +190,10 @@ def register_cancel(call_id: int, fn) -> None:
 
     The handle is set once the call's transport exists (the client sets it
     when its HTTP response arrives) and cleared when the call ends. The
-    callback must be non-blocking and must not re-enter this gate: it runs
-    while the gate's lock is held, from the user request that preempts.
+    callback must be non-blocking: it runs off the gate's lock, from a
+    short-lived thread the gate spawns when a user request preempts, so it
+    ends the call's transport and returns -- it must not wait on the gate
+    or on any lock the reader thread holds.
     """
     with _cv:
         entry = _calls.get(call_id)
@@ -201,6 +208,21 @@ def clear_cancel(call_id: int) -> None:
             entry["cancel"] = None
 
 
+def note_cancel_degraded(call_id: int) -> None:
+    """The cancel for ``call_id`` could not reach the provider's socket
+    (gh #119 r1): it fell back to a plain close, which does not unblock a
+    thread parked in a socket read. A slot still held after such a cancel
+    proves nothing about the endpoint, so the wait gives up on this
+    preemption without marking the endpoint non-preemptible.
+    """
+    if call_id is None:
+        return
+    with _cv:
+        entry = _calls.get(call_id)
+        if entry is not None:
+            entry["cancel_degraded"] = True
+
+
 def _first_ready(k: str, mine: tuple) -> bool:
     """True when no waiter on this endpoint that could go right now (not held
     back by the pause) outranks ``mine`` = (priority, ticket)."""
@@ -210,32 +232,81 @@ def _first_ready(k: str, mine: tuple) -> bool:
     return True
 
 
-def _preempt_for_user(k: str, need: int) -> int:
+def _run_cancels(k: str, fns) -> None:
+    """Invoke cancel handles off the gate's lock (gh #119 r1): a handle
+    that re-entered the gate or took a lock the reader thread holds would
+    deadlock every waiter on every endpoint if it ran under ``_cv``.
+    Runs on a short-lived daemon thread the gate spawns per preemption.
+    """
+    for fn in fns:
+        try:
+            fn()
+        except Exception:  # noqa: BLE001 - a failed cancel is a failed preemption, seen by the wait
+            log.warning("cancel of a background call on %s failed", k)
+
+
+def _preempt_for_user(k: str, need: int):
     """Cancel background calls on ``k`` so a user request can proceed.
 
     Newest first: the least work is lost. A cancelled call keeps its
     ticket for the job that requeues it, so the re-run goes before jobs
-    that queued behind it. Returns how many calls were cancelled. The
-    caller holds ``_cv``; cancel callbacks must not re-enter the gate.
+    that queued behind it. Returns ``(how many were cancelled, their call
+    ids)``: the waiter watches only its own cancellations (gh #119 r1) --
+    another waiter's slow release must not mark the endpoint
+    non-preemptible. The caller holds ``_cv``; the cancel handles run
+    off the lock (see :func:`_run_cancels`).
     """
     cands = [e for e in _calls.values()
              if e["endpoint"] == k and not e["user"]
              and e.get("cancel") is not None and not e.get("cancelled")]
     cands.sort(key=lambda e: e["started"], reverse=True)
-    n = 0
+    ids = set()
+    fns = []
     for e in cands[:need]:
         e["cancelled"] = True
+        ids.add(e["call_id"])
         if e.get("chat_id") is not None:
             _reservations[(k, e["chat_id"])] = (
                 e["call_id"], time.monotonic() + RESERVATION_HOLD_S, _seq)
-        try:
-            e["cancel"]()
-        except Exception:  # noqa: BLE001 - a failed cancel is a failed preemption, seen by the wait
-            log.warning("cancel of a background call on %s failed", k)
-        n += 1
-    if n:
+        fns.append(e["cancel"])
+    if ids:
         _cv.notify_all()
-    return n
+        threading.Thread(target=_run_cancels, args=(k, fns),
+                         daemon=True).start()
+    return len(ids), frozenset(ids)
+
+
+def _preempt_outcome(k: str, preempt_state):
+    """What a waiter's own cancellations came to (gh #99, #119 r1).
+
+    ``preempt_state`` is ``(t0, call_ids)`` of the calls this waiter
+    cancelled. Caller holds ``_cv``. Returns:
+
+    * ``"waiting"`` -- still inside PREEMPT_WAIT_S, keep waiting.
+    * ``"released"`` -- every call this waiter cancelled is gone: the
+      slot freed (something else still holds it -- try again, it may be
+      cancellable too).
+    * ``"degraded"`` -- the calls still holding the slot were cancelled
+      on the degraded path (no socket reached): the provider may be
+      perfectly preemptible, we just could not end its connection, so
+      this proves nothing -- stop trying, but do not mark the endpoint.
+    * ``"stuck"`` -- a call this waiter really cancelled is still holding
+      the slot past the wait: the provider does not release on cancel.
+
+    Invariant: only the waiter's own ids are ever consulted. A different
+    waiter's cancelled call, slow to release, is that waiter's business.
+    """
+    t0, ids = preempt_state
+    if time.monotonic() - t0 <= PREEMPT_WAIT_S:
+        return "waiting"
+    held = [e for e in _calls.values()
+            if e["endpoint"] == k and e["call_id"] in ids
+            and e.get("cancelled")]
+    if not held:
+        return "released"
+    if all(e.get("cancel_degraded") for e in held):
+        return "degraded"
+    return "stuck"
 
 
 def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
@@ -246,20 +317,27 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
     prio = 0 if user else 1
     ticket = None
     # gh #99 preemption state for this waiter: None = no cancel
-    # outstanding, ("waiting", t0) = calls cancelled, awaiting the
-    # release, "done" = the endpoint proved non-preemptible, so no
-    # further attempt can help.
+    # outstanding, (t0, call_ids) = calls this waiter cancelled,
+    # awaiting the release, "done" = this waiter proved the endpoint
+    # non-preemptible (or gave up on a degraded cancel), so no further
+    # attempt can help. Only this waiter's own ids are ever consulted:
+    # another waiter's slow release is that waiter's business.
     preempt_state = None
     try:
         while True:
-            blocked = (not user) and pause and _user_active(k)
+            full = limit > 0 and _inflight.get(k, 0) >= limit
+            # gh #80: the user-first pause binds only when the endpoint
+            # has no free slot for the user -- while it is under its
+            # limit, background requests may go. With no limit (0) there
+            # is no free slot to measure, so the historic pause stands.
+            blocked = (not user) and pause and _user_active(k) \
+                and (limit <= 0 or full)
             # gh #99: an endpoint that proved it cannot release a slot
             # on cancel takes no new background work on its only slot
             # while user-first is on -- the person could arrive
             # mid-generation and wait behind work nothing can move.
             nonpre = ((not user) and pause and limit == 1
                       and k in _non_preemptible)
-            full = limit > 0 and _inflight.get(k, 0) >= limit
             # gh #99: a cancelled call's place is held for its job
             # while it requeues -- a later job must not take the slot
             # the re-run is owed, not even across a failed attempt and
@@ -280,25 +358,32 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
                 # nothing cancellable is retried on the next poll; only
                 # a proved failure stops the attempts.
                 need = _inflight.get(k, 0) - limit + 1
-                n = _preempt_for_user(k, need) if need > 0 else 0
+                n, ids = _preempt_for_user(k, need) if need > 0 \
+                    else (0, frozenset())
                 if n:
-                    preempt_state = ("waiting", time.monotonic())
-            if isinstance(preempt_state, tuple) and \
-                    time.monotonic() - preempt_state[1] > PREEMPT_WAIT_S:
-                if any(e.get("cancelled") for e in _calls.values()
-                       if e["endpoint"] == k):
-                    # The cancelled calls are still holding the slot:
-                    # this provider does not release on cancel. Say so,
-                    # and stop trying -- the user waits for the
-                    # generation instead.
+                    preempt_state = (time.monotonic(), ids)
+            if isinstance(preempt_state, tuple):
+                outcome = _preempt_outcome(k, preempt_state)
+                if outcome == "stuck":
+                    # A call this waiter really cancelled is still
+                    # holding the slot: this provider does not release
+                    # on cancel. Say so, and stop trying -- the user
+                    # waits for the generation instead.
                     _non_preemptible.add(k)
                     log.warning("endpoint %s did not release a cancelled "
                                 "slot; marking non-preemptible", k)
                     preempt_state = "done"
-                else:
-                    # The cancelled calls did release; something else
-                    # still holds the slot -- try again, it may be
-                    # cancellable too.
+                elif outcome == "degraded":
+                    # The cancel never reached the provider's socket, so
+                    # the still-held slot proves nothing about the
+                    # endpoint: stop trying, but do not mark it.
+                    log.info("endpoint %s: cancel could not reach the "
+                             "socket; not marking non-preemptible", k)
+                    preempt_state = "done"
+                elif outcome == "released":
+                    # This waiter's cancelled calls did release;
+                    # something else still holds the slot -- try again,
+                    # it may be cancellable too.
                     preempt_state = None
             if ticket is None:
                 ticket = call_id
@@ -310,11 +395,17 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
                         note("waiting for the model (it can't release its "
                              "slot, so background work is paused while "
                              "your chat comes first)")
+                    # gh #80: the pause note is only for a request held
+                    # back by the pause itself (no limit to measure
+                    # against). A request held back because the endpoint
+                    # is full gets the queue note, even mid-turn.
+                    elif blocked and limit <= 0:
+                        note("paused while you're chatting")
                     else:
-                        note("paused while you're chatting" if blocked
-                             else "waiting for the model (it is busy with another request)")
+                        note("waiting for the model (it is busy with another request)")
             _waiters[ticket]["why"] = ("non-preemptible" if nonpre else
-                                       "pause" if blocked else "queue")
+                                       "pause" if (blocked and limit <= 0)
+                                       else "queue")
             _waiters[ticket]["blocked"] = blocked or nonpre
             _cv.wait(_POLL_S)
     except BaseException:
@@ -354,7 +445,7 @@ def slot(c: dict):
         _calls[call_id] = {"call_id": call_id, "endpoint": k,
                            "chat_id": c.get("_chat_id"), "user": user,
                            "cancel": None, "started": time.monotonic(),
-                           "cancelled": False}
+                           "cancelled": False, "cancel_degraded": False}
         _cv.notify_all()
     try:
         yield call_id

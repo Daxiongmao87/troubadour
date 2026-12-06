@@ -182,24 +182,30 @@ def _guard_url(cfg, url):
             raise LLMError(str(exc)) from exc
 
 
-def _post(cfg, messages, tools, stream, want_usage=True, max_tokens=None):
+def _post(cfg, messages, tools, stream, want_usage=True, max_tokens=None,
+          http_stream=True):
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     _guard_url(cfg, url)
     timeout = cfg.get("timeout", 300)
     last = None
     for _ in range(1 if cfg.get("_single_attempt") else 2):
         try:
-            # gh #99: the request is always streamed at the HTTP level,
-            # whatever the caller asked the server for, so the response
-            # object exists before the body arrives and a preemption can
-            # end the connection mid-body. The payload's own "stream"
-            # flag is untouched: a non-streaming caller still gets one
-            # JSON body, read below.
+            # gh #99: a call that can be preempted is always streamed at
+            # the HTTP level, whatever the caller asked the server for,
+            # so the response object exists before the body arrives and a
+            # preemption can end the connection mid-body -- and so is a
+            # call whose caller asked for a stream, so its deltas arrive
+            # live (gh #119 r1). The payload's own "stream" flag is
+            # untouched: a non-streaming caller still gets one JSON body,
+            # read below. A non-streaming call nobody can preempt keeps
+            # the old buffered read, so a mid-body failure still raises
+            # inside requests.post and this retry loop still covers it
+            # (gh #119 r1).
             return requests.post(
                 url,
                 json=_payload(cfg, messages, tools, stream, want_usage,
                               max_tokens),
-                headers=_headers(cfg), timeout=timeout, stream=True,
+                headers=_headers(cfg), timeout=timeout, stream=http_stream,
                 allow_redirects=False)
         except requests.RequestException as exc:
             last = exc
@@ -510,8 +516,42 @@ def _chat_background(cfg, messages, tools, on_delta, max_tokens):
     raise LLMError("unreachable")  # the loop returns or raises
 
 
-def _abort_response(resp) -> None:
+def _socket_of(resp):
+    """The live socket under a streamed response, or None.
+
+    Transport-specific by nature: this reaches through requests ->
+    urllib3 -> http.client private attributes. urllib3 >= 1.26 exposes
+    the underlying response as ``_original_response`` (on 2.x it is the
+    same object ``_fp`` used to be); the ``_fp`` chain is kept as a
+    fallback for older transports. Anything else (proxied adapters,
+    mocked transports, a future urllib3) simply has no socket here --
+    that is an expected miss, not a bug, so only AttributeError is
+    caught and anything stranger still surfaces.
+    """
+    raw = getattr(resp, "raw", None)
+    if raw is None:
+        return None
+    for holder in (getattr(raw, "_original_response", None),
+                   getattr(raw, "_fp", None)):
+        if holder is None:
+            continue
+        try:
+            sock = holder.fp.raw._sock
+        except AttributeError:
+            continue
+        if isinstance(sock, socket.socket):
+            return sock
+    return None
+
+
+def _abort_response(resp) -> bool:
     """End a response's connection now, so the provider frees the slot.
+
+    Returns True when the socket was actually shut down, False when no
+    socket handle could be found and the close ran off-thread instead:
+    the caller (the gate) must know the difference, because a degraded
+    close does not unblock a thread parked in a socket read and a slot
+    still held afterwards proves nothing about the provider.
 
     ``resp.close()`` alone does not unblock a thread parked in a socket
     read (measured: it waited out the server's 30 s silence); shutting
@@ -520,18 +560,15 @@ def _abort_response(resp) -> None:
     transports), the close runs off-thread so a blocking close can never
     stall the request that preempted.
     """
-    sock = None
-    try:
-        sock = resp.raw._fp.fp.raw._sock  # requests -> urllib3 -> http.client -> socket
-    except Exception:  # noqa: BLE001 - no socket handle: fall through to close
-        sock = None
+    sock = _socket_of(resp)
     if sock is not None:
         try:
             sock.shutdown(socket.SHUT_RDWR)
-        except Exception:  # noqa: BLE001 - already closed: nothing to end
+        except OSError:  # already closed: nothing to end
             pass
-        return
+        return True
     threading.Thread(target=_close_quietly, args=(resp,), daemon=True).start()
+    return False
 
 
 def _close_quietly(resp) -> None:
@@ -559,8 +596,23 @@ def _chat_request(cfg, messages, tools=None, on_delta=None, max_tokens=None):
     """
     stream = on_delta is not None
     asked_usage = _usage_wanted(cfg, stream)
+    call_id = cfg.get("_gate_call_id")
+    # gh #119 r1: HTTP streaming serves two different needs; either
+    # one suffices. A caller that asked for a stream (on_delta set) needs
+    # it for live deltas: buffering the body first would deliver every
+    # delta at one instant, killing the live turn and the thinking
+    # window (test_thinking caught the preemptible-only version). A
+    # non-streaming call needs it only when the call can be preempted --
+    # a background call with a registered cancel handle -- so the
+    # response object exists before the body arrives and a preemption
+    # can end the connection mid-body. A non-streaming call nobody can
+    # preempt (the person's own one-shot request) keeps the buffered
+    # read, so a mid-body failure still raises inside requests.post
+    # and _post's retry loop still covers it.
+    http_stream = stream or (call_id is not None
+                             and cfg.get("_priority") != "user")
     resp = _post(cfg, messages, tools, stream=stream,
-                 max_tokens=max_tokens)
+                 max_tokens=max_tokens, http_stream=http_stream)
     # gh #58: an older server that 400/422s on stream_options gets the
     # request resent once WITHOUT the field, and the rejection is
     # cached per base_url so the endpoint never pays for the probe
@@ -570,16 +622,20 @@ def _chat_request(cfg, messages, tools=None, on_delta=None, max_tokens=None):
         with _USAGE_LOCK:
             _usage_rejected.add(_bkey(cfg))
         resp = _post(cfg, messages, tools, stream=stream,
-                     want_usage=False, max_tokens=max_tokens)
+                     want_usage=False, max_tokens=max_tokens,
+                     http_stream=http_stream)
     if resp.status_code != 200:
         raise LLMError(f"LLM HTTP {resp.status_code}: {_excerpt(resp)}")
-    call_id = cfg.get("_gate_call_id")
     cancelled = threading.Event()
     resp_box: list = [resp]
 
     def _cancel():
         cancelled.set()
-        _abort_response(resp_box[0])
+        # gh #119 r1: a cancel that could not reach the socket is a
+        # degraded cancel -- tell the gate, so a slot still held
+        # afterwards does not mark the endpoint non-preemptible.
+        if not _abort_response(resp_box[0]):
+            llm_gate.note_cancel_degraded(call_id)
 
     def _preempted() -> bool:
         if not cancelled.is_set():
