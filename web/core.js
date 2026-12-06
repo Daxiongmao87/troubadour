@@ -829,10 +829,22 @@ async function refreshApprovalBadge() {
    rest of its life. The poll that already keeps the badges honest
    re-reads the two identity fields; comparing first means the common case
    repaints nothing and costs no layout. */
+let identityInFlight = false;
 async function refreshAgentIdentity() {
-  if (!state.user) return;
+  if (!state.user || identityInFlight) return;
+  /* Two triggers now fire this (the visible-tick and the focus handler), so a
+     slow /api/me could stack requests -- which is the exact cost the poll was
+     gated to reduce. One in flight, drop the rest: a dropped tick is not a
+     missed change, because the next tick reads the same authoritative value. */
+  identityInFlight = true;
   let got = null;
-  try { got = await api('/api/me', { meta: true }); } catch (e) { return; }
+  try {
+    got = await api('/api/me', { meta: true });
+  } catch (e) {
+    identityInFlight = false;
+    return;
+  }
+  identityInFlight = false;
   const me = got && got.value;
   if (!me) return;
   /* An answer served from the device's saved copy is the identity as of the

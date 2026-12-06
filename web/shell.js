@@ -34,6 +34,12 @@ function renderAvatarCircle(circle, name, avatarId) {
    first paint -- describing the starting state announces nothing that
    happened. */
 function announceIdentityChange(from, to) {
+  /* Deliberately keyed on the NAME, so an avatar-only change is silent: the
+     avatar is decoration (renderAvatarCircle sets img.alt = ''), and the
+     control's accessible name carries only the agent's name, so there is no
+     change in what assistive tech reports and nothing for a status message
+     to say. Announcing "My agent is now Vigil" when the name did not change
+     would be a status message that contradicts itself. */
   if (!from || from === to) return;
   let live = document.getElementById('identity-live');
   if (!live) {
@@ -48,9 +54,6 @@ function announceIdentityChange(from, to) {
      telling a screen-reader user about a state they cannot see would be a
      status message that contradicts the control's own accessible name. */
   live.textContent = `My agent is now ${to}`;
-  /* Deterministic heal signal for the suite: the wall-clock wait for an
-     8-second poll is the most timing-sensitive assertion in the repo. */
-  window.__identityHealed = to;
 }
 
 function paintAgentIdentity(name, avatarId) {
@@ -72,6 +75,15 @@ function paintAgentIdentity(name, avatarId) {
   if (nm) nm.textContent = who;
   av.title = `${who} — today`;
   av.setAttribute('aria-label', `${who}: what I did today`);
+  /* Heal signal for the suite, set on EVERY repaint -- not inside the
+     announcement. The first version set it in announceIdentityChange, which
+     returns early when the NAME is unchanged, so it contradicted its own
+     docstring: an avatar-only change, or a wait for the name that is already
+     showing, never fired it and the suite silently paid the full timeout
+     instead of failing fast. __identityRepaints lets a test wait on "any
+     repaint" when the name is not what changed. */
+  window.__identityHealed = who;
+  window.__identityRepaints = (window.__identityRepaints || 0) + 1;
   announceIdentityChange(was, who);
 }
 const TAB_ICONS = { chat: 'chat', feed: 'feed', ideas: 'bulb', goals: 'target',
