@@ -175,7 +175,9 @@ check("a different user's open chat gets nothing (no cross-tenant leak)",
 
 # Transient is still right: nothing lands in the log, so a reconnect
 # replays no identity row -- which is why fix B (the poller re-reads
-# /api/me) is what makes the UI self-healing. See test_identity_poller.py.
+# /api/me) is what makes the UI self-healing. That behaviour is asserted in
+# the browser, not here: tests/test_identity_propagation_ui.py, client C
+# (socket down before the change, header heals on a poll tick, no reload).
 rows_x = deps.store.events_after(x_chat, 0)
 check("no identity_updated row is stored in the event log",
       not [r for r in rows_x if r["type"] == "identity_updated"],

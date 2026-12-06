@@ -196,6 +196,12 @@ def main() -> int:
             check("gh #65 a11y control: the announcement region is not"
                   " painted over the header", bool(live["clipped"]), str(live))
 
+            # SMOKE, not the fix-B regression guard: B was already painted by
+            # fix A, so its header also survives a reconnect on `state.user`
+            # persistence alone -- deleting the poll line in web/sandbox.js
+            # would NOT turn this red. The poller's guard is client C below.
+            # Kept because the issue states step 3 literally as "kill the app"
+            # and a reconnect after a replay must not clobber a good header.
             # The issue's literal step 3, on B: kill the socket, let it
             # reconnect, replay the transcript. It goes RED before the fix
             # (measured 4 FAIL, this check among them) because B was never
