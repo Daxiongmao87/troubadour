@@ -106,6 +106,54 @@ fix bumps the patch.
 
 ### Fixed
 - **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
+- **An agent-driven name or avatar change now reaches every open surface
+  (`#65`):** `identity_updated` was published only to the socket subscribed to
+  the chat where the agent happened to call `identity.set` / `persona.write`,
+  and being transient it is never stored, so no reconnect or reload could
+  recover it either. One tab repainted and everything else -- a second window,
+  the Android app -- kept the old face until it was restarted. The frame is now
+  addressed to the account instead of the chat: `server/fanout.py` resolves the
+  chat's owner from the stored row (`Store.chat_owner`) and publishes to every
+  one of that user's chats with a live subscriber, the shape `chat_renamed`
+  already used, still transient (no stored row, no unread, no Feed row, and a
+  different user's socket gets nothing). Because a broadcast is still one-shot,
+  the shell's existing 8-second poll also re-reads `/api/me` and repaints only
+  on a difference (`refreshAgentIdentity`, `web/core.js`), which heals a surface
+  that was offline at the instant of the change; an answer the service worker
+  served from the device's saved copy is skipped, because painting it would
+  move a correct header backward. A healed header is now also announced
+  through a polite live region (WCAG 4.1.3) -- `paintAgentIdentity` rewrites
+  the avatar control's accessible name, so on a screen reader the change was
+  otherwise as silent as it was on a second tab. If the audience cannot be
+  read, the frame still goes to the chat that emitted it, so a store read that
+  fails degrades to the old one-tab repaint rather than to no repaint.
+  `docs/architecture.md` states the per-process limit of the hub for
+  multi-worker deployments. Tests: `tests/test_identity_broadcast.py` (two
+  clients on two chats, a cross-tenant control, the `chat_renamed` audience
+  that now shares this path, and the failed-audience fallback) and
+  `tests/test_identity_propagation_ui.py` (the issue's acceptance steps:
+  repaint without reload, a fresh `/api/me` agreeing with the DB, the avatar
+  still matching the DB after a socket reconnect, the announcement, and a
+  saved `/api/me` never repainting the header back to the old identity, the
+  announcement on the tab that heals only through the poll, one `/api/me` per
+  focus event, and the vanished-chat fallback. The announcement says only what
+  the header actually shows -- an unnamed agent renders as `Assistant`, so
+  there is no separate "no name" state to announce and the branch that claimed
+  otherwise is gone. The heal-on-visible now rides the shell's single
+  `visibilitychange` handler instead of registering a second one.
+  `docs/architecture.md` also prices the poll (one settings-row read per
+  visible surface per tick) so an operator can weigh an `ETag`/304 or a
+  cross-tab debounce instead of rediscovering the cost. Two defects the review
+  rounds turned up are fixed in the same entry: the identity poll used to raise
+  the app-wide "showing what was saved" banner on a request the user never made
+  (a background self-heal now reads the offline flag off its own response
+  without touching the banner), and `publish_user` returned CHATS with a
+  subscriber while documented as sockets -- it now sums subscribers, which is
+  what `hub.publish` actually reaches. The visibility gate also gained a
+  bounded escape hatch: a hidden tab whose heal attempt failed keeps retrying
+  (3 tries) instead of sitting stale until the next focus, and stops the moment
+  a read lands, so a background tab cannot wake every tick during a long
+  outage. Patch.
 - **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
   the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
   its hello, so after a version bump Settings -> Nodes would still show v1.0.0.

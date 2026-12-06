@@ -131,7 +131,13 @@ async function api(path, opts = {}) {
   /* sw.js marks an answer it served from the device's copy because the
      network failed or was too slow: say so, and clear it once fresh data
      arrives (only this notice; a reconnect notice is the socket's). */
-  if (res.headers.get('X-TB-Offline')) {
+  if (res.headers.get('X-TB-Offline') && !opts.meta) {
+    /* A meta caller is a background self-heal (the identity poll), and it has
+       no business declaring the whole app's connectivity: it runs every tick
+       on every visible tab, so letting it raise SAVED_NOTE would paint a
+       notice the user never caused and cannot act on. It still reads the flag
+       off its own response. Clearing on a FRESH answer is deliberately left
+       open to every caller -- recovery is a signal worth showing. */
     state.savedCopy = true;
     setConn(SAVED_NOTE);
   } else if (state.savedCopy) {
@@ -159,7 +165,11 @@ async function api(path, opts = {}) {
     err.status = res.status;
     throw err;
   }
-  return res.status === 204 ? null : res.json();
+  const value = res.status === 204 ? null : await res.json();
+  /* opt-in: one caller needs to know whether what it just got was the
+     device's saved copy, and must not learn it from a flag another poll's
+     response could have flipped in between. */
+  return opts.meta ? { value, offline: !!res.headers.get('X-TB-Offline') } : value;
 }
 
 /* Every modal goes through here (audit U-2): Esc closes it, Tab stays
@@ -589,6 +599,11 @@ document.addEventListener('visibilitychange', () => {
         && typeof markChatRead === 'function') {
       markChatRead(state.chatId);
     }
+    /* gh #65 fix B: becoming visible is the natural heal point -- a tab the
+       user comes back to repaints on the tap that shows it rather than up to
+       a tick later. This is the shell's ONLY visibilitychange handler, so the
+       heal costs one request per focus, never two. */
+    if (state.user) refreshAgentIdentity();
   }
 });
 window.addEventListener('focus', () => {
@@ -810,6 +825,78 @@ async function refreshApprovalBadge() {
     n = (rows || []).filter((a) => a.status === 'pending').length;
   } catch (e) { return; }
   setApprovalBadge(n);
+}
+
+/* gh #65: what the shell paints at boot is a snapshot of /api/me taken
+   once, and the frame that announces a change is transient -- never
+   stored, so nothing replays it. A tab that missed that frame (a second
+   window, a phone reopened from the task switcher, a socket that was down
+   at the moment of the change) would otherwise keep the old face for the
+   rest of its life. The poll that already keeps the badges honest
+   re-reads the two identity fields; comparing first means the common case
+   repaints nothing and costs no layout. */
+let identityInFlight = false;
+/* Is the header KNOWN to match the server? true after any fresh /api/me and
+   after boot's own read; false while a heal attempt is failing. The poll is
+   gated on visibility to stop background tabs paying for a header nobody can
+   see -- but a hidden tab whose one heal-on-focus request failed (a blip at
+   the moment of focus) would otherwise sit stale until the NEXT focus, with
+   no recovery path. So the gate is conditional on this: a hidden tab keeps
+   polling ONLY while its identity is unverified, and stops the moment a read
+   lands. Extra cost is bounded by the outage, not by the tab's lifetime. */
+let identityVerified = true;
+let identityRetries = 0;
+/* Bounded retry: see identityShouldHeal(). Small, and stated here rather
+   than read off a wall clock, because there is no cap the app can prove it
+   honoured without a timer -- this one is provable from a request count. */
+const IDENTITY_HEAL_RETRIES = 3;
+/* The visibility gate's escape hatch, exported for the shell poll. */
+function identityShouldHeal() {
+  return document.visibilityState === 'visible'
+    || (!identityVerified && identityRetries < IDENTITY_HEAL_RETRIES);
+}
+async function refreshAgentIdentity() {
+  if (!state.user || identityInFlight) return;
+  /* Two triggers now fire this (the visible-tick and the focus handler), so a
+     slow /api/me could stack requests -- which is the exact cost the poll was
+     gated to reduce. One in flight, drop the rest: a dropped tick is not a
+     missed change, because the next tick reads the same authoritative value. */
+  identityInFlight = true;
+  let got = null;
+  try {
+    got = await api('/api/me', { meta: true });
+  } catch (e) {
+    identityInFlight = false;
+    identityVerified = false;   /* a failed heal must be retried, see above */
+    identityRetries += 1;
+    if (identityRetries === IDENTITY_HEAL_RETRIES) {
+      /* Give up retrying in the background: an app that has been offline for
+         minutes must not keep waking every tab every tick for a header nobody
+         is looking at. The next fresh /api/me from ANY caller (a boot read, a
+         focus heal, a settings save) re-verifies and re-arms this. */
+      console.warn('agent identity could not be re-verified after '
+                   + IDENTITY_HEAL_RETRIES + ' tries; the header may be stale '
+                   + 'until the next successful read');
+    }
+    return;
+  }
+  identityInFlight = false;
+  identityVerified = true;
+  identityRetries = 0;
+  const me = got && got.value;
+  if (!me) return;
+  /* An answer served from the device's saved copy is the identity as of the
+     last time the server was reachable. Painting it can only move the header
+     BACKWARD: a tab that already took the live frame (or an earlier fresh
+     poll) would repaint the old face the moment the network wobbled. Skip the
+     compare and keep what is on screen -- the next reachable tick heals it,
+     and the connection banner already says "showing what was saved". */
+  if (got.offline) { identityVerified = false; return; }
+  const name = me.agent_name, avatar = me.agent_avatar ?? null;
+  if ((name ?? '') === (state.user.agent_name ?? '')
+      && avatar === (state.user.agent_avatar ?? null)) return;
+  if (typeof paintAgentIdentity === 'function') paintAgentIdentity(name, avatar);
+  else { state.user.agent_name = name; state.user.agent_avatar = avatar; }
 }
 
 function showFeedCountEnabled() {
