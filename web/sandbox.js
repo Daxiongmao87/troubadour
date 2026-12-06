@@ -296,9 +296,21 @@ function startShellPollers() {
     loadChats().catch(() => {});
     /* gh #65: identity rides this poll rather than a third timer: the
        frame that announces a change is transient, so the poll is what
-       makes the header self-healing instead of one-shot. */
-    refreshAgentIdentity();
+       makes the header self-healing instead of one-shot. It reads the
+       network, so it runs only on a tab the user can see -- a tab kept in
+       the background for hours costs one request per tick for a header
+       nobody is looking at. The approval badge and takeover deliberately
+       KEEP polling while hidden: a background tab that stopped would miss a
+       live blocker, which is the one thing that poll exists to catch. */
+    if (document.visibilityState === 'visible') refreshAgentIdentity();
   }, APPROVAL_POLL_MS);
+  /* Becoming visible is its own heal point, so a tab the user comes back to
+     repaints on the tap that shows it rather than up to a tick later. If an
+     embedded webview never fired this, the next visible tick still heals --
+     the gate cannot strand a header, only delay it by one tick. */
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshAgentIdentity();
+  });
   setInterval(() => {
     if (!state.user) return;
     refreshFeedBadge();
