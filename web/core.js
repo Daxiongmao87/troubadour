@@ -159,7 +159,11 @@ async function api(path, opts = {}) {
     err.status = res.status;
     throw err;
   }
-  return res.status === 204 ? null : res.json();
+  const value = res.status === 204 ? null : await res.json();
+  /* opt-in: one caller needs to know whether what it just got was the
+     device's saved copy, and must not learn it from a flag another poll's
+     response could have flipped in between. */
+  return opts.meta ? { value, offline: !!res.headers.get('X-TB-Offline') } : value;
 }
 
 /* Every modal goes through here (audit U-2): Esc closes it, Tab stays
@@ -589,6 +593,11 @@ document.addEventListener('visibilitychange', () => {
         && typeof markChatRead === 'function') {
       markChatRead(state.chatId);
     }
+    /* gh #65 fix B: becoming visible is the natural heal point -- a tab the
+       user comes back to repaints on the tap that shows it rather than up to
+       a tick later. This is the shell's ONLY visibilitychange handler, so the
+       heal costs one request per focus, never two. */
+    if (state.user) refreshAgentIdentity();
   }
 });
 window.addEventListener('focus', () => {
@@ -810,6 +819,46 @@ async function refreshApprovalBadge() {
     n = (rows || []).filter((a) => a.status === 'pending').length;
   } catch (e) { return; }
   setApprovalBadge(n);
+}
+
+/* gh #65: what the shell paints at boot is a snapshot of /api/me taken
+   once, and the frame that announces a change is transient -- never
+   stored, so nothing replays it. A tab that missed that frame (a second
+   window, a phone reopened from the task switcher, a socket that was down
+   at the moment of the change) would otherwise keep the old face for the
+   rest of its life. The poll that already keeps the badges honest
+   re-reads the two identity fields; comparing first means the common case
+   repaints nothing and costs no layout. */
+let identityInFlight = false;
+async function refreshAgentIdentity() {
+  if (!state.user || identityInFlight) return;
+  /* Two triggers now fire this (the visible-tick and the focus handler), so a
+     slow /api/me could stack requests -- which is the exact cost the poll was
+     gated to reduce. One in flight, drop the rest: a dropped tick is not a
+     missed change, because the next tick reads the same authoritative value. */
+  identityInFlight = true;
+  let got = null;
+  try {
+    got = await api('/api/me', { meta: true });
+  } catch (e) {
+    identityInFlight = false;
+    return;
+  }
+  identityInFlight = false;
+  const me = got && got.value;
+  if (!me) return;
+  /* An answer served from the device's saved copy is the identity as of the
+     last time the server was reachable. Painting it can only move the header
+     BACKWARD: a tab that already took the live frame (or an earlier fresh
+     poll) would repaint the old face the moment the network wobbled. Skip the
+     compare and keep what is on screen -- the next reachable tick heals it,
+     and the connection banner already says "showing what was saved". */
+  if (got.offline) return;
+  const name = me.agent_name, avatar = me.agent_avatar ?? null;
+  if ((name ?? '') === (state.user.agent_name ?? '')
+      && avatar === (state.user.agent_avatar ?? null)) return;
+  if (typeof paintAgentIdentity === 'function') paintAgentIdentity(name, avatar);
+  else { state.user.agent_name = name; state.user.agent_avatar = avatar; }
 }
 
 function showFeedCountEnabled() {
