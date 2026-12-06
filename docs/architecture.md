@@ -241,7 +241,17 @@ fence once that transaction is held. A fence set after the first check but
 before the `BEGIN` is caught by the re-check; a fence set after the `BEGIN`
 leaves the drain waiting on the write until it commits, so the snapshot
 includes it. Either a write commits before the snapshot or it refuses --
-never after it. A chat message refused by the fence is reported back over
+never after it. Known limitation (#110 review, round 5): the unconditional
+`BEGIN IMMEDIATE` means a decorated method that ends up only reading (a
+guard-clause early return) now takes the RESERVED lock and can die
+`database is locked` where it previously succeeded as a read. In practice
+the window does not exist outside an update: the migration subprocess
+holds the write lock only while the fence is active, when every Store
+write is refused at the pre-check and never reaches the `BEGIN`, and the
+drain is 60 s bounded and also runs fenced. Deferring the `BEGIN` to the
+first write would reopen the admission race above, so the lock profile is
+accepted as a documented trade-off, pinned by
+`test_decorated_early_return_under_contention`. A chat message refused by the fence is reported back over
 the WebSocket as a transient `write_fenced` frame (never stored: a stored
 error event would call the same fenced append and die silently), and
 read-only authentication keeps working while fenced: `session_user`

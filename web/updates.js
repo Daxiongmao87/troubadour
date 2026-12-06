@@ -662,6 +662,27 @@ function systemSettingsGroup() {
       body.appendChild(warn);
     }
 
+    /* #110 review, round 5: an unreadable fence file fails closed
+       (writes paused until its mtime + TTL) but the generic "paused
+       since <mtime>" line would mislead -- the mtime is arbitrary and
+       no job owns it. Say the file is unreadable, when the pause ends,
+       and which file to remove if no update is running. The same note
+       renders when no job box is showing: a corrupt fence with an idle
+       job would otherwise say nothing at all. */
+    const corruptFenceNote = () => {
+      const until = new Date(
+        (data.write_fence.fence_until || 0) * 1000).toLocaleTimeString();
+      const path = data.write_fence.path || 'write-fence.json';
+      return el('p', 'field__hint sys-update__err',
+        'The write-fence file is unreadable, so writes are paused until '
+        + until + '. If no update is running, remove ' + path
+        + ' and writes will resume.');
+    };
+    if ((!job.status || job.status === 'idle')
+        && data.write_fence && data.write_fence.corrupt) {
+      body.appendChild(corruptFenceNote());
+    }
+
     if (data.update_available && rel && rel.notes) {
       const notesWrap = el('details', 'sys-update__notes');
       notesWrap.open = true;
@@ -687,8 +708,13 @@ function systemSettingsGroup() {
       if (job.message) box.appendChild(el('p', 'field__hint', job.message));
       /* #97: while the fence is set, say writes are paused and since
          when; after it releases, the job state records the window and
-         how many writes were refused (never applied, nothing spooled). */
-      if (data.write_fence && data.write_fence.fenced_at) {
+         how many writes were refused (never applied, nothing spooled).
+         #110 review, round 5: a corrupt fence gets its own line, not
+         the generic "paused since <mtime>" -- the mtime is arbitrary
+         and no job owns it. */
+      if (data.write_fence && data.write_fence.corrupt) {
+        box.appendChild(corruptFenceNote());
+      } else if (data.write_fence && data.write_fence.fenced_at) {
         const since = new Date(data.write_fence.fenced_at * 1000).toLocaleTimeString();
         box.appendChild(el('p', 'field__hint',
           `Writes paused since ${since} (up to ${data.write_fence_max_minutes || 20} minutes). `

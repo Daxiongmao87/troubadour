@@ -66,7 +66,14 @@ class EngineEventsMixin:
 
         Reuses :func:`server.storage.base._refuse_if_fenced` so the
         refusal text, retry window and refusal count are exactly the
-        ones a refused Store write gets (#97, Codex P2 on #110).
+        ones a refused Store write gets (#97, Codex P2 on #110). The
+        count is one per refused action, not per check (#110 review,
+        round 5): every call site here is terminal for that message --
+        admission returns, the turn start raises before any write, the
+        dequeue drains the next message -- so no Store write follows
+        to count the same refusal a second time, and the
+        ``write_fenced`` frame itself is transient (see :meth:`emit`:
+        it never touches the Store).
         """
         try:
             from . import write_fence as _fence

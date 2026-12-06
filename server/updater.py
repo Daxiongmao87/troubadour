@@ -36,6 +36,7 @@ from .write_fence import (
     WRITE_FENCE_MAX_MINUTES,
     pid_alive,
     write_fence_active,
+    write_fence_path,
 )
 
 log = logging.getLogger("troubadour.updater")
@@ -676,6 +677,20 @@ def require_signed_tags() -> bool:
         not in ("0", "false", "no", "off")
 
 
+def _fence_with_path() -> dict | None:
+    """The live write fence, with its file path when corrupt (#110 r5).
+
+    The corrupt record is synthetic (``job_id: "unknown"``, ``fenced_at``
+    = the file's mtime), so without the path the Settings screen could
+    not tell the owner which file to remove. A healthy fence needs no
+    path: its job releases it.
+    """
+    fence = write_fence_active()
+    if fence is not None and fence.get("corrupt"):
+        fence = {**fence, "path": str(write_fence_path())}
+    return fence
+
+
 def system_status(*, force_check: bool = False, root: Path | None = None) -> dict:
     """Full owner-facing update status for Settings -> System."""
     rel_info = check_latest_release(force=force_check, root=root)
@@ -696,8 +711,11 @@ def system_status(*, force_check: bool = False, root: Path | None = None) -> dic
         # #97: the write fence bound (minutes) the Settings screen states
         # before the owner clicks Update, and the live fence while one is
         # set, so the screen shows "writes paused" with its start time.
+        # #110 review, round 5: a corrupt fence (unreadable file, treated
+        # as active) also carries its path, so the Settings screen can
+        # tell the owner which file to remove if no update is running.
         "write_fence_max_minutes": WRITE_FENCE_MAX_MINUTES,
-        "write_fence": write_fence_active(),
+        "write_fence": _fence_with_path(),
     }
 
 

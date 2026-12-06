@@ -4,6 +4,7 @@ import time
 
 from . import config
 from . import account_jobs, chat_titles, deps, feed_notifications, feed_posts, interests, quiet, research, tidy
+from .db import WriteFencedError
 
 log = logging.getLogger(__name__)
 
@@ -133,7 +134,19 @@ def feed_refresh(store, engine, user_id, now=None, wait=False):
             return False
         _feed_running.add(user_id)
     # claimed for this pass; a failure below moves it to "due soon"
-    store.settings_set_feed_research_last(user_id, now)
+    # #110 review, round 5 (Codex P2): this settings write is fenced,
+    # and a refusal here must release the claim -- work() never starts,
+    # so its finally (the only other cleanup) never runs, and the
+    # account's Feed research would stop until a restart. A fenced
+    # pass is simply not due yet; the next refresh retries.
+    try:
+        store.settings_set_feed_research_last(user_id, now)
+    except WriteFencedError:
+        log.info("feed refresh skipped: writes fenced for account %s",
+                 user_id)
+        with _feed_lock:
+            _feed_running.discard(user_id)
+        return False
     deliver_at = (quiet.window_end(settings, now)
                   if quiet.within(settings, now) else None)
 

@@ -32,7 +32,16 @@ class AccountsMixin:
     # -- users / sessions / settings ---------------------------------------------
 
     @_rolls_back
-    def create_user(self, email, password, role=None):
+    def create_user(self, email, password, role=None, _commit=True):
+        # #110 review, round 5 (Codex P2): the anchor chat is created
+        # inside this method's transaction, before its commit -- a
+        # fence set after the user row commits must not make the
+        # nested _insert_chat refuse on an already-durable account
+        # (registration 503s, retry fails "email already registered").
+        # _commit=False lets create_user_with_invite compose the user,
+        # the anchor chat and the invite use into a single commit; the
+        # default still commits, as the account routes and adduser rely
+        # on.
         if not isinstance(email, str) or not isinstance(password, str):
             raise StoreError("email and password must be text")
         email = email.strip().lower()
@@ -60,8 +69,10 @@ class AccountsMixin:
             user_id = cur.lastrowid
             self._conn.execute(
                 "INSERT INTO settings (user_id) VALUES (?)", (user_id,))
-            self._conn.commit()
-        self._insert_chat(user_id, ANCHOR_TITLE, "assistant")
+            self._insert_chat(user_id, ANCHOR_TITLE, "assistant",
+                              _commit=_commit)
+            if _commit:
+                self._conn.commit()
         return user_id
 
     def get_user_by_email(self, email):

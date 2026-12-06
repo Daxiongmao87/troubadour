@@ -567,6 +567,14 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         # proves no in-flight writer remains before the snapshot is taken.
         # The loss window is snapshot -> migrations -> Android build (up to
         # 10 min) -> restart -> health; the fence covers exactly that.
+        # #110 review, round 5: the fence's BEGIN-based admission assumes
+        # no cross-process writer holds the write lock before this point.
+        # The migration subprocess runs only after the fence is set (step
+        # 7), and nothing else in the update holds the lock earlier -- a
+        # future pre-fence migration hook or external tool that opens a
+        # write transaction here would make decorated early-return calls
+        # die 'database is locked' where they previously succeeded as
+        # reads (see docs/architecture.md, write-fence section).
         if db_path.is_file():
             step("fence", 66, "Pausing database writes for the update…",
                  log_line="Setting write fence and draining in-flight writers")

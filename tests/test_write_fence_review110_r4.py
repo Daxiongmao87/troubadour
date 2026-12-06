@@ -25,6 +25,10 @@ Round 4 (Codex 03:32Z, review-o-tron 03:34Z on #110):
   trusting a recycled pid.
 
 Shares the harness helpers of tests/test_write_fence_review110.py.
+Round 5 moved test_warned_corrupt_capped, test_pid_alive_warns_without_proc
+and test_fenced_call_real_method_shapes to
+tests/test_write_fence_review110_r5.py (the file-size limit: this file
+had reached 1001 lines by tests/test_file_sizes.py's count).
 The core fence tests live in tests/test_write_fence.py.
 """
 
@@ -349,13 +353,12 @@ def test_fenced_call_fails_closed_without_connection() -> None:
     """#110 review, round 4 (storage/base.py, High): when the store
     connection cannot be acquired, the write must not run unfenced --
     the old `except Exception: conn = None` path skipped the BEGIN and
-    the post-transaction re-check entirely. The fence is set between
-    the pre-check and the connection access, so the pre-check alone
-    cannot save the write. feed_add with an invalid kind is the probe:
-    its body raises StoreError before touching the DB, so the old code
-    would surface that StoreError -- proof fn() ran unfenced."""
-    import server.storage.base as _base
-
+    the post-transaction re-check entirely. The fence is set while the
+    connection is being acquired, so only the fail-closed handler in
+    `_fenced_call` can save the write. feed_add with an invalid kind
+    is the probe: its body raises StoreError before touching the DB,
+    so the old code would surface that StoreError -- proof fn() ran
+    unfenced."""
     tmp = Path(tempfile.mkdtemp(prefix="tbfence-r4-noconn-"))
     upd_dir = tmp / "updates"
     upd_dir.mkdir()
@@ -373,25 +376,19 @@ def test_fenced_call_fails_closed_without_connection() -> None:
     logger.addHandler(handler)
     logger.setLevel(logging.ERROR)
     real_conn = Store._conn
-    orig_refuse = _base._refuse_if_fenced
     try:
         store = Store(str(db_path))
         uid = store.create_user("noconn@example.com", "password-123456")
 
         def _broken(self):
+            # #110 review, round 5: the fence is set while the
+            # connection is being acquired -- after any pre-check,
+            # before any BEGIN -- so only the fail-closed handler in
+            # _fenced_call can save the write.
+            _set_fence(upd_dir, "job-noconn", live.pid)
             raise RuntimeError("too many open files")
 
         Store._conn = property(_broken)
-        calls = {"n": 0}
-
-        def _refuse_then_fence(fence_mod, conn=None):
-            result = orig_refuse(fence_mod, conn)
-            if calls["n"] == 0:
-                calls["n"] += 1
-                _set_fence(upd_dir, "job-noconn", live.pid)
-            return result
-
-        _base._refuse_if_fenced = _refuse_then_fence
         try:
             store.feed_add(uid, "bogus-kind", "t", "b"); raised = None
         except WriteFencedError as exc:
@@ -405,7 +402,6 @@ def test_fenced_call_fails_closed_without_connection() -> None:
               any("could not acquire" in r.getMessage() for r in records),
               f"records={[r.getMessage() for r in records]}")
     finally:
-        _base._refuse_if_fenced = orig_refuse
         Store._conn = real_conn
         logger.removeHandler(handler)
         logger.setLevel(old_level)
@@ -702,80 +698,6 @@ def test_expired_fence_health_timeout_full() -> None:
           mod._fence_bounded_health_timeout(30.0, expired) == 30.0)
 
 
-def test_warned_corrupt_capped() -> None:
-    """#110 review, round 4 (write_fence.py): the module-level set of
-    warned-about corrupt fence files is capped at 100 entries, evicting
-    the oldest first -- a stream of distinct corrupt files must not
-    grow it without bound."""
-    saved = dict(write_fence._WARNED_CORRUPT)
-    write_fence._WARNED_CORRUPT.clear()
-    try:
-        [write_fence._note_corrupt_fence((i, 10)) for i in range(150)]
-        check("remembered corrupt fences are capped at 100",
-              len(write_fence._WARNED_CORRUPT) == 100,
-              f"len={len(write_fence._WARNED_CORRUPT)}")
-        check("oldest entries are evicted first",
-              (0, 10) not in write_fence._WARNED_CORRUPT
-              and (49, 10) not in write_fence._WARNED_CORRUPT
-              and (50, 10) in write_fence._WARNED_CORRUPT and (149, 10) in write_fence._WARNED_CORRUPT)
-        n0 = len(write_fence._WARNED_CORRUPT)
-        check("re-noting a remembered file does not grow the set",
-              write_fence._note_corrupt_fence((149, 10)) is False
-              and len(write_fence._WARNED_CORRUPT) == n0)
-        check("a new file is noted once, then suppressed",
-              write_fence._note_corrupt_fence((200, 10)) is True
-              and write_fence._note_corrupt_fence((200, 10)) is False)
-    finally:
-        write_fence._WARNED_CORRUPT.clear()
-        write_fence._WARNED_CORRUPT.update(saved)
-
-
-def test_pid_alive_warns_without_proc() -> None:
-    """#110 review, round 4 (write_fence.py): on a platform without /proc
-    the pid check falls back to bare os.kill(pid, 0), so a recycled pid
-    would keep the fence until its TTL. That weak check now warns once
-    per process instead of staying silent. /proc is present here, so
-    the absence is faked by stubbing the module's Path."""
-    records: list = []
-    handler = logging.Handler()
-    handler.emit = lambda r: records.append(r)
-    logger = logging.getLogger("troubadour.write_fence")
-    old_level = logger.level
-    logger.addHandler(handler)
-    logger.setLevel(logging.WARNING)
-    real_path = write_fence.Path
-    old_flag = write_fence._WARNED_NO_PROC
-
-    class _NoProcPath:
-        def __init__(self, *args):
-            pass
-
-        def is_file(self):
-            return False
-
-        def is_dir(self):
-            return False
-
-    write_fence.Path = _NoProcPath
-    write_fence._WARNED_NO_PROC = False
-    try:
-        check("pid check still answers True without /proc",
-              write_fence.pid_alive(os.getpid()) is True)
-        check("missing /proc logs a warning",
-              any("weak on this platform" in r.getMessage()
-                  for r in records),
-              f"records={[r.getMessage() for r in records]}")
-        n = len(records)
-        write_fence.pid_alive(os.getpid())
-        check("the warning fires only once per process",
-              len(records) == n, f"records={len(records)}")
-    finally:
-        write_fence.Path = real_path
-        write_fence._WARNED_NO_PROC = old_flag
-        logger.removeHandler(handler)
-        logger.setLevel(old_level)
-
-
 def test_success_write_failure_rolls_back_fenced() -> None:
     """#110 review, round 4 (apply_update.py): the full apply_update flow
     with a write_state failure at the success boundary -- after health
@@ -912,70 +834,6 @@ def test_success_write_failure_rolls_back_fenced() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_fenced_call_real_method_shapes() -> None:
-    """#110 review, round 4 (storage/base.py): the total_changes comparison
-    that decides whether to roll an open transaction back is pinned here
-    on REAL decorated methods, not the synthetic closures of
-    test_fenced_call_leave_open_shapes: an early return, a zero-row
-    UPDATE, and a write without a commit must each leave
-    conn.in_transaction exactly as the contract says."""
-    tmp = Path(tempfile.mkdtemp(prefix="tbfence-r4-shapes-"))
-    db_path = tmp / "troubadour.db"
-    try:
-        store = Store(str(db_path))
-        uid = store.create_user("shapes@example.com", "password-123456")
-
-        # Early return: the channel already exists, so no DML runs and
-        # the transaction _fenced_call opened is rolled back.
-        cid = store.internal_channel(uid)
-        check("creating the channel leaves no open transaction",
-              not store._conn.in_transaction)
-        check("internal_channel early return leaves no open transaction",
-              store.internal_channel(uid) == cid
-              and not store._conn.in_transaction)
-
-        # Zero-row UPDATE: feed_mark_seen on a missing item touches no
-        # row, so total_changes is unchanged and the transaction rolls
-        # back -- losing nothing.
-        check("zero-row UPDATE leaves no open transaction",
-              store.feed_mark_seen(uid, 999999) is False
-              and not store._conn.in_transaction)
-
-        # Zero-row UPDATE, second shape: the title is not the default,
-        # so the guarded UPDATE matches nothing.
-        cid3 = store.chat_create(uid, "Custom title")["id"]
-        store.chat_set_title_if_default(uid, cid3, "First line")
-        check("guarded UPDATE on a non-default title leaves no open "
-              "transaction", not store._conn.in_transaction)
-        check("the title was not changed by the no-op call",
-              store.chat_get(uid, cid3)["title"] == "Custom title")
-
-        # A raise before any DML rolls the transaction back too.
-        try:
-            store.feed_add(uid, "bogus-kind", "t", "b")
-            raised = None
-        except StoreError as exc:
-            raised = exc
-        check("a raise leaves no open transaction",
-              raised is not None and not store._conn.in_transaction)
-
-        # Write without commit: _acceptance_insert does a single INSERT
-        # and leaves it for the caller, exactly the live shape the
-        # docstring audits.
-        row = store.project_add(uid, "Shapes", "spec", time.time(), 5, 1000)
-        store._acceptance_insert(row["id"], uid, time.time())
-        check("single INSERT without commit stays in the open transaction",
-              store._conn.in_transaction)
-        check("uncommitted acceptance row is visible to the caller",
-              store._conn.execute(
-                  "SELECT COUNT(*) FROM project_acceptances").fetchone()[0] == 1)
-        store._conn.rollback()
-        check("rolling the acceptance back leaves no open transaction",
-              not store._conn.in_transaction)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
 def main() -> int:
     test_release_record_persisted_after_success()
     test_unreadable_state_keeps_fence()
@@ -987,10 +845,7 @@ def main() -> int:
     test_start_turn_rechecks_fence()
     test_release_fence_both_failures_disclosed()
     test_expired_fence_health_timeout_full()
-    test_warned_corrupt_capped()
-    test_pid_alive_warns_without_proc()
     test_success_write_failure_rolls_back_fenced()
-    test_fenced_call_real_method_shapes()
     bad = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0

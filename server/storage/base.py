@@ -221,7 +221,8 @@ def _fenced_call(obj, fn, a, k):
     Either the write commits before the snapshot, or it refuses --
     never commits after it. A nested decorated call (``chat_create``
     -> ``_insert_chat``) joins the outer transaction instead: the
-    outer call already synchronized, so no second ``BEGIN`` is taken.
+    outer call already synchronized, so no second ``BEGIN`` is taken
+    -- and, since round 5, no second fence check either (see below).
 
     The ``BEGIN`` is deliberately NOT gated on the fence file's
     existence: a write that stats "no fence" just before the fence is
@@ -305,25 +306,31 @@ def _fenced_call(obj, fn, a, k):
     so it never meets this BEGIN. Pinned by
     ``test_begin_immediate_isolation_level``.
 
-    Already-open transactions (#110 review, round 4, High): when
-    ``conn.in_transaction`` is already true -- a nested decorated call,
-    or a transaction a decorated method left open for its caller --
-    this call joins it instead of taking its own BEGIN, and the
-    post-transaction re-check is skipped with it. That is closed by
-    the drain, not by this function: an open write transaction holds
-    the RESERVED lock (the only BEGINs in the codebase are BEGIN
-    IMMEDIATE, and DML under the default isolation level opens one
-    too), so the updater's drain cannot succeed while it is open --
-    the snapshot cannot be taken under it, and the write either
-    commits before the snapshot or the drain times out and the update
-    fails. Pinned by ``test_open_transaction_blocks_drain``.
+    Already-open transactions (#110 review, round 4, High; round 5,
+    Codex P2): when ``conn.in_transaction`` is already true -- a
+    nested decorated call, or a transaction a decorated method left
+    open for its caller -- this call joins it instead of taking its
+    own BEGIN, and the post-transaction re-check is skipped with it.
+    Since round 5 it also skips the pre-check: the outer call already
+    passed it, and re-checking here would break the outer method's
+    atomicity -- ``create_user`` commits the user and settings, then
+    its nested ``_insert_chat`` would refuse on a fence set in
+    between, and registration would 503 on an account that already
+    exists (retry: "email already registered"; the invite use never
+    consumed). That is closed by the drain, not by this function: an
+    open write transaction holds the RESERVED lock (the only BEGINs
+    in the codebase are BEGIN IMMEDIATE, and DML under the default
+    isolation level opens one too), so the updater's drain cannot
+    succeed while it is open -- the snapshot cannot be taken under
+    it, and the write either commits before the snapshot or the drain
+    times out and the update fails. Pinned by
+    ``test_open_transaction_blocks_drain`` and, for the nested
+    refusal, ``test_nested_call_does_not_recheck_fence``.
     """
     try:
         from server import write_fence as _fence
     except ImportError:
         _fence = None
-    if _fence is not None:
-        _refuse_if_fenced(_fence)
     conn = None
     try:
         conn = obj._conn
@@ -346,7 +353,18 @@ def _fenced_call(obj, fn, a, k):
         raise
     opened = False
     changes_before = None
-    if conn is not None and not conn.in_transaction:
+    if conn is not None and conn.in_transaction:
+        # #110 review, round 5 (Codex P2): joining an already-open
+        # transaction -- a nested decorated call, or a transaction a
+        # decorated method left open for its caller. No fence check
+        # here: the outer call already passed it (or is fence-exempt),
+        # and this transaction holds RESERVED, so the drain waits on
+        # it. Re-checking would refuse a composed write whose first
+        # half already committed.
+        pass
+    elif conn is not None:
+        if _fence is not None:
+            _refuse_if_fenced(_fence)
         try:
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as exc:

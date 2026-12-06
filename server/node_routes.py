@@ -214,10 +214,15 @@ async def ws_node(ws: WebSocket):
 
     node_id = node["id"]
     user_id = node["user_id"]
+    # #110 review, round 5 (Codex P2): the connection-time writes sit
+    # inside the try, so a fenced node_touch (or audit) still runs the
+    # finally's unregister -- registering first and touching outside
+    # it left the dead socket listed as online until another
+    # connection replaced it or the service restarted.
     node_broker.register(node_id, user_id, ws)
-    store.node_touch(node_id)
-    store.node_audit_add(user_id, node_id, "node.connect", "connection", True, "connected")
     try:
+        store.node_touch(node_id)
+        store.node_audit_add(user_id, node_id, "node.connect", "connection", True, "connected")
         await ws.send_json({
             "type": "welcome",
             "node_id": node_id,

@@ -83,7 +83,13 @@ class ChatsMixin:
         return float(row["last_read_at"]) if row else now
 
     @_rolls_back
-    def _insert_chat(self, user_id, title, kind, internal=False):
+    def _insert_chat(self, user_id, title, kind, internal=False,
+                     _commit=True):
+        # #110 review, round 5 (Codex P2): _commit=False lets a caller
+        # compose this insert into its own transaction (create_user
+        # with an invite use) instead of committing a half-composed
+        # registration. The default still commits, as chat_create and
+        # assistant_chat rely on.
         now = self._now()
         now_f = time.time()
         clean = (title or "").strip()
@@ -104,7 +110,8 @@ class ChatsMixin:
                 "VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, 0)",
                 (user_id, final_title, kind, 1 if internal else 0, source,
                  now, now, now_f))
-            self._conn.commit()
+            if _commit:
+                self._conn.commit()
         return self.chat_get(user_id, cur.lastrowid)
 
     @_rolls_back

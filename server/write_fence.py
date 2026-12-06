@@ -186,7 +186,11 @@ def set_write_fence(job_id: str, *, pid: int | None = None) -> dict:
     the database backup, so writes committed before the snapshot are kept
     and everything after it is refused until the fence is released.
     ``pid`` is the caller's own pid unless a test passes a live stand-in.
+    A new fence starts the corrupt-warning set fresh (#110 review,
+    round 5): keys from a prior update cycle must not occupy slots
+    meant for this one's files.
     """
+    _WARNED_CORRUPT.clear()
     fence = {
         "job_id": job_id,
         "fenced_at": time.time(),
