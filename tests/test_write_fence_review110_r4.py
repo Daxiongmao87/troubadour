@@ -60,6 +60,7 @@ from server.db import Store, StoreError, WriteFencedError  # noqa: E402
 import test_write_fence_review110 as _r110  # noqa: E402
 
 _live_fence_pid = _r110._live_fence_pid
+_UnsupportedPlatform = _r110._UnsupportedPlatform
 _set_fence = _r110._set_fence
 _RecordingHub = _r110._RecordingHub
 _load_apply_update = _r110._load_apply_update
@@ -70,6 +71,16 @@ RESULTS: list[tuple[str, bool, str]] = []
 def check(name: str, ok: bool, detail: str = "") -> None:
     RESULTS.append((name, bool(ok), detail))
     print(f"{'PASS' if ok else 'FAIL'} {name}" + (f" [{detail[:160]}]" if detail else ""))
+
+
+def _run(fn) -> None:
+    """Run one test, recording an unsupported-platform skip instead of
+    failing when the live-fence pid stand-in is unavailable
+    (#110 review, round 7; the guard lives in _r110)."""
+    try:
+        fn()
+    except _UnsupportedPlatform as exc:
+        check(f"SKIP {fn.__name__}: {exc}", True)
 
 
 def _free_port() -> int:
@@ -835,17 +846,17 @@ def test_success_write_failure_rolls_back_fenced() -> None:
 
 
 def main() -> int:
-    test_release_record_persisted_after_success()
-    test_unreadable_state_keeps_fence()
-    test_decorated_early_return_under_contention()
-    test_queued_message_refused_at_dequeue()
-    test_fenced_call_fails_closed_without_connection()
-    test_open_transaction_blocks_drain()
-    test_begin_immediate_isolation_level()
-    test_start_turn_rechecks_fence()
-    test_release_fence_both_failures_disclosed()
-    test_expired_fence_health_timeout_full()
-    test_success_write_failure_rolls_back_fenced()
+    _run(test_release_record_persisted_after_success)
+    _run(test_unreadable_state_keeps_fence)
+    _run(test_decorated_early_return_under_contention)
+    _run(test_queued_message_refused_at_dequeue)
+    _run(test_fenced_call_fails_closed_without_connection)
+    _run(test_open_transaction_blocks_drain)
+    _run(test_begin_immediate_isolation_level)
+    _run(test_start_turn_rechecks_fence)
+    _run(test_release_fence_both_failures_disclosed)
+    _run(test_expired_fence_health_timeout_full)
+    _run(test_success_write_failure_rolls_back_fenced)
     bad = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0

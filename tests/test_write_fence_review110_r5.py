@@ -61,6 +61,7 @@ from server.db import Store, StoreError, WriteFencedError  # noqa: E402
 import test_write_fence_review110 as _r110  # noqa: E402
 
 _live_fence_pid = _r110._live_fence_pid
+_UnsupportedPlatform = _r110._UnsupportedPlatform
 _set_fence = _r110._set_fence
 _RecordingHub = _r110._RecordingHub
 
@@ -70,6 +71,16 @@ RESULTS: list[tuple[str, bool, str]] = []
 def check(name: str, ok: bool, detail: str = "") -> None:
     RESULTS.append((name, bool(ok), detail))
     print(f"{'PASS' if ok else 'FAIL'} {name}" + (f" [{detail[:160]}]" if detail else ""))
+
+
+def _run(fn) -> None:
+    """Run one test, recording an unsupported-platform skip instead of
+    failing when the live-fence pid stand-in is unavailable
+    (#110 review, round 7; the guard lives in _r110)."""
+    try:
+        fn()
+    except _UnsupportedPlatform as exc:
+        check(f"SKIP {fn.__name__}: {exc}", True)
 
 
 def test_warned_corrupt_capped() -> None:
@@ -378,6 +389,35 @@ def test_fenced_call_zero_row_update_with_pending_rows() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+class _LockDepthProbe:
+    """Recording stand-in for the store RLock (#110 review, round 7).
+
+    Delegates to the real lock through the public context-manager
+    protocol only, tracking re-entrant depth: ``_rolls_back`` takes
+    the lock with ``with lock:`` before calling ``_fenced_call``, so
+    a fence pre-check that records a depth >= 1 runs under the lock.
+    No ``threading`` private API is involved. Any other attribute
+    access delegates to the real lock unchanged.
+    """
+
+    def __init__(self, real):
+        self._real = real
+        self.depth = 0
+
+    def __enter__(self):
+        self.depth += 1
+        return self._real.__enter__()
+
+    def __exit__(self, *exc):
+        try:
+            return self._real.__exit__(*exc)
+        finally:
+            self.depth -= 1
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
 def test_fenced_call_precheck_runs_under_store_lock() -> None:
     """#110 review, round 5 (storage/base.py): the fence pre-check runs
     inside the store lock -- the _rolls_back decorator takes the lock
@@ -385,7 +425,12 @@ def test_fenced_call_precheck_runs_under_store_lock() -> None:
     before the lock is acquired cannot happen. The review's window
     (pre-check, then lock, then BEGIN) misreads the order: the
     post-BEGIN re-check is what catches a fence set between the
-    pre-check and the BEGIN."""
+    pre-check and the BEGIN.
+
+    Round 7: the ownership probe no longer uses ``_is_owned`` (a
+    ``threading`` private); a recording stand-in for the lock tracks
+    re-entrant depth through the public context-manager protocol, and
+    the pre-check records the depth it runs at."""
     tmp = Path(tempfile.mkdtemp(prefix="tbfence-r5-lockorder-"))
     db_path = tmp / "troubadour.db"
     try:
@@ -393,11 +438,14 @@ def test_fenced_call_precheck_runs_under_store_lock() -> None:
         uid = store.create_user("lockorder@example.com", "password-123456")
         seen: list = []
         orig_refuse = _base._refuse_if_fenced
+        real_lock = store._lock
+        probe = _LockDepthProbe(real_lock)
+        store._lock = probe
 
         def _recording_refuse(fence_mod, conn=None):
-            # RLock has no public locked(); _is_owned is the
-            # current-thread ownership probe (test-only introspection).
-            seen.append(store._lock._is_owned())
+            # Record the lock depth at each pre-check: >= 1 means the
+            # decorator already holds the store lock for this call.
+            seen.append(probe.depth)
             return orig_refuse(fence_mod, conn)
 
         _base._refuse_if_fenced = _recording_refuse
@@ -405,8 +453,11 @@ def test_fenced_call_precheck_runs_under_store_lock() -> None:
             store.internal_channel(uid)
         finally:
             _base._refuse_if_fenced = orig_refuse
+            store._lock = real_lock
         check("the fence pre-check runs while the store lock is held",
-              bool(seen) and all(seen), f"seen={seen}")
+              bool(seen) and all(d >= 1 for d in seen), f"depths={seen}")
+        check("the store lock is fully released after the call",
+              probe.depth == 0, f"depth={probe.depth}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -653,18 +704,18 @@ def test_fence_refusal_counts_once() -> None:
 
 
 def main() -> int:
-    test_warned_corrupt_capped()
-    test_pid_alive_warns_without_proc()
-    test_fenced_call_real_method_shapes()
-    test_nested_call_does_not_recheck_fence()
-    test_create_user_atomic_when_fence_set_before_insert_chat()
-    test_fenced_call_zero_row_update_with_pending_rows()
-    test_fenced_call_precheck_runs_under_store_lock()
-    test_feed_refresh_releases_claim_when_fenced()
-    test_ws_node_unregisters_when_touch_fenced()
-    test_set_write_fence_clears_warned_corrupt()
-    test_corrupt_fence_status_carries_path()
-    test_fence_refusal_counts_once()
+    _run(test_warned_corrupt_capped)
+    _run(test_pid_alive_warns_without_proc)
+    _run(test_fenced_call_real_method_shapes)
+    _run(test_nested_call_does_not_recheck_fence)
+    _run(test_create_user_atomic_when_fence_set_before_insert_chat)
+    _run(test_fenced_call_zero_row_update_with_pending_rows)
+    _run(test_fenced_call_precheck_runs_under_store_lock)
+    _run(test_feed_refresh_releases_claim_when_fenced)
+    _run(test_ws_node_unregisters_when_touch_fenced)
+    _run(test_set_write_fence_clears_warned_corrupt)
+    _run(test_corrupt_fence_status_carries_path)
+    _run(test_fence_refusal_counts_once)
     bad = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0

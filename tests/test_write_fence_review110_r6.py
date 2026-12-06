@@ -43,6 +43,7 @@ from server.engine import Engine  # noqa: E402
 import test_write_fence_review110 as _r110  # noqa: E402
 
 _live_fence_pid = _r110._live_fence_pid
+_UnsupportedPlatform = _r110._UnsupportedPlatform
 _set_fence = _r110._set_fence
 _RecordingHub = _r110._RecordingHub
 
@@ -52,6 +53,16 @@ RESULTS: list[tuple[str, bool, str]] = []
 def check(name: str, ok: bool, detail: str = "") -> None:
     RESULTS.append((name, bool(ok), detail))
     print(f"{'PASS' if ok else 'FAIL'} {name}" + (f" [{detail[:160]}]" if detail else ""))
+
+
+def _run(fn) -> None:
+    """Run one test, recording an unsupported-platform skip instead of
+    failing when the live-fence pid stand-in is unavailable
+    (#110 review, round 7; the guard lives in _r110)."""
+    try:
+        fn()
+    except _UnsupportedPlatform as exc:
+        check(f"SKIP {fn.__name__}: {exc}", True)
 
 
 class _FailingSandbox:
@@ -231,10 +242,10 @@ def test_unfenced_sandbox_failure_reports_stored_error() -> None:
 
 
 def main() -> int:
-    test_fenced_missing_model_releases_claim()
-    test_fenced_sandbox_failure_releases_claim()
-    test_unfenced_missing_model_reports_stored_error()
-    test_unfenced_sandbox_failure_reports_stored_error()
+    _run(test_fenced_missing_model_releases_claim)
+    _run(test_fenced_sandbox_failure_releases_claim)
+    _run(test_unfenced_missing_model_reports_stored_error)
+    _run(test_unfenced_sandbox_failure_reports_stored_error)
     bad = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0

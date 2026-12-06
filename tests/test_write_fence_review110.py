@@ -68,13 +68,47 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     )
 
 
+class _UnsupportedPlatform(Exception):
+    """The platform cannot provide the live-fence pid stand-in.
+
+    Raised by :func:`_live_fence_pid` when /proc is unavailable or no
+    usable ``sleep`` executable can be resolved (macOS, CI runners
+    without /proc). The file mains translate it into a SKIP check
+    instead of a confusing FAIL (#110 review, round 7).
+    """
+
+
+def _run(fn) -> None:
+    """Run one test, recording an unsupported-platform skip instead of
+    failing when the live-fence pid stand-in is unavailable."""
+    try:
+        fn()
+    except _UnsupportedPlatform as exc:
+        check(f"SKIP {fn.__name__}: {exc}", True)
+
+
 def _live_fence_pid() -> subprocess.Popen:
     """A live process whose /proc cmdline contains 'apply_update.py'.
 
     ``updater._pid_alive`` requires the fenced child's cmdline to name
     the updater, so the stand-in runs sleep under the updater's argv[0].
+
+    Round 7: raises :class:`_UnsupportedPlatform` instead of failing
+    when the platform has no /proc (macOS, CI runners without it) or
+    no usable ``sleep`` -- the stand-in exists only to satisfy the
+    /proc/<pid>/cmdline check, so without /proc there is nothing to
+    stand in for. Callers create the pid before starting anything
+    that needs cleanup, so the skip leaves nothing behind.
     """
+    if not Path("/proc").is_dir():
+        raise _UnsupportedPlatform(
+            "no /proc: the live-fence pid stand-in needs "
+            "/proc/<pid>/cmdline (unsupported platform)")
     sleep = shutil.which("sleep") or "/usr/bin/sleep"
+    if not Path(sleep).is_file():
+        raise _UnsupportedPlatform(
+            f"no usable 'sleep' executable ({sleep!r} not found): the "
+            "live-fence pid stand-in needs it (unsupported platform)")
     return subprocess.Popen(["apply_update.py", "300"], executable=sleep)
 
 
@@ -151,6 +185,10 @@ def test_ws_fence_refusal() -> None:
             "TROUBADOUR_CRON_ENABLED": "false",
         }
     )
+    # Round 7: create the live-fence pid before starting the server,
+    # so an unsupported-platform skip from _live_fence_pid raises
+    # before anything needs cleaning up.
+    live = _live_fence_pid()
     srv = subprocess.Popen(
         [
             sys.executable,
@@ -169,7 +207,6 @@ def test_ws_fence_refusal() -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
-    live = _live_fence_pid()
     try:
         ready = False
         for _ in range(60):
@@ -677,14 +714,14 @@ def test_locked_begin_refused_while_fenced() -> None:
 
 
 def main() -> int:
-    test_ws_fence_refusal()
-    test_corrupt_fence()
-    test_fenced_boot_heals()
-    test_fresh_interpreter_first_write()
-    test_release_fence_clears_counter()
-    test_fence_bounded_health_timeout()
-    test_queued_message_refused_while_fenced()
-    test_locked_begin_refused_while_fenced()
+    _run(test_ws_fence_refusal)
+    _run(test_corrupt_fence)
+    _run(test_fenced_boot_heals)
+    _run(test_fresh_interpreter_first_write)
+    _run(test_release_fence_clears_counter)
+    _run(test_fence_bounded_health_timeout)
+    _run(test_queued_message_refused_while_fenced)
+    _run(test_locked_begin_refused_while_fenced)
     bad = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0

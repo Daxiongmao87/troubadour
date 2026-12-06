@@ -48,6 +48,7 @@ from server.db import Store  # noqa: E402
 import test_write_fence_review110 as _r110  # noqa: E402
 
 _live_fence_pid = _r110._live_fence_pid
+_UnsupportedPlatform = _r110._UnsupportedPlatform
 _set_fence = _r110._set_fence
 _RecordingHub = _r110._RecordingHub
 _load_apply_update = _r110._load_apply_update
@@ -60,6 +61,16 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     print(
         f"{'PASS' if ok else 'FAIL'} {name}" + (f" [{detail[:160]}]" if detail else "")
     )
+
+
+def _run(fn) -> None:
+    """Run one test, recording an unsupported-platform skip instead of
+    failing when the live-fence pid stand-in is unavailable
+    (#110 review, round 7; the guard lives in _r110)."""
+    try:
+        fn()
+    except _UnsupportedPlatform as exc:
+        check(f"SKIP {fn.__name__}: {exc}", True)
 
 
 def test_idle_message_refused_before_busy_claim() -> None:
@@ -290,6 +301,11 @@ def test_release_fence_logs_when_unlink_fails() -> None:
     so a failed unlink no longer leaves the fence enforced for up to
     20 minutes past the update -- the file survives, but with an
     expired fence_until, and the next fence check treats it as stale.
+
+    Round 7: the unlink failure is injected only for the fence file
+    itself -- the patch delegates every other path to the real
+    ``Path.unlink``, so the test pins exactly the release branch it
+    claims instead of breaking every unlink in the process.
     """
     tmp = Path(tempfile.mkdtemp(prefix="tbfence-unlink-"))
     upd_dir = tmp / "updates"
@@ -309,8 +325,24 @@ def test_release_fence_logs_when_unlink_fails() -> None:
         # A live stand-in pid, so the fence is active for the pid leg
         # and only the expired fence_until can clear it.
         _set_fence(upd_dir, "job-unlink", live.pid)
-        Path.unlink = lambda self, missing_ok=False: (_ for _ in ()).throw(
-            OSError("read-only filesystem"))
+        fence_path = write_fence.write_fence_path()
+
+        def _fence_only_unlink(self, missing_ok=False):
+            # Fail only the fence file's own unlink; every other path
+            # delegates to the real implementation, so a future change
+            # that routes cleanup through Path.unlink is unaffected.
+            if os.fspath(self) == os.fspath(fence_path):
+                raise OSError("read-only filesystem")
+            return real_unlink(self, missing_ok=missing_ok)
+
+        Path.unlink = _fence_only_unlink
+        # Pin the narrowing: a non-fence file still unlinks while the
+        # patch is active.
+        _other = tmp / "not-the-fence.txt"
+        _other.write_text("x")
+        _other.unlink()
+        check("unlink of a non-fence path still works under the narrow patch",
+              not _other.exists())
         fence, released = write_fence.release_write_fence()
         check("failed unlink still logs loudly",
               any("could not be removed" in r.getMessage()
@@ -453,12 +485,12 @@ def test_fenced_call_leave_open_shapes() -> None:
 
 
 def main() -> int:
-    test_idle_message_refused_before_busy_claim()
-    test_success_state_persisted_before_fence_release()
-    test_expired_fence_rollback_archives_live_db()
-    test_release_fence_logs_when_unlink_fails()
-    test_expired_session_reap_deferred_by_fence()
-    test_fenced_call_leave_open_shapes()
+    _run(test_idle_message_refused_before_busy_claim)
+    _run(test_success_state_persisted_before_fence_release)
+    _run(test_expired_fence_rollback_archives_live_db)
+    _run(test_release_fence_logs_when_unlink_fails)
+    _run(test_expired_session_reap_deferred_by_fence)
+    _run(test_fenced_call_leave_open_shapes)
     bad = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0
