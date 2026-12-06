@@ -681,9 +681,38 @@ function handleEvent(ev) {
          property name (e.g. "__proto__") into state.busy. */
       const cid = Number(ev.chat_id);
       if (Number.isFinite(cid)) state.busy[cid] = false;
+    } else {
+      /* #110 review (round 3): the running turn may die during the
+         update -- its final append refused, so no terminal frame ever
+         clears the flag -- and state.busy would then stay true with the
+         send button disabled until a reload. The server is authoritative
+         (loadChats re-takes is_busy); re-take it shortly after the
+         refusal so a dead turn's stale Stop clears on its own. If the
+         turn is still running the server still says busy and nothing
+         changes; the restart's reconnect re-sync is the backstop for a
+         turn that dies later. */
+      setTimeout(() => {
+        if (typeof loadChats === 'function') loadChats().catch(() => {});
+      }, 5000);
     }
     state.refreshSend?.();
-    if (ev.payload && ev.payload.qid != null) queueDel(ev.payload.qid);
+    if (ev.payload && ev.payload.qid != null) {
+      /* #110 review (Codex P2, round 3): keep the refused message as a
+         failed, manually retryable row instead of deleting the only
+         remaining client copy -- the composer was already cleared and
+         the server never persisted it. The existing failed-row Retry
+         button (gh #74) re-sends it; nothing is auto-queued or
+         replayed. A qid with no row (an engine-sourced turn) still
+         falls through to queueDel, which is a no-op there. */
+      const it = state.queued.find((x) => x.qid === ev.payload.qid);
+      if (it) {
+        it.sending = false;
+        it.failed = true;
+        if (typeof renderQueued === 'function') renderQueued();
+      } else {
+        queueDel(ev.payload.qid);
+      }
+    }
     if (ev.chat_id === state.chatId && state.view === 'chat') {
       if (!queued) streamClear();
       appendEvent({ ...ev, type: 'error' });

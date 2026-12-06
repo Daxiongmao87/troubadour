@@ -242,6 +242,16 @@ def _release_fence(state: dict) -> None:
     fence = write_fence.release_write_fence()
     if fence is None:
         return
+    # #110 review (round 3): a release that cannot remove the file is not
+    # a release -- the fence may still be enforced, so do not record a
+    # release that did not happen. release_write_fence logs the failure;
+    # the job log carries it where the operator looks.
+    if write_fence.write_fence_path().is_file():
+        _append_log(
+            state,
+            "WARNING: write fence file could not be removed; the fence may "
+            "still be enforced until it expires.")
+        return
     state["write_fence"] = {
         "fenced_at": fence.get("fenced_at"),
         "released_at": time.time(),
@@ -252,6 +262,78 @@ def _release_fence(state: dict) -> None:
     # job never inherits a stale count even if it releases without
     # re-entering step 5 (a retry wrapper or partial resume).
     write_fence.clear_refused_writes()
+
+
+def _finish_success(state: dict, tag: str) -> None:
+    """Persist the success record BEFORE releasing the fence (#97).
+
+    Codex P1, round 3 on #110: the old order released the fence first and
+    then wrote the success state, so a transient ``write_state`` failure
+    after the release entered the rollback handler with writes already
+    re-opened -- and the rollback's snapshot restore would revert writes
+    acknowledged in that window. With the fence still up, a failure here
+    rolls back while writes are refused, so nothing acknowledged can be
+    reverted; the handler releases the fence at its end. The fence must
+    therefore come down only after the success record is durable.
+
+    The ``try/finally`` this replaces released the fence even when the
+    success bookkeeping raised; that backstop is now the rollback
+    handler's own release, which runs on every failure path.
+    """
+    state["status"] = "succeeded"
+    state["phase"] = "completed"
+    state["progress"] = 100
+    state["finished_at"] = time.time()
+    state["error"] = None
+    state["message"] = f"Updated cleanly to {tag}."
+    _append_log(state, f"Update succeeded ({tag})")
+    updater.write_state(state)
+    _release_fence(state)
+
+
+def _expired_fence_restore_decision(state: dict, job_id: str,
+                                    db_path: Path,
+                                    backup_file: Path | None) -> tuple[str, str | None]:
+    """What the rollback reports when the fence expired first (#97).
+
+    Review-o-tron, round 3 on #110: an expired fence is exactly a case
+    the fence cannot cover, and the issue's acceptance criteria keep the
+    disclosure path as the backstop -- but the old code disclosed the
+    problem without preserving the data. The live database (with the
+    post-expiry writes) is archived first with the same consistent
+    backup the normal path uses, so the operator has both the snapshot
+    and the current state to reconcile; the restore is then skipped and
+    the archive is disclosed as a warning, not just an error.
+
+    Returns ``(error, warning)`` for the handler to record; sets
+    ``state["pre_rollback_backup"]`` when the archive succeeded.
+    """
+    live = updater.update_dir() / "backups" / job_id / "pre-rollback-live.db"
+    archived = False
+    try:
+        updater.backup_database(db_path, live)
+        archived = True
+    except Exception as arc_exc:  # noqa: BLE001 - the manual steps still apply
+        _append_log(state, f"live DB archive failed: {arc_exc}")
+    if archived:
+        state["pre_rollback_backup"] = str(live)
+        warning = (
+            "The write fence expired before rollback; writes acknowledged "
+            "after expiry are in the live database, which was preserved at "
+            f"{live} for manual recovery; the snapshot was NOT restored.")
+        _append_log(state, f"Data-loss warning: {warning}")
+    else:
+        warning = None
+    error = (
+        "DB not restored: the write fence expired before rollback, so "
+        "writes acknowledged after expiry may be in the live database and "
+        "restoring the snapshot would revert them. The code was rolled back "
+        "but the database was not; stop the server, copy "
+        f"{db_path} somewhere safe, then copy {backup_file} over it (and "
+        "delete its -wal and -shm files) before starting it again.")
+    if archived:
+        error += f" The live database was preserved at {live}."
+    return error, warning
 
 
 #: Seconds of fence lifetime reserved for the rollback itself (#97):
@@ -565,23 +647,11 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                     _fence_bounded_health_timeout(health_timeout, fence)):
                 raise RuntimeError("Updated server failed health check within timeout.")
 
-        # Health passed: the new server is serving, so the fence comes down
-        # now (#97). Writes refused during the update were never applied,
-        # and the record in state says so.
-        try:
-            _release_fence(state)
-            state["status"] = "succeeded"
-            state["phase"] = "completed"
-            state["progress"] = 100
-            state["finished_at"] = time.time()
-            state["error"] = None
-            state["message"] = f"Updated cleanly to {tag}."
-            _append_log(state, f"Update succeeded ({tag})")
-        finally:
-            # #110 review: the fence must come down even if the success
-            # bookkeeping above raises; the release is idempotent, so a
-            # second attempt after a successful one is a no-op.
-            _release_fence(state)
+        # Health passed: the new server is serving. _finish_success
+        # persists the success record before the fence comes down (#97,
+        # Codex P1 round 3 on #110): a failure to persist must roll back
+        # while writes are still refused, never after they re-open.
+        _finish_success(state, tag)
         if _db_watch is not None:
             # Release the read snapshot: holding it would keep the WAL from
             # being fully checkpointed by the restarted service.
@@ -590,7 +660,6 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             except Exception:  # noqa: BLE001
                 pass
             _db_watch = None
-        updater.write_state(state)
         return 0
 
     except Exception as exc:  # noqa: BLE001 - rollback on any failure
@@ -627,8 +696,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                 rollback_errors.append(f"git rollback error: {rb_git_exc}")
         # #97 (Codex P1 on #110): the fence expired before rollback, so
         # writes acknowledged after expiry may be in the live database
-        # and restoring the snapshot would revert them. The code still
-        # rolls back; the database is left live for manual recovery.
+        # and restoring the snapshot would revert them.
         fence_expired = False
         if fence is not None:
             try:
@@ -636,15 +704,17 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             except (TypeError, ValueError):
                 fence_expired = False
         if fence_expired and db_mutated and backup_file is not None and backup_file.is_file():
-            rollback_errors.append(
-                "DB not restored: the write fence expired before "
-                "rollback, so writes acknowledged after expiry may be in "
-                "the live database and restoring the snapshot would "
-                "revert them. The code was rolled back but the database "
-                "was not; stop the server, copy "
-                f"{db_path} somewhere safe, then copy {backup_file} "
-                "over it (and delete its -wal and -shm files) before "
-                "starting it again.")
+            # #97 (Codex P1 on #110): the fence expired before rollback, so
+            # writes acknowledged after expiry may be in the live database
+            # and restoring the snapshot would revert them. The database is
+            # left live for manual recovery -- and archived first, so the
+            # operator has the live state to reconcile against the snapshot
+            # (review-o-tron round 3 on #110).
+            error, warning = _expired_fence_restore_decision(
+                state, job_id, db_path, backup_file)
+            rollback_errors.append(error)
+            if warning is not None:
+                rollback_warnings.append(warning)
             _append_log(state, "DB restore skipped: write fence expired before rollback")
         elif db_mutated and backup_file is not None and backup_file.is_file() and db_path.parent.exists():
             # The server is still running here and keeps its connections open,

@@ -6,10 +6,13 @@ through ``self``.
 """
 
 import hashlib
+import logging
 import secrets
 import sqlite3
 
 from .. import config
+
+log = logging.getLogger("troubadour.storage.accounts")
 
 from .base import (
     ANCHOR_TITLE,
@@ -137,11 +140,15 @@ class AccountsMixin:
                 # fence refuses writes -- but the session is expired
                 # either way, so a refused reap must not turn the
                 # clean "not signed in" into an error. The stale row
-                # is reaped by the next sign-in instead.
+                # is reaped by the next sign-in instead: new_session
+                # sweeps every expired session when it mints a token.
+                # #110 review (round 3): say so in the log, so an
+                # operator can see how many reaps a fence window
+                # deferred instead of guessing from table growth.
                 try:
                     self.drop_session(token)
                 except WriteFencedError:
-                    pass
+                    log.info("expired session reap deferred by write fence")
                 return None
             if now - row["last_seen"] >= _SEEN_EVERY_S:
                 # #97: the incidental last_seen refresh is not

@@ -157,6 +157,14 @@ def release_write_fence() -> dict | None:
         p.unlink()
     except OSError:
         pass
+    # #110 review (round 3): a release that cannot remove the file is
+    # not a release -- say so loudly, so the operator knows the fence
+    # may still be enforced until it expires. Callers must not record a
+    # release that did not happen (see _release_fence).
+    if p.is_file():
+        log.warning(
+            "write fence file could not be removed: %s -- the fence may "
+            "still be enforced until it expires", p)
     return fence if isinstance(fence, dict) else None
 
 

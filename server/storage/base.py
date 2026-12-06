@@ -244,6 +244,33 @@ def _fenced_call(obj, fn, a, k):
     ``total_changes`` comparison is valid only because ``self._lock``
     is held for the whole call: no other thread can commit on this
     connection between ``changes_before`` and the check.
+
+    Two limits of that comparison, both audited (#110 review, round 3):
+
+    * Lock-hold duration: every write holds the RESERVED lock for its
+      whole body, including the 16 decorated methods that can return
+      before their first write statement (guard clauses, and delegates
+      to a nested decorated call). The guards are cheap -- a kind
+      check, an empty-topic check, a duplicate check -- so no long
+      Python-side work runs under the lock, and the rollback above
+      releases it as soon as the method returns. Deferring the BEGIN
+      to the first write would reopen the admission race for the
+      general case, so the hold is accepted: the store lock already
+      serializes writers on one Store, cross-process contention is
+      limited to the updater's migration subprocess and the drain, and
+      in WAL mode a writer does not block readers.
+    * Net-zero DML: the review's premise does not hold -- ``total_changes``
+      is cumulative rows-touched, not net: an INSERT followed by a DELETE
+      of the same row adds 2, so the comparison sees the DML and leaves
+      the transaction for the caller, exactly as for any other write.
+      Verified directly against SQLite (INSERT +1, DELETE +1). The check
+      rolls back only when no DML statement modified any row at all --
+      including DML that matched zero rows, which loses nothing. The
+      audit stands behind it either way: of the four decorated methods
+      whose own body writes without committing, one commits through its
+      delegate, one runs boot-exempt, and the remaining two do
+      single-INSERT / UPDATE-only DML. Pinned by
+      ``test_fenced_call_leave_open_shapes``.
     """
     try:
         from server import write_fence as _fence

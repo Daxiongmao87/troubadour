@@ -98,6 +98,7 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
                and qid > 0 else None)
         item = None
         refusal = None
+        refused_queued = False
         with self._lock:
             if chat_id in self._busy:
                 if qid is None:
@@ -116,19 +117,37 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
                             "text": text, "source": source, "label": label,
                             "attachments": atts, "note": note}
                     self._queue.setdefault(chat_id, []).append(item)
+                else:
+                    refused_queued = True
             else:
-                self._busy.add(chat_id)
-                self._stops[chat_id] = threading.Event()
+                # #110 review (round 3): check the fence BEFORE claiming
+                # the chat busy, so both admission paths refuse
+                # symmetrically. The idle path used to claim busy, enter
+                # the turn machinery, and only then be refused by the
+                # echo-row write -- a window where the chat appeared busy
+                # for a message that never ran, and an engine-sourced
+                # turn (cron, heartbeat, nightly review) had already
+                # opened its side effects by then. The cron watcher still
+                # closes the run row (_watch_cron_run: a turn that never
+                # runs reads as silent, not stuck), but the refusal now
+                # happens before any of it.
+                refusal = self._fence_refusal()
+                if refusal is None:
+                    self._busy.add(chat_id)
+                    self._stops[chat_id] = threading.Event()
         if refusal is not None:
             # #110 review (CodeQL 61): no chat id in this log line -- it is
             # a user-supplied path value and CodeQL flags any user-controlled
-            # value in a log call. (Codex P2): mark this a queued-message
-            # refusal, so the client retires only this message's optimistic
+            # value in a log call. (Codex P2): mark a queued-message
+            # refusal, so the client retires only that message's optimistic
             # row and leaves the running turn's busy flag and stream alone.
-            log.info("queued message refused by write fence")
+            # An idle-path refusal carries no queued flag: no turn is
+            # running, so the client clears busy and the stream.
+            log.info("queued message refused by write fence"
+                     if refused_queued else "turn refused by write fence")
             try:
                 self.emit_write_fenced(chat_id, refusal, qid=qid,
-                                       queued=True)
+                                       queued=refused_queued)
             except Exception:  # the hub must not strand the chat
                 log.exception("could not deliver fence refusal")
             return
