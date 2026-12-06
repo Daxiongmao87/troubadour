@@ -46,6 +46,25 @@ class EngineEventsMixin:
         self.hub.publish(chat_id, row)
         return row
 
+    def emit_card_action_once(self, chat_id: int, card_seq: int,
+                              payload: dict) -> dict | None:
+        """Settle a card exactly once (gh #101: the conditional settle).
+
+        The already-settled check and the append run atomically in
+        the store, so two concurrent final calls cannot both persist
+        a ``card_action`` event for the same card. Returns the stored
+        row, or ``None`` when another call already settled the card --
+        the stream/hub publish happens only on the winning call, so a
+        loser never renders a settlement the log does not hold.
+        """
+        row = self.store.card_action_append_once(chat_id, card_seq,
+                                                 payload)
+        if row is None:
+            return None
+        self.streams.settled(chat_id, payload, terminal=False)
+        self.hub.publish(chat_id, row)
+        return row
+
     def emit_write_fenced(self, chat_id: int, exc: WriteFencedError,
                           qid: int | None = None,
                           queued: bool = False) -> None:

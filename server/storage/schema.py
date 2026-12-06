@@ -213,6 +213,15 @@ class SchemaMixin:
                 PRIMARY KEY (user_id, name),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS card_reservations (
+                chat_id INTEGER NOT NULL,
+                card_seq INTEGER NOT NULL,
+                token_hash TEXT NOT NULL,
+                expires_at REAL NOT NULL,
+                created_at REAL NOT NULL,
+                PRIMARY KEY (chat_id, card_seq),
+                FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
+            );
             CREATE TABLE IF NOT EXISTS interests (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
