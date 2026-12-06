@@ -131,6 +131,9 @@ Maintainers:
   whose commit did not pass CI (it waits while CI runs). Otherwise it builds the source archive,
   SBOM, provenance and `SHA256SUMS` (`scripts/release_artifacts.py`), verifies them, and
   publishes the GitHub release with that section as its notes and those files attached.
+  Its dry run does the same build and verification on any pull request that changes the release
+  path (`.github/actions/release-build/action.yml`), or when run by hand from the Actions tab,
+  and keeps the files as a workflow artifact; it publishes nothing and can write nothing.
 
 ## Security
 
