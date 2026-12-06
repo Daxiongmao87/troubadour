@@ -6,14 +6,18 @@ through ``self``.
 """
 
 import hashlib
+import logging
 import secrets
 import sqlite3
 
 from .. import config
 
+log = logging.getLogger("troubadour.storage.accounts")
+
 from .base import (
     ANCHOR_TITLE,
     StoreError,
+    WriteFencedError,
     _EMAIL_RE,
     _SEEN_EVERY_S,
     _hash_password,
@@ -28,7 +32,16 @@ class AccountsMixin:
     # -- users / sessions / settings ---------------------------------------------
 
     @_rolls_back
-    def create_user(self, email, password, role=None):
+    def create_user(self, email, password, role=None, _commit=True):
+        # #110 review, round 5 (Codex P2): the anchor chat is created
+        # inside this method's transaction, before its commit -- a
+        # fence set after the user row commits must not make the
+        # nested _insert_chat refuse on an already-durable account
+        # (registration 503s, retry fails "email already registered").
+        # _commit=False lets create_user_with_invite compose the user,
+        # the anchor chat and the invite use into a single commit; the
+        # default still commits, as the account routes and adduser rely
+        # on.
         if not isinstance(email, str) or not isinstance(password, str):
             raise StoreError("email and password must be text")
         email = email.strip().lower()
@@ -56,8 +69,10 @@ class AccountsMixin:
             user_id = cur.lastrowid
             self._conn.execute(
                 "INSERT INTO settings (user_id) VALUES (?)", (user_id,))
-            self._conn.commit()
-        self._insert_chat(user_id, ANCHOR_TITLE, "assistant")
+            self._insert_chat(user_id, ANCHOR_TITLE, "assistant",
+                              _commit=_commit)
+            if _commit:
+                self._conn.commit()
         return user_id
 
     def get_user_by_email(self, email):
@@ -132,10 +147,34 @@ class AccountsMixin:
                 return None
             now = self._now()
             if now - row["session_created"] > config.SESSION_TTL_S:
-                self.drop_session(token)
+                # #97: an expired session's reap is a write, and the
+                # fence refuses writes -- but the session is expired
+                # either way, so a refused reap must not turn the
+                # clean "not signed in" into an error. The stale row
+                # is reaped by the next sign-in instead: new_session
+                # sweeps every expired session when it mints a token.
+                # #110 review (round 3): say so in the log, so an
+                # operator can see how many reaps a fence window
+                # deferred instead of guessing from table growth.
+                try:
+                    self.drop_session(token)
+                except WriteFencedError:
+                    log.info("expired session reap deferred by write fence")
                 return None
             if now - row["last_seen"] >= _SEEN_EVERY_S:
-                self.touch_user(row["id"], now)
+                # #97: the incidental last_seen refresh is not
+                # authentication. While the fence refuses writes, skip
+                # it and still return the authenticated user -- refusing
+                # here would fail every read-only request (viewing chats,
+                # /api/system/updates) for a signed-in user whose stamp
+                # is an hour old, and the stamp would never advance, so
+                # every later request would fail the same way until the
+                # update finished. The stamp stays stale, so the next
+                # request after the fence lifts retries the touch.
+                try:
+                    self.touch_user(row["id"], now)
+                except WriteFencedError:
+                    pass
         return dict(row)
 
     @_rolls_back

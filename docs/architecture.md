@@ -227,6 +227,69 @@ service restart, `/healthz` verification, and automatic git + database rollback
 on failure with redacted state/logs. Unsupported installations receive safe
 manual update instructions instead of attempting an in-place mutation.
 
+Write fence (#97): before the backup, the updater sets a fence
+(`<update_dir>/write-fence.json`: job id, start, bound, child pid) and drains
+in-flight writers with a bounded `BEGIN IMMEDIATE`, so no write acknowledged
+before the snapshot can be reverted by a rollback. While the fence is active
+every `Store` write method (all 110, via the `_rolls_back` choke point)
+refuses with `WriteFencedError` -- never applied, never spooled -- and the
+HTTP edge answers 503 with `Retry-After`. Admission and draining share one
+synchronization, the SQLite write lock itself (the drain runs in a separate
+process, so no in-process lock can reach it): each write takes the store
+lock, opens its write transaction with `BEGIN IMMEDIATE`, and re-checks the
+fence once that transaction is held. A fence set after the first check but
+before the `BEGIN` is caught by the re-check; a fence set after the `BEGIN`
+leaves the drain waiting on the write until it commits, so the snapshot
+includes it. Either a write commits before the snapshot or it refuses --
+never after it. Known limitation (#110 review, round 5): the unconditional
+`BEGIN IMMEDIATE` means a decorated method that ends up only reading (a
+guard-clause early return) now takes the RESERVED lock and can die
+`database is locked` where it previously succeeded as a read. In practice
+the window does not exist outside an update: the migration subprocess
+holds the write lock only while the fence is active, when every Store
+write is refused at the pre-check and never reaches the `BEGIN`, and the
+drain is 60 s bounded and also runs fenced. Deferring the `BEGIN` to the
+first write would reopen the admission race above, so the lock profile is
+accepted as a documented trade-off, pinned by
+`test_decorated_early_return_under_contention`. A chat message refused by the fence is reported back over
+the WebSocket as a transient `write_fenced` frame (never stored: a stored
+error event would call the same fenced append and die silently), and
+read-only authentication keeps working while fenced: `session_user`
+skips the incidental `last_seen` refresh (and the expired-session reap)
+instead of failing the request, retrying the touch once the fence lifts.
+A message that arrives while the fence is active is refused at once, not
+queued: a queued message would vanish on a service restart with no
+refusal, or run once the fence lifts despite being submitted during the
+refusal window. A message admitted just before the fence was set is
+refused when its turn starts -- the queue drain re-checks the fence at
+dequeue, and the turn start re-checks it before the echo row -- but if
+the fence has already lifted by then the turn runs: that message was
+submitted before the fence existed, so it was never in the refusal
+window, and the update is complete or rolled back. A durable spool-and-replay queue across a server restart
+(ordering, conflicts, expiry) was judged a larger build than the
+guarantee needs.
+The bound is 20 minutes (dependencies 300 s + migrations 120 s + Android
+build 600 s + restart 60 s + health 30 s + margin), one constant
+(`WRITE_FENCE_MAX_MINUTES`) shared by the enforcer and the Settings screen,
+which states the pause before the owner clicks Update. The fence releases
+after the health check passes, or after rollback completes on failure;
+a SIGKILLed child leaves a fence that goes stale as soon as its pid is gone,
+and the TTL bounds it even if the pid were reused. An unreadable fence
+file fails closed: it is treated as active until its mtime plus the TTL,
+so a corrupt file can never silently re-admit writes. The health wait is
+capped to the fence's remaining lifetime (less a reserve for the rollback),
+and a rollback whose fence has already expired does not restore the
+snapshot: writes acknowledged after expiry stay live for manual recovery
+instead of being reverted. Each refused write is
+counted, and the job state records the window and the count, so the failure
+path can say what was fenced, for how long, and that nothing was spooled.
+Boot-time schema/heal writes are exempt from the fence: a server restarting
+mid-update must be able to heal its own interrupted turns or it can never
+pass its health check, and the heals are idempotent, so a rollback that
+reverts them loses nothing. The pre-rollback archive + warning stays as the
+backstop for anything the fence cannot cover (a write that slipped through
+before the fence was set, a crashed fence, a writer outside the Store).
+
 ## Front end
 
 `web/` is a set of classic scripts loaded in order from `index.html` (shell,

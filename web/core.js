@@ -659,6 +659,69 @@ function handleEvent(ev) {
     }
     return;
   }
+  if (ev.type === 'write_fenced') {
+    /* #97: a chat message the update fence refused arrives as a
+       transient frame (never stored, never replayed): render it like
+       an error row so the user gets the pause explanation and retry
+       guidance at once, and retire the optimistic row by its qid instead
+       of leaving it "sending" until its eight-second timeout. Never
+       deduped or kept in state.events: it is a live notice about a
+       turn that never ran, not transcript. */
+    /* #110 review (Codex P2): a refusal with payload.queued is a
+       follow-up refused at queue admission while another turn is still
+       running -- retire only that message's optimistic row. Clearing
+       the busy flag or the stream here would remove the Stop control
+       and erase the running turn's visible stream. A turn refusal
+       (no queued flag) means no turn is running: clear busy and the
+       stream so the user can send again. */
+    const queued = ev.payload && ev.payload.queued === true;
+    if (!queued) {
+      /* #97: the key comes from the event frame -- coerce it to a finite
+         number first, so a crafted chat_id can never write an arbitrary
+         property name (e.g. "__proto__") into state.busy. */
+      const cid = Number(ev.chat_id);
+      if (Number.isFinite(cid)) state.busy[cid] = false;
+    } else {
+      /* #110 review (round 3): the running turn may die during the
+         update -- its final append refused, so no terminal frame ever
+         clears the flag -- and state.busy would then stay true with the
+         send button disabled until a reload. The server is authoritative
+         (loadChats re-takes is_busy); re-take it shortly after the
+         refusal so a dead turn's stale Stop clears on its own. If the
+         turn is still running the server still says busy and nothing
+         changes; the restart's reconnect re-sync is the backstop for a
+         turn that dies later. */
+      setTimeout(() => {
+        if (typeof loadChats === 'function') loadChats().catch(() => {});
+      }, 5000);
+    }
+    state.refreshSend?.();
+    if (ev.payload && ev.payload.qid != null) {
+      /* #110 review (Codex P2, round 3): keep the refused message as a
+         failed, manually retryable row instead of deleting the only
+         remaining client copy -- the composer was already cleared and
+         the server never persisted it. The existing failed-row Retry
+         button (gh #74) re-sends it; nothing is auto-queued or
+         replayed. A qid with no row (an engine-sourced turn) still
+         falls through to queueDel, which is a no-op there. */
+      const it = state.queued.find((x) => x.qid === ev.payload.qid);
+      if (it) {
+        it.sending = false;
+        it.failed = true;
+        if (typeof renderQueued === 'function') renderQueued();
+      } else {
+        queueDel(ev.payload.qid);
+      }
+    }
+    if (ev.chat_id === state.chatId && state.view === 'chat') {
+      if (!queued) streamClear();
+      appendEvent({ ...ev, type: 'error' });
+    }
+    const fresh = Date.now() / 1000 - (ev.created_at || 0) < 30;
+    if (fresh && !handleEvent.pause)
+      setStatus('error', ev.payload?.text || '');
+    return;
+  }
   const key = `${ev.chat_id}:${ev.seq}`;
   if (handleEvent.seen.has(key)) return;
   handleEvent.seen.add(key);
