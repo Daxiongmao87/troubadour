@@ -120,8 +120,13 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
                 self._busy.add(chat_id)
                 self._stops[chat_id] = threading.Event()
         if refusal is not None:
-            log.info("queued message refused by write fence for chat %d",
-                     chat_id)
+            # #110 review (CodeQL 61): the chat id is left out of this log
+            # line -- it is a user-supplied path value, and CodeQL flags
+            # any user-controlled value in a log call. In substance no
+            # injection is possible (chat_id is int-typed, so no newline
+            # can reach the log), but the id adds nothing here: the refusal
+            # is delivered on the socket with full context and counted.
+            log.info("queued message refused by write fence")
             try:
                 self.emit_write_fenced(chat_id, refusal, qid=qid)
             except Exception:  # the hub must not strand the chat
@@ -153,7 +158,8 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
         except WriteFencedError as exc:
             # #97: the echo row itself was refused; report transiently,
             # not as a stored error (same fenced append, same silent death).
-            log.info("turn refused by write fence for chat %d", chat_id)
+            # #110 review (CodeQL 62): no chat id in this log line, as above.
+            log.info("turn refused by write fence")
             try:
                 self.emit_write_fenced(chat_id, exc, qid=kw.get("qid"))
             except Exception:  # the hub must not strand the chat
