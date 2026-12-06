@@ -381,9 +381,9 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
         # report) yields to it. Subagents inherit this through the cfg.
         cfg["_priority"] = "user" if source == "user" else "background"
         if not cfg["base_url"] or not cfg["model"]:
-            self.emit(chat_id, "error",
-                      {"text": "set the LLM base URL and model in Settings"})
-            self._release(chat_id)
+            # #110 r6: the report runs before the main try/finally.
+            self._fail_turn_before_loop(
+                chat_id, "set the LLM base URL and model in Settings")
             return
         if cfg.get("vision", "auto") not in (False, "off", "on"):
             # gh #6: the cheap capability probe for vision "auto". The
@@ -400,9 +400,8 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
         try:
             self.manager.ensure(user_id)
         except Exception as exc:  # noqa: BLE001 - surface sandbox failure
-            self.emit(chat_id, "error",
-                      {"text": f"The sandbox could not start: {exc}"[:300]})
-            self._release(chat_id)
+            self._fail_turn_before_loop(
+                chat_id, f"The sandbox could not start: {exc}"[:300])
             return
         if attachments:
             self._copy_to_sandbox(user_id, chat_id, attachments)
@@ -471,9 +470,10 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
                                        [:120])
             except Exception as exc:  # noqa: BLE001 - degrade loudly
                 log.exception("attachment copy failed")
-                self.emit(chat_id, "error",
-                          {"text": "attachment copy to sandbox failed: "
-                                   f"{exc!r}"[:200]})
+                # #110 r6: a fenced report here used to strand the chat.
+                self._emit_error_or_fenced(
+                    chat_id, "attachment copy to sandbox failed: "
+                             f"{exc!r}"[:200])
 
 
     def _release(self, chat_id: int) -> None:

@@ -8,11 +8,14 @@ and the hub. It runs on an Engine instance, so it reaches ``store``,
 """
 from __future__ import annotations
 
+import logging
 import time
 
 from .db import TERMINAL_EVENT_TYPES, WriteFencedError
 from .storage.base import _refuse_if_fenced
 from .streams import BLOCK_TYPES
+
+log = logging.getLogger("troubadour.engine")
 
 # UI-only event frames: published live, never stored (gh #23, #24, #28, #41).
 # ``write_fenced`` (#97 review) is one: a fence refusal notice, which must
@@ -60,6 +63,44 @@ class EngineEventsMixin:
         if queued:
             payload["queued"] = True
         self.emit(chat_id, "write_fenced", payload)
+
+    def _emit_error_or_fenced(self, chat_id: int, text: str) -> None:
+        """Report a turn failure as a stored ``error``, or transiently
+        when the fence refuses the store write (#97, #110 review
+        round 6, Codex P2).
+
+        A turn admitted just before the fence activates can fail before
+        its main loop -- no model configured, the sandbox will not
+        start, an attachment copy fails -- and the stored ``error``
+        report then raises ``WriteFencedError`` itself. Callers still
+        release the busy claim in a ``finally``; this only makes sure
+        the user hears why the turn never ran. The fallback frame is a
+        turn refusal, so it carries no ``queued`` flag (see
+        :meth:`emit_write_fenced`). Other store failures propagate:
+        the caller's ``finally`` still releases the claim.
+        """
+        try:
+            self.emit(chat_id, "error", {"text": text})
+        except WriteFencedError as exc:
+            try:
+                self.emit_write_fenced(chat_id, exc)
+            except Exception:  # the hub must not strand the chat
+                log.exception("could not deliver fence refusal")
+
+    def _fail_turn_before_loop(self, chat_id: int, text: str) -> None:
+        """Report a pre-loop turn failure, then release the claim.
+
+        Lives here with :meth:`_emit_error_or_fenced`: the report runs
+        before the main try/finally, so the release must not depend on
+        it -- a fenced ``error`` emit raises ``WriteFencedError`` and
+        would otherwise strand the chat busy after the fence lifts
+        (#97, #110 review round 6, Codex P2). The fallback frame is a
+        turn refusal, so it carries no ``queued`` flag.
+        """
+        try:
+            self._emit_error_or_fenced(chat_id, text)
+        finally:
+            self._release(chat_id)
 
     def _fence_refusal(self) -> WriteFencedError | None:
         """The active fence as a refusal, or None when writes may proceed.
