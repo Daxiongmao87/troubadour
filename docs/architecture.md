@@ -233,7 +233,20 @@ in-flight writers with a bounded `BEGIN IMMEDIATE`, so no write acknowledged
 before the snapshot can be reverted by a rollback. While the fence is active
 every `Store` write method (all 110, via the `_rolls_back` choke point)
 refuses with `WriteFencedError` -- never applied, never spooled -- and the
-HTTP edge answers 503 with `Retry-After`. The fence is refused, not queued:
+HTTP edge answers 503 with `Retry-After`. Admission and draining share one
+synchronization, the SQLite write lock itself (the drain runs in a separate
+process, so no in-process lock can reach it): each write takes the store
+lock, opens its write transaction with `BEGIN IMMEDIATE`, and re-checks the
+fence once that transaction is held. A fence set after the first check but
+before the `BEGIN` is caught by the re-check; a fence set after the `BEGIN`
+leaves the drain waiting on the write until it commits, so the snapshot
+includes it. Either a write commits before the snapshot or it refuses --
+never after it. A chat message refused by the fence is reported back over
+the WebSocket as a transient `write_fenced` frame (never stored: a stored
+error event would call the same fenced append and die silently), and
+read-only authentication keeps working while fenced: `session_user`
+skips the incidental `last_seen` refresh (and the expired-session reap)
+instead of failing the request, retrying the touch once the fence lifts. The fence is refused, not queued:
 a durable spool-and-replay queue across a server restart (ordering,
 conflicts, expiry) was judged a larger build than the guarantee needs.
 The bound is 20 minutes (dependencies 300 s + migrations 120 s + Android

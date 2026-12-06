@@ -659,6 +659,27 @@ function handleEvent(ev) {
     }
     return;
   }
+  if (ev.type === 'write_fenced') {
+    /* #97: a chat message the update fence refused arrives as a
+       transient frame (never stored, never replayed): render it like
+       an error row so the user gets the pause explanation and retry
+       guidance at once, clear the busy flag, say so in the status
+       line, and retire the optimistic row by its qid instead of
+       leaving it "sending" until its eight-second timeout. Never
+       deduped or kept in state.events: it is a live notice about a
+       turn that never ran, not transcript. */
+    state.busy[ev.chat_id] = false;
+    state.refreshSend?.();
+    if (ev.payload && ev.payload.qid != null) queueDel(ev.payload.qid);
+    if (ev.chat_id === state.chatId && state.view === 'chat') {
+      streamClear();
+      appendEvent({ ...ev, type: 'error' });
+    }
+    const fresh = Date.now() / 1000 - (ev.created_at || 0) < 30;
+    if (fresh && !handleEvent.pause)
+      setStatus('error', ev.payload?.text || '');
+    return;
+  }
   const key = `${ev.chat_id}:${ev.seq}`;
   if (handleEvent.seen.has(key)) return;
   handleEvent.seen.add(key);

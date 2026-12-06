@@ -17,7 +17,7 @@ from .storage.base import MAX_SETTING
 from . import config
 from . import research
 from . import uploads
-from .db import StoreError, TERMINAL_EVENT_TYPES
+from .db import StoreError, TERMINAL_EVENT_TYPES, WriteFencedError
 from .streams import BLOCK_TYPES, ChatStreams
 from .feed import feed_post
 from .notify_verdict import NOTE as _NOTIFY_NOTE
@@ -27,7 +27,10 @@ from .supervisor import ProjectSupervisor
 log = logging.getLogger("troubadour.engine")
 
 # UI-only event frames: published live, never stored (gh #23, #24, #28, #41).
-_TRANSIENT = BLOCK_TYPES | {"queued", "unqueued", "identity_updated", "chat_renamed"}
+# ``write_fenced`` (#97 review) is one: a fence refusal notice, which must
+# not itself need a DB write (a stored ``error`` would die on the fenced append).
+_TRANSIENT = BLOCK_TYPES | {"queued", "unqueued", "identity_updated",
+                           "chat_renamed", "write_fenced"}
 
 #: Seconds between the approval gate's looks at the turn's Stop signal
 #: (audit E-2). Short enough that Stop feels immediate, long enough that
@@ -74,6 +77,17 @@ class Engine(ProjectSupervisor):
         row = self.store.events_append(chat_id, type, payload)
         self.hub.publish(chat_id, row)
         return row
+
+    def emit_write_fenced(self, chat_id: int, exc: WriteFencedError,
+                          qid: int | None = None) -> None:
+        """Fence refusal as a transient frame, never stored (#97 review).
+        Reaches the socket while events_append() refuses every write;
+        carries the retry window and the send's qid."""
+        payload = {"text": f"{exc} Retry in about {exc.retry_after_s}s.",
+                   "retry_after_s": exc.retry_after_s}
+        if qid is not None:
+            payload["qid"] = qid
+        self.emit(chat_id, "write_fenced", payload)
 
     def events_after(self, user_id: int, chat_id: int, after: int):
         if self.store.chat_get(user_id, chat_id) is None:
@@ -176,12 +190,27 @@ class Engine(ProjectSupervisor):
         """
         try:
             self._start_turn(user_id, chat_id, text, chat, **kw)
+        except WriteFencedError as exc:
+            # #97: the echo row itself was refused; report transiently,
+            # not as a stored error (same fenced append, same silent death).
+            log.info("turn refused by write fence for chat %s", chat_id)
+            try:
+                self.emit_write_fenced(chat_id, exc, qid=kw.get("qid"))
+            except Exception:  # the hub must not strand the chat
+                log.exception("could not deliver fence refusal")
+            self._release(chat_id)
         except Exception:  # noqa: BLE001 - any start failure must unclaim
             log.exception("turn failed to start")
             try:
                 self.emit(chat_id, "error",
                           {"text": "That message could not be started. "
                                    "Nothing ran; send it again."})
+            except WriteFencedError as exc:
+                # The fence refused the error report itself: go transient.
+                try:
+                    self.emit_write_fenced(chat_id, exc, qid=kw.get("qid"))
+                except Exception:  # the hub must not strand the chat
+                    log.exception("could not deliver fence refusal")
             except Exception:  # noqa: BLE001 - the store is what failed
                 pass
             self._release(chat_id)

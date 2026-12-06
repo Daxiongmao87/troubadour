@@ -14,6 +14,7 @@ from .. import config
 from .base import (
     ANCHOR_TITLE,
     StoreError,
+    WriteFencedError,
     _EMAIL_RE,
     _SEEN_EVERY_S,
     _hash_password,
@@ -132,10 +133,30 @@ class AccountsMixin:
                 return None
             now = self._now()
             if now - row["session_created"] > config.SESSION_TTL_S:
-                self.drop_session(token)
+                # #97: an expired session's reap is a write, and the
+                # fence refuses writes -- but the session is expired
+                # either way, so a refused reap must not turn the
+                # clean "not signed in" into an error. The stale row
+                # is reaped by the next sign-in instead.
+                try:
+                    self.drop_session(token)
+                except WriteFencedError:
+                    pass
                 return None
             if now - row["last_seen"] >= _SEEN_EVERY_S:
-                self.touch_user(row["id"], now)
+                # #97: the incidental last_seen refresh is not
+                # authentication. While the fence refuses writes, skip
+                # it and still return the authenticated user -- refusing
+                # here would fail every read-only request (viewing chats,
+                # /api/system/updates) for a signed-in user whose stamp
+                # is an hour old, and the stamp would never advance, so
+                # every later request would fail the same way until the
+                # update finished. The stamp stays stale, so the next
+                # request after the fence lifts retries the touch.
+                try:
+                    self.touch_user(row["id"], now)
+                except WriteFencedError:
+                    pass
         return dict(row)
 
     @_rolls_back

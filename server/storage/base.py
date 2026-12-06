@@ -153,6 +153,124 @@ def _valid_hhmm(v):
     return bool(_re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", v))
 
 
+def _rollback_thread_conn(obj) -> None:
+    """Roll this thread's connection back, never masking the original error."""
+    conn = getattr(getattr(obj, "_local", None), "conn", None)
+    if conn is not None:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass  # never mask the original failure
+
+
+def _refuse_if_fenced(fence_mod, conn=None) -> None:
+    """Raise WriteFencedError when the update fence is active (#97).
+
+    ``conn`` is rolled back first when given: the caller has already
+    opened a write transaction on it, and a refused write must leave
+    nothing behind to be reverted later. Counts the refusal exactly
+    once per call.
+    """
+    fence = fence_mod.write_fence_active()
+    if fence is None:
+        return
+    if conn is not None:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+    fence_mod.note_refused_write()
+    retry = int(float(fence.get("fence_until") or 0) - time.time())
+    raise WriteFencedError(
+        "Writes are paused while the server updates "
+        f"(job {fence.get('job_id')}); this write was refused, "
+        "not applied -- retry after the update completes.",
+        retry_after_s=retry if retry > 0 else 60,
+    )
+
+
+def _fenced_call(obj, fn, a, k):
+    """Run ``fn`` as one fenced write transaction (#97, review of #110).
+
+    The fence check alone cannot close the admission race: a write
+    that passes it just before the updater sets the fence can still
+    be waiting for ``self._lock`` -- or doing pre-SQL work -- when the
+    updater's drain acquires and releases ``BEGIN IMMEDIATE`` and the
+    snapshot is taken, and then commit after the snapshot. A rollback
+    would revert that acknowledged write, defeating the fence.
+
+    So admission and draining share one synchronization, the SQLite
+    write lock itself (the drain runs in a separate process, so no
+    in-process lock can reach it):
+
+    * under ``self._lock`` (taken by the decorator, so no thread can
+      be holding the write lock while waiting for the store lock --
+      the lock order is always store lock, then SQLite write lock),
+      open the write transaction with ``BEGIN IMMEDIATE`` -- this
+      acquires the RESERVED lock the drain's ``BEGIN IMMEDIATE`` also
+      needs, so the drain cannot succeed while this write is open;
+    * re-check the fence once that transaction is held. A fence set
+      after the first check but before the ``BEGIN`` is now visible
+      and the write refuses; a fence set after the ``BEGIN`` leaves
+      the drain waiting on this transaction until it commits, so the
+      snapshot includes the write.
+
+    Either the write commits before the snapshot, or it refuses --
+    never commits after it. A nested decorated call (``chat_create``
+    -> ``_insert_chat``) joins the outer transaction instead: the
+    outer call already synchronized, so no second ``BEGIN`` is taken.
+
+    The transaction this call opens is closed by the call itself: a
+    method that returns without writing or committing (the
+    ``internal_channel`` / ``feed_add`` early returns) would
+    otherwise leave its connection holding the write lock
+    indefinitely -- on the old code no transaction was ever opened
+    on those paths, so nothing was held -- and every other
+    connection's write would then die 'database is locked' (seen in
+    test_feed_react: a leaked transaction stalled another process's
+    writes for the full busy timeout). So when the method returns
+    with the transaction still open and nothing written in it, roll
+    it back: it loses nothing. A method that wrote without
+    committing keeps the old behaviour (its rows stay in the open
+    transaction for the caller to settle, as before).
+    """
+    try:
+        from server import write_fence as _fence
+    except ImportError:
+        _fence = None
+    if _fence is not None:
+        _refuse_if_fenced(_fence)
+    conn = None
+    try:
+        conn = obj._conn
+    except Exception:  # noqa: BLE001 - no connection, run unfenced
+        conn = None
+    opened = False
+    changes_before = None
+    if conn is not None and not conn.in_transaction:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            if "cannot start a transaction within a transaction" not in str(exc):
+                raise
+            # Already in a transaction: a nested decorated call whose
+            # outer call already synchronized; join its transaction.
+        else:
+            opened = True
+            changes_before = conn.total_changes
+            if _fence is not None:
+                _refuse_if_fenced(_fence, conn)
+    try:
+        result = fn(obj, *a, **k)
+    except BaseException:
+        _rollback_thread_conn(obj)
+        raise
+    if (opened and conn is not None and conn.in_transaction
+            and conn.total_changes == changes_before):
+        _rollback_thread_conn(obj)
+    return result
+
+
 def _rolls_back(fn):
     """gh #50: one owner for write-transaction hygiene (Store._conn).
 
@@ -175,36 +293,28 @@ def _rolls_back(fn):
     able to heal its own interrupted turns or it can never pass its
     health check, and the heals are idempotent, so a rollback that
     reverts them loses nothing -- the next boot re-heals.
+
+    The whole write runs under ``self._lock`` (an RLock: the methods
+    re-acquire it for their own SQL, and ``session_user`` calls
+    decorated methods while holding it), so the fence re-check and the
+    write transaction in :func:`_fenced_call` are atomic with respect
+    to the updater's drain -- see that function's docstring for the
+    race it closes.
     """
 
     @functools.wraps(fn)
     def inner(self, *a, **k):
-        if not getattr(self, "_fence_exempt", False):
+        if getattr(self, "_fence_exempt", False):
             try:
-                from server import write_fence as _fence
-            except ImportError:
-                _fence = None
-            if _fence is not None:
-                fence = _fence.write_fence_active()
-                if fence is not None:
-                    _fence.note_refused_write()
-                    retry = int(float(fence.get("fence_until") or 0) - time.time())
-                    raise WriteFencedError(
-                        "Writes are paused while the server updates "
-                        f"(job {fence.get('job_id')}); this write was refused, "
-                        "not applied -- retry after the update completes.",
-                        retry_after_s=retry if retry > 0 else 60,
-                    )
-        try:
-            return fn(self, *a, **k)
-        except BaseException:
-            conn = getattr(self._local, "conn", None)
-            if conn is not None:
-                try:
-                    conn.rollback()
-                except sqlite3.Error:
-                    pass  # never mask the original failure
-            raise
+                return fn(self, *a, **k)
+            except BaseException:
+                _rollback_thread_conn(self)
+                raise
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return _fenced_call(self, fn, a, k)
+        with lock:
+            return _fenced_call(self, fn, a, k)
 
     return inner
 
