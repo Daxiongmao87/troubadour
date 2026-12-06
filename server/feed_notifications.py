@@ -60,7 +60,12 @@ def flush(store, user_id, now=None):
     rows = store.feed_notice_due(user_id, now, config.FEED_NOTIFY_BATCH_S)
     if not rows:
         return False
-    settings = store.settings_get(user_id)
+    # gh #99: the notification composer is autonomous work: it runs on
+    # the subagent endpoint and never silently falls back to the
+    # interactive slot.
+    from agentcore.loop import subagent_cfg
+    settings = subagent_cfg(store.settings_get(user_id),
+                            allow_main_fallback=False)
     if settings["paused"]:
         return False
     visible = [row for row in rows if row["dismissed_at"] is None]

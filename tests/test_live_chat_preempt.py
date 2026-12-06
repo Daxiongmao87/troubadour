@@ -8,9 +8,11 @@ the next request would 429 -- so "the provider released capacity" is a
 measured claim, never an assumption.
 
 1. ROUTING (separate endpoints configured): project work, scheduled engine
-   turns and auto-titles use the subagent endpoint, never main, and a down
-   subagent endpoint defers the job instead of silently falling back to
-   main. A foreground-invoked subagent keeps its main fallback.
+   turns, auto-titles, and the other autonomous housekeeping callers
+   (nightly pass, feed research, feed notifications, heartbeat) use the
+   subagent endpoint, never main, and a down subagent endpoint defers the
+   job instead of silently falling back to main. A foreground-invoked
+   subagent keeps its main fallback.
 2. ONE SLOT: background A generating, background B queued, a user message
    arrives -> A is cancelled at once (not after its generation), the
    provider releases the slot, the user runs, then A runs before B. With
@@ -834,6 +836,104 @@ tail = store.events_after(sched_chat["id"], seq0)
 check("3j. a preempted scheduled turn leaves no error in the transcript",
       not [e for e in tail if e["type"] == "error"],
       f"tail={[(e['type'], str(e['payload'])[:60]) for e in tail]}")
+
+
+# 1f. the nightly pass (interest distillation, watch checks, memory
+# tidy) receives the subagent endpoint, never main: _fire builds the
+# settings the whole pass runs on, so stubbing _jobs captures the
+# routing decision itself.
+from server import feed_notifications, heartbeat, nightly  # noqa: E402
+deps.engine = eng
+captured_nightly: list[dict] = []
+orig_jobs = nightly._jobs
+orig_submit = eng.submit_user_message
+orig_harvest = nightly._harvest_digest
+nightly._jobs = lambda *a: captured_nightly.append(a[3]) or []  # noqa: E731
+eng.submit_user_message = lambda *a, **k: None  # noqa: E731
+nightly._harvest_digest = lambda *a, **k: None  # noqa: E731
+try:
+    nightly._fire(uid)
+finally:
+    nightly._jobs = orig_jobs
+    eng.submit_user_message = orig_submit
+    nightly._harvest_digest = orig_harvest
+check("1f. nightly pass settings route to the subagent endpoint, no main fallback",
+      len(captured_nightly) == 1
+      and captured_nightly[0].get("base_url") == SUB
+      and "_fallback" not in captured_nightly[0],
+      f"captured={captured_nightly}")
+
+# 1g. feed research (world topics + researched posts) runs on the
+# subagent endpoint: feed_refresh builds its own settings.
+captured_feed: list[dict] = []
+from server import feed_posts, research  # noqa: E402
+orig_enabled = research.enabled
+orig_topics = feed_posts.derive_world_topics
+orig_generate = feed_posts.generate
+research.enabled = lambda: True  # noqa: E731
+feed_posts.derive_world_topics = lambda *a: captured_feed.append(a[2])  # noqa: E731
+feed_posts.generate = lambda *a, **k: captured_feed.append(a[2])  # noqa: E731
+try:
+    ok_feed = nightly.feed_refresh(store, eng, uid, wait=True)
+finally:
+    research.enabled = orig_enabled
+    feed_posts.derive_world_topics = orig_topics
+    feed_posts.generate = orig_generate
+check("1g. feed research settings route to the subagent endpoint, no main fallback",
+      ok_feed and len(captured_feed) == 2
+      and all(c.get("base_url") == SUB and "_fallback" not in c
+              for c in captured_feed),
+      f"ok={ok_feed} captured={captured_feed}")
+
+# 1h. the heartbeat tick runs on the subagent endpoint: tick routes its
+# own settings (it is only ever called autonomously, from the loop).
+store.memory_write(uid, "HEARTBEAT", "## Checks\nCheck the deploy\n")
+calls_1h: list[dict] = []
+orig_chat = client.chat
+
+
+def _chat_1h(cfg, messages, tools=None, on_delta=None, **kw):
+    calls_1h.append({"base_url": cfg.get("base_url"),
+                     "fallback": cfg.get("_fallback")})
+    return {"content": json.dumps({"notes": []})}
+
+
+client.chat = _chat_1h
+try:
+    rc_1h = heartbeat.tick(store, eng, uid, dict(store.settings_get(uid)))
+finally:
+    client.chat = orig_chat
+check("1h. heartbeat tick runs on the subagent endpoint, no main fallback",
+      rc_1h == 0 and len(calls_1h) == 1
+      and calls_1h[0]["base_url"] == SUB and not calls_1h[0]["fallback"],
+      f"rc={rc_1h} calls={calls_1h}")
+
+# 1i. the feed notification composer runs on the subagent endpoint:
+# flush routes its own settings before composing.
+store.feed_add(uid, "post", "T", "B",
+               sources=[{"url": "https://example.com/x", "title": "x"}],
+               batch_notice=True, watch_id=1)
+calls_1i: list[dict] = []
+
+
+def _chat_1i(cfg, messages, tools=None, on_delta=None, **kw):
+    calls_1i.append({"base_url": cfg.get("base_url"),
+                     "fallback": cfg.get("_fallback")})
+    return {"content": json.dumps(
+        {"sentences": [{"text": "hi", "items": [1]}]})}
+
+
+client.chat = _chat_1i
+try:
+    # the notice window matures FEED_NOTIFY_BATCH_S after creation
+    flushed = feed_notifications.flush(store, uid,
+                                       now=time.time() + 1000)
+finally:
+    client.chat = orig_chat
+check("1i. feed notification composer runs on the subagent endpoint, no main fallback",
+      flushed and len(calls_1i) == 1
+      and calls_1i[0]["base_url"] == SUB and not calls_1i[0]["fallback"],
+      f"flushed={flushed} calls={calls_1i}")
 
 
 # --------------------------------------------------------------------------
