@@ -14,16 +14,18 @@ applied and then reverted. Covers:
    in-flight writer, then proceeds; times out cleanly when one never
    commits.
 4. HTTP edge: a fenced mutation answers 503 with Retry-After; the same
-   mutation succeeds once the fence is released.
+   mutation succeeds once the fence is released. Routes that catch bare
+   Exception around their Store write re-raise WriteFencedError, so the
+   refusal reaches the 503 handler instead of a 404/400.
 5. End-to-end: a real ``apply_update.py`` run whose Android build
    attempts a real Store write mid-build -- the write is refused, the
    rollback reverts nothing (no pre-rollback archive), and the job state
    records the fence window and the refusal count.
+6. #110 review triage: see tests/test_write_fence_review110.py.
 """
 
 from __future__ import annotations
 
-import asyncio
 import importlib.util
 import json
 import os
@@ -43,7 +45,6 @@ sys.path.insert(0, str(ROOT))
 os.environ["TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS"] = "127.0.0.1,localhost"
 
 import requests  # noqa: E402
-import websockets
 
 from server import config as _config
 from server import updater, write_fence  # noqa: E402
@@ -350,6 +351,24 @@ def test_http_edge() -> None:
         )
         check("owner registered", r_o.status_code == 201, str(r_o.status_code))
 
+        # A chat and a goal to rename/delete while fenced: both routes
+        # used to catch bare Exception around their Store write and
+        # answer 404/400, swallowing the fence refusal (#110 review).
+        r_c = owner_s.post(
+            f"{base}/api/chats", json={"title": "Rename me"}, timeout=10
+        )
+        check("chat created", r_c.status_code in (200, 201)
+              and isinstance(r_c.json().get("id"), int),
+              f"status={r_c.status_code} body={r_c.text[:120]}")
+        chat_id = r_c.json().get("id")
+        r_g = owner_s.post(
+            f"{base}/api/goals", json={"title": "delete me"}, timeout=10
+        )
+        check("goal created", r_g.status_code == 200
+              and isinstance(r_g.json().get("id"), int),
+              f"status={r_g.status_code} body={r_g.text[:120]}")
+        goal_id = r_g.json().get("id")
+
         # Health still answers while fenced: it is a read, not a write.
         old_dir = os.environ.get("TROUBADOUR_UPDATE_DIR")
         os.environ["TROUBADOUR_UPDATE_DIR"] = str(upd_dir)
@@ -386,7 +405,26 @@ def test_http_edge() -> None:
             ).fetchone()[0]
         check("fenced mutation created no row", _n == 0, f"rows={_n}")
 
-        # Release the fence: the same mutation now succeeds.
+        # The broad-handler routes must answer 503 too, not 404/400.
+        r_rn = owner_s.patch(
+            f"{base}/api/chats/{chat_id}", json={"title": "Renamed"},
+            timeout=10)
+        check("fenced chat rename answers 503, not 404",
+              r_rn.status_code == 503, f"status={r_rn.status_code}")
+        r_del = owner_s.delete(
+            f"{base}/api/goals/{goal_id}", timeout=10)
+        check("fenced goal delete answers 503, not 404",
+              r_del.status_code == 503, f"status={r_del.status_code}")
+        with sqlite3.connect(str(db_path)) as _c:
+            _title = _c.execute(
+                "SELECT title FROM chats WHERE id = ?", (chat_id,)).fetchone()[0]
+            _kept = _c.execute(
+                "SELECT COUNT(*) FROM goals WHERE id = ?", (goal_id,)).fetchone()[0]
+        check("fenced rename changed nothing",
+              _title == "Rename me", f"title={_title!r}")
+        check("fenced delete removed nothing", _kept == 1, f"rows={_kept}")
+
+        # Release the fence: the same mutations now succeed.
         (upd_dir / "write-fence.json").unlink(missing_ok=True)
         r_ok = owner_s.post(
             f"{base}/api/goals", json={"title": "fenced goal"}, timeout=10
@@ -396,6 +434,15 @@ def test_http_edge() -> None:
             r_ok.status_code == 200 and isinstance(r_ok.json().get("id"), int),
             f"status={r_ok.status_code} body={r_ok.text[:120]}",
         )
+        r_rn2 = owner_s.patch(
+            f"{base}/api/chats/{chat_id}", json={"title": "Renamed"},
+            timeout=10)
+        check("chat rename succeeds once the fence is released",
+              r_rn2.status_code == 200, f"status={r_rn2.status_code}")
+        r_del2 = owner_s.delete(
+            f"{base}/api/goals/{goal_id}", timeout=10)
+        check("goal delete succeeds once the fence is released",
+              r_del2.status_code == 200, f"status={r_del2.status_code}")
     finally:
         live.terminate()
         try:
@@ -800,171 +847,6 @@ def test_session_user_fenced() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _ws_frames(base: str, cookie: str, chat_id: int, text: str,
-               qid: int, wait_s: float = 10.0) -> list[dict]:
-    """Open a chat socket, send one user_message, collect frames until
-    ``wait_s`` elapses. Returns every frame received."""
-    frames: list[dict] = []
-
-    async def _run() -> None:
-        url = f"{base.replace('http', 'ws')}/ws/chat/{chat_id}"
-        async with websockets.connect(
-                url, additional_headers={"Cookie": f"tb_session={cookie}"}) as ws:
-            await ws.send(json.dumps(
-                {"type": "user_message", "text": text, "qid": qid}))
-            end = time.time() + wait_s
-            while time.time() < end:
-                try:
-                    raw = await asyncio.wait_for(
-                        ws.recv(), timeout=max(0.05, end - time.time()))
-                except TimeoutError:
-                    break
-                try:
-                    frames.append(json.loads(raw))
-                except ValueError:
-                    pass
-
-    asyncio.run(_run())
-    return frames
-
-
-def test_ws_fence_refusal() -> None:
-    """#110 review finding 2: a chat message sent during the fence gets
-    a non-persisted write_fenced frame on the socket -- no DB write --
-    and the chat works again once the fence lifts."""
-    tmp = Path(tempfile.mkdtemp(prefix="tbfence-ws-"))
-    upd_dir = tmp / "updates"
-    upd_dir.mkdir()
-    port = _free_port()
-    base = f"http://127.0.0.1:{port}"
-    db_path = tmp / "troubadour.db"
-    env = dict(os.environ)
-    env.update(
-        {
-            "TROUBADOUR_BIND": "127.0.0.1",
-            "TROUBADOUR_PORT": str(port),
-            "TROUBADOUR_DB_PATH": str(db_path),
-            "TROUBADOUR_SANDBOX_ROOT": str(tmp / "sandboxes"),
-            "TROUBADOUR_UPLOAD_ROOT": str(tmp / "uploads"),
-            "TROUBADOUR_UPDATE_DIR": str(upd_dir),
-            "TROUBADOUR_REGISTRATION": "open",
-            "TROUBADOUR_CRON_ENABLED": "false",
-        }
-    )
-    srv = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "server.app:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--log-level",
-            "warning",
-        ],
-        cwd=str(ROOT),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    live = _live_fence_pid()
-    try:
-        ready = False
-        for _ in range(60):
-            try:
-                resp = requests.get(f"{base}/healthz", timeout=2)
-            except requests.RequestException:
-                resp = None
-            if resp is not None and resp.status_code == 200:
-                ready = True
-                break
-            time.sleep(0.25)
-        check("live server boots cleanly", ready)
-        if not ready:
-            return
-        owner_s = requests.Session()
-        r_o = owner_s.post(
-            f"{base}/api/register",
-            json={"email": "owner@example.com", "password": "owner-password-123"},
-            timeout=10,
-        )
-        check("owner registered", r_o.status_code == 201, str(r_o.status_code))
-        r_c = owner_s.post(
-            f"{base}/api/chats", json={"title": "New chat"}, timeout=10
-        )
-        check("chat created", r_c.status_code in (200, 201)
-              and isinstance(r_c.json().get("id"), int),
-              f"status={r_c.status_code} body={r_c.text[:120]}")
-        if not isinstance(r_c.json().get("id"), int):
-            return
-        chat_id = r_c.json()["id"]
-        cookie = owner_s.cookies.get("tb_session", "")
-
-        def _event_count() -> int:
-            with sqlite3.connect(str(db_path)) as _c:
-                return _c.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-
-        events_before = _event_count()
-        old_dir = os.environ.get("TROUBADOUR_UPDATE_DIR")
-        os.environ["TROUBADOUR_UPDATE_DIR"] = str(upd_dir)
-        try:
-            _set_fence(upd_dir, "job-ws", live.pid)
-        finally:
-            if old_dir is None:
-                os.environ.pop("TROUBADOUR_UPDATE_DIR", None)
-            else:
-                os.environ["TROUBADOUR_UPDATE_DIR"] = old_dir
-        frames = _ws_frames(base, cookie, chat_id,
-                            "hello during the fence", qid=424242)
-        refused = [f for f in frames if f.get("type") == "write_fenced"]
-        check("fenced chat message gets a write_fenced frame",
-              len(refused) == 1,
-              f"types={[f.get('type') for f in frames]}")
-        if refused:
-            f = refused[0]
-            p = f.get("payload") or {}
-            check("refusal frame is transient (never stored)",
-                  f.get("id") is None and f.get("seq") is None,
-                  f"id={f.get('id')} seq={f.get('seq')}")
-            check("refusal explains the pause and the retry",
-                  "paused" in (p.get("text") or "")
-                  and "Retry" in (p.get("text") or "")
-                  and int(p.get("retry_after_s") or 0) > 0,
-                  f"payload={p}")
-            check("refusal carries the send's qid",
-                  p.get("qid") == 424242, f"payload={p}")
-        check("no user_message echo was stored or published",
-              not [f for f in frames if f.get("type") == "user_message"],
-              f"types={[f.get('type') for f in frames]}")
-        check("refusal wrote no event row",
-              _event_count() == events_before,
-              f"before={events_before} after={_event_count()}")
-
-        # Release the fence: the same chat accepts a message again.
-        (upd_dir / "write-fence.json").unlink(missing_ok=True)
-        frames2 = _ws_frames(base, cookie, chat_id,
-                             "hello after the fence", qid=424243)
-        echoed = [f for f in frames2 if f.get("type") == "user_message"
-                  and (f.get("payload") or {}).get("text") == "hello after the fence"]
-        check("message echoes normally once the fence is released",
-              len(echoed) == 1,
-              f"types={[f.get('type') for f in frames2]}")
-    finally:
-        live.terminate()
-        try:
-            live.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            live.kill()
-        srv.terminate()
-        try:
-            srv.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            srv.kill()
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
 def main() -> int:
     test_fence_lifecycle()
     test_no_leaked_transaction_on_early_return()
@@ -972,7 +854,6 @@ def main() -> int:
     test_session_user_fenced()
     test_drain()
     test_http_edge()
-    test_ws_fence_refusal()
     test_end_to_end()
     bad = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")

@@ -1,9 +1,9 @@
-"""Agent engine: turn submission, event emission, approval gate, cron.
+"""Agent engine: turn submission, approval gate, cron.
 
 One turn per chat at a time; a message sent mid-turn joins a FIFO
 queue (gh #24) and runs when the running turn releases. Turns run in
-threads because the agent loop is blocking (requests + docker). Events
-append to the Store and fan out through the hub.
+threads because the agent loop is blocking (requests + docker). Event
+emission lives in :mod:`server.engine_events`.
 """
 import base64
 import logging
@@ -17,8 +17,9 @@ from .storage.base import MAX_SETTING
 from . import config
 from . import research
 from . import uploads
-from .db import StoreError, TERMINAL_EVENT_TYPES, WriteFencedError
-from .streams import BLOCK_TYPES, ChatStreams
+from .db import StoreError, WriteFencedError
+from .engine_events import EngineEventsMixin
+from .streams import ChatStreams
 from .feed import feed_post
 from .notify_verdict import NOTE as _NOTIFY_NOTE
 from .notify_verdict import parse as _parse_notify
@@ -26,19 +27,13 @@ from .supervisor import ProjectSupervisor
 
 log = logging.getLogger("troubadour.engine")
 
-# UI-only event frames: published live, never stored (gh #23, #24, #28, #41).
-# ``write_fenced`` (#97 review) is one: a fence refusal notice, which must
-# not itself need a DB write (a stored ``error`` would die on the fenced append).
-_TRANSIENT = BLOCK_TYPES | {"queued", "unqueued", "identity_updated",
-                           "chat_renamed", "write_fenced"}
-
 #: Seconds between the approval gate's looks at the turn's Stop signal
 #: (audit E-2). Short enough that Stop feels immediate, long enough that
 #: a parked gate costs nothing; the decision itself wakes the wait at once.
 _GATE_POLL_S = 0.25
 
 
-class Engine(ProjectSupervisor):
+class Engine(ProjectSupervisor, EngineEventsMixin):
     def __init__(self, store, manager, hub, vault=None):
         self.store = store
         self.manager = manager
@@ -57,59 +52,6 @@ class Engine(ProjectSupervisor):
         self._project_sem = threading.Semaphore(int(config.SUBAGENT_MAX))
         self._project_live: set[int] = set()
         self._project_lock = threading.Lock()
-
-    # -- events -----------------------------------------------------------------
-
-    def emit(self, chat_id: int, type: str, payload: dict) -> dict:
-        if type in _TRANSIENT:
-            # gh #23/#24: UI-only frames. Never stored — deltas would
-            # flood the log, and queued rows live in the engine plus
-            # the snapshot endpoint; stored rows stay the transcript.
-            if type in BLOCK_TYPES:
-                payload = self.streams.frame(chat_id, type, payload)
-            self.hub.publish(chat_id, {"id": None, "chat_id": chat_id,
-                                       "seq": None, "type": type,
-                                       "payload": payload,
-                                       "created_at": time.time()})
-            return {}
-        self.streams.settled(chat_id, payload,
-                             terminal=type in TERMINAL_EVENT_TYPES)
-        row = self.store.events_append(chat_id, type, payload)
-        self.hub.publish(chat_id, row)
-        return row
-
-    def emit_write_fenced(self, chat_id: int, exc: WriteFencedError,
-                          qid: int | None = None) -> None:
-        """Fence refusal as a transient frame, never stored (#97 review).
-        Reaches the socket while events_append() refuses every write;
-        carries the retry window and the send's qid."""
-        payload = {"text": f"{exc} Retry in about {exc.retry_after_s}s.",
-                   "retry_after_s": exc.retry_after_s}
-        if qid is not None:
-            payload["qid"] = qid
-        self.emit(chat_id, "write_fenced", payload)
-
-    def events_after(self, user_id: int, chat_id: int, after: int):
-        if self.store.chat_get(user_id, chat_id) is None:
-            return []
-        return self.store.events_after(chat_id, after)
-
-    def broadcast_chat_renamed(self, user_id: int, chat_id: int, title: str) -> None:
-        """Notify open tabs for ``user_id`` of a silent title update (#41).
-
-        Published as a transient WS frame only: never stored in the event log,
-        never bumps unread counts, and never creates a Feed/notification row.
-        """
-        frame = {
-            "id": None, "chat_id": chat_id, "seq": None,
-            "type": "chat_renamed",
-            "payload": {"chat_id": int(chat_id), "title": str(title)},
-            "created_at": time.time(),
-        }
-        for c in self.store.chats_list(user_id, include_internal=True):
-            cid = c["id"]
-            if self.hub.count(cid) > 0:
-                self.hub.publish(cid, {**frame, "chat_id": cid})
 
     # -- turns --------------------------------------------------------------------
 
@@ -155,18 +97,36 @@ class Engine(ProjectSupervisor):
         qid = (qid if isinstance(qid, int) and not isinstance(qid, bool)
                and qid > 0 else None)
         item = None
+        refusal = None
         with self._lock:
             if chat_id in self._busy:
                 if qid is None:
                     self._qid += 1
                     qid = self._qid
-                item = {"qid": qid, "user_id": user_id,
-                        "text": text, "source": source, "label": label,
-                        "attachments": atts, "note": note}
-                self._queue.setdefault(chat_id, []).append(item)
+                # #97 (Codex P2 on #110): a message that arrives while
+                # the fence is active is refused now, not queued: a
+                # queued message would vanish on a service restart with
+                # no refusal, or run once the fence lifts despite being
+                # submitted during the refusal window. Anything admitted
+                # just before the fence was set is still refused when
+                # its turn starts (see _start_turn_guarded).
+                refusal = self._fence_refusal()
+                if refusal is None:
+                    item = {"qid": qid, "user_id": user_id,
+                            "text": text, "source": source, "label": label,
+                            "attachments": atts, "note": note}
+                    self._queue.setdefault(chat_id, []).append(item)
             else:
                 self._busy.add(chat_id)
                 self._stops[chat_id] = threading.Event()
+        if refusal is not None:
+            log.info("queued message refused by write fence for chat %d",
+                     chat_id)
+            try:
+                self.emit_write_fenced(chat_id, refusal, qid=qid)
+            except Exception:  # the hub must not strand the chat
+                log.exception("could not deliver fence refusal")
+            return
         if item is not None:
             payload = {"qid": item["qid"], "text": item["text"]}
             if atts:
@@ -193,7 +153,7 @@ class Engine(ProjectSupervisor):
         except WriteFencedError as exc:
             # #97: the echo row itself was refused; report transiently,
             # not as a stored error (same fenced append, same silent death).
-            log.info("turn refused by write fence for chat %s", chat_id)
+            log.info("turn refused by write fence for chat %d", chat_id)
             try:
                 self.emit_write_fenced(chat_id, exc, qid=kw.get("qid"))
             except Exception:  # the hub must not strand the chat

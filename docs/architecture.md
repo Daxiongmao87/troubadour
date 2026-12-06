@@ -246,16 +246,26 @@ the WebSocket as a transient `write_fenced` frame (never stored: a stored
 error event would call the same fenced append and die silently), and
 read-only authentication keeps working while fenced: `session_user`
 skips the incidental `last_seen` refresh (and the expired-session reap)
-instead of failing the request, retrying the touch once the fence lifts. The fence is refused, not queued:
-a durable spool-and-replay queue across a server restart (ordering,
-conflicts, expiry) was judged a larger build than the guarantee needs.
+instead of failing the request, retrying the touch once the fence lifts.
+A message that arrives while the fence is active is refused at once, not
+queued: a queued message would vanish on a service restart with no
+refusal, or run once the fence lifts despite being submitted during the
+refusal window. A durable spool-and-replay queue across a server restart
+(ordering, conflicts, expiry) was judged a larger build than the
+guarantee needs.
 The bound is 20 minutes (dependencies 300 s + migrations 120 s + Android
 build 600 s + restart 60 s + health 30 s + margin), one constant
 (`WRITE_FENCE_MAX_MINUTES`) shared by the enforcer and the Settings screen,
 which states the pause before the owner clicks Update. The fence releases
 after the health check passes, or after rollback completes on failure;
 a SIGKILLed child leaves a fence that goes stale as soon as its pid is gone,
-and the TTL bounds it even if the pid were reused. Each refused write is
+and the TTL bounds it even if the pid were reused. An unreadable fence
+file fails closed: it is treated as active until its mtime plus the TTL,
+so a corrupt file can never silently re-admit writes. The health wait is
+capped to the fence's remaining lifetime (less a reserve for the rollback),
+and a rollback whose fence has already expired does not restore the
+snapshot: writes acknowledged after expiry stay live for manual recovery
+instead of being reverted. Each refused write is
 counted, and the job state records the window and the count, so the failure
 path can say what was fenced, for how long, and that nothing was spooled.
 Boot-time schema/heal writes are exempt from the fence: a server restarting

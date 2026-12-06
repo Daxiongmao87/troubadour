@@ -208,9 +208,15 @@ def _run_migrations(db_path: Path, repo: Path) -> None:
 def _drain_writers(db_path: Path, timeout_s: float = 60.0) -> None:
     """Wait for in-flight writers to finish, then prove none remain (#97).
 
-    Called AFTER the fence is set, so no NEW write transaction can start
-    (every Store write method refuses first): a successful BEGIN IMMEDIATE
-    proves no in-flight writer remains. Bounded: a writer that never
+    Called AFTER the fence is set. A write that passed the fence check
+    just before the fence appeared cannot commit after the snapshot
+    anyway: :func:`server.storage.base._fenced_call` re-checks the fence
+    once it holds its write transaction (``BEGIN IMMEDIATE``), so such a
+    write refuses -- and a write already holding its transaction makes
+    this drain's ``BEGIN IMMEDIATE`` wait until it commits, so the
+    snapshot includes it. Either the write commits before the snapshot,
+    or it refuses -- never commits after it (see
+    ``test_fence_admission_race``). Bounded: a writer that never
     commits fails the update instead of stalling it forever.
     """
     conn = sqlite3.connect(str(db_path), timeout=timeout_s)
@@ -242,6 +248,42 @@ def _release_fence(state: dict) -> None:
         "max_minutes": write_fence.WRITE_FENCE_MAX_MINUTES,
         "writes_refused": write_fence.read_refused_writes(),
     }
+    # #110 review: clear the counter here, after reading it, so the next
+    # job never inherits a stale count even if it releases without
+    # re-entering step 5 (a retry wrapper or partial resume).
+    write_fence.clear_refused_writes()
+
+
+#: Seconds of fence lifetime reserved for the rollback itself (#97):
+#: after a failed health check the snapshot restore + service restart
+#: must still complete while the fence holds, or the restore would
+#: revert writes acknowledged after expiry.
+_FENCE_ROLLBACK_RESERVE_S = 120.0
+
+
+def _fence_bounded_health_timeout(health_timeout: float,
+                                  fence: dict | None) -> float:
+    """Cap the health wait so the update cannot outlive its fence (#97).
+
+    The health wait is the one stage with no bound of its own
+    (``TROUBADOUR_UPDATE_HEALTH_TIMEOUT_S`` is unrestricted): with a
+    timeout past the fence's expiry, writes acknowledged after expiry
+    would be reverted by the rollback's snapshot restore (Codex P1 on
+    #110). The cap leaves the rollback reserve above, so a health
+    failure still rolls back while fenced; when the fence has already
+    expired the wait is skipped and the rollback guard refuses the
+    restore instead.
+    """
+    if not fence:
+        return health_timeout
+    try:
+        until = float(fence.get("fence_until") or 0)
+    except (TypeError, ValueError):
+        return health_timeout
+    remaining = until - time.time() - _FENCE_ROLLBACK_RESERVE_S
+    if remaining <= 0:
+        return 0.0
+    return min(health_timeout, remaining)
 
 
 def apply_update(repo: Path, tag: str, job_id: str) -> int:
@@ -308,6 +350,8 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
     prev_rev = ""
     _db_watch = None
     backup_file: Path | None = None
+    fence: dict | None = None  # #97: the fence set at step 5, if any --
+    # its fence_until bounds the health wait and the rollback restore.
     checked_out = False
     deps_updated = False
     db_mutated = False
@@ -420,7 +464,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             step("fence", 66, "Pausing database writes for the update…",
                  log_line="Setting write fence and draining in-flight writers")
             write_fence.clear_refused_writes()
-            write_fence.set_write_fence(job_id)
+            fence = write_fence.set_write_fence(job_id)
             _drain_writers(db_path)
             step("fence", 67, "Database writes paused.",
                  log_line=f"Write fence set for up to "
@@ -513,20 +557,31 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         if not skip_health and health_url:
             step("health_check", 96, "Verifying server health…",
                  log_line=f"Checking health endpoint {health_url}")
-            if not _wait_health(health_url, health_timeout):
+            # #97 (Codex P1 on #110): the health wait must end before
+            # the fence expires, or acknowledged writes could be
+            # reverted by the rollback's snapshot restore.
+            if not _wait_health(
+                    health_url,
+                    _fence_bounded_health_timeout(health_timeout, fence)):
                 raise RuntimeError("Updated server failed health check within timeout.")
 
         # Health passed: the new server is serving, so the fence comes down
         # now (#97). Writes refused during the update were never applied,
         # and the record in state says so.
-        _release_fence(state)
-        state["status"] = "succeeded"
-        state["phase"] = "completed"
-        state["progress"] = 100
-        state["finished_at"] = time.time()
-        state["error"] = None
-        state["message"] = f"Updated cleanly to {tag}."
-        _append_log(state, f"Update succeeded ({tag})")
+        try:
+            _release_fence(state)
+            state["status"] = "succeeded"
+            state["phase"] = "completed"
+            state["progress"] = 100
+            state["finished_at"] = time.time()
+            state["error"] = None
+            state["message"] = f"Updated cleanly to {tag}."
+            _append_log(state, f"Update succeeded ({tag})")
+        finally:
+            # #110 review: the fence must come down even if the success
+            # bookkeeping above raises; the release is idempotent, so a
+            # second attempt after a successful one is a no-op.
+            _release_fence(state)
         if _db_watch is not None:
             # Release the read snapshot: holding it would keep the WAL from
             # being fully checkpointed by the restarted service.
@@ -570,7 +625,28 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                             rollback_errors.append(f"dependency rollback failed: {rb_dep_exc}")
             except Exception as rb_git_exc:  # noqa: BLE001
                 rollback_errors.append(f"git rollback error: {rb_git_exc}")
-        if db_mutated and backup_file is not None and backup_file.is_file() and db_path.parent.exists():
+        # #97 (Codex P1 on #110): the fence expired before rollback, so
+        # writes acknowledged after expiry may be in the live database
+        # and restoring the snapshot would revert them. The code still
+        # rolls back; the database is left live for manual recovery.
+        fence_expired = False
+        if fence is not None:
+            try:
+                fence_expired = time.time() > float(fence.get("fence_until") or 0)
+            except (TypeError, ValueError):
+                fence_expired = False
+        if fence_expired and db_mutated and backup_file is not None and backup_file.is_file():
+            rollback_errors.append(
+                "DB not restored: the write fence expired before "
+                "rollback, so writes acknowledged after expiry may be in "
+                "the live database and restoring the snapshot would "
+                "revert them. The code was rolled back but the database "
+                "was not; stop the server, copy "
+                f"{db_path} somewhere safe, then copy {backup_file} "
+                "over it (and delete its -wal and -shm files) before "
+                "starting it again.")
+            _append_log(state, "DB restore skipped: write fence expired before rollback")
+        elif db_mutated and backup_file is not None and backup_file.is_file() and db_path.parent.exists():
             # The server is still running here and keeps its connections open,
             # so the snapshot is restored INTO the live file through SQLite's
             # backup API (#102 review): swapping the file underneath it let the
@@ -652,6 +728,15 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
                     "Restored previously published Android APK and build record")
             except Exception as rb_apk_exc:  # noqa: BLE001
                 rollback_errors.append(f"Android artifact restore failed: {rb_apk_exc}")
+        # The database is restored, so the fence comes down before the
+        # service restart (#97, #110 review): the restarted old server
+        # boots with its own boot exemption, and a request arriving
+        # between the restart and the release would otherwise get a 503
+        # for a fence that no longer protects anything. Never before the
+        # DB restore -- a write landing between release and restore
+        # would be reverted by it. Writes refused during the update were
+        # never applied, and the record in state says how many there were.
+        _release_fence(state)
         if (restarted or db_mutated) and restart_cmd:
             try:
                 rb_rc = _run_cmd(shlex.split(restart_cmd), repo, timeout=60)
@@ -662,11 +747,6 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
             except Exception as rb_srv_exc:  # noqa: BLE001
                 rollback_errors.append(f"rollback service restart error: {rb_srv_exc}")
 
-        # The database is restored and the old code is serving again, so
-        # the fence comes down now (#97) -- never before the DB restore.
-        # Writes refused during the update were never applied, and the
-        # record in state says how many there were.
-        _release_fence(state)
         state["finished_at"] = time.time()
         if rollback_errors:
             state["status"] = "failed"

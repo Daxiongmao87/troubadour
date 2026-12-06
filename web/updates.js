@@ -586,10 +586,10 @@ function _confirmServerUpdate(rel, maxFenceMinutes, onConfirm) {
   const bound = Number(maxFenceMinutes) > 0 ? Number(maxFenceMinutes) : 20;
   const p3 = el('p', 'field__hint',
     `Writes will be paused for up to ${bound} minutes while the update `
-    + 'runs (from the database backup until the new version passes its '
-    + 'health check). Chats and background work attempted during the pause '
-    + 'are refused with a clear error and can be retried after -- nothing '
-    + 'is applied and then reverted.');
+    + 'runs (from just before the database backup until the update '
+    + 'finishes, whether it succeeds or rolls back). Chats and background '
+    + 'work attempted during the pause are refused with a clear error and '
+    + 'can be retried after -- nothing is applied and then reverted.');
   _openUpdateModal('Confirm server update', [p1, p2, p3], [
     {
       label: `Update to v${rel.version}`,
@@ -692,6 +692,14 @@ function systemSettingsGroup() {
         const since = new Date(data.write_fence.fenced_at * 1000).toLocaleTimeString();
         box.appendChild(el('p', 'field__hint',
           `Writes paused since ${since} (up to ${data.write_fence_max_minutes || 20} minutes). `
+          + 'Attempts during the pause are refused with a clear error and can be retried after.'));
+      } else if (job.phase === 'fence') {
+        /* #110 review: the job phase says "fence" from the moment the
+           updater sets it, while the live fence probe only arrives with
+           the next system_status() poll -- say writes are paused now
+           rather than waiting a poll interval (no "since" time yet). */
+        box.appendChild(el('p', 'field__hint',
+          'Writes are paused while the update runs. '
           + 'Attempts during the pause are refused with a clear error and can be retried after.'));
       } else if (job.write_fence && job.write_fence.fenced_at) {
         const mins = Math.max(1, Math.round(

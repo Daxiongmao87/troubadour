@@ -21,10 +21,18 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 import time
 import uuid
 from pathlib import Path
+
+log = logging.getLogger("troubadour.write_fence")
+
+#: Fence files already warned about as unreadable, keyed by
+#: (mtime_ns, size): one warning per distinct file, not one per write
+#: (the fence check runs on every Store write).
+_WARNED_CORRUPT: set[tuple[int, int]] = set()
 
 #: Bound on the write fence (#97): dependencies (300 s) + migrations (120 s)
 #: + Android build (600 s) + restart (60 s) + health (30 s) + margin.
@@ -52,7 +60,17 @@ def _state_path() -> Path:
 
 
 def pid_alive(pid: int | None) -> bool:
-    """True when ``pid`` is a live ``apply_update.py`` process."""
+    """True when ``pid`` is a live ``apply_update.py`` process.
+
+    Linux-only in the strong sense: the ``/proc/<pid>/cmdline`` check
+    that tells a live updater apart from a recycled pid does not exist
+    on macOS/BSD, where ``/proc`` is absent and the function falls back
+    to the bare ``os.kill(pid, 0)`` liveness check -- a recycled pid
+    belonging to an unrelated process would then keep the fence active
+    until its TTL expiry. Troubadour deploys on Linux (see the
+    Dockerfile); a porter to another OS must teach this function the
+    local equivalent before relying on the fence.
+    """
     if not pid or pid <= 0:
         return False
     try:
@@ -142,6 +160,50 @@ def release_write_fence() -> dict | None:
     return fence if isinstance(fence, dict) else None
 
 
+def _corrupt_fence_active(p: Path) -> dict | None:
+    """An existing-but-unreadable fence file, treated as active (#97).
+
+    Fail-closed: an OSError or a torn/corrupt JSON means the fence's own
+    expiry cannot be read, so the fence is assumed live until the file's
+    mtime plus the fence TTL -- the file cannot be older than its last
+    write, and the updater writes it (atomically, via ``os.replace``)
+    when the fence is set. A corrupt fence for a finished job, or one
+    older than the TTL, is stale and removed like any other. Warns once
+    per distinct file: the fence check runs on every Store write.
+    """
+    try:
+        st = p.stat()
+        mtime, key = st.st_mtime, (st.st_mtime_ns, st.st_size)
+    except OSError:
+        mtime, key = time.time(), None
+    until = mtime + WRITE_FENCE_MAX_MINUTES * 60
+    now = time.time()
+    stale = until <= now
+    if not stale:
+        status = _read_state_raw().get("status")
+        if status is not None and status not in _WRITE_FENCE_JOB_STATUSES:
+            stale = True
+    if stale:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+        return None
+    if key is not None and key not in _WARNED_CORRUPT:
+        _WARNED_CORRUPT.add(key)
+        log.warning(
+            "write fence file %s is unreadable; treating the fence as "
+            "active until %.0f", p, until)
+    return {
+        "job_id": "unknown",
+        "fenced_at": mtime,
+        "fence_until": until,
+        "reason": "unreadable write-fence file treated as active",
+        "pid": None,
+        "corrupt": True,
+    }
+
+
 def write_fence_active() -> dict | None:
     """The active write fence (#97), or None when writes may proceed.
 
@@ -151,6 +213,15 @@ def write_fence_active() -> dict | None:
     job, or one whose child died is stale and ignored -- the TTL bounds
     it even if the pid were reused. Expired/stale fences are removed
     opportunistically so a later update starts clean.
+
+    An existing fence file that cannot be read or parsed is treated as
+    ACTIVE (see :func:`_corrupt_fence_active`): failing open would
+    silently re-admit writes exactly when something has already gone
+    wrong. No caching: a cached "no fence" could admit a write after
+    the snapshot was taken (the drain is the only synchronization), so
+    every check reads the file. The pid check runs before the state
+    read: a dead updater child makes the fence stale without a second
+    file read.
     """
     p = write_fence_path()
     if not p.is_file():
@@ -158,19 +229,24 @@ def write_fence_active() -> dict | None:
     try:
         fence = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        return _corrupt_fence_active(p)
     if not isinstance(fence, dict):
-        return None
+        return _corrupt_fence_active(p)
     now = time.time()
     try:
         until = float(fence.get("fence_until") or 0)
     except (TypeError, ValueError):
-        until = 0
+        return _corrupt_fence_active(p)
+    if not pid_alive(fence.get("pid")):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+        return None
     stale = (
         until <= now
         or not fence.get("job_id")
         or _read_state_raw().get("status") not in _WRITE_FENCE_JOB_STATUSES
-        or not pid_alive(fence.get("pid"))
     )
     if stale:
         try:

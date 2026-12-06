@@ -220,6 +220,14 @@ def _fenced_call(obj, fn, a, k):
     -> ``_insert_chat``) joins the outer transaction instead: the
     outer call already synchronized, so no second ``BEGIN`` is taken.
 
+    The ``BEGIN`` is deliberately NOT gated on the fence file's
+    existence: a write that stats "no fence" just before the fence is
+    set would hold no transaction for the drain to wait on, and could
+    commit after the snapshot -- the exact race this closes. The cost
+    is that every write holds the RESERVED lock for its whole body;
+    that is accepted, because the store lock already serializes writes
+    on one Store, and in WAL mode a writer does not block readers.
+
     The transaction this call opens is closed by the call itself: a
     method that returns without writing or committing (the
     ``internal_channel`` / ``feed_add`` early returns) would
@@ -232,7 +240,10 @@ def _fenced_call(obj, fn, a, k):
     with the transaction still open and nothing written in it, roll
     it back: it loses nothing. A method that wrote without
     committing keeps the old behaviour (its rows stay in the open
-    transaction for the caller to settle, as before).
+    transaction for the caller to settle, as before). The
+    ``total_changes`` comparison is valid only because ``self._lock``
+    is held for the whole call: no other thread can commit on this
+    connection between ``changes_before`` and the check.
     """
     try:
         from server import write_fence as _fence
@@ -251,10 +262,22 @@ def _fenced_call(obj, fn, a, k):
         try:
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as exc:
-            if "cannot start a transaction within a transaction" not in str(exc):
+            msg = str(exc)
+            if "cannot start a transaction within a transaction" in msg:
+                # Already in a transaction: a nested decorated call whose
+                # outer call already synchronized; join its transaction.
+                pass
+            elif "database is locked" in msg:
+                # #110 review: another connection (e.g. the updater's
+                # migration subprocess) held the write lock past the busy
+                # timeout. If the fence is up, refuse cleanly (503 with
+                # retry guidance) instead of surfacing a 500; otherwise
+                # the database is genuinely busy, so re-raise.
+                if _fence is not None:
+                    _refuse_if_fenced(_fence)
                 raise
-            # Already in a transaction: a nested decorated call whose
-            # outer call already synchronized; join its transaction.
+            else:
+                raise
         else:
             opened = True
             changes_before = conn.total_changes

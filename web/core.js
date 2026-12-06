@@ -668,7 +668,11 @@ function handleEvent(ev) {
        leaving it "sending" until its eight-second timeout. Never
        deduped or kept in state.events: it is a live notice about a
        turn that never ran, not transcript. */
-    state.busy[ev.chat_id] = false;
+    /* #97: the key comes from the event frame -- coerce it to a finite
+       number first, so a crafted chat_id can never write an arbitrary
+       property name (e.g. "__proto__") into state.busy. */
+    const cid = Number(ev.chat_id);
+    if (Number.isFinite(cid)) state.busy[cid] = false;
     state.refreshSend?.();
     if (ev.payload && ev.payload.qid != null) queueDel(ev.payload.qid);
     if (ev.chat_id === state.chatId && state.view === 'chat') {
