@@ -321,20 +321,33 @@ def main():
         check("paused user: no nightly turn", (not has_turn) and after2 == before2,
               f"turns={has_turn} feed {before2}->{after2}")
 
-        # --- cron-completion produces digest feed row ---
+        # --- cron runs quietly in an internal channel (#38) ---
         # create cron with 1s cadence
         before_c = len([x for x in store.feed_list(uid, after_id=0) if x["kind"] == "digest"])
         cr = s.post(f"{BASE}/api/crons", json={"prompt": "cron prompt", "cron": "1"}, timeout=10)
         check("cron created", cr.status_code in (200, 201), cr.text[:80])
-        # wait for cron fire + completion
-        fired_c = False
-        for _ in range(40):
-            time.sleep(0.5)
-            if len([x for x in store.feed_list(uid, after_id=0) if x["kind"] == "digest"]) > before_c:
+        # Wait for THIS cron's run to finish, not for any internal chat to show
+        # a reply: a nightly or heartbeat turn could do that first (#104
+        # review). The run row closes just before a digest would be posted
+        # (engine.fire_cron), so settle a moment before counting digests.
+        cron_c = (cr.json() or {}).get("id") if cr.status_code in (200, 201) else None
+        fired_c, runs_c = False, []
+        for _ in range(80):
+            time.sleep(0.25)
+            runs_c = store.cron_runs(uid, cron_c) if cron_c else []
+            if any(r.get("finished_at") and r.get("status") in ("ok", "silent") for r in runs_c):
                 fired_c = True
                 break
-        check("cron-completion digest feed row", fired_c,
-              f"before={before_c} after={len([x for x in store.feed_list(uid, after_id=0) if x['kind'] == 'digest'])}")
+        in_chan = fired_c and any(
+            e.get("type") == "assistant_message"
+            for e in store.events_after(store.internal_channel(uid, "Scheduled tasks"), 0))
+        check("cron run finished in the internal Scheduled tasks channel (#38)",
+              fired_c and in_chan, f"cron={cron_c} runs={runs_c[:2]} in_channel={in_chan}")
+        time.sleep(1.0)
+        after_c = len([x for x in store.feed_list(uid, after_id=0) if x["kind"] == "digest"])
+        check("cron-completion stays quiet in internal channel (#38)",
+              fired_c and after_c == before_c,
+              f"fired={fired_c} feed {before_c}->{after_c}")
 
     finally:
         srv.terminate()

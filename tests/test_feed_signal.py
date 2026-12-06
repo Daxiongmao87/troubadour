@@ -174,22 +174,32 @@ def main() -> int:
         check("only-important: cron digest suppressed",
               len(oi_digests) == 0, f"rows={len(oi_digests)}")
 
-        # control: dial 'all' posts the same digest.
+        # #38: routine cron completion stays quiet even under proactive='all'
+        # (it runs in an invisible internal channel; explicit feed.post surfaces).
         store.settings_put(uid, {"proactive": "all"})
         cr2 = s.post(f"{BASE}/api/crons",
                      json={"prompt": "cron all", "cron": "1"}, timeout=10)
         check("cron created (all)", cr2.status_code in (200, 201),
               cr2.text[:80])
-        posted = False
-        for _ in range(40):
-            time.sleep(0.5)
-            if feed_rows(store, uid, "digest"):
-                posted = True
+        # Tied to THIS cron's run: its run row must close as ok or silent and
+        # its reply must be in the Scheduled tasks channel. Any internal chat
+        # with a reply could be a nightly or heartbeat turn (#104 review).
+        cron2 = (cr2.json() or {}).get("id") if cr2.status_code in (200, 201) else None
+        ran_internal, runs2 = False, []
+        for _ in range(80):
+            time.sleep(0.25)
+            runs2 = store.cron_runs(uid, cron2) if cron2 else []
+            if any(r.get("finished_at") and r.get("status") in ("ok", "silent") for r in runs2):
+                ran_internal = any(
+                    e.get("type") == "assistant_message"
+                    for e in store.events_after(store.internal_channel(uid, "Scheduled tasks"), 0))
                 break
-        check("control: all stores cron digest", posted)
+        check("control: all runs cron quietly in internal channel (#38)", ran_internal,
+              f"cron={cron2} runs={runs2[:2]}")
+        time.sleep(1.0)  # the run row closes just before a digest would post
         rows = feed_rows(store, uid, "digest")
-        check("cron digest stored important=0",
-              posted and all(not x["important"] for x in rows),
+        check("routine cron does not post unrequested digest rows (#38)",
+              ran_internal and len(rows) == 0,
               str([x["important"] for x in rows]))
 
         # --- 2. feed.post tool --------------------------------------

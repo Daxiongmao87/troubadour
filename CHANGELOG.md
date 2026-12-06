@@ -7,6 +7,12 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+- **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
+  now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
+  every code the signing directory has used (a clock set back, or two builds in one minute,
+  no longer reuse one), allocates it under a lock, and refuses to publish an APK over one a
+  newer build already published (`tests/test_android_version.py`). Codes still start from the
+  minutes since the epoch, so installed apps keep updating. Patch.
 - **Verified release files (troubadour-ops `#7`):** the *Release* workflow now publishes, beside
   the notes, a source archive built from the tagged commit, a CycloneDX SBOM of what a server
   installs, SLSA provenance and `SHA256SUMS` (`scripts/release_artifacts.py`,
@@ -99,6 +105,7 @@ fix bumps the patch.
   system browser while the app stays on the chat, with no file preview.
 
 ### Fixed
+- **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
 - **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
   the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
   its hello, so after a version bump Settings -> Nodes would still show v1.0.0.
