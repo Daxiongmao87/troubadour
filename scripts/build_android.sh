@@ -20,7 +20,8 @@
 #      publishes it where the server serves it (/android/troubadour.apk) with
 #      its record (build.json, including the signing key's digest, so apps
 #      signed by another server are never offered an update that cannot
-#      install). The web UI then offers it to Android visitors.
+#      install). The web UI then offers it to Android visitors. Its version
+#      code only grows for this signing directory (scripts/android_version.py).
 #
 # Needs: docker, python3 (3.11+). Building the image accepts the Android SDK
 # licenses on your behalf. Re-run after updating the server so the app's
@@ -74,7 +75,8 @@ mkdir -p "$WORK/app/src/main/assets/web"
 cp -r "$ROOT/web/." "$WORK/app/src/main/assets/web/"
 python3 "$ROOT/scripts/android_stamp.py" "$WORK/app/src/main/assets/instance.json"
 read -r VERSION WEB_BUILD < <(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d["version"], d["web_build"])' "$WORK/app/src/main/assets/instance.json")
-VCODE=$(( $(date +%s) / 60 ))     # grows every minute: each build installs over the last
+# Above every code this directory has used, so each build installs over the last.
+VCODE=$(python3 "$ROOT/scripts/android_version.py" allocate "$OUT")
 
 echo "== building $VERSION (web $WEB_BUILD)"
 docker run --rm --network host "${AS_ME[@]}" \
@@ -92,20 +94,6 @@ CERTS=$(docker run --rm --network none "${AS_ME[@]}" -v "$WORK:/src" "$IMAGE" \
 SIGNER=$(printf '%s\n' "$CERTS" | sed -n 's/^Signer #1 certificate SHA-256 digest: *//p' | head -1)
 [ -n "$SIGNER" ] || { echo "could not read the signing certificate" >&2; exit 1; }
 
-cp "$APK" "$OUT/troubadour.apk.new"
-python3 - "$OUT" "$VERSION" "$WEB_BUILD" "$VCODE" "$SIGNER" <<'EOF'
-import hashlib, json, os, sys, time
-out, version, web_build, vcode, signer = sys.argv[1:]
-apk = os.path.join(out, "troubadour.apk.new")
-data = open(apk, "rb").read()
-# signer: the first 16 hex digits of the certificate's SHA-256, the same id
-# the app computes for itself (android/.../Signer.java).
-rec = {"version": version, "web_build": web_build, "version_code": int(vcode),
-       "signer": signer.replace(":", "").lower()[:16], "size": len(data),
-       "sha256": hashlib.sha256(data).hexdigest(), "built_at": time.time()}
-os.replace(apk, os.path.join(out, "troubadour.apk"))
-tmp = os.path.join(out, "build.json.new")
-open(tmp, "w").write(json.dumps(rec, indent=1))
-os.replace(tmp, os.path.join(out, "build.json"))
-print(f"== published {out}/troubadour.apk ({len(data)} bytes, signer {rec['signer']})")
-EOF
+cp "$APK" "$(python3 "$ROOT/scripts/android_version.py" staged "$OUT" "$VCODE")"
+# Refuses to replace an APK that a newer build has already published.
+python3 "$ROOT/scripts/android_version.py" publish "$OUT" "$VERSION" "$WEB_BUILD" "$VCODE" "$SIGNER"
