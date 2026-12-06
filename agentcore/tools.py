@@ -140,6 +140,10 @@ TOOL_SCHEMAS = [
         ["title", "kind"]),
     _fn("message.attach", "Show a sandbox file immediately in chat (with optional title, caption).",
         {"path": _P, "title": _P, "caption": _P}, ["path"]),
+    _fn("workspace.preview", "Show a sandbox file in the chat as a preview row "
+        "WITHOUT ending the turn, so you can keep working after you are seen. "
+        "For files you merely touched -- no Library entry, no announcement.",
+        {"path": _P, "caption": _P}, ["path"]),
     _fn("secret.exec", "Run sandbox cmd with stored secret id piped to stdin (masked in output).",
         {"id": _P, "cmd": _P}, ["id", "cmd"]),
     _fn("subagent.spawn", "Run a subtask in a side chat (depth 1).",
@@ -498,6 +502,7 @@ TOOL_CLASS = {
     "persona.write": "sensitive-write",
     "identity.set": "write",
     "feed.post": "write", "message.attach": "write",
+    "workspace.preview": "write",
     cards.NAME: "read",
     cards.SAVE_NAME: "write",
     cards.LIST_NAME: "read",
@@ -782,6 +787,16 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
     if name == "message.attach":
         ok, row = publish_file(user_id, sandbox, store, cfg, chat_id,
                                a["path"], a.get("title"))
+        return (True, json.dumps(row)) if ok else (False, row)
+    if name == "workspace.preview":
+        # gh #5 Gap 4: the ONE difference from message.attach is who renders
+        # the row. message.attach relies on loop.py collecting the row into
+        # turn_atts, which rides the FINAL assistant_message -- so the file
+        # only becomes visible when the turn ends, and a worker stopped at its
+        # stint cap loses it entirely. publish_file already stored the row and
+        # emitted nothing, so loop.py emits an `attachment` row here and now,
+        # mid-round, exactly as it does for message.attach's own row.
+        ok, row = publish_file(user_id, sandbox, store, cfg, chat_id, a["path"])
         return (True, json.dumps(row)) if ok else (False, row)
     if name in _CHAT_TOOLS:
         if not cfg.get("cross_chat_reads", 1):

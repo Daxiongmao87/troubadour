@@ -943,19 +943,19 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     "kind": "activity"})
             messages.append({"role": "tool", "tool_call_id": c["id"],
                              "content": f"ok={ok} {out}"[:6000]})
-            if ok and name == "message.attach":
+            if ok and name in ("message.attach", "workspace.preview"):
+                # gh #5 Gap 1/4: show it NOW, not when the turn ends -- a
+                # worker stopped at its stint cap never reaches the final row.
                 try:
                     row = json.loads(str(out))
                 except ValueError:
                     row = None
                 if row:
-                    turn_atts.append(row)
-                    # Show it now, not when the turn ends: a worker that
-                    # hits its cap, or a long task, would otherwise show
-                    # nothing (the final message still carries it too).
-                    emit("attachment", {
-                        "attachments": [row],
-                        "caption": str(args.get("caption") or "")[:200]})
+                    if name == "message.attach":
+                        turn_atts.append(row)
+                    emit("attachment", {"attachments": [row],
+                                        "caption": str(args.get("caption")
+                                                       or "")[:200]})
             shot = _capture_path(out) if ok else None
             shown = False
             if shot and name == "desktop.screenshot":

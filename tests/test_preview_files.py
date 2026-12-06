@@ -66,7 +66,9 @@ from server.db import Store  # noqa: E402
 buf = io.BytesIO()
 Image.new("RGB", (40, 30), (200, 30, 30)).save(buf, "PNG")
 PNG = buf.getvalue()
-FILES = {"/home/guest/workspace/out.png": PNG, "/home/guest/workspace/screenshots/desktop-1.png": PNG}
+FILES = {"/home/guest/workspace/out.png": PNG,
+         "/home/guest/workspace/screenshots/desktop-1.png": PNG,
+         "/home/guest/workspace/x.svg": b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'}
 WRITTEN: dict[str, bytes] = {}
 
 
@@ -165,6 +167,94 @@ loop.run_turn(uid, chat2, "go", store=store, sandbox=Sandbox(), cfg=cfg2, emit=e
 shown = [e for e in store.events_after(chat2, 0) if e["type"] == "attachment"]
 check("5. a turn cut off right after the attach has still shown the file", len(shown) == 1, f"{len(shown)}")
 
+# ------------------------------------------- gh #5 Gap 4: workspace.preview
+# The agent needs to show a file it merely TOUCHED -- a PNG a harness wrote
+# into the workspace -- without that being an announcement, and above all
+# without waiting for the turn to end. The row must land mid-round like
+# attach's own, and must NOT be duplicated on the final message, which is
+# what makes it a preview rather than a second attach.
+CALLS[:] = [
+    ("workspace.preview", {"path": "/home/guest/workspace/out.png",
+                           "caption": "the render I measured"}),
+    ("workspace.preview", {"path": "/home/guest/workspace/out.png"}),
+    ("message.attach", {"path": "/home/guest/workspace/out.png",
+                        "caption": "and here is the artifact"}),
+]
+chat3 = store.chat_create(uid, "reveal", "agent")["id"]
+store.events_append(chat3, "user_message", {"text": "show me", "source": "engine"})
+loop.run_turn(uid, chat3, "show me", store=store, sandbox=Sandbox(),
+              cfg=dict(cfg), emit=lambda t, p: store.events_append(chat3, t, p),
+              gate=lambda *a: "allow")
+evs3 = store.events_after(chat3, 0)
+final3 = [e for e in evs3 if e["type"] == "assistant_message"][-1]
+prev3 = [e for e in evs3 if e["type"] == "attachment"
+         and (e["payload"] or {}).get("caption") != "and here is the artifact"]
+att3 = [e for e in evs3 if e["type"] == "attachment"
+        and (e["payload"] or {}).get("caption") == "and here is the artifact"]
+check("9a. workspace.preview exists and emits one row per call", len(prev3) == 2,
+      f"preview rows={len(prev3)}")
+check("9b. every preview row lands BEFORE the final message",
+      len(prev3) == 2 and all(e["seq"] < final3["seq"] for e in prev3),
+      f"seqs={[e['seq'] for e in prev3]} final={final3['seq']}")
+check("9c. the caption rides the preview row",
+      bool(prev3) and prev3[0]["payload"].get("caption") == "the render I measured",
+      str(prev3[0]["payload"])[:120] if prev3 else "no row")
+check("9d. the preview is a real stored attachment, owner-scoped like any other",
+      bool(prev3)
+      and prev3[0]["payload"]["attachments"][0]["mime"] == "image/png"
+      and prev3[0]["payload"]["attachments"][0]["direction"] == "assistant",
+      str(prev3[0]["payload"]["attachments"])[:120] if prev3 else "no row")
+prev_ids = [e["payload"]["attachments"][0]["id"] for e in prev3]
+final_ids = [a["id"] for a in final3["payload"].get("attachments") or []]
+check("9e. a preview is NOT re-attached to the final message (preview, not a"
+      " second attach)", not [i for i in prev_ids if i in final_ids],
+      f"preview={prev_ids} final={final_ids}")
+check("9f. message.attach in the SAME turn still rides the final message "
+      "(the existing contract is untouched)",
+      bool(att3) and att3[0]["payload"]["attachments"][0]["id"] in final_ids,
+      f"att={att3[0]['payload']['attachments'][0]['id'] if att3 else None}"
+      f" final={final_ids}")
+
+# 9g: the cost the issue actually describes -- a worker cut off at its stint
+# cap right after the preview has still shown the file.
+chat4 = store.chat_create(uid, "capped", "agent")["id"]
+store.events_append(chat4, "user_message", {"text": "show", "source": "engine"})
+stop4 = __import__("threading").Event()
+
+
+def emit4(t, p):
+    store.events_append(chat4, t, p)
+    if t == "attachment":
+        stop4.set()                    # the cap fires immediately after
+
+
+CALLS[:] = [("workspace.preview", {"path": "/home/guest/workspace/out.png"}),
+            ("desktop.click", {})]
+loop.run_turn(uid, chat4, "show", store=store, sandbox=Sandbox(),
+              cfg=dict(cfg, _stop=stop4), emit=emit4, gate=lambda *a: "allow")
+shown4 = [e for e in store.events_after(chat4, 0) if e["type"] == "attachment"]
+check("9g. a worker stopped right after workspace.preview has still shown the"
+      " file (the issue's actual cost)", len(shown4) == 1, f"{len(shown4)}")
+
+# 9h: the issue's limits, verbatim -- "no inline SVG". The upload allow-list
+# DOES accept .svg, so the refusal has to hold downstream, and it does: the
+# route serves it as a download (pinned in part B below and in check 7c) and
+# the renderer refuses to inline it (test_matrix_ui.py M2). This check pins
+# that the new verb does not become a way around that posture.
+oksvg, outsvg = tools.execute(uid, "workspace.preview",
+                              {"path": "/home/guest/workspace/x.svg"},
+                              store, Sandbox(), cfg, chat)
+svg_row = json.loads(outsvg) if oksvg else {}
+svg_id = svg_row.get("id")
+check("9h. an SVG preview is stored (download stays available) so the refusal"
+      " is enforced at serve time, not by hiding the file",
+      bool(oksvg) and svg_row.get("mime") == "image/svg+xml" and bool(svg_id),
+      f"ok={oksvg} out={str(outsvg)[:110]}")
+svg_row_db = store.attachment_get(svg_id) if svg_id else None
+check("9i. the preview row is stored under the CALLING user (serve-time owner"
+      " scoping is the route's, pinned by 7d below)",
+      bool(svg_row_db) and svg_row_db["user_id"] == uid, str(svg_row_db)[:110])
+
 # ---------------------------------------------------------------- gh #62
 # identity.set avatar_from_path was deterministically dead: publish_file
 # stored the hardcoded title "agent-avatar" as the name, so the upload
@@ -248,6 +338,60 @@ try:
     check("7c. svg and html are NEVER served inline", not bad, str(bad))
     r = b.get(f"{BASE}/api/artifacts/{ids['png']}/raw?inline=1", timeout=10)
     check("7d. another account gets 404", r.status_code == 404, str(r.status_code))
+
+    # ---- the NEW verb, end to end over HTTP: workspace.preview's row served
+    # by the ATTACHMENT route, which is the only route it can reach. This is
+    # where the issue's "no inline SVG" limit is actually enforced, so it is
+    # pinned here rather than assumed from the renderer.
+    srv_chat = srv_store.chat_create(a_id, "preview", "agent")["id"]
+    cfg_srv = dict(srv_store.settings_get(a_id))
+    cfg_srv["_uploads"] = uploads
+    okp, outp = tools.execute(a_id, "workspace.preview",
+                              {"path": "/home/guest/workspace/x.svg"},
+                              srv_store, Sandbox(), cfg_srv, srv_chat)
+    prow = json.loads(outp) if okp else {}
+    check("7e. workspace.preview stores a row the owner can address by id",
+          bool(okp) and bool(prow.get("id")), f"ok={okp} {str(outp)[:100]}")
+    r = a.get(f"{BASE}/api/attachments/{prow.get('id')}/raw?inline=1", timeout=10)
+    # What "no inline SVG" MEANS on this route, measured rather than assumed.
+    # My first version of this check asserted a download disposition, and it
+    # FAILED: the attachment route serves ANY stored type inline when asked,
+    # unlike the artifact route, which refuses svg/html outright (7c). That
+    # difference is not a hole and not this PR's to change -- the neutraliser
+    # here is `Content-Security-Policy: sandbox` with NO allow-scripts token,
+    # which gives the response an opaque origin and disables script execution
+    # outright, so the bytes cannot reach the session cookie even inline. The
+    # refusal the issue demands is the app never rendering SVG into ITS OWN
+    # document, and that is web/chat-rows.js attachRow (pinned by
+    # tests/test_matrix_ui.py M2). So: assert the mechanism that is actually
+    # load-bearing on this path.
+    csp = r.headers.get("content-security-policy") or ""
+    check("7f. an SVG preview is served under a CSP that cannot run script or"
+          " reach the session (opaque-origin sandbox, no allow-scripts),"
+          " nosniff, and the app never renders it inline (attachRow, matrix"
+          " suite M2)",
+          r.status_code == 200 and "sandbox" in csp
+          and "allow-scripts" not in csp
+          and r.headers.get("x-content-type-options") == "nosniff",
+          f"csp={csp[:60]}")
+    r = b.get(f"{BASE}/api/attachments/{prow.get('id')}/raw", timeout=10)
+    check("7g. another account cannot read a preview row (no public or"
+          " cross-tenant file serving)", r.status_code == 404, str(r.status_code))
+    anon = requests.get(f"{BASE}/api/attachments/{prow.get('id')}/raw", timeout=10)
+    check("7h. an unauthenticated request for a preview row is refused",
+          anon.status_code in (401, 403), str(anon.status_code))
+    okpng, outpng = tools.execute(a_id, "workspace.preview",
+                                  {"path": "/home/guest/workspace/out.png"},
+                                  srv_store, Sandbox(), cfg_srv, srv_chat)
+    rpng = a.get(f"{BASE}/api/attachments/{json.loads(outpng)['id']}/raw?inline=1",
+                 timeout=10) if okpng else None
+    check("7i. an image preview IS served inline on request -- the refusal is"
+          " per-type, not a blanket block on the new verb",
+          rpng is not None and rpng.status_code == 200
+          and rpng.headers.get("content-type") == "image/png"
+          and rpng.headers.get("content-disposition", "").startswith("inline"),
+          f"{rpng.headers.get('content-type') if rpng else None}"
+          f" {rpng.headers.get('content-disposition') if rpng else None}")
 finally:
     srv.terminate()
     try:

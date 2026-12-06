@@ -7,6 +7,26 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+- **`workspace.preview`, an agent verb for a file it merely touched (issue
+  `#5` Gap 4):** a file that exists in the workspace was invisible unless the
+  agent happened to think to attach it, so an agent could measure three PNGs
+  and report colour counts the owner had no way to inspect. The new tool takes
+  a sandbox path plus an optional caption, copies the file out through the
+  same `publish_file` path `message.attach` uses (so the size cap, extension
+  allow-list and owner scoping are identical rather than re-derived), and
+  emits an `attachment` row into the current chat **without ending the turn**
+  -- the row lands mid-round, so a worker stopped at its stint cap has still
+  shown what it made. Unlike `message.attach` it is not re-attached to the
+  final message: it is a preview, not a second announcement. The issue's
+  limits are kept -- no new route, no new origin, nothing unauthenticated, and
+  the app still never renders inline SVG: the verb adds no serving path, so an
+  `.svg` preview goes out over the existing attachment route under
+  `Content-Security-Policy: sandbox` (opaque origin, no `allow-scripts`) with
+  `nosniff`, and `attachRow` in `web/chat-rows.js` still refuses
+  `image/svg+xml`, so the bytes are never drawn into the app's own document.
+  Tests: `tests/test_preview_files.py` 7e-7i and 9a-9i, plus the existing
+  matrix suite's M2 for the rendered refusal. Minor: a new agent tool is a
+  new capability and a new contract with the model.
 - **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
   now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
   every code the signing directory has used (a clock set back, or two builds in one minute,
