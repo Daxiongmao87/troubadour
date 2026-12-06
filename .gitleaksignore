@@ -14,11 +14,11 @@
 # history, and that history cannot be rewritten because the branch is under
 # review with thread anchors on its heads.
 #
-# Deliberately NOT done here: switching .gitleaks.toml's `[[allowlists]]` to the
-# `[allowlist]` key that gitleaks 8.24.3 actually reads. That allowlist is
-# currently dead code, and turning it on would silence generic-api-key for every
-# fixture password in every file under tests/ across the whole repository,
-# including secrets added later. That is a real (small) loosening of the gate and
-# is a separate, owner-visible change with its own test.
+# The fixture-password allowlist now lives in .gitleaks.toml as a per-rule
+# allowlist on generic-api-key (condition AND, paths ^tests/, the four fixed
+# regexes), so it silences only those four strings under tests/ — see the
+# comment there for why the global [allowlist] key is not used (it would
+# silence every secret under tests/). The proof that a new secret planted
+# under tests/ is still caught is documented in issue #106.
 344419ced26e6330574ca8c17211a883396deeb5:tests/test_legacy_apk_offer.py:generic-api-key:126
 344419ced26e6330574ca8c17211a883396deeb5:tests/test_legacy_apk_offer.py:generic-api-key:130

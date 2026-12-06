@@ -487,12 +487,20 @@ def part_e(tmp: Path, stub: Path, log: Path, ids: dict) -> None:
                   for ln in lines), str(lines)[:240])
         check("E warm start: next account ensured despite the failure",
               ok, str(lines)[:240])
-        ia = max((i for i, ln in enumerate(lines)
-                  if f"troubadour-{a}" in ln), default=-1)
-        ib = min((i for i, ln in enumerate(lines)
-                  if f"troubadour-{b}" in ln), default=-1)
-        check("E warm start: sequential (all of a before any of b)",
-              0 <= ia < ib, f"a@{ia} b@{ib}")
+        ia = [i for i, ln in enumerate(lines) if f"troubadour-{a}" in ln]
+        ib = [i for i, ln in enumerate(lines) if f"troubadour-{b}" in ln]
+        # The pass is sequential, one account at a time, but its order
+        # is most-recently-seen-first (gh #39), not id order: the three
+        # registrations land within a second of each other and
+        # last_seen has 1 s granularity, so a straddled second boundary
+        # flips a/b. Assert contiguity in either order, not a-before-b.
+        sequential = bool(ia) and bool(ib) and (max(ia) < min(ib) or max(ib) < min(ia))
+        check(
+            "E warm start: sequential (one account at a time)",
+            sequential,
+            f"a@{ia[0] if ia else -1}..{ia[-1] if ia else -1} "
+            f"b@{ib[0] if ib else -1}..{ib[-1] if ib else -1}",
+        )
         time.sleep(1.0)
         check("E warm start: paused account untouched",
               not any(f"troubadour-{c}" in ln for ln in log_lines(log)),
