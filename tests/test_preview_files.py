@@ -251,6 +251,18 @@ check("9h. an SVG preview is stored (download stays available) so the refusal"
       bool(oksvg) and svg_row.get("mime") == "image/svg+xml" and bool(svg_id),
       f"ok={oksvg} out={str(outsvg)[:110]}")
 svg_row_db = store.attachment_get(svg_id) if svg_id else None
+# 9j: the issue says this pays MOST for supervised workers, and the worker's
+# tool surface is schemas_for() -- which always includes TOOL_SCHEMAS and only
+# ADDS per-engine tools. Being in TOOL_SCHEMAS is therefore what puts the verb
+# in front of a project worker's model; if it were gated behind _engine it
+# would be invisible to exactly the audience the issue names.
+_names = [x["function"]["name"] for x in tools.schemas_for(dict(cfg))]
+check("9j. workspace.preview is on the base tool surface, so a supervised"
+      " worker has it too (the issue's biggest payoff)",
+      "workspace.preview" in _names, f"tools={len(_names)}")
+check("9k. message.attach is still on that surface (no replacement, no drop)",
+      "message.attach" in _names, "")
+
 check("9i. the preview row is stored under the CALLING user (serve-time owner"
       " scoping is the route's, pinned by 7d below)",
       bool(svg_row_db) and svg_row_db["user_id"] == uid, str(svg_row_db)[:110])
