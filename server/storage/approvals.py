@@ -58,7 +58,7 @@ class ApprovalsMixin:
         return out
 
     @_rolls_back
-    def approvals_set(self, approval_id, decision):
+    def approvals_set(self, approval_id, decision, _commit=True):
         if decision not in ("allow_once", "always", "deny"):
             raise StoreError("invalid decision")
         with self._lock:
@@ -77,6 +77,31 @@ class ApprovalsMixin:
                 self._conn.execute(
                     "INSERT OR IGNORE INTO grants (user_id, tool) "
                     "VALUES (?, ?)", (row["user_id"], row["tool"]))
+            if _commit:
+                self._conn.commit()
+
+    @_rolls_back
+    def approvals_resolve(self, user_id, approval_id, decision):
+        """Resolve an approval and clear its Feed row in one transaction.
+
+        #110 review, round 9 (Codex P2): ``Engine.resolve_approval``
+        used to call ``approvals_set`` and then ``feed_mark_seen_ref``
+        as two separate fenced writes. A fence landing between them
+        raised after the decision was durable, so the waiting approval
+        slot was never signaled: the turn stayed blocked in ``gate()``
+        while a retry failed with "approval already resolved". The
+        decision, the standing grant, and the Feed seen-mark are one
+        handoff, so they commit together -- the same ``_commit=False``
+        composition ``project_add`` uses since round 8. Either the
+        whole handoff commits (the drain waits on the open
+        transaction, so the snapshot includes it) and the caller
+        signals the slot, or the whole write is refused before
+        anything commits and the approval stays pending, so a retry
+        after the fence lifts still works.
+        """
+        self.approvals_set(approval_id, decision, _commit=False)
+        self.feed_mark_seen_ref(user_id, approval_id, _commit=False)
+        with self._lock:
             self._conn.commit()
 
     def grant_check(self, user_id, tool):

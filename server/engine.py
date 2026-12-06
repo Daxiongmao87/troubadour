@@ -800,23 +800,64 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
             raise StoreError("a project runs unattended, so an approval "
                              "is a standing permission: choose Allow "
                              "always, or Deny")
-        self.store.approvals_set(approval_id, decision)
         # gh #61: a needs_you Feed row names this approval. Decided
         # anywhere -- the Approvals tab or the chat's own card -- the row
         # is resolved too, and must stop counting as something to look
         # at. It stays in the list as history; only its unread state
-        # clears.
-        self.store.feed_mark_seen_ref(user_id, approval_id)
+        # clears. #110 review, round 9 (Codex P2): the decision and the
+        # Feed seen-mark are one handoff, settled in a single transaction
+        # by approvals_resolve. Two separate writes used to let a
+        # fence land between them: the decision committed, the Feed
+        # mark raised, and the waiting slot was never signaled -- the
+        # turn stayed blocked in gate() while a retry failed with
+        # "approval already resolved". Now either the whole handoff
+        # commits and the slot below is signaled, or the whole write
+        # is refused and the approval stays pending for a retry.
+        self.store.approvals_resolve(user_id, approval_id, decision)
+        # #110 review, round 9 (Codex P2): hand the committed decision
+        # to the waiting slot FIRST, before any post-commit write the
+        # fence can refuse. The decision is durable now; the emit and
+        # the project note below both store rows, so a fence landing
+        # after the commit used to raise out of here with the turn
+        # still blocked in gate(). Signaling first means the turn
+        # proceeds even when those ancillary writes are refused.
         with self._lock:
             slot = self._pending.pop(approval_id, None)
-        if row["chat_id"]:
-            self.emit(row["chat_id"], "approval_resolved",
-                      {"approval_id": approval_id, "decision": decision})
         if slot:
             slot["decision"] = {"secret": secret} if capture and secret else decision
             slot["event"].set()
+        if row["chat_id"]:
+            try:
+                self.emit(row["chat_id"], "approval_resolved",
+                          {"approval_id": approval_id, "decision": decision})
+            except WriteFencedError:
+                # Round 6/8 precedent (_emit_error_or_fenced): a
+                # notification that cannot be stored while fenced is
+                # delivered transiently instead of failing a decision
+                # that already landed -- otherwise the caller gets a
+                # 503 and a retry fails "approval already resolved".
+                try:
+                    self.hub.publish(
+                        row["chat_id"],
+                        {"id": None, "chat_id": row["chat_id"],
+                         "seq": None, "type": "approval_resolved",
+                         "payload": {"approval_id": approval_id,
+                                     "decision": decision},
+                         "created_at": time.time()})
+                except Exception:  # noqa: BLE001 - the hub must not
+                    # strand a landed decision
+                    log.exception("could not deliver approval_resolved")
         if proj is not None:
-            self._tell_project(proj, row, decision)
+            try:
+                self._tell_project(proj, row, decision)
+            except WriteFencedError as exc:
+                # Same: the grant/decision is durable, and a fenced
+                # project note must not fail the call. The project
+                # re-checks on its own schedule and sees the grant
+                # (or re-gates on a denial), so this is a delay, not
+                # a loss.
+                log.warning("approval %s: project note fenced (%s)",
+                            approval_id, exc)
 
     # -- cron loop ---------------------------------------------------------------------
 
