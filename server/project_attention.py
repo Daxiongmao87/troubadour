@@ -15,7 +15,10 @@ def decide(cfg, project):
     # here — reasoning models exhaust small output caps before emitting JSON.
     # Inherit the configured LLM timeout and let the endpoint apply its own
     # supported output capacity; strict schema validation below bounds output.
-    settings = dict(subagent_cfg(cfg), _single_attempt=True)
+    # gh #99: autonomous attention runs on the subagent endpoint and never
+    # silently falls back to the interactive slot.
+    settings = dict(subagent_cfg(cfg, allow_main_fallback=False),
+                    _single_attempt=True)
     if not settings.get("timeout"):
         settings["timeout"] = config.LLM_TIMEOUT_S
     context = {key: project[key] for key in

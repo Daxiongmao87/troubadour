@@ -147,9 +147,15 @@ def clean_title(raw: str | None) -> str:
 
 def _generate_title(settings: dict, excerpts: list[dict],
                     chat_fn=None) -> str:
-    """Call the model with background priority and no arbitrary max_tokens cap."""
+    """Call the model with background priority and no arbitrary max_tokens cap.
+
+    Gh #99: housekeeping runs on the subagent endpoint and never silently
+    falls back to the interactive slot; a down subagent endpoint defers
+    the title (the caller records the failure and retries later).
+    """
+    from agentcore.loop import subagent_cfg
     fn = chat_fn or client.chat
-    call_cfg = dict(settings)
+    call_cfg = dict(subagent_cfg(settings, allow_main_fallback=False))
     call_cfg["_priority"] = "background"
     resp = fn(call_cfg, [
         {"role": "system", "content": _SYSTEM},

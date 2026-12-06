@@ -306,7 +306,7 @@ _PSEUDO_NOTE = (
 _PSEUDO_KEEP = 4000
 
 
-def subagent_cfg(main_cfg):
+def subagent_cfg(main_cfg, *, allow_main_fallback=True):
     """gh #75: the subagent's own endpoint, or exactly today's cfg.
 
     Blank subagent settings are the common case: the returned dict is
@@ -314,7 +314,12 @@ def subagent_cfg(main_cfg):
     is used. A partial fill inherits the missing parts from the main
     model. Any override keeps the main triple as ``_fallback`` --
     run_turn spends it on exactly one retry if the subagent endpoint
-    fails before the turn's first tool result.
+    fails before the turn's first tool result -- unless
+    ``allow_main_fallback`` is False: an autonomous job (gh #99) must
+    never silently spend the interactive slot, so a down subagent
+    endpoint defers the job instead of falling back to main. A
+    foreground-invoked subagent (part of the person's own turn) keeps
+    the fallback: it is the person's turn, not background work.
     """
     cfg = dict(main_cfg)
     if not (main_cfg.get("subagent_base_url")
@@ -327,9 +332,10 @@ def subagent_cfg(main_cfg):
                       or main_cfg.get("api_key", ""))
     cfg["model"] = (main_cfg.get("subagent_model")
                     or main_cfg.get("model", ""))
-    cfg["_fallback"] = {"base_url": main_cfg.get("base_url", ""),
-                        "api_key": main_cfg.get("api_key", ""),
-                        "model": main_cfg.get("model", "")}
+    if allow_main_fallback:
+        cfg["_fallback"] = {"base_url": main_cfg.get("base_url", ""),
+                            "api_key": main_cfg.get("api_key", ""),
+                            "model": main_cfg.get("model", "")}
     return cfg
 
 
@@ -601,6 +607,22 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 continue
             if partial_parts:
                 emit("assistant_partial", {"text": "".join(partial_parts)})
+            raise
+        except llm_gate.Preempted:
+            # gh #99: preemption is not a Stop or a failure. The
+            # partial stream is discarded (never stored as an answer),
+            # completed tool results stay in the store, and the caller
+            # requeues the job at its last safe checkpoint. Nothing is
+            # said in the transcript: ordinary yield/requeue chatter
+            # stays out of it. A Stop that landed in the same instant
+            # wins over the preemption: the user stopped the job, so it
+            # ends as Stopped and must not requeue.
+            blocks.end(discard=True)
+            stop = cfg.get("_stop")
+            if stop is not None and stop.is_set():
+                emit("assistant_message", {"text": "Stopped.",
+                                           "harness": True})
+                return
             raise
         except (_StopStream, llm_gate.Stopped):
             blocks.end()
