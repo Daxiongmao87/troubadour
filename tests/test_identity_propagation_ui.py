@@ -178,6 +178,24 @@ def main() -> int:
                   and f"/api/attachments/{ATT_ID}/raw" in st_c["src"]
                   and not st_c["left"], str(st_c))
 
+            # WCAG 4.1.3: healing a stale header is a status message, not
+            # only a repaint. B never got the frame, so its announcement can
+            # only come from the poll path -- exactly the surface an
+            # assistive-tech user would otherwise get nothing on.
+            live = page_b.evaluate("""() => {
+              const l = document.getElementById('identity-live');
+              return { text: l ? l.textContent : '(no region)',
+                       live: l ? l.getAttribute('aria-live') : null,
+                       clipped: l ? getComputedStyle(l).position === 'absolute'
+                                    || !!l.classList.contains('sr-only') : false };
+            }""")
+            check("gh #65 a11y: the healed header announces the change"
+                  " politely (WCAG 4.1.3)",
+                  live["live"] == "polite" and "Vigil" in (live["text"] or ""),
+                  str(live))
+            check("gh #65 a11y control: the announcement region is not"
+                  " painted over the header", bool(live["clipped"]), str(live))
+
             # The issue's literal step 3, on B: kill the socket, let it
             # reconnect, replay the transcript. It goes RED before the fix
             # (measured 4 FAIL, this check among them) because B was never
@@ -207,6 +225,41 @@ def main() -> int:
                   st_c2["name"] == db["agent_name"]
                   and f"/api/attachments/{db['agent_avatar']}/raw" in st_c2["src"],
                   str(st_c2))
+
+            # The offline case the poller has to survive: the service
+            # worker answers /api/me from the device's saved copy and marks
+            # it X-TB-Offline. That copy is the identity as of the last
+            # reachable moment, so painting it would move a correct header
+            # BACKWARD. Stub it the way the worker does (a real SW cannot
+            # run in this suite -- service_workers="block") and assert the
+            # header holds.
+            ctx_e = browser.new_context(viewport={"width": 1280, "height": 800},
+                                        service_workers="block")
+            ctx_e.add_cookies([{"name": "tb_session", "value": env.new_cookie(),
+                                "url": env.base}])
+            page_e = ctx_e.new_page()
+            page_e.goto(env.base, wait_until="domcontentloaded")
+            page_e.wait_for_selector(".avatar__name", timeout=20000)
+            page_e.wait_for_timeout(1000)
+            check("control: a tab that starts after the change needs no"
+                  " healing", header_state(page_e)["name"] == NEW_NAME,
+                  str(header_state(page_e)))
+            stale = json.dumps({
+                "email": env.email, "role": "member", "is_owner": True,
+                "agent_name": "Assistant", "agent_avatar": None,
+                "scrolling_headlines": 0, "scrolling_headlines_chars": 0,
+                "show_feed_count": 1, "fresh": False})
+            page_e.route("**/api/me", lambda route: route.fulfill(
+                status=200, body=stale,
+                headers={"Content-Type": "application/json",
+                         "X-TB-Offline": "1"}))
+            page_e.wait_for_timeout(11000)        # more than one 8 s tick
+            st_e = header_state(page_e)
+            check("gh #65: a SAVED copy of /api/me never repaints the header"
+                  " back to the old identity", st_e["name"] == NEW_NAME,
+                  str(st_e))
+            page_e.route("**/api/me", lambda route: route.continue_())
+            ctx_e.close()
 
             # A client that starts AFTER the change: the owner's literal
             # repro was an app killed and reopened.

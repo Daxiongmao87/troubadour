@@ -38,6 +38,14 @@ import websockets.sync.client as ws_sync  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from server import deps  # noqa: E402
+
+# The fan-out module is what this PR adds, so on the pre-fix tree it does not
+# exist. Import it softly and let the checks that need it report FAIL: an
+# ImportError traceback is not a RED measurement, a FAIL line is.
+try:
+    from server import fanout
+except ImportError:  # pragma: no cover - the pre-fix tree
+    fanout = None
 from server.app import app  # noqa: E402
 
 RESULTS: list[tuple[str, bool]] = []
@@ -198,24 +206,97 @@ except Exception as exc:  # noqa: BLE001
     check("store.chat_owner() on a missing chat returns None", False,
           repr(exc))
 
-# --- the log fields are ids, not free text (CodeQL: log injection) ----------
-from server import fanout  # noqa: E402
+# --- chat_renamed shares the fan-out, so its audience is guarded too --------
+# broadcast_chat_renamed used to carry its own inline loop over
+# chats_list(); it now delegates to fanout.publish_user. A regression in that
+# shared path (dropping include_internal=True, changing the audience) would
+# silently break sidebar title updates (#41) without anything here going red.
+deps.store.events_append(x_chat, "assistant_message", {"text": "for a title"})
+deps.store.events_append(y_chat, "assistant_message", {"text": "for a title"})
+for _s in (sock_x, sock_y, sock_bela):
+    frames(_s, "__warm__", 0.4)
+deps.engine.broadcast_chat_renamed(uid, x_chat, "Renamed elsewhere")
+ren_x = typed(frames(sock_x, "chat_renamed"), "chat_renamed")
+ren_y = typed(frames(sock_y, "chat_renamed"), "chat_renamed")
+ren_bela = typed(frames(sock_bela, "chat_renamed", 1.0), "chat_renamed")
+check("#41 control: the renamed chat gets chat_renamed",
+      len(ren_x) == 1 and ren_x[0]["payload"]["title"] == "Renamed elsewhere",
+      str(ren_x)[:120])
+check("#41 not regressed by the shared fan-out: the user's other open chat"
+      " gets chat_renamed too", len(ren_y) == 1, str(ren_y)[:120])
+check("chat_renamed stays inside one tenant", not ren_bela, str(ren_bela)[:120])
 
-try:
-    check("_logsafe keeps an integer id readable",
-          fanout._logsafe(7) == "7" and fanout._logsafe("42") == "42",
-          f"{fanout._logsafe(7)!r} {fanout._logsafe('42')!r}")
-    check("_logsafe cannot forge a second log line",
-          "\n" not in fanout._logsafe("1\nERROR forged")
-          and fanout._logsafe(["x"]) == "<not-an-id>",
-          repr(fanout._logsafe("1\nERROR forged")))
-    check("publish_user with no audience sends nothing",
-          fanout.publish_user(deps.store, deps.hub, None,
-                              {"type": "identity_updated"}) == 0, "")
-except Exception as exc:  # noqa: BLE001
-    check("_logsafe keeps an integer id readable", False, repr(exc))
-    check("_logsafe cannot forge a second log line", False, repr(exc))
-    check("publish_user with no audience sends nothing", False, repr(exc))
+
+class _ChatsListBroken:
+    """A store whose audience read fails: the frame must still reach the
+    chat it was emitted from, which is all it ever reached before #65."""
+
+    def chats_list(self, user_id, include_internal=False):
+        raise RuntimeError("database is locked")
+
+    def chat_owner(self, chat_id):
+        return uid
+
+
+class _Hub:
+    def __init__(self):
+        self.sent = []
+
+    def count(self, chat_id):
+        return 1 if chat_id == x_chat else 0
+
+    def publish(self, chat_id, row):
+        self.sent.append((chat_id, row.get("type")))
+
+
+_broken = _Hub()
+if fanout is None:
+    check("a failed audience read still publishes to the originating chat",
+          False, "server/fanout.py does not exist yet")
+    check("an unresolvable audience with no chat to fall back to sends"
+          " nothing", False, "server/fanout.py does not exist yet")
+else:
+    try:
+        n = fanout.publish_user(_ChatsListBroken(), _broken, uid,
+                            {"chat_id": x_chat, "type": "identity_updated",
+                             "payload": {}})
+        check("a failed audience read still publishes to the originating chat",
+              _broken.sent == [(x_chat, "identity_updated")] and n == 1,
+              str(_broken.sent))
+    except Exception as exc:  # noqa: BLE001
+        check("a failed audience read still publishes to the originating chat",
+              False, repr(exc))
+    try:
+        check("an unresolvable audience with no chat to fall back to sends"
+              " nothing",
+              fanout.publish_user(_ChatsListBroken(), _Hub(), uid,
+                                  {"type": "identity_updated"}) == 0, "")
+    except Exception as exc:  # noqa: BLE001
+        check("an unresolvable audience with no chat to fall back to sends"
+              " nothing", False, repr(exc))
+
+# --- the log fields are ids, not free text (CodeQL: log injection) ----------
+if fanout is None:
+    for _n in ("_logsafe keeps an integer id readable",
+               "_logsafe cannot forge a second log line",
+               "publish_user with no audience sends nothing"):
+        check(_n, False, "server/fanout.py does not exist yet")
+else:
+    try:
+        check("_logsafe keeps an integer id readable",
+              fanout._logsafe(7) == "7" and fanout._logsafe("42") == "42",
+              f"{fanout._logsafe(7)!r} {fanout._logsafe('42')!r}")
+        check("_logsafe cannot forge a second log line",
+              "\n" not in fanout._logsafe("1\nERROR forged")
+              and fanout._logsafe(["x"]) == "<not-an-id>",
+              repr(fanout._logsafe("1\nERROR forged")))
+        check("publish_user with no audience sends nothing",
+              fanout.publish_user(deps.store, deps.hub, None,
+                                  {"type": "identity_updated"}) == 0, "")
+    except Exception as exc:  # noqa: BLE001
+        check("_logsafe keeps an integer id readable", False, repr(exc))
+        check("_logsafe cannot forge a second log line", False, repr(exc))
+        check("publish_user with no audience sends nothing", False, repr(exc))
 
 for c in (sock_x, sock_y, sock_bela):
     try:

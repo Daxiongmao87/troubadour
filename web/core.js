@@ -159,7 +159,11 @@ async function api(path, opts = {}) {
     err.status = res.status;
     throw err;
   }
-  return res.status === 204 ? null : res.json();
+  const value = res.status === 204 ? null : await res.json();
+  /* opt-in: one caller needs to know whether what it just got was the
+     device's saved copy, and must not learn it from a flag another poll's
+     response could have flipped in between. */
+  return opts.meta ? { value, offline: !!res.headers.get('X-TB-Offline') } : value;
 }
 
 /* Every modal goes through here (audit U-2): Esc closes it, Tab stays
@@ -822,9 +826,17 @@ async function refreshApprovalBadge() {
    repaints nothing and costs no layout. */
 async function refreshAgentIdentity() {
   if (!state.user) return;
-  let me = null;
-  try { me = await api('/api/me'); } catch (e) { return; }
+  let got = null;
+  try { got = await api('/api/me', { meta: true }); } catch (e) { return; }
+  const me = got && got.value;
   if (!me) return;
+  /* An answer served from the device's saved copy is the identity as of the
+     last time the server was reachable. Painting it can only move the header
+     BACKWARD: a tab that already took the live frame (or an earlier fresh
+     poll) would repaint the old face the moment the network wobbled. Skip the
+     compare and keep what is on screen -- the next reachable tick heals it,
+     and the connection banner already says "showing what was saved". */
+  if (got.offline) return;
   const name = me.agent_name, avatar = me.agent_avatar ?? null;
   if ((name ?? '') === (state.user.agent_name ?? '')
       && avatar === (state.user.agent_avatar ?? null)) return;

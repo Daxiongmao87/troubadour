@@ -64,7 +64,16 @@ container per account.
    caller, so a frame cannot cross tenants. Fan-out alone is still one-shot --
    a surface that was offline at that instant misses it for good -- so the
    shell's 8-second poll re-reads `/api/me` and repaints only on a difference,
-   which makes the header self-healing rather than lucky.
+   which makes the header self-healing rather than lucky. The poll skips an
+   answer the service worker served from the device's saved copy
+   (`X-TB-Offline`): that copy is the identity as of the last reachable
+   moment, so painting it would move a correct header backward.
+   **Operator note:** the hub is in-process, so user-wide fan-out reaches only
+   the sockets registered in the process that emitted the frame. Under several
+   uvicorn workers, or several instances behind separate hubs, a tab attached
+   to another worker is not reached by the broadcast and heals on the next
+   poll instead (within 8 s) -- that is the per-process limit, not a
+   regression. A user-wide bus would be the fix and is not implemented.
 
 ## The sandbox
 

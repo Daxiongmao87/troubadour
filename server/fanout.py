@@ -13,9 +13,18 @@ was lucky enough to be open on that chat. Every other surface -- a second
 browser tab, the owner's Android app -- kept the stale identity until it
 was reloaded or restarted.
 
-``chat_renamed`` is deliberately NOT in here: its payload names the chat
-it renames, so ``Engine.broadcast_chat_renamed`` stays the owner of that
-loop (gh #41) and this module stays single-purpose.
+``chat_renamed`` is deliberately NOT in ``USER_WIDE``: its payload names
+the chat it renames, so ``Engine.broadcast_chat_renamed`` stays the owner
+of that call and this module stays single-purpose. Both frame types share
+:func:`publish_user`, so the audience rule is written once.
+
+SCOPE LIMIT, stated for whoever operates a multi-process deployment: the
+hub is in-process. Fan-out reaches the sockets registered in the process
+that emitted the frame. Under several uvicorn workers, or several
+instances behind separate hubs, a tab attached to another worker is not
+reached by the broadcast -- the 8-second shell poll re-reading ``/api/me``
+is what heals it, within 8 s. A user-wide bus is the fix for that and is
+out of scope here.
 """
 from __future__ import annotations
 
@@ -57,6 +66,21 @@ def user_of(store, chat_id: int) -> int | None:
         return None
 
 
+def _publish_origin(hub, frame: dict) -> int:
+    """Last-resort delivery: publish to the chat the frame came from.
+
+    Returns how many sockets it reached, so a degraded send is never
+    counted as a broadcast.
+    """
+    cid = frame.get("chat_id")
+    if cid is None:
+        return 0
+    reached = hub.count(cid)
+    if reached:
+        hub.publish(cid, frame)
+    return reached
+
+
 def publish_user(store, hub, user_id, frame: dict) -> int:
     """Send one transient frame to every chat of ``user_id`` that is watched.
 
@@ -66,17 +90,25 @@ def publish_user(store, hub, user_id, frame: dict) -> int:
     keeps for titles, and the reason these frames stay in
     ``engine._TRANSIENT``.
 
+    If the audience cannot be read, the frame still goes to the chat it was
+    emitted from: that was the entire behaviour before gh #65, so a store
+    read that fails degrades to the old one-tab repaint instead of to no
+    repaint at all.
+
     Returns the number of sockets reached, so a test can assert delivery
     instead of inferring it from a repaint.
     """
     if user_id is None:
-        return 0
+        return _publish_origin(hub, frame)
     try:
         chats = store.chats_list(user_id, include_internal=True)
     except Exception:  # noqa: BLE001 - a lost frame beats a lost turn
-        log.exception("identity fan-out: could not list chats for %s",
+        # Losing the audience must not cost the tab that is definitely
+        # watching, for the same reason as above.
+        log.exception("identity fan-out: could not list chats for %s"
+                      " - publishing to the originating chat only",
                       _logsafe(user_id))
-        return 0
+        return _publish_origin(hub, frame)
     sent = 0
     for c in chats:
         cid = c["id"]

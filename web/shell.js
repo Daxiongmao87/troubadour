@@ -27,7 +27,29 @@ function renderAvatarCircle(circle, name, avatarId) {
   }
 }
 
+/* An identity change is a status message, not only a repaint (WCAG 4.1.3):
+   gh #65 made the header heal on a tab that never received the frame, and a
+   screen-reader user on that tab would still learn nothing. One polite region
+   for the whole shell, text set ONLY on an actual name change, and never on a
+   first paint -- describing the starting state announces nothing that
+   happened. */
+function announceIdentityChange(from, to) {
+  if (!from || from === to) return;
+  let live = document.getElementById('identity-live');
+  if (!live) {
+    live = el('span', 'sr-only');
+    live.id = 'identity-live';
+    live.setAttribute('aria-live', 'polite');
+    document.body.appendChild(live);
+  }
+  live.textContent = to ? `My agent is now ${to}` : 'My agent has no name now';
+}
+
 function paintAgentIdentity(name, avatarId) {
+  /* Compare what was ON SCREEN, fallback included: an unnamed agent reads
+     "Assistant", and "Assistant" -> "Vigil" is a change a user has to hear.
+     Comparing the raw setting instead would swallow exactly that case. */
+  const was = (state.user?.agent_name || '').trim() || 'Assistant';
   if (state.user) {
     if (name !== undefined) state.user.agent_name = String(name || '');
     if (avatarId !== undefined) state.user.agent_avatar = avatarId ? Number(avatarId) : null;
@@ -42,6 +64,7 @@ function paintAgentIdentity(name, avatarId) {
   if (nm) nm.textContent = who;
   av.title = `${who} — today`;
   av.setAttribute('aria-label', `${who}: what I did today`);
+  announceIdentityChange(was, who);
 }
 const TAB_ICONS = { chat: 'chat', feed: 'feed', ideas: 'bulb', goals: 'target',
   library: 'folder', approvals: 'shield', projects: 'layers' };

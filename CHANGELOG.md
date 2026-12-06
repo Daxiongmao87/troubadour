@@ -119,11 +119,22 @@ fix bumps the patch.
   different user's socket gets nothing). Because a broadcast is still one-shot,
   the shell's existing 8-second poll also re-reads `/api/me` and repaints only
   on a difference (`refreshAgentIdentity`, `web/core.js`), which heals a surface
-  that was offline at the instant of the change. Tests:
-  `tests/test_identity_broadcast.py` (two clients on two chats, plus a
-  cross-tenant control) and `tests/test_identity_propagation_ui.py` (the
-  issue's acceptance steps: repaint without reload, a fresh `/api/me` agreeing
-  with the DB, and the avatar still matching the DB after a socket reconnect).
+  that was offline at the instant of the change; an answer the service worker
+  served from the device's saved copy is skipped, because painting it would
+  move a correct header backward. A healed header is now also announced
+  through a polite live region (WCAG 4.1.3) -- `paintAgentIdentity` rewrites
+  the avatar control's accessible name, so on a screen reader the change was
+  otherwise as silent as it was on a second tab. If the audience cannot be
+  read, the frame still goes to the chat that emitted it, so a store read that
+  fails degrades to the old one-tab repaint rather than to no repaint.
+  `docs/architecture.md` states the per-process limit of the hub for
+  multi-worker deployments. Tests: `tests/test_identity_broadcast.py` (two
+  clients on two chats, a cross-tenant control, the `chat_renamed` audience
+  that now shares this path, and the failed-audience fallback) and
+  `tests/test_identity_propagation_ui.py` (the issue's acceptance steps:
+  repaint without reload, a fresh `/api/me` agreeing with the DB, the avatar
+  still matching the DB after a socket reconnect, the announcement, and a
+  saved `/api/me` never repainting the header back to the old identity).
   Patch.
 - **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
   the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
