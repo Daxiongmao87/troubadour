@@ -410,7 +410,7 @@ try:
                         [{"role": "user", "content": "hi"}])
     bg_content = out_f.get("content")
     bg_ok = bg_content == "full answer"
-except Exception as exc:  # noqa: BLE001
+except Exception:  # noqa: BLE001
     bg_ok = False
 check("R1f. a background call retries a mid-body failure and succeeds",
       bg_ok and TruncHandler.hits == 2,
