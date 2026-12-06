@@ -427,7 +427,16 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
             else:
                 log.exception("turn failed")
             said = errtext.explain(exc, cfg.get("base_url"))
-            self.emit(chat_id, "error", {"text": said})
+            # #110 review, round 8 (Codex P2): the stored error report
+            # must go through the transient fallback -- a fence that
+            # activated mid-turn makes the plain emit raise
+            # WriteFencedError itself, so no terminal or write_fenced
+            # frame ever reached the browser and the turn looked busy
+            # forever (the claim still released in the finally below).
+            # _emit_error_or_fenced keeps the stored report when
+            # writes are allowed and falls back to the transient frame
+            # when they are fenced, exactly as the pre-loop path does.
+            self._emit_error_or_fenced(chat_id, said)
             if source == "engine" and not self._is_internal_chat(user_id, chat_id) \
                     and label != "Scheduled task":
                 # #38 / #42: failures on internal background channels stay

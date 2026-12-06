@@ -247,12 +247,15 @@ def test_unreadable_state_keeps_fence() -> None:
 
 
 def test_decorated_early_return_under_contention() -> None:
-    """#110 review, round 4 (E3): the unconditional BEGIN IMMEDIATE
-    converts a previously lock-free decorated early return into a
-    RESERVED holder, so under cross-process write contention it dies
-    'database is locked' where it previously succeeded as a read.
-    Pinned, not fixed -- see the _fenced_call docstring for why the
-    window does not exist outside an update."""
+    """#110 review, round 4 (E3), mitigated round 8: the unconditional
+    BEGIN IMMEDIATE converts a previously lock-free decorated early
+    return into a RESERVED holder, so under cross-process write
+    contention it used to die 'database is locked' where it
+    previously succeeded as a read. Round 8 raises the busy timeout
+    for the BEGIN (see _FENCED_BEGIN_BUSY_TIMEOUT_MS), so the call
+    now waits out a slow holder instead of failing -- pinned here by
+    a holder that releases after ~3 s. The failure past the raised
+    bound is pinned by test_begin_waits_past_raised_busy_bound."""
     tmp = Path(tempfile.mkdtemp(prefix="tbfence-r4-contention-"))
     db_path = tmp / "troubadour.db"
     try:
@@ -262,7 +265,9 @@ def test_decorated_early_return_under_contention() -> None:
         store._conn.execute(
             "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
         store._conn.commit()
-        # Fail fast: this thread's busy timeout is 30 s by default.
+        # The connection's own busy timeout is 200 ms here; the
+        # _fenced_call BEGIN runs with the raised bound instead, so
+        # the call below must wait out the holder, not fail at 200 ms.
         store._conn.execute("PRAGMA busy_timeout = 200")
         ready = tmp / "holder-ready"
         code = ("import sqlite3, sys, time\n"
@@ -270,21 +275,20 @@ def test_decorated_early_return_under_contention() -> None:
                 "c.execute('BEGIN IMMEDIATE')\n"
                 "c.execute(\"INSERT INTO notes (body) VALUES ('held')\")\n"
                 "open(sys.argv[2], 'w').write('held')\n"
-                "time.sleep(30)\n")
+                "time.sleep(3)\n")
         holder = subprocess.Popen([sys.executable, "-c", code, str(db_path), str(ready)])
         try:
             deadline = time.time() + 10
             while not ready.is_file() and time.time() < deadline:
                 time.sleep(0.05)
             assert ready.is_file(), "holder never took its write lock"
-            try:
-                store.internal_channel(uid); raised = None
-            except sqlite3.OperationalError as exc:
-                raised = exc
-            check("decorated early return dies 'database is locked' "
-                  "under cross-process contention",
-                  raised is not None and "database is locked" in str(raised),
-                  f"raised={raised!r}")
+            t0 = time.monotonic()
+            got = store.internal_channel(uid)
+            waited = time.monotonic() - t0
+            check("decorated early return waits out a slow holder "
+                  "instead of dying 'database is locked'",
+                  got == cid and waited >= 2.0,
+                  f"got={got} waited={waited:.1f}s")
         finally:
             holder.terminate()
             try:
@@ -293,18 +297,31 @@ def test_decorated_early_return_under_contention() -> None:
                 holder.kill()
         check("the same call succeeds once the lock is released",
               store.internal_channel(uid) == cid)
-        check("no transaction is left open by the contention failure",
+        check("the connection's own busy timeout is restored after "
+              "the raised-bound BEGIN",
+              store._conn.execute("PRAGMA busy_timeout").fetchone()[0] == 200)
+        check("no transaction is left open by the contention wait",
               not store._conn.in_transaction)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_queued_message_refused_at_dequeue() -> None:
-    """#110 review, round 4 (engine.py): a message admitted just before
+    """#110 review, round 4, revised round 8 (engine.py): a message admitted just before
     the fence is set is refused when it dequeues -- the queue drain
     re-checks the fence before the turn starts. The refusal is marked
     queued (the _start_turn_guarded backstop emits it unmarked), so
-    the client retires only that message's optimistic row."""
+    the client retires only that message's optimistic row. Round 8:
+    this now runs a REAL turn end-to-end instead of calling
+    eng._release() directly -- a short turn starts, the message
+    queues behind it, the fence is set mid-turn, and the turn
+    completes naturally through _run_turn -> _fail_turn_before_loop
+    -> _release -> dequeue -> re-check. The turn has no model
+    configured, so it fails fast through _fail_turn_before_loop; the
+    test gates that step on an event so the fence lands mid-turn
+    deterministically. The dequeue refusal itself is engine-level and
+    counts zero (round 8); the one counted refusal is the turn's own
+    fenced error-report append, which does reach the Store seam."""
     from server.engine import Engine
 
     tmp = Path(tempfile.mkdtemp(prefix="tbfence-r4-dequeue-"))
@@ -320,15 +337,52 @@ def test_queued_message_refused_at_dequeue() -> None:
         cid = store.chat_create(uid, "Dequeue chat")["id"]
         hub = _RecordingHub()
         eng = Engine(store, object(), hub)
-        eng._busy.add(cid)  # a turn is running; the message queues
+        # Gate the turn's failure report: _run_turn with no model
+        # configured calls _fail_turn_before_loop, which releases the
+        # claim -- hold it there until the fence is set, so the turn
+        # is genuinely still running when the message queues and the
+        # fence lands mid-turn.
+        entered = threading.Event()
+        proceed = threading.Event()
+        orig_fail = eng._fail_turn_before_loop
+
+        def _gated_fail(chat_id, text):
+            entered.set()
+            proceed.wait(timeout=15)
+            return orig_fail(chat_id, text)
+
+        eng._fail_turn_before_loop = _gated_fail
+        # Spy on _release entries to separate the counts: the first
+        # entry follows the turn's fenced error-report append (a
+        # Store-seam refusal, counted); the recursive entry drains
+        # the queued message (engine-level, not counted).
+        release_counts: list[int] = []
+        orig_release = eng._release
+
+        def _spy_release(chat_id):
+            release_counts.append(write_fence.read_refused_writes())
+            return orig_release(chat_id)
+
+        eng._release = _spy_release
+        eng.submit_user_message(uid, cid, "first turn", qid=780)
+        check("the first turn starts and blocks in its failure report",
+              entered.wait(timeout=10))
         eng.submit_user_message(uid, cid, "queued before the fence", qid=781)
-        check("message queues before the fence is set",
+        check("message queues behind the running turn",
               len(eng._queue.get(cid) or []) == 1)
         _set_fence(upd_dir, "job-dequeue", live.pid)
         hub.frames.clear()
         write_fence.clear_refused_writes()
-        eng._release(cid)  # the running turn ends; the queued item drains
-        refused = [f for f in hub.frames if f.get("type") == "write_fenced"]
+        proceed.set()  # the turn completes naturally from here
+        deadline = time.time() + 15
+        refused = []
+        while time.time() < deadline:
+            refused = [f for f in hub.frames
+                       if f.get("type") == "write_fenced"
+                       and (f.get("payload") or {}).get("queued") is True]
+            if refused and cid not in eng._busy:
+                break
+            time.sleep(0.05)
         check("queued message is refused at dequeue, not run",
               len(refused) == 1,
               f"types={[f.get('type') for f in hub.frames]}")
@@ -339,14 +393,23 @@ def test_queued_message_refused_at_dequeue() -> None:
               "retires only that row",
               p.get("queued") is True, f"payload={p}")
         check("no turn starts for the refused message",
-              not any(f.get("type") == "user_message" for f in hub.frames))
+              not any(f.get("type") == "user_message"
+                      and (f.get("payload") or {}).get("text")
+                      == "queued before the fence"
+                      for f in hub.frames))
         check("chat is not left busy by the refused dequeue",
               cid not in eng._busy, f"busy={eng._busy}")
         check("queue is drained by the refused dequeue",
               not eng._queue.get(cid))
-        check("dequeue refusal is counted",
-              write_fence.read_refused_writes() == 1,
-              f"count={write_fence.read_refused_writes()}")
+        check("the turn's fenced error report counted one Store-seam "
+              "refusal before the release",
+              len(release_counts) >= 1 and release_counts[0] == 1,
+              f"release_counts={release_counts}")
+        check("the dequeue refusal adds no count",
+              write_fence.read_refused_writes() == 1
+              and len(release_counts) >= 2 and release_counts[1] == 1,
+              f"count={write_fence.read_refused_writes()} "
+              f"release_counts={release_counts}")
     finally:
         live.terminate()
         try:
@@ -550,10 +613,15 @@ def test_begin_immediate_isolation_level() -> None:
     import inspect
     init_src = inspect.getsource(Store.__init__)
     check("Store.__init__ sets the fence exemption around _create_schema",
-          "self._fence_exempt = True" in init_src
-          and init_src.index("self._fence_exempt = True")
+          "self._fence_exempt_local.active = True" in init_src
+          and init_src.index("self._fence_exempt_local.active = True")
           < init_src.index("self._create_schema("),
-          "db.py must set _fence_exempt before _create_schema")
+          "db.py must set _fence_exempt_local.active before _create_schema")
+    check("Store.__init__ clears the exemption after _create_schema",
+          "self._fence_exempt_local.active = False" in init_src
+          and init_src.index("self._create_schema(")
+          < init_src.index("self._fence_exempt_local.active = False"),
+          "db.py must clear _fence_exempt_local.active after _create_schema")
 
 
 def test_start_turn_rechecks_fence() -> None:

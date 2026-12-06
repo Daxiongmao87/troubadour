@@ -360,6 +360,18 @@ def _expired_fence_restore_decision(state: dict, job_id: str,
 #: revert writes acknowledged after expiry.
 _FENCE_ROLLBACK_RESERVE_S = 120.0
 
+#: How recently a fence may have expired and still count as
+#: "barely missed" for the health timeout cap (#110 review, round 8):
+#: a fence that expired seconds ago leaves a narrow window where
+#: writes resume briefly and a health failure then rolls the code
+#: back without restoring the DB -- disclosed by the expired-fence
+#: archive, but confusing for what was essentially a successful
+#: update. A fence inside this grace gets the cap below instead of
+#: the full configured timeout, so the health verdict lands soon
+#: after the fence's expiry instead of leaving writes unprotected
+#: for an operator-configured long timeout.
+_FENCE_RECENTLY_EXPIRED_S = 30.0
+
 
 def _fence_bounded_health_timeout(health_timeout: float,
                                   fence: dict | None) -> float:
@@ -380,6 +392,17 @@ def _fence_bounded_health_timeout(health_timeout: float,
     which failed a healthy-but-slow server (one that needs more than a
     second to come up after the restart) into exactly that worst
     rollback: code reverted, database left migrated.
+
+    One exception (#110 review, round 8): a fence that expired very
+    recently -- within ``_FENCE_RECENTLY_EXPIRED_S`` -- is capped at
+    the grace window itself. Treating it as literally still-active
+    would hand the formula a negative remaining lifetime and re
+    introduce the 1 s stub round 4 removed; capping at the grace
+    instead bounds the unprotected-write window to seconds after the
+    fence's expiry without ever shortening the wait below the grace
+    (a configured timeout shorter than the grace is untouched, and a
+    long-expired fence still gets the full timeout, as round 4
+    pinned).
     """
     if not fence:
         return health_timeout
@@ -387,8 +410,11 @@ def _fence_bounded_health_timeout(health_timeout: float,
         until = float(fence.get("fence_until") or 0)
     except (TypeError, ValueError):
         return health_timeout
-    remaining = until - time.time() - _FENCE_ROLLBACK_RESERVE_S
+    now = time.time()
+    remaining = until - now - _FENCE_ROLLBACK_RESERVE_S
     if remaining <= 0:
+        if until - now > -_FENCE_RECENTLY_EXPIRED_S:
+            return min(health_timeout, _FENCE_RECENTLY_EXPIRED_S)
         return health_timeout
     return min(health_timeout, remaining)
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import time
 
+from . import write_fence as _fence
 from .db import TERMINAL_EVENT_TYPES, WriteFencedError
 from .storage.base import _refuse_if_fenced
 from .streams import BLOCK_TYPES
@@ -67,15 +68,20 @@ class EngineEventsMixin:
     def _emit_error_or_fenced(self, chat_id: int, text: str) -> None:
         """Report a turn failure as a stored ``error``, or transiently
         when the fence refuses the store write (#97, #110 review
-        round 6, Codex P2).
+        round 6, Codex P2; extended to the main-loop error path in
+        round 8, Codex P2).
 
         A turn admitted just before the fence activates can fail before
         its main loop -- no model configured, the sandbox will not
         start, an attachment copy fails -- and the stored ``error``
-        report then raises ``WriteFencedError`` itself. Callers still
-        release the busy claim in a ``finally``; this only makes sure
-        the user hears why the turn never ran. The fallback frame is a
-        turn refusal, so it carries no ``queued`` flag (see
+        report then raises ``WriteFencedError`` itself. The same
+        applies mid-loop: a turn already running when the fence lands
+        fails on its next persisted event, and the plain ``error``
+        emit in ``_run_turn``'s handler raised again, so the browser
+        never learned the turn was over. Callers still release the
+        busy claim in a ``finally``; this only makes sure the user
+        hears why the turn ended. The fallback frame is a turn
+        refusal, so it carries no ``queued`` flag (see
         :meth:`emit_write_fenced`). Other store failures propagate:
         the caller's ``finally`` still releases the claim.
         """
@@ -106,22 +112,21 @@ class EngineEventsMixin:
         """The active fence as a refusal, or None when writes may proceed.
 
         Reuses :func:`server.storage.base._refuse_if_fenced` so the
-        refusal text, retry window and refusal count are exactly the
-        ones a refused Store write gets (#97, Codex P2 on #110). The
-        count is one per refused action, not per check (#110 review,
-        round 5): every call site here is terminal for that message --
-        admission returns, the turn start raises before any write, the
-        dequeue drains the next message -- so no Store write follows
-        to count the same refusal a second time, and the
-        ``write_fenced`` frame itself is transient (see :meth:`emit`:
-        it never touches the Store).
+        refusal text and retry window are exactly the ones a refused
+        Store write gets (#97, Codex P2 on #110). The check is
+        ``count=False`` (#110 review, round 8): engine-level admission
+        refuses before any Store write is attempted, so counting them
+        would inflate ``writes_refused`` in the job state -- only a
+        turn that actually reaches a fenced Store call counts, at the
+        Store seam. Every call site here is terminal for that
+        message -- admission returns, the turn start raises before
+        any write, the dequeue drains the next message -- so no Store
+        write follows to count the same refusal a second time, and
+        the ``write_fenced`` frame itself is transient (see
+        :meth:`emit`: it never touches the Store).
         """
         try:
-            from . import write_fence as _fence
-        except ImportError:
-            return None
-        try:
-            _refuse_if_fenced(_fence)
+            _refuse_if_fenced(_fence, count=False)
         except WriteFencedError as exc:
             return exc
         return None

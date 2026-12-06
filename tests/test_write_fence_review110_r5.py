@@ -654,12 +654,14 @@ def test_corrupt_fence_status_carries_path() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_fence_refusal_counts_once() -> None:
-    """#110 review, round 5 (engine_events.py): the refusal count is one
-    per refused action, not per check. A turn start refused at the
-    re-check counts once: the refusal is terminal (no Store write
-    follows to count again) and the write_fenced frame is transient
-    (emit never touches the Store)."""
+def test_fence_refusal_counts_only_store_writes() -> None:
+    """#110 review, round 5, revised round 8 (engine_events.py): the
+    refusal count is one per refused STORE write, not per check. A
+    turn start refused at the engine-level re-check counts ZERO -- no
+    Store write was attempted -- while a write that actually reaches
+    the fenced Store seam counts one. (Round 5 pinned the old
+    semantics, one per refused action; round 8 found engine-level
+    admission refusals inflated writes_refused in the job state.)"""
     from server.engine import Engine
 
     tmp = Path(tempfile.mkdtemp(prefix="tbfence-r5-count-"))
@@ -682,13 +684,24 @@ def test_fence_refusal_counts_once() -> None:
         chat = store.chat_get(uid, cid)
         eng._start_turn_guarded(uid, cid, "hello during the fence", chat,
                                 qid=991)
-        check("one refused turn start counts exactly one refusal",
-              write_fence.read_refused_writes() == 1,
+        check("one refused turn start counts zero refusals (no Store "
+              "write was attempted)",
+              write_fence.read_refused_writes() == 0,
               f"count={write_fence.read_refused_writes()}")
         check("the refused turn start gets one write_fenced frame",
               len([f for f in hub.frames
                    if f.get("type") == "write_fenced"]) == 1,
               f"types={[f.get('type') for f in hub.frames]}")
+        try:
+            store.create_user("counted@example.com", "password-123456")
+            raised = None
+        except WriteFencedError as exc:
+            raised = exc
+        check("a fenced Store write is refused at the seam",
+              raised is not None, f"raised={raised!r}")
+        check("the Store-seam refusal counts exactly one",
+              write_fence.read_refused_writes() == 1,
+              f"count={write_fence.read_refused_writes()}")
     finally:
         live.terminate()
         try:
@@ -715,7 +728,7 @@ def main() -> int:
     _run(test_ws_node_unregisters_when_touch_fenced)
     _run(test_set_write_fence_clears_warned_corrupt)
     _run(test_corrupt_fence_status_carries_path)
-    _run(test_fence_refusal_counts_once)
+    _run(test_fence_refusal_counts_only_store_writes)
     bad = sum(1 for _, ok, _ in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {bad}")
     return 1 if bad else 0

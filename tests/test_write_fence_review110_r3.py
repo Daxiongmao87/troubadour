@@ -118,8 +118,11 @@ def test_idle_message_refused_before_busy_claim() -> None:
             check("idle refusal is not marked queued, so the client "
                   "clears busy and the stream",
                   p.get("queued") is not True, f"payload={p}")
-        check("fenced idle refusal is counted",
-              write_fence.read_refused_writes() == 1,
+        check("fenced idle refusal is NOT counted (#110 review, "
+              "round 8): engine-level admission refuses before any "
+              "Store write is attempted, so only refusals that reach "
+              "the Store seam count",
+              write_fence.read_refused_writes() == 0,
               f"count={write_fence.read_refused_writes()}")
 
         # Engine-sourced turns refuse the same way, before side effects.

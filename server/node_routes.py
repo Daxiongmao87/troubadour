@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse, Response
 from . import config, node_packages
 from .auth import user_from_request
 from .deps import node_broker, store
-from .storage.base import StoreError
+from .storage.base import StoreError, WriteFencedError
 
 router = APIRouter()
 
@@ -244,6 +244,29 @@ async def ws_node(ws: WebSocket):
             node_broker.on_frame(node_id, frame)
     except WebSocketDisconnect:
         pass
+    except WriteFencedError as exc:
+        # #97 (#110 review, round 8): a fenced node_touch/audit must
+        # not drop the socket silently -- a node client reconnecting
+        # during an update would retry-loop for the fence's whole
+        # TTL. Mirror the chat path's transient write_fenced frame,
+        # then close with 1013 (try again later) naming the pause and
+        # the retry window, so the client backs off instead.
+        try:
+            await ws.send_json({
+                "type": "write_fenced",
+                "detail": ("Writes are paused while the server updates; "
+                           f"retry in about {exc.retry_after_s}s."),
+                "retry_after_s": exc.retry_after_s,
+            })
+        except Exception:
+            pass
+        try:
+            await ws.close(
+                code=1013,
+                reason="writes paused for update; retry in "
+                       f"{exc.retry_after_s}s")
+        except Exception:
+            pass
     except Exception:
         pass
     finally:

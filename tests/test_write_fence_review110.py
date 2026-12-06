@@ -605,8 +605,12 @@ def test_queued_message_refused_while_fenced() -> None:
             check("refusal is transient (never stored)",
                   refused[0].get("id") is None
                   and refused[0].get("seq") is None)
-        check("fenced queue refusal is counted",
-              write_fence.read_refused_writes() == 1,
+        check("fenced queue refusal is NOT counted (#110 review, "
+              "round 8): engine-level admission refuses before any "
+              "Store write is attempted, so only refusals that reach "
+              "the Store seam count -- see test_idle_message_refused_"
+              "before_busy_claim (r3) for the same rule on the idle path",
+              write_fence.read_refused_writes() == 0,
               f"count={write_fence.read_refused_writes()}")
 
         # Fence lifts: the same shape of message queues normally.

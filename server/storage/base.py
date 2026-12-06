@@ -166,13 +166,20 @@ def _rollback_thread_conn(obj) -> None:
             pass  # never mask the original failure
 
 
-def _refuse_if_fenced(fence_mod, conn=None) -> None:
+def _refuse_if_fenced(fence_mod, conn=None, *, count: bool = True) -> None:
     """Raise WriteFencedError when the update fence is active (#97).
 
     ``conn`` is rolled back first when given: the caller has already
     opened a write transaction on it, and a refused write must leave
-    nothing behind to be reverted later. Counts the refusal exactly
-    once per call.
+    nothing behind to be reverted later. ``count`` is False for
+    engine-level admission checks (#110 review, round 8): those refuse
+    before any Store write is attempted, so counting them would
+    inflate ``writes_refused`` -- only refusals that reach this
+    enforcement seam count (the decorator calls with the default).
+    The client-facing message names the pause and the retry window
+    only: the updater job id is internal orchestration state, so it
+    stays server-side (this log line), never in a 503 body or a
+    ``write_fenced`` frame (#110 review, round 8).
     """
     fence = fence_mod.write_fence_active()
     if fence is None:
@@ -182,14 +189,34 @@ def _refuse_if_fenced(fence_mod, conn=None) -> None:
             conn.rollback()
         except sqlite3.Error:
             pass
-    fence_mod.note_refused_write()
+    if count:
+        fence_mod.note_refused_write()
+    log.info("write refused by the update fence (job %s)",
+             fence.get("job_id"))
     retry = int(float(fence.get("fence_until") or 0) - time.time())
     raise WriteFencedError(
-        "Writes are paused while the server updates "
-        f"(job {fence.get('job_id')}); this write was refused, "
-        "not applied -- retry after the update completes.",
+        "Writes are paused while the server updates; this write was "
+        "refused, not applied -- retry after the update completes.",
         retry_after_s=retry if retry > 0 else 60,
     )
+
+
+#: How long a fenced write transaction's BEGIN IMMEDIATE waits for the
+#: SQLite write lock (#110 review, round 8): the connection's own busy
+#: timeout is 30 s (see Store._conn), so a read-like decorated call
+#: that only early-returns used to die 'database is locked' when an
+#: external writer (a migration script, a backup tool, an admin CLI)
+#: held the lock past it -- a regression outside the update window,
+#: since those calls never took the write lock before. The BEGIN below
+#: runs with this raised bound and restores the connection's own
+#: timeout afterwards: the call waits out a slow holder instead of
+#: failing, and still fails (rather than hanging forever) when the
+#: holder never releases. 120 s is a judgment bound -- long enough to
+#: ride out the drain (60 s bounded) and a migration, short enough
+#: that a stuck lock still surfaces. It does not change the fence
+#: itself: while fenced, writes are refused at the pre-check and never
+#: reach this BEGIN.
+_FENCED_BEGIN_BUSY_TIMEOUT_MS = 120_000
 
 
 def _fenced_call(obj, fn, a, k):
@@ -223,6 +250,16 @@ def _fenced_call(obj, fn, a, k):
     -> ``_insert_chat``) joins the outer transaction instead: the
     outer call already synchronized, so no second ``BEGIN`` is taken
     -- and, since round 5, no second fence check either (see below).
+    But joining is not enough on its own (#110 review, round 8,
+    Codex P1): a nested call that COMMITS -- ``chat_create`` via
+    ``_insert_chat``'s default ``_commit=True`` -- ends the outer
+    transaction and releases the write lock, so a fence set after
+    that commit can snapshot before the outer method's later writes
+    commit. A method that composes several writes must therefore pass
+    ``_commit=False`` down (``project_add`` does, like
+    ``create_user`` / ``create_user_with_invite`` since round 5), so
+    the single commit at the end settles the whole composition
+    inside this transaction.
 
     The ``BEGIN`` is deliberately NOT gated on the fence file's
     existence: a write that stats "no fence" just before the fence is
@@ -277,21 +314,28 @@ def _fenced_call(obj, fn, a, k):
       ``test_fenced_call_leave_open_shapes`` and, for real methods,
       ``test_fenced_call_real_method_shapes`` (#110 review, round 4).
 
-    Cross-process contention, re-examined (#110 review, round 4, E3):
-    the unconditional BEGIN means a decorated method that ends up only
-    reading (a guard-clause early return) now takes the RESERVED lock
-    and can die 'database is locked' where it previously succeeded as
-    a read. In practice the window does not exist outside an update:
-    the updater's migration subprocess holds the write lock only while
-    the fence is active (step 7, after the fence is set at step 5),
-    and while the fence is active every Store write is refused at the
-    pre-check and never reaches this BEGIN -- and the drain, the only
-    other cross-process writer, is 60 s bounded and also runs fenced.
-    The residual case needs an external process holding the write lock
-    past the 30 s busy timeout with no fence up at all. That behaviour
-    is pinned by ``test_decorated_early_return_under_contention``
-    rather than changed: deferring the BEGIN to the first write would
-    reopen the admission race this function closes.
+    Cross-process contention, re-examined (#110 review, round 4, E3;
+    mitigated round 8): the unconditional BEGIN means a decorated
+    method that ends up only reading (a guard-clause early return)
+    now takes the RESERVED lock and can die 'database is locked'
+    where it previously succeeded as a read. In practice the window
+    does not exist outside an update: the updater's migration
+    subprocess holds the write lock only while the fence is active
+    (step 7, after the fence is set at step 5), and while the fence
+    is active every Store write is refused at the pre-check and never
+    reaches this BEGIN -- and the drain, the only other cross-process
+    writer, is 60 s bounded and also runs fenced. The residual case
+    needs an external process holding the write lock past the busy
+    timeout with no fence up at all (a long migration script, a
+    backup tool, an admin CLI). Rather than deferring the BEGIN to
+    the first write -- which would reopen the admission race -- the
+    BEGIN runs with a raised busy timeout
+    (:data:`_FENCED_BEGIN_BUSY_TIMEOUT_MS`), so the call waits out
+    a slow holder instead of failing, and still fails when the
+    holder never releases. Pinned by
+    ``test_decorated_early_return_under_contention`` (waits out a
+    short holder now) and ``test_begin_waits_past_raised_busy_bound``
+    (#110 review, round 8: the raised bound is what governs).
 
     Isolation level (#110 review, round 4): the connection keeps
     Python's default ``isolation_level=""`` (implicit transactions),
@@ -365,30 +409,63 @@ def _fenced_call(obj, fn, a, k):
     elif conn is not None:
         if _fence is not None:
             _refuse_if_fenced(_fence)
+        # #110 review, round 8: raise the busy timeout for this BEGIN
+        # (see _FENCED_BEGIN_BUSY_TIMEOUT_MS) and restore it after,
+        # so a read-like decorated call waits out a slow external
+        # holder instead of dying 'database is locked' at 30 s. The
+        # raise is best-effort: if the PRAGMA itself fails, the BEGIN
+        # below still runs with the connection's own timeout.
+        _prev_busy = None
         try:
-            conn.execute("BEGIN IMMEDIATE")
-        except sqlite3.OperationalError as exc:
-            msg = str(exc)
-            if "cannot start a transaction within a transaction" in msg:
-                # Already in a transaction: a nested decorated call whose
-                # outer call already synchronized; join its transaction.
-                pass
-            elif "database is locked" in msg:
-                # #110 review: another connection (e.g. the updater's
-                # migration subprocess) held the write lock past the busy
-                # timeout. If the fence is up, refuse cleanly (503 with
-                # retry guidance) instead of surfacing a 500; otherwise
-                # the database is genuinely busy, so re-raise.
-                if _fence is not None:
-                    _refuse_if_fenced(_fence)
-                raise
+            try:
+                _prev_busy = conn.execute(
+                    "PRAGMA busy_timeout").fetchone()[0]
+                conn.execute(
+                    "PRAGMA busy_timeout = "
+                    f"{_FENCED_BEGIN_BUSY_TIMEOUT_MS}")
+            except sqlite3.Error:
+                _prev_busy = None
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                msg = str(exc)
+                if "cannot start a transaction within a transaction" in msg:
+                    # Already in a transaction: a nested decorated call whose
+                    # outer call already synchronized; join its transaction.
+                    pass
+                elif "database is locked" in msg:
+                    # #110 review: another connection (e.g. the updater's
+                    # migration subprocess) held the write lock past the busy
+                    # timeout. If the fence is up, refuse cleanly (503 with
+                    # retry guidance) instead of surfacing a 500; otherwise
+                    # the database is genuinely busy, so re-raise.
+                    if _fence is not None:
+                        _refuse_if_fenced(_fence)
+                    raise
+                else:
+                    raise
             else:
-                raise
-        else:
-            opened = True
-            changes_before = conn.total_changes
-            if _fence is not None:
-                _refuse_if_fenced(_fence, conn)
+                opened = True
+                # #110 review, round 8 (storage/base.py, review-o-tron
+                # Low): the invariant behind this comparison -- no
+                # other thread can commit on this connection between
+                # this read and the post-call check -- holds ONLY
+                # because the decorator holds self._lock (an RLock) for
+                # the whole call. If a decorated method ever runs
+                # without the store lock (or a connection is ever
+                # shared across stores), a concurrent commit would
+                # advance total_changes and leave an empty transaction
+                # open, leaking the RESERVED lock.
+                changes_before = conn.total_changes
+                if _fence is not None:
+                    _refuse_if_fenced(_fence, conn)
+        finally:
+            if _prev_busy is not None:
+                try:
+                    conn.execute(
+                        f"PRAGMA busy_timeout = {int(_prev_busy)}")
+                except sqlite3.Error:
+                    pass
     try:
         result = fn(obj, *a, **k)
     except BaseException:
@@ -417,11 +494,14 @@ def _rolls_back(fn):
     is imported here, never at module top: storage/base.py must not
     import the updater package at import time) and fail-open only when
     the fence module itself cannot be imported at all. Boot-time
-    schema/heal writes are exempt (``self._fence_exempt``, set while
-    Store.__init__ runs _create_schema): a restarted server must be
-    able to heal its own interrupted turns or it can never pass its
-    health check, and the heals are idempotent, so a rollback that
-    reverts them loses nothing -- the next boot re-heals.
+    schema/heal writes are exempt (``self._fence_exempt_local.active``,
+    set on the __init__ thread only while Store.__init__ runs
+    _create_schema): a restarted server must be able to heal its own
+    interrupted turns or it can never pass its health check, and the
+    heals are idempotent, so a rollback that reverts them loses
+    nothing -- the next boot re-heals. Thread-local (#110 review,
+    round 8): a shared flag would let another thread's decorated
+    write bypass the fence while __init__ was still running.
 
     The whole write runs under ``self._lock`` (an RLock: the methods
     re-acquire it for their own SQL, and ``session_user`` calls
@@ -433,7 +513,12 @@ def _rolls_back(fn):
 
     @functools.wraps(fn)
     def inner(self, *a, **k):
-        if getattr(self, "_fence_exempt", False):
+        # #110 review, round 8: thread-local -- only the __init__ thread
+        # is exempt, and only while it runs _create_schema. A missing
+        # local (an object that never ran Store.__init__) reads as
+        # not-exempt, never as exempt.
+        if getattr(getattr(self, "_fence_exempt_local", None),
+                   "active", False):
             try:
                 return fn(self, *a, **k)
             except BaseException:

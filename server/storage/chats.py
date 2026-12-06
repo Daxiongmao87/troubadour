@@ -115,7 +115,8 @@ class ChatsMixin:
         return self.chat_get(user_id, cur.lastrowid)
 
     @_rolls_back
-    def chat_create(self, user_id, title, kind="side", internal=False):
+    def chat_create(self, user_id, title, kind="side", internal=False,
+                    _commit=True):
         """A new chat owned by ``user_id`` -- never an anchor.
 
         gh #64: the default was ``main``, a stamp meaning "this row
@@ -124,12 +125,20 @@ class ChatsMixin:
         :meth:`create_user` and :meth:`assistant_chat` through
         :meth:`_insert_chat`, so no caller can hand a second
         ``assistant`` row into existence through this door.
+
+        ``_commit=False`` (#110 review, round 8, Codex P1) lets a
+        caller compose this insert into its own transaction -- see
+        ``ProjectsMixin.project_add``: a nested commit releases the
+        SQLite write lock, so a fence set after it can snapshot
+        between the chat and the project insert and revert the
+        acknowledged project on rollback.
         """
         if kind not in CHAT_KINDS:
             raise StoreError(f"unknown chat kind {kind!r}")
         if kind == "assistant":
             raise StoreError("the assistant anchor is not created here")
-        return self._insert_chat(user_id, title, kind, internal=internal)
+        return self._insert_chat(user_id, title, kind, internal=internal,
+                                 _commit=_commit)
 
     @_rolls_back
     def internal_channel(self, user_id, title="Scheduled tasks"):
@@ -295,15 +304,23 @@ class ChatsMixin:
             self._conn.commit()
             return True
 
-    def assistant_chat(self, user_id):
+    def assistant_chat(self, user_id, _commit=True):
         """The anchored main chat (gh #48). One per user; created on
-        demand so a read between migration steps never fails."""
+        demand so a read between migration steps never fails.
+
+        ``_commit=False`` (#110 review, round 8, Codex P1) composes
+        the anchor insert into the caller's transaction -- see
+        ``ProjectsMixin.project_add``: a nested commit mid-method
+        releases the SQLite write lock and breaks the fence's
+        drain synchronization for the caller's later writes.
+        """
         row = self._conn.execute(
             "SELECT id FROM chats WHERE user_id = ? AND kind = "
             "'assistant' ORDER BY id LIMIT 1", (user_id,)).fetchone()
         if row:
             return row["id"]
-        return self._insert_chat(user_id, ANCHOR_TITLE, "assistant")["id"]
+        return self._insert_chat(user_id, ANCHOR_TITLE, "assistant",
+                                 _commit=_commit)["id"]
 
     def is_fresh(self, user_id):
         """First-login state (gh #48): no HUMAN turn anywhere and an

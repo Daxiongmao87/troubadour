@@ -113,7 +113,18 @@ def pid_alive(pid: int | None) -> bool:
             if raw and "apply_update.py" not in raw:
                 return False
         except OSError:
-            pass
+            # #110 review, round 8: a cmdline that exists but cannot be
+            # read is more consistent with a stale/recycled pid than
+            # with a live updater child -- the child runs as the same
+            # service user, so its cmdline is readable; a recycled pid
+            # belonging to another user (ptrace/SELinux restrictions,
+            # or a race where the process exits mid-read) is not ours.
+            # The old fall-through returned True and kept the fence
+            # active for its full TTL on exactly that pid.
+            log.warning(
+                "write fence pid check: /proc/%s/cmdline exists but "
+                "cannot be read; treating pid as stale", int(pid))
+            return False
     elif not Path("/proc").is_dir():
         # /proc itself is absent (non-Linux): the cmdline check above
         # cannot run, so only the bare kill(pid, 0) above stands -- and
@@ -340,11 +351,13 @@ def write_fence_active() -> dict | None:
     An existing fence file that cannot be read or parsed is treated as
     ACTIVE (see :func:`_corrupt_fence_active`): failing open would
     silently re-admit writes exactly when something has already gone
-    wrong. No caching: a cached "no fence" could admit a write after
-    the snapshot was taken (the drain is the only synchronization), so
-    every check reads the file. The pid check runs before the state
-    read: a dead updater child makes the fence stale without a second
-    file read.
+    wrong. A parseable fence with no usable pid is corrupt the same
+    way: liveness cannot be established, so it is active until
+    mtime + TTL rather than deleted as stale. No caching: a cached "no
+    fence" could admit a write after the snapshot was taken (the drain
+    is the only synchronization), so every check reads the file. The
+    pid check runs before the state read: a dead updater child makes
+    the fence stale without a second file read.
     """
     p = write_fence_path()
     if not p.is_file():
@@ -360,7 +373,22 @@ def write_fence_active() -> dict | None:
         until = float(fence.get("fence_until") or 0)
     except (TypeError, ValueError):
         return _corrupt_fence_active(p)
-    if not pid_alive(fence.get("pid")):
+    pid = fence.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        # #110 review, round 8 (updater.py:689, review-o-tron Medium):
+        # the reviewer's mechanism was wrong -- a parse failure reaches
+        # _corrupt_fence_active BEFORE this gate (see the returns
+        # above), so torn/unreadable files were never deleted here --
+        # but the parseable-dict hole it named is real: a fence with
+        # no usable pid cannot prove its updater is alive. pid_alive
+        # fails it OPEN (None -> unlink, fence gone) or crashes (a
+        # str pid raises TypeError on `pid <= 0`). The writer always
+        # records an int pid (see set_write_fence), so a pid-less or
+        # mistyped fence is foreign or hand-written: fail closed and
+        # treat it as corrupt, active until mtime + TTL, instead of
+        # deleting it as stale.
+        return _corrupt_fence_active(p)
+    if not pid_alive(pid):
         try:
             p.unlink()
         except OSError:
