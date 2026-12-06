@@ -231,27 +231,33 @@ def _drain_writers(db_path: Path, timeout_s: float = 60.0) -> None:
         conn.close()
 
 
-def _release_fence(state: dict) -> None:
+def _release_fence(state: dict) -> str | None:
     """Release the write fence and record what it covered (#97).
 
     No-op when no fence was set (a failure before step 5). The record
     says what was fenced, for how long, and how many writes were
     refused -- and that refused writes were never applied, so there is
-    nothing spooled to recover.
+    nothing spooled to recover. Returns a warning string when the
+    release did not happen, so the caller can surface it: the rollback
+    handler records it in ``rollback_warnings``; on the success path
+    the warning is already in the job log, where the persisted release
+    record carries it.
     """
-    fence = write_fence.release_write_fence()
+    fence, released = write_fence.release_write_fence()
     if fence is None:
-        return
+        return None
     # #110 review (round 3): a release that cannot remove the file is not
     # a release -- the fence may still be enforced, so do not record a
     # release that did not happen. release_write_fence logs the failure;
-    # the job log carries it where the operator looks.
-    if write_fence.write_fence_path().is_file():
-        _append_log(
-            state,
-            "WARNING: write fence file could not be removed; the fence may "
-            "still be enforced until it expires.")
-        return
+    # the job log carries it where the operator looks. Round 4: the
+    # expire-in-place fallback usually saves this; this branch is only
+    # for a filesystem that refuses both the unlink and the overwrite.
+    if not released:
+        warning = (
+            "WARNING: write fence file could not be removed or expired; "
+            "the fence may still be enforced until it expires.")
+        _append_log(state, warning)
+        return warning
     state["write_fence"] = {
         "fenced_at": fence.get("fenced_at"),
         "released_at": time.time(),
@@ -262,6 +268,7 @@ def _release_fence(state: dict) -> None:
     # job never inherits a stale count even if it releases without
     # re-entering step 5 (a retry wrapper or partial resume).
     write_fence.clear_refused_writes()
+    return None
 
 
 def _finish_success(state: dict, tag: str) -> None:
@@ -289,6 +296,17 @@ def _finish_success(state: dict, tag: str) -> None:
     _append_log(state, f"Update succeeded ({tag})")
     updater.write_state(state)
     _release_fence(state)
+    # #110 review, round 4 (Codex P2): _release_fence records the fence
+    # window and refusal count in the in-memory state only -- persist
+    # the release record, so /api/system/updates can show how long
+    # writes were paused and how many were refused. A failure here is
+    # bookkeeping only: the update already succeeded and the fence is
+    # down, so it must never raise into the rollback handler.
+    try:
+        updater.write_state(state)
+    except Exception as exc:  # noqa: BLE001 - bookkeeping only
+        _append_log(state,
+                    f"could not persist write-fence release record: {exc}")
 
 
 def _expired_fence_restore_decision(state: dict, job_id: str,
@@ -352,9 +370,16 @@ def _fence_bounded_health_timeout(health_timeout: float,
     timeout past the fence's expiry, writes acknowledged after expiry
     would be reverted by the rollback's snapshot restore (Codex P1 on
     #110). The cap leaves the rollback reserve above, so a health
-    failure still rolls back while fenced; when the fence has already
-    expired the wait is skipped and the rollback guard refuses the
-    restore instead.
+    failure still rolls back while fenced.
+
+    When the fence has ALREADY expired, the cap no longer applies
+    (#110 review, round 4): there is no rollback reserve left to
+    protect -- a rollback from here already takes the expired-fence
+    path and skips the restore -- so the full configured timeout is
+    returned. The old 0.0 return was floored to 1 s by _wait_health,
+    which failed a healthy-but-slow server (one that needs more than a
+    second to come up after the restart) into exactly that worst
+    rollback: code reverted, database left migrated.
     """
     if not fence:
         return health_timeout
@@ -364,7 +389,7 @@ def _fence_bounded_health_timeout(health_timeout: float,
         return health_timeout
     remaining = until - time.time() - _FENCE_ROLLBACK_RESERVE_S
     if remaining <= 0:
-        return 0.0
+        return health_timeout
     return min(health_timeout, remaining)
 
 
@@ -806,7 +831,12 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         # DB restore -- a write landing between release and restore
         # would be reverted by it. Writes refused during the update were
         # never applied, and the record in state says how many there were.
-        _release_fence(state)
+        # A release that did not happen (unlink AND expire-in-place both
+        # failed) is disclosed in rollback_warnings, so the operator
+        # knows to remove the file by hand (#110 review, round 4).
+        release_warning = _release_fence(state)
+        if release_warning is not None:
+            rollback_warnings.append(release_warning)
         if (restarted or db_mutated) and restart_cmd:
             try:
                 rb_rc = _run_cmd(shlex.split(restart_cmd), repo, timeout=60)

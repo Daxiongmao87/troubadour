@@ -10,10 +10,13 @@ server/db.py, so there is no import cycle.
 import functools
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import sqlite3
 import time
+
+log = logging.getLogger("troubadour.storage.base")
 
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -270,7 +273,50 @@ def _fenced_call(obj, fn, a, k):
       whose own body writes without committing, one commits through its
       delegate, one runs boot-exempt, and the remaining two do
       single-INSERT / UPDATE-only DML. Pinned by
-      ``test_fenced_call_leave_open_shapes``.
+      ``test_fenced_call_leave_open_shapes`` and, for real methods,
+      ``test_fenced_call_real_method_shapes`` (#110 review, round 4).
+
+    Cross-process contention, re-examined (#110 review, round 4, E3):
+    the unconditional BEGIN means a decorated method that ends up only
+    reading (a guard-clause early return) now takes the RESERVED lock
+    and can die 'database is locked' where it previously succeeded as
+    a read. In practice the window does not exist outside an update:
+    the updater's migration subprocess holds the write lock only while
+    the fence is active (step 7, after the fence is set at step 5),
+    and while the fence is active every Store write is refused at the
+    pre-check and never reaches this BEGIN -- and the drain, the only
+    other cross-process writer, is 60 s bounded and also runs fenced.
+    The residual case needs an external process holding the write lock
+    past the 30 s busy timeout with no fence up at all. That behaviour
+    is pinned by ``test_decorated_early_return_under_contention``
+    rather than changed: deferring the BEGIN to the first write would
+    reopen the admission race this function closes.
+
+    Isolation level (#110 review, round 4): the connection keeps
+    Python's default ``isolation_level=""`` (implicit transactions),
+    and the explicit BEGIN above is still safe -- it runs before
+    ``fn()`` does any DML, while no transaction is open. A SELECT
+    never opens one, and DML sets ``in_transaction``, so the guard
+    catches every already-open transaction (verified directly against
+    SQLite: a second BEGIN raises "cannot start a transaction within a
+    transaction", which is why the guard exists). The one decorated
+    method whose body issues its own BEGIN, ``_migrate_feed_posts``,
+    runs fence-exempt from ``_create_schema`` during ``Store.__init__``,
+    so it never meets this BEGIN. Pinned by
+    ``test_begin_immediate_isolation_level``.
+
+    Already-open transactions (#110 review, round 4, High): when
+    ``conn.in_transaction`` is already true -- a nested decorated call,
+    or a transaction a decorated method left open for its caller --
+    this call joins it instead of taking its own BEGIN, and the
+    post-transaction re-check is skipped with it. That is closed by
+    the drain, not by this function: an open write transaction holds
+    the RESERVED lock (the only BEGINs in the codebase are BEGIN
+    IMMEDIATE, and DML under the default isolation level opens one
+    too), so the updater's drain cannot succeed while it is open --
+    the snapshot cannot be taken under it, and the write either
+    commits before the snapshot or the drain times out and the update
+    fails. Pinned by ``test_open_transaction_blocks_drain``.
     """
     try:
         from server import write_fence as _fence
@@ -281,8 +327,23 @@ def _fenced_call(obj, fn, a, k):
     conn = None
     try:
         conn = obj._conn
-    except Exception:  # noqa: BLE001 - no connection, run unfenced
-        conn = None
+    except Exception as exc:  # noqa: BLE001 - fail closed, never unfenced
+        # #110 review, round 4 (storage/base.py, review-o-tron High):
+        # a connection that cannot be acquired must not silently
+        # disable enforcement -- the write below would run with no
+        # BEGIN and no post-transaction re-check. When a fence is
+        # active the write is refused with the actionable error (it
+        # would have been refused anyway); otherwise the original
+        # failure is raised, so the write fails loudly instead of
+        # running unfenced. In practice fn() would raise the same
+        # error on its first DB access, but a method that returns
+        # before touching the DB, or swallows the error, must not slip
+        # through.
+        log.error("could not acquire the store connection for a fenced "
+                  "write: %s", exc)
+        if _fence is not None:
+            _refuse_if_fenced(_fence)
+        raise
     opened = False
     changes_before = None
     if conn is not None and not conn.in_transaction:

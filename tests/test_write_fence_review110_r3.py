@@ -169,12 +169,20 @@ def test_success_state_persisted_before_fence_release() -> None:
         state: dict = {"job_id": "job-success", "logs": []}
         mod._finish_success(state, "v1.1.0")
         check("success record is written before the fence is released",
-              calls == ["write_state", "release"], f"calls={calls}")
+              calls == ["write_state", "release", "write_state"],
+              f"calls={calls}")
         check("fence file is gone after a successful finish",
               not write_fence.write_fence_path().is_file())
         check("success state is persisted",
               updater.read_state().get("status") == "succeeded",
               f"state={updater.read_state().get('status')}")
+        check("release record is persisted with the success state "
+              "(#110 review, round 4, Codex P2)",
+              bool((updater.read_state().get("write_fence") or {}).get(
+                  "fenced_at"))
+              and bool((updater.read_state().get("write_fence") or {}).get(
+                  "released_at")),
+              f"write_fence={updater.read_state().get('write_fence')}")
 
         # A transient write_state failure must leave the fence up, so a
         # rollback restores while writes are still refused.
@@ -276,7 +284,13 @@ def test_expired_fence_rollback_archives_live_db() -> None:
 def test_release_fence_logs_when_unlink_fails() -> None:
     """#110 review, round 3 (write_fence.py, review-o-tron): a release
     that cannot remove the fence file says so loudly -- the operator
-    must know the fence may still be enforced."""
+    must know the fence may still be enforced.
+
+    Round 4: the release now falls back to expiring the file in place,
+    so a failed unlink no longer leaves the fence enforced for up to
+    20 minutes past the update -- the file survives, but with an
+    expired fence_until, and the next fence check treats it as stale.
+    """
     tmp = Path(tempfile.mkdtemp(prefix="tbfence-unlink-"))
     upd_dir = tmp / "updates"
     upd_dir.mkdir()
@@ -290,19 +304,30 @@ def test_release_fence_logs_when_unlink_fails() -> None:
     logger.addHandler(handler)
     logger.setLevel(logging.WARNING)
     real_unlink = Path.unlink
+    live = _live_fence_pid()
     try:
-        write_fence.set_write_fence("job-unlink", pid=os.getpid())
+        # A live stand-in pid, so the fence is active for the pid leg
+        # and only the expired fence_until can clear it.
+        _set_fence(upd_dir, "job-unlink", live.pid)
         Path.unlink = lambda self, missing_ok=False: (_ for _ in ()).throw(
             OSError("read-only filesystem"))
-        write_fence.release_write_fence()
-        check("failed release logs loudly",
+        fence, released = write_fence.release_write_fence()
+        check("failed unlink still logs loudly",
               any("could not be removed" in r.getMessage()
                   for r in records),
               f"records={[r.getMessage() for r in records]}")
-        check("fence file survives the failed unlink",
-              write_fence.write_fence_path().is_file())
+        check("failed unlink is saved by the expire-in-place fallback",
+              released is True, f"released={released}")
+        check("fence file survives the failed unlink, but expired",
+              write_fence.write_fence_path().is_file()
+              and write_fence.write_fence_active() is None)
     finally:
         Path.unlink = real_unlink
+        live.terminate()
+        try:
+            live.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            live.kill()
         logger.removeHandler(handler)
         logger.setLevel(old_level)
         write_fence.release_write_fence()

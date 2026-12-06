@@ -502,8 +502,12 @@ def test_fence_bounded_health_timeout() -> None:
     check("short timeout is not raised by the cap",
           mod._fence_bounded_health_timeout(30.0, fence) == 30.0)
     expired = {"job_id": "j", "fence_until": time.time() - 10}
-    check("expired fence -> health wait skipped",
-          mod._fence_bounded_health_timeout(30.0, expired) == 0.0)
+    check("expired fence -> full timeout, not a 1 s stub "
+          "(#110 review, round 4: the fence is already gone, so there "
+          "is no rollback reserve left to protect and the old 0.0 "
+          "return failed healthy-but-slow servers into the worst "
+          "rollback)",
+          mod._fence_bounded_health_timeout(30.0, expired) == 30.0)
 
 
 class _RecordingHub:

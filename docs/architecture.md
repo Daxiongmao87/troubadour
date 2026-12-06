@@ -250,7 +250,12 @@ instead of failing the request, retrying the touch once the fence lifts.
 A message that arrives while the fence is active is refused at once, not
 queued: a queued message would vanish on a service restart with no
 refusal, or run once the fence lifts despite being submitted during the
-refusal window. A durable spool-and-replay queue across a server restart
+refusal window. A message admitted just before the fence was set is
+refused when its turn starts -- the queue drain re-checks the fence at
+dequeue, and the turn start re-checks it before the echo row -- but if
+the fence has already lifted by then the turn runs: that message was
+submitted before the fence existed, so it was never in the refusal
+window, and the update is complete or rolled back. A durable spool-and-replay queue across a server restart
 (ordering, conflicts, expiry) was judged a larger build than the
 guarantee needs.
 The bound is 20 minutes (dependencies 300 s + migrations 120 s + Android

@@ -31,8 +31,17 @@ log = logging.getLogger("troubadour.write_fence")
 
 #: Fence files already warned about as unreadable, keyed by
 #: (mtime_ns, size): one warning per distinct file, not one per write
-#: (the fence check runs on every Store write).
-_WARNED_CORRUPT: set[tuple[int, int]] = set()
+#: (the fence check runs on every Store write). An insertion-ordered
+#: dict used as a set, capped (see :func:`_note_corrupt_fence`): a
+#: pathological stream of distinct corrupt files must not grow it
+#: without bound for the process lifetime (#110 review, round 4).
+_WARNED_CORRUPT_MAX = 100
+_WARNED_CORRUPT: dict[tuple[int, int], None] = {}
+
+#: Whether the non-Linux pid-check warning has been logged already
+#: (#110 review, round 4): pid_alive runs on every Store write, so a
+#: platform warning must fire once per process, not once per write.
+_WARNED_NO_PROC = False
 
 #: Bound on the write fence (#97): dependencies (300 s) + migrations (120 s)
 #: + Android build (600 s) + restart (60 s) + health (30 s) + margin.
@@ -59,6 +68,22 @@ def _state_path() -> Path:
     return updater.state_path()
 
 
+def _note_corrupt_fence(key: tuple[int, int]) -> bool:
+    """Remember one corrupt fence file for once-only warnings (#110 r4).
+
+    True when this file has not been warned about yet. The remembered
+    set is capped at :data:`_WARNED_CORRUPT_MAX` entries, evicting the
+    oldest first: the key is (mtime_ns, size), so a stream of distinct
+    corrupt files would otherwise grow it without bound.
+    """
+    if key in _WARNED_CORRUPT:
+        return False
+    if len(_WARNED_CORRUPT) >= _WARNED_CORRUPT_MAX:
+        _WARNED_CORRUPT.pop(next(iter(_WARNED_CORRUPT)))
+    _WARNED_CORRUPT[key] = None
+    return True
+
+
 def pid_alive(pid: int | None) -> bool:
     """True when ``pid`` is a live ``apply_update.py`` process.
 
@@ -69,7 +94,9 @@ def pid_alive(pid: int | None) -> bool:
     belonging to an unrelated process would then keep the fence active
     until its TTL expiry. Troubadour deploys on Linux (see the
     Dockerfile); a porter to another OS must teach this function the
-    local equivalent before relying on the fence.
+    local equivalent before relying on the fence. The fallback warns
+    once per process when ``/proc`` is unavailable (#110 review,
+    round 4), so the weak check is visible instead of silent.
     """
     if not pid or pid <= 0:
         return False
@@ -87,6 +114,17 @@ def pid_alive(pid: int | None) -> bool:
                 return False
         except OSError:
             pass
+    elif not Path("/proc").is_dir():
+        # /proc itself is absent (non-Linux): the cmdline check above
+        # cannot run, so only the bare kill(pid, 0) above stands -- and
+        # a recycled pid keeps the fence until its TTL. Warn once.
+        global _WARNED_NO_PROC
+        if not _WARNED_NO_PROC:
+            _WARNED_NO_PROC = True
+            log.warning(
+                "write fence pid check is weak on this platform: /proc "
+                "is unavailable, so a recycled pid may keep the fence "
+                "active until its TTL expiry; Troubadour deploys on Linux")
     return True
 
 
@@ -99,21 +137,41 @@ def _refused_counter_path() -> Path:
     return _update_dir() / "write-fence-refused.json"
 
 
-def _read_state_raw() -> dict:
+def _read_state_raw() -> dict | None:
     """state.json as it stands, with no reconciliation.
 
     ``updater.read_state()`` may rewrite an interrupted job; the fence
     check runs on every Store write and must never mutate job state as
-    a side effect.
+    a side effect. Returns None when the file is absent, unreadable, or
+    not a dict: the job state is UNKNOWN, which callers must not read
+    as a finished job (#110 review, round 4, Codex P1 -- an unreadable
+    state.json used to read as ``{}``, so a healthy unexpired fence
+    with a live updater pid was deleted as stale and a later Store
+    write could be reverted by the updater's snapshot restore).
     """
     p = _state_path()
     if not p.is_file():
-        return {}
+        return None
     try:
         st = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-    return st if isinstance(st, dict) else {}
+        return None
+    return st if isinstance(st, dict) else None
+
+
+def _job_status_finished() -> bool:
+    """True only when state.json parses AND says the job finished.
+
+    Unknown state (missing, unreadable, or a dict with no status) is
+    NOT finished: the fence is retained until its pid dies or its TTL
+    expires. Only an explicitly finished status -- succeeded,
+    rolled_back, failed, interrupted -- makes a fence stale.
+    """
+    st = _read_state_raw()
+    if st is None:
+        return False
+    status = st.get("status")
+    return status is not None and status not in _WRITE_FENCE_JOB_STATUSES
 
 
 def write_fence_max_minutes() -> int:
@@ -144,11 +202,56 @@ def set_write_fence(job_id: str, *, pid: int | None = None) -> dict:
     return fence
 
 
-def release_write_fence() -> dict | None:
-    """Remove the write fence, returning the fence that was set (if any)."""
+def _expire_fence_file(p: Path, fence: dict | None) -> bool:
+    """Overwrite the fence file with an expired fence_until (#110 r4).
+
+    The release fallback when the unlink fails (read-only fs,
+    permission error): a file the updater cannot delete can usually
+    still be replaced -- the rename needs directory write permission,
+    not file write permission -- and an expired fence_until makes the
+    next :func:`write_fence_active` call treat the file as stale and
+    remove it. Without this the fence stayed enforced for up to 20
+    minutes past the update with no UI indication. True when the file
+    now holds an expired fence; False when even the overwrite failed
+    (then the release genuinely did not happen).
+    """
+    try:
+        mtime = p.stat().st_mtime
+    except OSError:
+        mtime = time.time()
+    expired = dict(fence) if isinstance(fence, dict) else {}
+    expired["fenced_at"] = expired.get("fenced_at") or mtime
+    expired["fence_until"] = time.time() - 1
+    expired["reason"] = ("write fence expired by a release whose "
+                         "unlink failed")
+    expired.setdefault("job_id", "unknown")
+    expired.setdefault("pid", None)
+    tmp = p.parent / f".{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_text(json.dumps(expired, indent=2), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, p)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def release_write_fence() -> tuple[dict | None, bool]:
+    """Remove the write fence, returning ``(fence, released)``.
+
+    ``fence`` is the fence that was set, or None when no fence file
+    existed (or it could not be parsed). ``released`` is False only
+    when the file is still enforceable after every removal attempt --
+    then the caller must not record a release that did not happen (see
+    ``_release_fence`` in scripts/apply_update.py).
+    """
     p = write_fence_path()
     if not p.is_file():
-        return None
+        return None, True
     try:
         fence = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -157,15 +260,22 @@ def release_write_fence() -> dict | None:
         p.unlink()
     except OSError:
         pass
-    # #110 review (round 3): a release that cannot remove the file is
-    # not a release -- say so loudly, so the operator knows the fence
-    # may still be enforced until it expires. Callers must not record a
-    # release that did not happen (see _release_fence).
+    fence_out = fence if isinstance(fence, dict) else None
     if p.is_file():
+        if _expire_fence_file(p, fence_out):
+            log.warning(
+                "write fence file could not be removed; expired it in "
+                "place: %s", p)
+            return fence_out, True
+        # #110 review (round 3): a release that cannot remove the file is
+        # not a release -- say so loudly, so the operator knows the fence
+        # may still be enforced until it expires. Callers must not record a
+        # release that did not happen (see _release_fence).
         log.warning(
             "write fence file could not be removed: %s -- the fence may "
             "still be enforced until it expires", p)
-    return fence if isinstance(fence, dict) else None
+        return fence_out, False
+    return fence_out, True
 
 
 def _corrupt_fence_active(p: Path) -> dict | None:
@@ -187,18 +297,15 @@ def _corrupt_fence_active(p: Path) -> dict | None:
     until = mtime + WRITE_FENCE_MAX_MINUTES * 60
     now = time.time()
     stale = until <= now
-    if not stale:
-        status = _read_state_raw().get("status")
-        if status is not None and status not in _WRITE_FENCE_JOB_STATUSES:
-            stale = True
+    if not stale and _job_status_finished():
+        stale = True
     if stale:
         try:
             p.unlink()
         except OSError:
             pass
         return None
-    if key is not None and key not in _WARNED_CORRUPT:
-        _WARNED_CORRUPT.add(key)
+    if key is not None and _note_corrupt_fence(key):
         log.warning(
             "write fence file %s is unreadable; treating the fence as "
             "active until %.0f", p, until)
@@ -220,7 +327,11 @@ def write_fence_active() -> dict | None:
     that set it is still alive. An expired fence, a fence for a finished
     job, or one whose child died is stale and ignored -- the TTL bounds
     it even if the pid were reused. Expired/stale fences are removed
-    opportunistically so a later update starts clean.
+    opportunistically so a later update starts clean. A job whose state
+    cannot be read (state.json missing or corrupt) is NOT finished:
+    only an explicitly finished status makes a fence stale (#110
+    review, round 4, Codex P1), so the fence is retained until its pid
+    dies or its TTL expires.
 
     An existing fence file that cannot be read or parsed is treated as
     ACTIVE (see :func:`_corrupt_fence_active`): failing open would
@@ -254,7 +365,7 @@ def write_fence_active() -> dict | None:
     stale = (
         until <= now
         or not fence.get("job_id")
-        or _read_state_raw().get("status") not in _WRITE_FENCE_JOB_STATUSES
+        or _job_status_finished()
     )
     if stale:
         try:

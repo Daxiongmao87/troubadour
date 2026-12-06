@@ -104,13 +104,12 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
                 if qid is None:
                     self._qid += 1
                     qid = self._qid
-                # #97 (Codex P2 on #110): a message that arrives while
-                # the fence is active is refused now, not queued: a
-                # queued message would vanish on a service restart with
-                # no refusal, or run once the fence lifts despite being
-                # submitted during the refusal window. Anything admitted
-                # just before the fence was set is still refused when
-                # its turn starts (see _start_turn_guarded).
+                # #97 (Codex P2 on #110): a message arriving while the
+                # fence is active is refused now, not queued -- a queued
+                # message would vanish on restart with no refusal, or
+                # run once the fence lifts despite being submitted during
+                # the refusal window. Anything admitted just before the
+                # fence was set is refused when its turn starts (_release).
                 refusal = self._fence_refusal()
                 if refusal is None:
                     item = {"qid": qid, "user_id": user_id,
@@ -227,6 +226,12 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
             payload["qid"] = qid
         if attachments:
             payload["attachments"] = attachments
+        # #110 review, round 4: re-check the fence before the echo-row
+        # emit -- the fence may have been set after the submit-time
+        # check. The echo-row write would refuse anyway; this keeps the
+        # refusal at the turn boundary.
+        if (refusal := self._fence_refusal()) is not None:
+            raise refusal
         self.emit(chat_id, "user_message", payload)
         if source == "user" and chat["title"] == "New chat":
             # gh #45: an attachment-only turn has no first line to name
@@ -491,6 +496,19 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
         if chat is None:
             self._release(chat_id)
             return
+        # #110 review, round 4: re-check the fence when the queued
+        # message dequeues -- the echo-row write would refuse it too,
+        # but this keeps the refusal marked queued and does not depend
+        # on the append path. A lifted fence lets the turn run. Runs
+        # before the paused branch, whose stored error would itself be
+        # refused while fenced.
+        refusal = self._fence_refusal()
+        if refusal is not None:
+            try:
+                self.emit_write_fenced(chat_id, refusal, qid=nxt["qid"], queued=True)
+            except Exception:  # the hub must not strand the chat
+                log.exception("could not deliver fence refusal")
+            return self._release(chat_id)
         if self.store.paused(nxt["user_id"]):
             # gh #39: paused mid-turn - queued messages do not run.
             self.emit(chat_id, "unqueued", {"qid": nxt["qid"]})
