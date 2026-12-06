@@ -35,7 +35,11 @@ jobs:
         # fixture passwords under tests/: a new secret planted under tests/
         # must still fail, and a fixture password outside tests/ must too.
         # `gitleaks` is on PATH here: the gitleaks-action step above installs
-        # it. This step tests the committed .gitleaks.toml with that binary.
+        # it. This coupling is intentional — the action's README does not
+        # promise to provision the binary on PATH, so re-verify this step
+        # when bumping gitleaks/gitleaks-action; the `command -v` guard
+        # below fails loudly instead of silently passing if it changes.
+        # This step tests the committed .gitleaks.toml with that binary.
         run: |
           set -euo pipefail
           command -v gitleaks >/dev/null || { echo "gitleaks not on PATH after the gitleaks-action step"; exit 1; }
