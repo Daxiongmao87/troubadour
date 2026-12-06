@@ -27,6 +27,21 @@ log = logging.getLogger("troubadour.fanout")
 USER_WIDE = {"identity_updated"}
 
 
+def _logsafe(value) -> str:
+    """An id in a form that is safe to put in a log line.
+
+    CodeQL flags interpolating a caller-supplied value into a log entry
+    (log injection: the value could carry a newline and forge a second
+    line). ``int()`` is the sanitizer rather than a suppression -- chat and
+    user ids are integers everywhere in this codebase, so nothing a reader
+    needs is lost, and a value that is not an integer cannot resolve a chat
+    either, so it is reported as such instead of being echoed."""
+    try:
+        return str(int(value))
+    except (TypeError, ValueError):
+        return "<not-an-id>"
+
+
 def user_of(store, chat_id: int) -> int | None:
     """Whose chat this is, or None if there is no such chat.
 
@@ -37,7 +52,8 @@ def user_of(store, chat_id: int) -> int | None:
     try:
         return store.chat_owner(chat_id)
     except Exception:  # noqa: BLE001 - a lost frame beats a lost turn
-        log.exception("identity fan-out: could not resolve chat %s", chat_id)
+        log.exception("identity fan-out: could not resolve chat %s",
+                      _logsafe(chat_id))
         return None
 
 
@@ -58,7 +74,8 @@ def publish_user(store, hub, user_id, frame: dict) -> int:
     try:
         chats = store.chats_list(user_id, include_internal=True)
     except Exception:  # noqa: BLE001 - a lost frame beats a lost turn
-        log.exception("identity fan-out: could not list chats for %s", user_id)
+        log.exception("identity fan-out: could not list chats for %s",
+                      _logsafe(user_id))
         return 0
     sent = 0
     for c in chats:

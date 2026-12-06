@@ -198,6 +198,25 @@ except Exception as exc:  # noqa: BLE001
     check("store.chat_owner() on a missing chat returns None", False,
           repr(exc))
 
+# --- the log fields are ids, not free text (CodeQL: log injection) ----------
+from server import fanout  # noqa: E402
+
+try:
+    check("_logsafe keeps an integer id readable",
+          fanout._logsafe(7) == "7" and fanout._logsafe("42") == "42",
+          f"{fanout._logsafe(7)!r} {fanout._logsafe('42')!r}")
+    check("_logsafe cannot forge a second log line",
+          "\n" not in fanout._logsafe("1\nERROR forged")
+          and fanout._logsafe(["x"]) == "<not-an-id>",
+          repr(fanout._logsafe("1\nERROR forged")))
+    check("publish_user with no audience sends nothing",
+          fanout.publish_user(deps.store, deps.hub, None,
+                              {"type": "identity_updated"}) == 0, "")
+except Exception as exc:  # noqa: BLE001
+    check("_logsafe keeps an integer id readable", False, repr(exc))
+    check("_logsafe cannot forge a second log line", False, repr(exc))
+    check("publish_user with no audience sends nothing", False, repr(exc))
+
 for c in (sock_x, sock_y, sock_bela):
     try:
         c.close()
