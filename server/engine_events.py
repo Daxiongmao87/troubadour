@@ -43,14 +43,22 @@ class EngineEventsMixin:
         return row
 
     def emit_write_fenced(self, chat_id: int, exc: WriteFencedError,
-                          qid: int | None = None) -> None:
+                          qid: int | None = None,
+                          queued: bool = False) -> None:
         """Fence refusal as a transient frame, never stored (#97 review).
         Reaches the socket while events_append() refuses every write;
-        carries the retry window and the send's qid."""
+        carries the retry window and the send's qid. ``queued`` marks a
+        follow-up refused at queue admission while another turn is still
+        running: the client must retire only that message's optimistic
+        row, not clear the running turn's busy flag or stream (#110
+        review, Codex P2). A turn refusal carries no such flag.
+        """
         payload = {"text": f"{exc} Retry in about {exc.retry_after_s}s.",
                    "retry_after_s": exc.retry_after_s}
         if qid is not None:
             payload["qid"] = qid
+        if queued:
+            payload["queued"] = True
         self.emit(chat_id, "write_fenced", payload)
 
     def _fence_refusal(self) -> WriteFencedError | None:

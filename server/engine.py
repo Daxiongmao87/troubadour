@@ -120,15 +120,15 @@ class Engine(ProjectSupervisor, EngineEventsMixin):
                 self._busy.add(chat_id)
                 self._stops[chat_id] = threading.Event()
         if refusal is not None:
-            # #110 review (CodeQL 61): the chat id is left out of this log
-            # line -- it is a user-supplied path value, and CodeQL flags
-            # any user-controlled value in a log call. In substance no
-            # injection is possible (chat_id is int-typed, so no newline
-            # can reach the log), but the id adds nothing here: the refusal
-            # is delivered on the socket with full context and counted.
+            # #110 review (CodeQL 61): no chat id in this log line -- it is
+            # a user-supplied path value and CodeQL flags any user-controlled
+            # value in a log call. (Codex P2): mark this a queued-message
+            # refusal, so the client retires only this message's optimistic
+            # row and leaves the running turn's busy flag and stream alone.
             log.info("queued message refused by write fence")
             try:
-                self.emit_write_fenced(chat_id, refusal, qid=qid)
+                self.emit_write_fenced(chat_id, refusal, qid=qid,
+                                       queued=True)
             except Exception:  # the hub must not strand the chat
                 log.exception("could not deliver fence refusal")
             return

@@ -235,6 +235,9 @@ def test_ws_fence_refusal() -> None:
                   f"payload={p}")
             check("refusal carries the send's qid",
                   p.get("qid") == 424242, f"payload={p}")
+            check("turn refusal is not marked queued, so the client "
+                  "clears the dead turn's busy flag and stream",
+                  p.get("queued") is not True, f"payload={p}")
         check("no user_message echo was stored or published",
               not [f for f in frames if f.get("type") == "user_message"],
               f"types={[f.get('type') for f in frames]}")
@@ -555,6 +558,9 @@ def test_queued_message_refused_while_fenced() -> None:
             p = refused[0].get("payload") or {}
             check("refusal carries the send's qid",
                   p.get("qid") == 777, f"payload={p}")
+            check("refusal is marked queued, so the client keeps the "
+                  "running turn's busy flag and stream",
+                  p.get("queued") is True, f"payload={p}")
             check("refusal is transient (never stored)",
                   refused[0].get("id") is None
                   and refused[0].get("seq") is None)
