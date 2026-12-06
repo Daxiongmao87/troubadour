@@ -42,7 +42,15 @@ function announceIdentityChange(from, to) {
     live.setAttribute('aria-live', 'polite');
     document.body.appendChild(live);
   }
-  live.textContent = to ? `My agent is now ${to}` : 'My agent has no name now';
+  /* `to` is what the header now SAYS, fallback included, so a cleared name
+     announces "Assistant" -- the same word the circle carries. There is no
+     "no name" state to announce: an unnamed agent renders as Assistant, and
+     telling a screen-reader user about a state they cannot see would be a
+     status message that contradicts the control's own accessible name. */
+  live.textContent = `My agent is now ${to}`;
+  /* Deterministic heal signal for the suite: the wall-clock wait for an
+     8-second poll is the most timing-sensitive assertion in the repo. */
+  window.__identityHealed = to;
 }
 
 function paintAgentIdentity(name, avatarId) {

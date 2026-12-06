@@ -134,8 +134,16 @@ fix bumps the patch.
   `tests/test_identity_propagation_ui.py` (the issue's acceptance steps:
   repaint without reload, a fresh `/api/me` agreeing with the DB, the avatar
   still matching the DB after a socket reconnect, the announcement, and a
-  saved `/api/me` never repainting the header back to the old identity).
-  Patch.
+  saved `/api/me` never repainting the header back to the old identity, the
+  announcement on the tab that heals only through the poll, one `/api/me` per
+  focus event, and the vanished-chat fallback. The announcement says only what
+  the header actually shows -- an unnamed agent renders as `Assistant`, so
+  there is no separate "no name" state to announce and the branch that claimed
+  otherwise is gone. The heal-on-visible now rides the shell's single
+  `visibilitychange` handler instead of registering a second one.
+  `docs/architecture.md` also prices the poll (one settings-row read per
+  visible surface per tick) so an operator can weigh an `ETag`/304 or a
+  cross-tab debounce instead of rediscovering the cost. Patch.
 - **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
   the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
   its hello, so after a version bump Settings -> Nodes would still show v1.0.0.

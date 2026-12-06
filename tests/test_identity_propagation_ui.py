@@ -90,13 +90,24 @@ def header_state(page):
 
 
 def wait_header(page, want: str, timeout_ms: int):
-    """Poll the header itself: a single frame can be missed, a poll can't."""
-    while True:
-        st = header_state(page)
-        if st["name"] == want or timeout_ms <= 0:
-            return st
-        timeout_ms -= 250
-        page.wait_for_timeout(250)
+    """Wait for the header to show ``want``, deterministically where possible.
+
+    paintAgentIdentity sets ``window.__identityHealed`` on every real repaint,
+    so the wait is a Playwright wait_for_function on that signal instead of a
+    fixed-interval loop -- this suite waits on an 8-second shell poll, and a
+    wall-clock loop is the most CI-contention-sensitive thing in the file.
+    The DOM is then read ONCE and returned, so a failure still reports what is
+    painted (the signal proves the code ran; only the DOM proves the header is
+    right). If the signal never appears the DOM read still runs, so a real
+    regression reports a stale header rather than a TimeoutError.
+    """
+    try:
+        page.wait_for_function(
+            "want => window.__identityHealed === want", arg=want,
+            timeout=timeout_ms)
+    except Exception:  # noqa: BLE001 - the FAIL below carries the real detail
+        pass
+    return header_state(page)
 
 
 def main() -> int:
@@ -196,6 +207,57 @@ def main() -> int:
             check("gh #65 a11y control: the announcement region is not"
                   " painted over the header", bool(live["clipped"]), str(live))
 
+            # The same assertion on the tab that heals EXCLUSIVELY through
+            # the poll: B was already painted by the broadcast frame, so B
+            # alone could be satisfied by the WS handler. C's socket was down
+            # for the whole change, so if C announces, the announcement cannot
+            # be an artefact of the broadcast path -- and a backgrounded phone
+            # is exactly where a screen-reader user needs it.
+            live_c = page_c.evaluate("""() => {
+              const l = document.getElementById('identity-live');
+              return { text: l ? l.textContent : '(no region)',
+                       live: l ? l.getAttribute('aria-live') : null,
+                       n: document.querySelectorAll('#identity-live').length };
+            }""")
+            check("gh #65 a11y on the POLL-healed tab C, not the broadcast"
+                  " path: the change is announced politely",
+                  live_c["live"] == "polite"
+                  and "Vigil" in (live_c["text"] or ""), str(live_c))
+            check("gh #65 a11y: exactly one announcement region per tab",
+                  live_c["n"] == 1, str(live_c))
+
+            # The harm a duplicate handler does is a DUPLICATE REQUEST on
+            # every focus, so that is what is counted. Counting registrations
+            # instead was my first attempt and it returned 2 -- truthfully:
+            # web/updates.js:267 already keeps its own visibilitychange handler
+            # for the update chip, which is nobody's bug. The invariant that
+            # matters is ONE /api/me per focus, independent of how many
+            # unrelated concerns listen. The 8 s pollers are disabled in this
+            # context so the count cannot depend on where a tick lands.
+            ctx_v = browser.new_context(viewport={"width": 1280, "height": 800},
+                                        service_workers="block")
+            ctx_v.add_init_script("""(() => {
+              const orig = window.setInterval;
+              window.setInterval = (fn, ms, ...rest) =>
+                (ms >= 5000 ? 0 : orig(fn, ms, ...rest));
+            })()""")
+            ctx_v.add_cookies([{"name": "tb_session", "value": env.new_cookie(),
+                                "url": env.base}])
+            page_v = ctx_v.new_page()
+            me_calls = []
+            page_v.on("request", lambda r: me_calls.append(r.url)
+                      if r.url.endswith("/api/me") else None)
+            page_v.goto(env.base, wait_until="domcontentloaded")
+            page_v.wait_for_selector(".avatar__name", timeout=20000)
+            page_v.wait_for_timeout(1500)
+            me_calls.clear()                       # ignore the boot-time read
+            page_v.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            page_v.wait_for_timeout(1500)
+            check("gh #65: ONE /api/me per focus event -- the identity heal "
+                  "rides the shell's existing visibilitychange handler, so a "
+                  "second listener cannot double the request rate",
+                  len(me_calls) == 1, f"requests={len(me_calls)} {me_calls[:3]}")
+            ctx_v.close()
             # SMOKE, not the fix-B regression guard: B was already painted by
             # fix A, so its header also survives a reconnect on `state.user`
             # persistence alone -- deleting the poll line in web/sandbox.js

@@ -251,6 +251,34 @@ class _Hub:
         self.sent.append((chat_id, row.get("type")))
 
 
+class _ChatGoneStore:
+    """user_of returns None (the chat was deleted between the turn and the
+    fan-out) while a lister WOULD succeed: pins that a vanished chat still
+    delivers to the originating socket instead of being silently dropped."""
+
+    def chats_list(self, user_id, include_internal=False):
+        return []          # would find nothing anyway
+
+    def chat_owner(self, chat_id):
+        return None        # the audience cannot be resolved
+
+
+_gone = _Hub()
+if fanout is None:
+    check("a vanished chat still publishes to the originating socket",
+          False, "server/fanout.py does not exist yet")
+else:
+    try:
+        n = fanout.publish_user(_ChatGoneStore(), _gone, None,
+                                {"chat_id": x_chat, "type": "identity_updated",
+                                 "payload": {}})
+        check("a vanished chat still publishes to the originating socket",
+              _gone.sent == [(x_chat, "identity_updated")] and n == 1,
+              str(_gone.sent))
+    except Exception as exc:  # noqa: BLE001
+        check("a vanished chat still publishes to the originating socket",
+              False, repr(exc))
+
 _broken = _Hub()
 if fanout is None:
     check("a failed audience read still publishes to the originating chat",

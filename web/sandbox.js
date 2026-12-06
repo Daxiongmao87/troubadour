@@ -304,13 +304,9 @@ function startShellPollers() {
        live blocker, which is the one thing that poll exists to catch. */
     if (document.visibilityState === 'visible') refreshAgentIdentity();
   }, APPROVAL_POLL_MS);
-  /* Becoming visible is its own heal point, so a tab the user comes back to
-     repaints on the tap that shows it rather than up to a tick later. If an
-     embedded webview never fired this, the next visible tick still heals --
-     the gate cannot strand a header, only delay it by one tick. */
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') refreshAgentIdentity();
-  });
+  /* gh #65: the heal on becoming visible lives in core.js's single
+     visibilitychange handler, not here -- a second listener would fire one
+     extra /api/me on every focus. */
   setInterval(() => {
     if (!state.user) return;
     refreshFeedBadge();

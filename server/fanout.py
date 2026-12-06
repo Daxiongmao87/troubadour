@@ -33,6 +33,15 @@ import logging
 log = logging.getLogger("troubadour.fanout")
 
 #: Transient frame types that describe the account rather than one chat.
+#:
+#: COST OF MEMBERSHIP, read this before adding a type: emit() resolves the
+#: audience with TWO synchronous reads per frame -- ``store.chat_owner``
+#: (one SELECT) and ``store.chats_list(user_id, include_internal=True)``
+#: (a scan of the account's chats), plus a ``hub.count`` per chat. That is
+#: fine for frames that fire a handful of times per install, which is the
+#: only thing in here today. A type that fires per turn would put a
+#: full-account scan on the turn thread -- it needs an audience cache or a
+#: subscriber index on the hub first, not a line in this set.
 USER_WIDE = {"identity_updated"}
 
 
@@ -99,6 +108,13 @@ def publish_user(store, hub, user_id, frame: dict) -> int:
     instead of inferring it from a repaint.
     """
     if user_id is None:
+        # Two different causes land here -- the row is gone, or user_of's own
+        # read failed -- and only the second has a traceback above this line.
+        # Say so at WARNING either way, so an operator triaging a lost
+        # broadcast does not have to open a traceback to learn which happened.
+        log.warning("identity fan-out: no audience for %s frame on chat %s"
+                    " - publishing to the originating chat only",
+                    frame.get("type"), _logsafe(frame.get("chat_id")))
         return _publish_origin(hub, frame)
     try:
         chats = store.chats_list(user_id, include_internal=True)

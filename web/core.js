@@ -593,6 +593,11 @@ document.addEventListener('visibilitychange', () => {
         && typeof markChatRead === 'function') {
       markChatRead(state.chatId);
     }
+    /* gh #65 fix B: becoming visible is the natural heal point -- a tab the
+       user comes back to repaints on the tap that shows it rather than up to
+       a tick later. This is the shell's ONLY visibilitychange handler, so the
+       heal costs one request per focus, never two. */
+    if (state.user) refreshAgentIdentity();
   }
 });
 window.addEventListener('focus', () => {
