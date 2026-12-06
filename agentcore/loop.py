@@ -431,7 +431,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # round -- a long tool loop trims again and again and must not say so
     # again and again.
     fit_told: set = set()
-
     def check_stream_stop():
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
@@ -629,6 +628,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if rtext:
             emit("thinking", {"text": rtext, "block_id": blocks.id("thinking"),
                               "ms": 0, "words": len(rtext.split()), **blocks.stats("thinking")})
+        if not depth and (complete_round := cfg.get("_completed_round")):
+            complete_round()
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
         diag = budgets.inspect_completion(resp, cfg, messages, schema_chars,

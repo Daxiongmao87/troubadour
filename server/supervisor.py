@@ -316,6 +316,8 @@ class ProjectSupervisor:
             stop_ev = self._stops.get(chat_id)
             cfg["_stop"] = stop_ev
             cfg["_project"] = pid
+            cfg["_completed_round"] = lambda: self.store.project_supervision_finish_round(
+                uid, pid, chat_id)
             cfg["_desktop_role"] = "worker"
             cfg["_desktop_holder"] = f"project:{pid}:worker"
             budget = max(1, p["budget_chars"] - p["stint_chars"])

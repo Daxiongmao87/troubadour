@@ -284,6 +284,13 @@ class SchemaMixin:
                 review_rounds INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS project_supervision (
+                project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+                interval_turns INTEGER NOT NULL DEFAULT 3 CHECK (interval_turns > 0),
+                worker_rounds INTEGER NOT NULL DEFAULT 0,
+                pending_round INTEGER,
+                pending_after_seq INTEGER
+            );
             /* gh #93: one row per acceptance, snapshotting the evidence
                claimed at submit time so a later submission cannot rewrite
                what the owner accepted; the owner's mark lives here too. */
