@@ -7,6 +7,12 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+- **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
+  that changes the release path, and by hand, building and verifying the release files from that
+  commit without tagging or publishing, with read-only access, and keeping them as a workflow
+  artifact. The tag release and the dry run share one build-and-verify action
+  (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
+  it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
 - **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
   now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
   every code the signing directory has used (a clock set back, or two builds in one minute,
