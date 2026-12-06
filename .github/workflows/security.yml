@@ -58,9 +58,22 @@ jobs:
             cat /tmp/gitleaks-proof-planted.log
             exit 1
           fi
-          # 2. A fixture password under tests/ must be silenced (allowlist is live).
+          # 2. A fixture password under tests/ must be silenced by the
+          # allowlist — and the rule must actually fire on it: exit 0 with
+          # the allowlist alone would also pass if the rule ever stopped
+          # matching the fixture string, making the check vacuous.
           rm "$proof/tests/planted.py"
           printf 'password = "journey-pass-%s"\n' 1 > "$proof/tests/fixture.py"
+          # 2a. With no allowlist at all, the same fixture must be caught
+          # as generic-api-key — proves the rule fires on this string.
+          printf '[extend]\nuseDefault = true\n' > "$proof/.gitleaks-no-allowlist.toml"
+          if gitleaks dir . --config .gitleaks-no-allowlist.toml --no-banner --exit-code 1 --report-format json --report-path /tmp/gitleaks-proof-naked.json >/tmp/gitleaks-proof-naked.log 2>&1; then
+            echo "FAIL: fixture password was not caught with the allowlist stripped (rule no longer fires?)"
+            cat /tmp/gitleaks-proof-naked.log
+            exit 1
+          fi
+          python3 -c 'import json; findings = json.load(open("/tmp/gitleaks-proof-naked.json")); assert any(f.get("RuleID") == "generic-api-key" and f.get("File") == "tests/fixture.py" for f in findings), "FAIL: no generic-api-key finding for tests/fixture.py in the allowlist-stripped scan"'
+          # 2b. With the committed allowlist, the fixture must be silenced.
           if ! gitleaks dir . --config .gitleaks.toml --no-banner --exit-code 1 >/tmp/gitleaks-proof-fixture.log 2>&1; then
             echo "FAIL: fixture password under tests/ was flagged (allowlist not applied)"
             cat /tmp/gitleaks-proof-fixture.log
@@ -73,7 +86,7 @@ jobs:
             cat /tmp/gitleaks-proof-outside.log
             exit 1
           fi
-          echo "gitleaks allowlist proof passed: fixture silenced only under tests/, new secrets still caught"
+          echo "gitleaks allowlist proof passed: fixture silenced only under tests/ (rule verified firing), new secrets still caught"
 
   dependencies:
     name: dependencies
