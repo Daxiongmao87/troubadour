@@ -545,16 +545,33 @@ async function submitCardAction(card, opts) {
          the working credential irreversibly replaced on a rejected
          submission. The preflight carries no secret values — they
          still go to /api/vault only, after this passes. */
-      const pre = await api(`/api/chats/${chatId}/card_action`, {
-        method: 'POST',
-        body: {
-          card_seq: seq,
-          action_label: opts.action_label,
-          form_id: opts.form_id || null,
-          values,
-          validate_only: true,
-        },
-      });
+      let pre;
+      try {
+        pre = await api(`/api/chats/${chatId}/card_action`, {
+          method: 'POST',
+          body: {
+            card_seq: seq,
+            action_label: opts.action_label,
+            form_id: opts.form_id || null,
+            values,
+            validate_only: true,
+          },
+        });
+      } catch (e) {
+        if (e && e.status === 409) {
+          /* #116 review: a preflight 409 means another tab holds
+             this card's reservation (up to 60 s) — say so plainly
+             instead of the bare server detail, so the user knows
+             to wait a moment and retry rather than seeing a
+             generic failure. Other failures rethrow to the shared
+             catch below, which re-enables the controls. */
+          delete card.dataset.submitting;
+          controls.forEach(c => { c.disabled = false; });
+          showCardError(card, 'This card is being submitted in another tab — please wait a moment and try again.');
+          return;
+        }
+        throw e;
+      }
       submissionToken = pre && pre.submission_token;
     }
     /* Secrets go to the vault and never enter the card_action body;

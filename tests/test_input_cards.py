@@ -14,6 +14,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 os.environ["TROUBADOUR_SEARCH_URL"] = "http://127.0.0.1:9"
@@ -157,6 +158,27 @@ def test_unit_replay_and_validation():
     # Non-terminal event invariant
     check("P1 card_action is NOT in TERMINAL_EVENT_TYPES",
           "card_action" not in TERMINAL_EVENT_TYPES)
+
+    # #116 review: submission_token (like validate_only and
+    # action_label) travels as an extra top-level key on the
+    # card_action body, not as a declared card field — validation
+    # must ignore unknown top-level keys instead of rejecting the
+    # submission for undeclared fields.
+    try:
+        _dt, _mn, clean_x, _lbl, _form, stored_x = cards.validate_card_action(
+            INTERACTIVE_SPEC,
+            {"card_seq": 1, "action_label": "Apply deployment",
+             "form_id": "deploy_form",
+             "values": {"env_name": "prod", "region": "us-east", "tier": "std",
+                        "confirm": True},
+             "validate_only": True, "submission_token": "tok",
+             "bogus_extra_key": 1})
+        check("#116 validate_card_action ignores unknown top-level keys (submission_token)",
+              clean_x.get("env_name") == "prod" and stored_x == [],
+              str(clean_x))
+    except cards.CardError as exc:
+        check("#116 validate_card_action ignores unknown top-level keys (submission_token)",
+              False, str(exc))
 
 
 def test_http_and_ui():
@@ -918,12 +940,93 @@ def test_secret_input_single_flight_race():
         env_plain.stop()
 
 
+def test_secret_input_reservation_expiry():
+    """#116 review: HTTP-level reservation expiry.
+
+    Preflight succeeds -> the reservation expires -> the final call
+    with the now-stale token gets 409 "expired or already in
+    progress" and settles nothing. A fresh preflight then succeeds
+    at once (the expired row is reclaimed by the claim) and the
+    retry settles with its new token. The store-level TTL is pinned
+    in test_secret_input_single_flight_race; this pins the
+    user-facing consequence over HTTP.
+    """
+
+    def seed(store, uid, chat):
+        store.settings_put(uid, {"context_window": 32768})
+        store.events_append(chat, "user_message", {"text": "Store my Gmail app password"})
+        store.events_append(chat, "card", {"spec": SECRET_SPEC, "source": "Agent"})
+        store.events_append(chat, "assistant_message", {"text": "Fill in the secret card."})
+
+    env = Env(seed=seed, steps=[]).start()
+    try:
+        sess = requests.Session()
+        sess.cookies.set("tb_session", env.cookie)
+        evs = sess.get(f"{env.base}/api/chats/{env.chat}/events", timeout=10).json()
+        card_seq = next(e for e in evs if e["type"] == "card")["seq"]
+        preflight = {"card_seq": card_seq, "action_label": "Store secret",
+                     "form_id": "secret_form",
+                     "values": {"note": "for the gmail login"},
+                     "validate_only": True}
+        final = {"card_seq": card_seq, "action_label": "Store secret",
+                 "form_id": "secret_form",
+                 "values": {"note": "for the gmail login"}}
+        r_seed = sess.post(f"{env.base}/api/vault",
+                           json={"name": "gmail_app", "value": "old-working-value"},
+                           timeout=10)
+        assert r_seed.status_code == 201, r_seed.text
+        r_pre = sess.post(f"{env.base}/api/chats/{env.chat}/card_action",
+                          json=preflight, timeout=10)
+        token = r_pre.json().get("submission_token") if r_pre.ok else None
+        check("#116 preflight succeeds and returns a token",
+              r_pre.status_code == 200 and isinstance(token, str)
+              and len(token) >= 20, r_pre.text[:160])
+        # Force expiry: move the reservation's expiry into the past
+        # through the test store (same SQLite file the server reads).
+        # No new reservation is claimed, so the stale token is the
+        # only reason the final call can fail.
+        env.store._conn.execute(
+            "UPDATE card_reservations SET expires_at = ? "
+            "WHERE chat_id = ? AND card_seq = ?",
+            (time.time() - 1, env.chat, card_seq))
+        env.store._conn.commit()
+        r_stale = sess.post(f"{env.base}/api/chats/{env.chat}/card_action",
+                            json=dict(final, submission_token=token),
+                            timeout=10)
+        check("#116 final call with a token from an expired reservation fails 409",
+              r_stale.status_code == 409 and "already in progress" in r_stale.text,
+              r_stale.text[:160])
+        evs_mid = sess.get(f"{env.base}/api/chats/{env.chat}/events", timeout=10).json()
+        check("#116 expired-token final call settles nothing",
+              not any(e["type"] == "card_action" for e in evs_mid))
+        # Retry: the expired row is reclaimed, so a fresh preflight
+        # succeeds at once and the retry settles with its new token.
+        r_pre2 = sess.post(f"{env.base}/api/chats/{env.chat}/card_action",
+                           json=preflight, timeout=10)
+        token2 = r_pre2.json().get("submission_token") if r_pre2.ok else None
+        check("#116 preflight after expiry succeeds at once",
+              r_pre2.status_code == 200 and isinstance(token2, str)
+              and token2 != token, r_pre2.text[:160])
+        r_put = sess.put(f"{env.base}/api/vault/gmail_app",
+                         json={"value": "new-value"}, timeout=10)
+        check("#116 retry vault write lands", r_put.status_code == 200,
+              str(r_put.status_code))
+        r_final2 = sess.post(f"{env.base}/api/chats/{env.chat}/card_action",
+                             json=dict(final, submission_token=token2),
+                             timeout=10)
+        check("#116 retry final call with the fresh token settles the card",
+              r_final2.status_code == 200, r_final2.text[:160])
+    finally:
+        env.stop()
+
+
 def main():
     test_unit_replay_and_validation()
     test_http_and_ui()
     test_secret_input_http_and_ui()
     test_secret_input_duplicate_label_ids()
     test_secret_input_single_flight_race()
+    test_secret_input_reservation_expiry()
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")
     return 1 if failed else 0

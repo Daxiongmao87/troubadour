@@ -78,14 +78,19 @@ class CardsMixin:
     def card_reservation_check(self, chat_id, card_seq, token_hash, *,
                                now=None):
         """``True`` when the card's reservation is live and held by ``token_hash``."""
+        # #116 review: read under the store lock like every sibling
+        # method — the module's invariant is "under the store lock",
+        # and a lock-free read could observe torn state if a future
+        # refactor batches reads inside a write path.
         now = time.time() if now is None else float(now)
-        row = self._conn.execute(
-            "SELECT token_hash FROM card_reservations WHERE chat_id = ? "
-            "AND card_seq = ? AND expires_at > ?",
-            (int(chat_id), int(card_seq), now)).fetchone()
-        if row is None:
-            return False
-        return hmac.compare_digest(str(row[0]), str(token_hash))
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT token_hash FROM card_reservations WHERE chat_id = ? "
+                "AND card_seq = ? AND expires_at > ?",
+                (int(chat_id), int(card_seq), now)).fetchone()
+            if row is None:
+                return False
+            return hmac.compare_digest(str(row[0]), str(token_hash))
 
     @_rolls_back
     def card_reservation_release(self, chat_id, card_seq):

@@ -224,6 +224,24 @@ def run_checks(tmp: Path, exec_log: Path) -> None:
     check("rotate 200",
           s.put(f"{BASE}/api/vault/gh_token",
                 json={"value": SECRET2}, timeout=10).status_code == 200)
+    # #116: rotating with the value already stored is a no-op — the
+    # entry is not rewritten (vault file mtime and created_at do not
+    # move). A genuinely changed value still rotates, covered above
+    # and by the secret.exec turn that follows.
+    vault_file = tmp / "vault.json"
+    created_before = [n for n in s.get(f"{BASE}/api/vault", timeout=10).json()
+                      .get("names", []) if n["name"] == "gh_token"][0]["created_at"]
+    mtime_before = vault_file.stat().st_mtime_ns
+    check("rotate same value 200",
+          s.put(f"{BASE}/api/vault/gh_token",
+                json={"value": SECRET2}, timeout=10).status_code == 200)
+    names_after = s.get(f"{BASE}/api/vault", timeout=10).json().get("names", [])
+    created_after = [n for n in names_after if n["name"] == "gh_token"][0]["created_at"]
+    check("rotate same value does not rewrite the entry",
+          vault_file.stat().st_mtime_ns == mtime_before
+          and created_after == created_before,
+          f"mtime {mtime_before}->{vault_file.stat().st_mtime_ns} "
+          f"created_at {created_before}->{created_after}")
     check("DELETE unknown 404",
           s.delete(f"{BASE}/api/vault/nope", timeout=10).status_code == 404)
 
