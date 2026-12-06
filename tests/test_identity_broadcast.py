@@ -251,6 +251,30 @@ class _Hub:
         self.sent.append((chat_id, row.get("type")))
 
 
+class _TwoSubHub(_Hub):
+    """One chat, TWO subscribers: publish_user must count subscribers, not
+    chats, because hub.publish() delivers to every socket on that chat."""
+
+    def count(self, chat_id):
+        return 2 if chat_id == x_chat else 0
+
+
+_two = _TwoSubHub()
+if fanout is None:
+    check("publish_user counts SUBSCRIBERS, not chats", False,
+          "server/fanout.py does not exist yet")
+else:
+    check("publish_user counts SUBSCRIBERS, not chats (the docstring's claim)",
+          fanout.publish_user(deps.store, _two, uid,
+                              {"chat_id": x_chat,
+                               "type": "identity_updated", "payload": {}}) == 2,
+          str(_two.sent))
+    check("_publish_origin refuses a chat_id that is not an id, rather than"
+          " publishing to a garbage key",
+          fanout.publish_user(_ChatsListBroken(), _Hub(), uid,
+                              {"chat_id": "not-a-chat",
+                               "type": "identity_updated"}) == 0, "")
+
 class _ChatGoneStore:
     """user_of returns None (the chat was deleted between the turn and the
     fan-out) while a lister WOULD succeed: pins that a vanished chat still

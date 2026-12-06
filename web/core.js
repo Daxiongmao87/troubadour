@@ -131,7 +131,13 @@ async function api(path, opts = {}) {
   /* sw.js marks an answer it served from the device's copy because the
      network failed or was too slow: say so, and clear it once fresh data
      arrives (only this notice; a reconnect notice is the socket's). */
-  if (res.headers.get('X-TB-Offline')) {
+  if (res.headers.get('X-TB-Offline') && !opts.meta) {
+    /* A meta caller is a background self-heal (the identity poll), and it has
+       no business declaring the whole app's connectivity: it runs every tick
+       on every visible tab, so letting it raise SAVED_NOTE would paint a
+       notice the user never caused and cannot act on. It still reads the flag
+       off its own response. Clearing on a FRESH answer is deliberately left
+       open to every caller -- recovery is a signal worth showing. */
     state.savedCopy = true;
     setConn(SAVED_NOTE);
   } else if (state.savedCopy) {

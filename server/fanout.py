@@ -84,6 +84,15 @@ def _publish_origin(hub, frame: dict) -> int:
     cid = frame.get("chat_id")
     if cid is None:
         return 0
+    # The id always comes from a frame this module's callers built (engine
+    # turns, broadcast_chat_renamed), never from a tool argument -- but this
+    # is the degradation path, so coerce: a non-integer cannot resolve a chat
+    # anyway, and publishing to a garbage key would only hide the bug.
+    try:
+        cid = int(cid)
+    except (TypeError, ValueError):
+        log.warning("identity fan-out: refusing to publish to a non-chat id")
+        return 0
     reached = hub.count(cid)
     if reached:
         hub.publish(cid, frame)
@@ -104,8 +113,8 @@ def publish_user(store, hub, user_id, frame: dict) -> int:
     read that fails degrades to the old one-tab repaint instead of to no
     repaint at all.
 
-    Returns the number of sockets reached, so a test can assert delivery
-    instead of inferring it from a repaint.
+    Returns the number of SUBSCRIBERS reached (a chat may hold several), so a
+    test can assert delivery instead of inferring it from a repaint.
     """
     if user_id is None:
         # Two different causes land here -- the row is gone, or user_of's own
@@ -128,7 +137,10 @@ def publish_user(store, hub, user_id, frame: dict) -> int:
     sent = 0
     for c in chats:
         cid = c["id"]
-        if hub.count(cid) > 0:
+        reached = hub.count(cid)
+        if reached > 0:
             hub.publish(cid, {**frame, "chat_id": cid})
-            sent += 1
+            # One chat can hold several subscribers, so the count is of
+            # SUBSCRIBERS, not chats -- hub.publish() delivers to all of them.
+            sent += reached
     return sent
