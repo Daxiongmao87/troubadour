@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 os.environ["TROUBADOUR_SEARCH_URL"] = "http://127.0.0.1:9"
@@ -330,24 +331,28 @@ def test_secret_input_http_and_ui():
         store.events_append(chat, "assistant_message", {"text": "Fill in the secret card."})
 
     steps = [{"content": "Stored — I'll use the Gmail secret when you ask."}]
-    env = Env(seed=seed, steps=steps).start()
+    # #101: the direct preflight assertions run in their own env. A
+    # preflight now claims the card's single-flight reservation, so
+    # preflighting the UI card here would make the UI submit's own
+    # preflight fail 409 ("already being submitted") — the double
+    # preflight is exactly what #101 forbids.
+    env_pre = Env(seed=seed, steps=[]).start()
     try:
-        sess = requests.Session()
-        sess.cookies.set("tb_session", env.cookie)
+        sess_pre = requests.Session()
+        sess_pre.cookies.set("tb_session", env_pre.cookie)
 
         # #55 review (P2): validate_only preflights the submission
         # without persisting anything. Seed a working credential first
-        # so a rejected preflight must leave the vault untouched; the
-        # later UI submit then exercises the rotate (409 -> PUT) path.
-        r_seed = sess.post(f"{env.base}/api/vault",
+        # so a rejected preflight must leave the vault untouched.
+        r_seed = sess_pre.post(f"{env_pre.base}/api/vault",
                            json={"name": "gmail_app", "value": "old-working-value"},
                            timeout=10)
         check("#55 setup: seed a working credential for the preflight test",
               r_seed.status_code == 201, str(r_seed.status_code))
-        evs = sess.get(f"{env.base}/api/chats/{env.chat}/events", timeout=10).json()
+        evs = sess_pre.get(f"{env_pre.base}/api/chats/{env_pre.chat}/events", timeout=10).json()
         card_ev = next(e for e in evs if e["type"] == "card")
         card_seq = card_ev["seq"]
-        r_bad = sess.post(f"{env.base}/api/chats/{env.chat}/card_action", json={
+        r_bad = sess_pre.post(f"{env_pre.base}/api/chats/{env_pre.chat}/card_action", json={
             "card_seq": card_seq,
             "action_label": "Store secret",
             "form_id": "secret_form",
@@ -357,7 +362,7 @@ def test_secret_input_http_and_ui():
         check("#55 validate_only rejects an over-long ordinary field with 400",
               r_bad.status_code == 400 and "exceeds maximum length" in r_bad.text,
               r_bad.text[:160])
-        r_ok = sess.post(f"{env.base}/api/chats/{env.chat}/card_action", json={
+        r_ok = sess_pre.post(f"{env_pre.base}/api/chats/{env_pre.chat}/card_action", json={
             "card_seq": card_seq,
             "action_label": "Store secret",
             "form_id": "secret_form",
@@ -368,12 +373,29 @@ def test_secret_input_http_and_ui():
               r_ok.status_code == 200 and r_ok.json().get("validated") is True
               and r_ok.json().get("stored_secrets") == ["gmail_app"],
               r_ok.text[:160])
-        evs_pre = sess.get(f"{env.base}/api/chats/{env.chat}/events", timeout=10).json()
-        names_pre = sess.get(f"{env.base}/api/vault", timeout=10).json()
+        check("#101 validate_only returns a submission token for the final call",
+              isinstance(r_ok.json().get("submission_token"), str)
+              and len(r_ok.json()["submission_token"]) >= 20,
+              str(r_ok.json().get("submission_token"))[:40])
+        evs_pre = sess_pre.get(f"{env_pre.base}/api/chats/{env_pre.chat}/events", timeout=10).json()
+        names_pre = sess_pre.get(f"{env_pre.base}/api/vault", timeout=10).json()
         check("#55 validate_only persists no card_action event and touches no vault entry",
               not any(e["type"] == "card_action" for e in evs_pre)
               and any(n.get("name") == "gmail_app" for n in names_pre.get("names", [])),
               str(names_pre)[:120])
+    finally:
+        env_pre.stop()
+
+    env = Env(seed=seed, steps=steps).start()
+    try:
+        sess = requests.Session()
+        sess.cookies.set("tb_session", env.cookie)
+        # Seed the working credential here too, so the UI submit below
+        # exercises the rotate (POST 409 -> PUT) path as before.
+        r_seed = sess.post(f"{env.base}/api/vault",
+                           json={"name": "gmail_app", "value": "old-working-value"},
+                           timeout=10)
+        assert r_seed.status_code == 201, r_seed.text
 
         out = Path(os.environ.get("TB_SHOT_DIR") or tempfile.mkdtemp(prefix="tbsecret55-"))
         out.mkdir(parents=True, exist_ok=True)
@@ -681,11 +703,227 @@ def test_secret_input_duplicate_label_ids():
         env.stop()
 
 
+def test_secret_input_single_flight_race():
+    """#101: a second concurrent submission cannot rotate the vault.
+
+    Two tabs submit the same secret card at once. The loser's
+    preflight must fail 409 while the winner holds the reservation,
+    so the loser never reaches its vault PUT; the winner settles,
+    the vault holds the winner's value, and exactly one card_action
+    event exists. A final call with no (or a bogus) token is also
+    rejected while the card is unsettled, so skipping the preflight
+    cannot vault-then-409. The reservation TTL and the conditional
+    settle are pinned at the store level (expiry/reclaim, concurrent
+    appends with one winner) and over HTTP (two simultaneous final
+    calls on a plain card settle exactly once).
+    """
+
+    def seed(store, uid, chat):
+        store.settings_put(uid, {"context_window": 32768})
+        store.events_append(chat, "user_message", {"text": "Store my Gmail app password"})
+        store.events_append(chat, "card", {"spec": SECRET_SPEC, "source": "Agent"})
+        store.events_append(chat, "assistant_message", {"text": "Fill in the secret card."})
+
+    env = Env(seed=seed, steps=[]).start()
+    try:
+        # Two tabs, one user: separate sessions, same cookie.
+        tab_a = requests.Session()
+        tab_a.cookies.set("tb_session", env.cookie)
+        tab_b = requests.Session()
+        tab_b.cookies.set("tb_session", env.cookie)
+        evs = tab_a.get(f"{env.base}/api/chats/{env.chat}/events", timeout=10).json()
+        card_seq = next(e for e in evs if e["type"] == "card")["seq"]
+        preflight = {"card_seq": card_seq, "action_label": "Store secret",
+                     "form_id": "secret_form",
+                     "values": {"note": "for the gmail login"},
+                     "validate_only": True}
+        final = {"card_seq": card_seq, "action_label": "Store secret",
+                 "form_id": "secret_form",
+                 "values": {"note": "for the gmail login"}}
+        r_seed = tab_a.post(f"{env.base}/api/vault",
+                            json={"name": "gmail_app", "value": "old-working-value"},
+                            timeout=10)
+        assert r_seed.status_code == 201, r_seed.text
+
+        # Winner preflights first and holds the reservation.
+        r_a_pre = tab_a.post(f"{env.base}/api/chats/{env.chat}/card_action",
+                             json=preflight, timeout=10)
+        token_a = r_a_pre.json().get("submission_token") if r_a_pre.ok else None
+        check("#101 winner's preflight succeeds and returns a token",
+              r_a_pre.status_code == 200 and isinstance(token_a, str)
+              and len(token_a) >= 20, r_a_pre.text[:160])
+        # Loser preflights while the reservation is live: 409, before
+        # any vault write — the race the issue reports.
+        r_b_pre = tab_b.post(f"{env.base}/api/chats/{env.chat}/card_action",
+                             json=preflight, timeout=10)
+        check("#101 loser's concurrent preflight fails 409 while the reservation is live",
+              r_b_pre.status_code == 409 and "already being submitted" in r_b_pre.text,
+              r_b_pre.text[:160])
+        # The loser cannot vault-then-409 by skipping the preflight:
+        # a final call with no token (or a bogus one) is rejected
+        # while the card is still unsettled.
+        r_b_no_token = tab_b.post(f"{env.base}/api/chats/{env.chat}/card_action",
+                                  json=final, timeout=10)
+        check("#101 final call with no submission token is rejected with 409",
+              r_b_no_token.status_code == 409
+              and "already in progress" in r_b_no_token.text,
+              r_b_no_token.text[:160])
+        r_b_bogus = tab_b.post(f"{env.base}/api/chats/{env.chat}/card_action",
+                               json=dict(final, submission_token="bogus-token"),
+                               timeout=10)
+        check("#101 final call with a bogus submission token is rejected with 409",
+              r_b_bogus.status_code == 409
+              and "already in progress" in r_b_bogus.text,
+              r_b_bogus.text[:160])
+        # The winner rotates the vault and settles with its token.
+        r_put = tab_a.post(f"{env.base}/api/vault",
+                           json={"name": "gmail_app", "value": "winner-value"},
+                           timeout=10)
+        if r_put.status_code == 409:
+            r_put = tab_a.put(f"{env.base}/api/vault/gmail_app",
+                              json={"value": "winner-value"}, timeout=10)
+        check("#101 winner's vault write lands", r_put.status_code in (200, 201),
+              str(r_put.status_code))
+        r_a_final = tab_a.post(f"{env.base}/api/chats/{env.chat}/card_action",
+                               json=dict(final, submission_token=token_a),
+                               timeout=10)
+        check("#101 winner's final call with its token settles the card",
+              r_a_final.status_code == 200, r_a_final.text[:160])
+        evs_after = tab_a.get(f"{env.base}/api/chats/{env.chat}/events", timeout=10).json()
+        actions = [e for e in evs_after
+                   if e["type"] == "card_action"
+                   and (e.get("payload") or {}).get("card_seq") == card_seq]
+        check("#101 exactly one card_action event is persisted for the raced card",
+              len(actions) == 1, f"count={len(actions)}")
+        # The vault still holds the winner's value: the loser never PUT.
+        val = tab_a.get(f"{env.base}/api/vault", timeout=10).json()
+        check("#101 vault still lists the name after the race",
+              any(n.get("name") == "gmail_app" for n in val.get("names", [])),
+              str(val)[:120])
+        # A retry after settlement is still the plain 409, not a
+        # reservation error.
+        r_retry = tab_b.post(f"{env.base}/api/chats/{env.chat}/card_action",
+                             json=preflight, timeout=10)
+        check("#101 preflight after settlement fails with the settled 409",
+              r_retry.status_code == 409 and "already been submitted" in r_retry.text,
+              r_retry.text[:160])
+    finally:
+        env.stop()
+
+    # Store level: reservation expiry/reclaim and the conditional settle.
+    tmp = Path(tempfile.mkdtemp(prefix="tbcard101-"))
+    store = Store(str(tmp / "c101.db"))
+    uid = store.create_user("c101@example.test", "secret-12345")
+    chat = store.assistant_chat(uid)
+    claimed = store.card_reservation_claim(chat, 7, "hash-a", now=1000.0)
+    second = store.card_reservation_claim(chat, 7, "hash-b", now=1000.0)
+    check("#101 reservation claim wins once; a live reservation refuses a second claim",
+          claimed is True and second is False, f"{claimed} {second}")
+    check("#101 reservation check accepts the holder's token and rejects another",
+          store.card_reservation_check(chat, 7, "hash-a", now=1000.0)
+          and not store.card_reservation_check(chat, 7, "hash-b", now=1000.0))
+    check("#101 reservation is dead after its TTL",
+          not store.card_reservation_check(chat, 7, "hash-a", now=1061.0))
+    reclaimed = store.card_reservation_claim(chat, 7, "hash-b", now=1061.0)
+    check("#101 an expired reservation can be reclaimed",
+          reclaimed is True
+          and store.card_reservation_check(chat, 7, "hash-b", now=1061.0))
+    store.card_reservation_release(chat, 7)
+    check("#101 release frees the reservation at once",
+          not store.card_reservation_check(chat, 7, "hash-b", now=1061.0))
+
+    # Two threads claiming the same card at once: one winner.
+    barrier0 = threading.Barrier(2)
+    claims = []
+
+    def _claim_once(tag):
+        barrier0.wait(timeout=10)
+        claims.append(store.card_reservation_claim(chat, 8, tag, now=2000.0))
+
+    threads = [threading.Thread(target=_claim_once, args=(f"hash-{i}",))
+               for i in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+    check("#101 concurrent reservation claims grant exactly one holder",
+          sorted(claims) == [False, True], f"claims={sorted(claims)}")
+
+    # Two threads appending the same card_action at once: one winner.
+    barrier = threading.Barrier(2)
+    results = []
+
+    def _append_once():
+        barrier.wait(timeout=10)
+        results.append(store.card_action_append_once(
+            chat, 9, {"card_seq": 9, "label": "Race", "values": {}}))
+
+    threads = [threading.Thread(target=_append_once) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+    winners = [r for r in results if r is not None]
+    stored_actions = [e for e in store.events_after(chat, 0)
+                      if e["type"] == "card_action"
+                      and (e.get("payload") or {}).get("card_seq") == 9]
+    check("#101 concurrent conditional settles persist exactly one card_action event",
+          len(winners) == 1 and len(stored_actions) == 1,
+          f"winners={len(winners)} stored={len(stored_actions)}")
+
+    # HTTP level: two simultaneous final calls on a plain (secret-less)
+    # card settle exactly once — the conditional settle, not the read check.
+    def seed_plain(store, uid, chat):
+        store.settings_put(uid, {"context_window": 32768})
+        store.events_append(chat, "user_message", {"text": "Set up deployment"})
+        store.events_append(chat, "card", {"spec": INTERACTIVE_SPEC, "source": "Deployer"})
+        store.events_append(chat, "assistant_message", {"text": "Fill out the deployment card."})
+
+    env_plain = Env(seed=seed_plain, steps=[]).start()
+    try:
+        evs = requests.get(f"{env_plain.base}/api/chats/{env_plain.chat}/events",
+                           cookies={"tb_session": env_plain.cookie},
+                           timeout=10).json()
+        card_seq = next(e for e in evs if e["type"] == "card")["seq"]
+        body = {"card_seq": card_seq, "action_label": "Apply deployment",
+                "form_id": "deploy_form",
+                "values": {"env_name": "prod", "region": "us-east", "tier": "std",
+                           "confirm": True}}
+        barrier2 = threading.Barrier(2)
+        statuses = []
+
+        def _final():
+            sess = requests.Session()
+            sess.cookies.set("tb_session", env_plain.cookie)
+            barrier2.wait(timeout=10)
+            r = sess.post(f"{env_plain.base}/api/chats/{env_plain.chat}/card_action",
+                          json=body, timeout=10)
+            statuses.append(r.status_code)
+
+        threads = [threading.Thread(target=_final) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+        evs2 = requests.get(f"{env_plain.base}/api/chats/{env_plain.chat}/events",
+                            cookies={"tb_session": env_plain.cookie},
+                            timeout=10).json()
+        n_actions = len([e for e in evs2
+                         if e["type"] == "card_action"
+                         and (e.get("payload") or {}).get("card_seq") == card_seq])
+        check("#101 two simultaneous final calls settle a plain card exactly once",
+              sorted(statuses) == [200, 409] and n_actions == 1,
+              f"statuses={sorted(statuses)} actions={n_actions}")
+    finally:
+        env_plain.stop()
+
+
 def main():
     test_unit_replay_and_validation()
     test_http_and_ui()
     test_secret_input_http_and_ui()
     test_secret_input_duplicate_label_ids()
+    test_secret_input_single_flight_race()
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")
     return 1 if failed else 0

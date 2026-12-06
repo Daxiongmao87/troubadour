@@ -530,6 +530,12 @@ async function submitCardAction(card, opts) {
   card.dataset.submitting = '1';
   const controls = [...card.querySelectorAll('input, textarea, select, button')];
   controls.forEach(c => { c.disabled = true; });
+  /* #101: the preflight claims this card's single-flight reservation
+     and returns its token; the final call below must present it, so
+     a second concurrent submission fails at preflight — before its
+     vault PUT — instead of rotating the credential and only then
+     learning the card was settled. */
+  let submissionToken = null;
   try {
     if (hasSecrets) {
       /* #55 review (P2): validate the whole submission server-side
@@ -539,7 +545,7 @@ async function submitCardAction(card, opts) {
          the working credential irreversibly replaced on a rejected
          submission. The preflight carries no secret values — they
          still go to /api/vault only, after this passes. */
-      await api(`/api/chats/${chatId}/card_action`, {
+      const pre = await api(`/api/chats/${chatId}/card_action`, {
         method: 'POST',
         body: {
           card_seq: seq,
@@ -549,6 +555,7 @@ async function submitCardAction(card, opts) {
           validate_only: true,
         },
       });
+      submissionToken = pre && pre.submission_token;
     }
     /* Secrets go to the vault and never enter the card_action body;
        a vault failure aborts before anything is submitted or persisted. */
@@ -562,6 +569,7 @@ async function submitCardAction(card, opts) {
         action_label: opts.action_label,
         form_id: opts.form_id || null,
         values,
+        submission_token: submissionToken,
       },
     });
     settleCardAction({
