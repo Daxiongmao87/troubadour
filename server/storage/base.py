@@ -337,6 +337,30 @@ def _fenced_call(obj, fn, a, k):
     short holder now) and ``test_begin_waits_past_raised_busy_bound``
     (#110 review, round 8: the raised bound is what governs).
 
+    Worst-case latency for read-only decorated calls (#110 review,
+    round 11, Medium): the mitigation above is a latency budget, not
+    a free wait. A guard-clause early return (``internal_channel``
+    when the channel exists, ``feed_add`` batch dedupe, and the other
+    ~16 decorated methods that can return before their first write)
+    still takes ``BEGIN IMMEDIATE`` first, so under external
+    contention one such call can block for up to the raised busy
+    timeout -- ``_FENCED_BEGIN_BUSY_TIMEOUT_MS`` (120 s) -- before
+    its body even runs, where the same call used to fail fast at the
+    connection's own 30 s timeout (or succeed as a lock-free read
+    when no writer held the lock). A legitimately stuck external
+    writer therefore delays each decorated call by up to ~120 s, and
+    a burst of them can cascade into request timeouts; the 120 s
+    bound is the design (long enough to ride out the drain and a
+    migration, short enough that a stuck lock still surfaces), not a
+    value to raise casually. The raise itself is per-call on this
+    thread's connection, which is shared with subsequent non-fenced
+    work, and it is restored in the ``finally`` below -- on every
+    path out of the BEGIN block, including a ``BEGIN`` that raises a
+    non-OperationalError, so no exception between the raise and the
+    restore can leave the connection at 120 s for unrelated writes.
+    Pinned by ``test_busy_timeout_restored_when_begin_raises``
+    (round 11).
+
     Isolation level (#110 review, round 4): the connection keeps
     Python's default ``isolation_level=""`` (implicit transactions),
     and the explicit BEGIN above is still safe -- it runs before

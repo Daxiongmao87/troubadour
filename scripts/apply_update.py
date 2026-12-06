@@ -403,13 +403,31 @@ def _fence_bounded_health_timeout(health_timeout: float,
     (a configured timeout shorter than the grace is untouched, and a
     long-expired fence still gets the full timeout, as round 4
     pinned).
+
+    A second exception (#110 review, round 11): a fence whose
+    ``fence_until`` cannot be read at all -- missing, empty, zero, or
+    non-numeric, a torn fence dict -- is fail-closed at the same
+    grace instead of falling through to the full configured timeout.
+    The rest of this PR treats a corrupt fence as active until
+    mtime+TTL (``write_fence._corrupt_fence_active``) precisely
+    because its expiry is unknowable; handing a torn ``fence_until``
+    the uncapped timeout would run the health wait for the full
+    operator-configured timeout past the (unknowable) expiry, and a
+    subsequent rollback would take the expired-fence path -- the
+    unprotected-write window this function exists to bound. A fence
+    with a *parseable* long-expired timestamp still gets the full
+    timeout (round 4): that expiry is known, so there is no reserve
+    left to protect. Only an unreadable expiry is capped.
     """
     if not fence:
         return health_timeout
     try:
-        until = float(fence.get("fence_until") or 0)
+        raw = fence.get("fence_until")
+        if not raw:
+            raise ValueError("fence_until is missing or zero")
+        until = float(raw)
     except (TypeError, ValueError):
-        return health_timeout
+        return min(health_timeout, _FENCE_RECENTLY_EXPIRED_S)
     now = time.time()
     remaining = until - now - _FENCE_ROLLBACK_RESERVE_S
     if remaining <= 0:

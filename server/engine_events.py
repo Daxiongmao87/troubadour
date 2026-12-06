@@ -124,8 +124,20 @@ class EngineEventsMixin:
         write follows to count the same refusal a second time, and
         the ``write_fenced`` frame itself is transient (see
         :meth:`emit`: it never touches the Store).
+
+        Precondition (#110 review, round 11): call only outside any
+        open write transaction. No ``conn`` is passed to
+        ``_refuse_if_fenced`` here, so its rollback branch is skipped
+        -- correct for admission checks, where no transaction is open
+        yet, but a caller inside a write transaction would leak it:
+        the Store-seam refusal path passes its connection and rolls
+        back before raising, while this path raises without touching
+        any connection.
         """
         try:
+            # No conn: admission only -- call outside any open write
+            # transaction (see the docstring). The Store seam passes
+            # its connection and rolls back; this path does not.
             _refuse_if_fenced(_fence, count=False)
         except WriteFencedError as exc:
             return exc
