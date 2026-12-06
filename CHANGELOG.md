@@ -143,7 +143,17 @@ fix bumps the patch.
   `visibilitychange` handler instead of registering a second one.
   `docs/architecture.md` also prices the poll (one settings-row read per
   visible surface per tick) so an operator can weigh an `ETag`/304 or a
-  cross-tab debounce instead of rediscovering the cost. Patch.
+  cross-tab debounce instead of rediscovering the cost. Two defects the review
+  rounds turned up are fixed in the same entry: the identity poll used to raise
+  the app-wide "showing what was saved" banner on a request the user never made
+  (a background self-heal now reads the offline flag off its own response
+  without touching the banner), and `publish_user` returned CHATS with a
+  subscriber while documented as sockets -- it now sums subscribers, which is
+  what `hub.publish` actually reaches. The visibility gate also gained a
+  bounded escape hatch: a hidden tab whose heal attempt failed keeps retrying
+  (3 tries) instead of sitting stale until the next focus, and stops the moment
+  a read lands, so a background tab cannot wake every tick during a long
+  outage. Patch.
 - **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
   the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
   its hello, so after a version bump Settings -> Nodes would still show v1.0.0.

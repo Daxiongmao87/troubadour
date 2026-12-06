@@ -836,6 +836,25 @@ async function refreshApprovalBadge() {
    re-reads the two identity fields; comparing first means the common case
    repaints nothing and costs no layout. */
 let identityInFlight = false;
+/* Is the header KNOWN to match the server? true after any fresh /api/me and
+   after boot's own read; false while a heal attempt is failing. The poll is
+   gated on visibility to stop background tabs paying for a header nobody can
+   see -- but a hidden tab whose one heal-on-focus request failed (a blip at
+   the moment of focus) would otherwise sit stale until the NEXT focus, with
+   no recovery path. So the gate is conditional on this: a hidden tab keeps
+   polling ONLY while its identity is unverified, and stops the moment a read
+   lands. Extra cost is bounded by the outage, not by the tab's lifetime. */
+let identityVerified = true;
+let identityRetries = 0;
+/* Bounded retry: see identityShouldHeal(). Small, and stated here rather
+   than read off a wall clock, because there is no cap the app can prove it
+   honoured without a timer -- this one is provable from a request count. */
+const IDENTITY_HEAL_RETRIES = 3;
+/* The visibility gate's escape hatch, exported for the shell poll. */
+function identityShouldHeal() {
+  return document.visibilityState === 'visible'
+    || (!identityVerified && identityRetries < IDENTITY_HEAL_RETRIES);
+}
 async function refreshAgentIdentity() {
   if (!state.user || identityInFlight) return;
   /* Two triggers now fire this (the visible-tick and the focus handler), so a
@@ -848,9 +867,22 @@ async function refreshAgentIdentity() {
     got = await api('/api/me', { meta: true });
   } catch (e) {
     identityInFlight = false;
+    identityVerified = false;   /* a failed heal must be retried, see above */
+    identityRetries += 1;
+    if (identityRetries === IDENTITY_HEAL_RETRIES) {
+      /* Give up retrying in the background: an app that has been offline for
+         minutes must not keep waking every tab every tick for a header nobody
+         is looking at. The next fresh /api/me from ANY caller (a boot read, a
+         focus heal, a settings save) re-verifies and re-arms this. */
+      console.warn('agent identity could not be re-verified after '
+                   + IDENTITY_HEAL_RETRIES + ' tries; the header may be stale '
+                   + 'until the next successful read');
+    }
     return;
   }
   identityInFlight = false;
+  identityVerified = true;
+  identityRetries = 0;
   const me = got && got.value;
   if (!me) return;
   /* An answer served from the device's saved copy is the identity as of the
@@ -859,7 +891,7 @@ async function refreshAgentIdentity() {
      poll) would repaint the old face the moment the network wobbled. Skip the
      compare and keep what is on screen -- the next reachable tick heals it,
      and the connection banner already says "showing what was saved". */
-  if (got.offline) return;
+  if (got.offline) { identityVerified = false; return; }
   const name = me.agent_name, avatar = me.agent_avatar ?? null;
   if ((name ?? '') === (state.user.agent_name ?? '')
       && avatar === (state.user.agent_avatar ?? null)) return;

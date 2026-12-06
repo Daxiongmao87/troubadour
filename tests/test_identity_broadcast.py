@@ -38,6 +38,7 @@ import websockets.sync.client as ws_sync  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from server import deps  # noqa: E402
+from agentcore import tools  # noqa: E402
 
 # The fan-out module is what this PR adds, so on the pre-fix tree it does not
 # exist. Import it softly and let the checks that need it report FAIL: an
@@ -328,6 +329,50 @@ else:
     except Exception as exc:  # noqa: BLE001
         check("an unresolvable audience with no chat to fall back to sends"
               " nothing", False, repr(exc))
+
+# --- a fenced write must not broadcast an identity the DB never committed ---
+# gh #97/#110 put a write fence around updates. identity.set writes through
+# settings_put, which IS decorated (server/storage/settings.py:122), so during
+# an update the write is refused. The frame must stay silent then: broadcasting
+# an uncommitted name would flip every surface to a value the DB rejected and
+# heal it back on the next /api/me -- the unexplained flip-flop the reviewer
+# named. This pins WHY it is silent: the emit is gated on the tool's own ok,
+# and tools.execute turns the fence refusal into ok=False.
+class _FencedSettings:
+    """identity.set writes the name through set_agent_name, which carries
+    @_rolls_back (server/storage/settings.py:382) and is therefore the fence's
+    enforcement seam -- during an update it refuses with WriteFencedError."""
+
+    def set_agent_name(self, user_id, name):
+        from server.db import WriteFencedError
+        raise WriteFencedError("updates in progress")
+
+    def settings_put(self, user_id, fields):
+        from server.db import WriteFencedError
+        raise WriteFencedError("updates in progress")
+
+    def settings_get(self, user_id):
+        raise AssertionError("settings_get must not run: the write refused")
+
+    def chat_owner(self, chat_id):
+        return uid
+
+    def chats_list(self, user_id, include_internal=False):
+        raise AssertionError("fan-out must not run: nothing changed")
+
+
+_before = deps.store.settings_get(uid).get("agent_name")
+try:
+    ok_f, out_f = tools.execute(uid, "identity.set", {"name": "Ghost"},
+                                _FencedSettings(), None,
+                                dict(deps.store.settings_get(uid)), x_chat)
+except Exception as exc:  # noqa: BLE001
+    ok_f, out_f = False, repr(exc)
+check("a fenced identity.set returns ok=False and never reaches the fan-out",
+      ok_f is False and "WriteFenced" in str(out_f), str(out_f)[:120])
+check("a refused identity write leaves the stored name untouched",
+      deps.store.settings_get(uid).get("agent_name") == _before,
+      str(deps.store.settings_get(uid).get("agent_name")))
 
 # --- the log fields are ids, not free text (CodeQL: log injection) ----------
 if fanout is None:

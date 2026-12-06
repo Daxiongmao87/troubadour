@@ -302,7 +302,10 @@ function startShellPollers() {
        nobody is looking at. The approval badge and takeover deliberately
        KEEP polling while hidden: a background tab that stopped would miss a
        live blocker, which is the one thing that poll exists to catch. */
-    if (document.visibilityState === 'visible') refreshAgentIdentity();
+    /* gh #65: the visibility gate has one escape hatch -- a hidden tab whose
+       heal has NOT landed keeps retrying (bounded) so a transient failure at
+       the moment of focus cannot leave it stale until the NEXT focus. */
+    if (identityShouldHeal()) refreshAgentIdentity();
   }, APPROVAL_POLL_MS);
   /* gh #65: the heal on becoming visible lives in core.js's single
      visibilitychange handler, not here -- a second listener would fire one
