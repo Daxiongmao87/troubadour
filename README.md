@@ -80,8 +80,9 @@ network except the calls you configure.
   wait in an outbox and go out by themselves.
 - **Its own Android app.** Your server builds, signs and serves an Android app
   (`scripts/build_android.sh`): the same interface, opening at once even
-  offline, with notifications from your Feed. No app store, no push service,
-  no GitHub involved. See [`android/README.md`](android/README.md).
+  offline, and notifying you when the app is closed -- Feed posts, and the
+  replies you asked for (gh #70). No app store, no push service, no GitHub
+  involved. See [`android/README.md`](android/README.md).
 - **No build step.** The front end is vanilla HTML, CSS and JavaScript served
   from `web/`.
 

@@ -200,7 +200,45 @@ account.
   user-facing alerts surface only on explicit escalation (`[notify: feed]` /
   `[notify: urgent]`) or actionable failures/approvals.
 - A **proactive** dial and quiet hours decide whether and when the agent may
-  start a conversation.
+  start a conversation -- and never decide whether a reply you asked for can
+  reach you. That is gh #70, below.
+
+## What a finished turn tells you
+
+Two rows can follow a turn, from one call (`Engine._surface_done`), and a turn
+earns **at most one of them**.
+
+- **The reply notice** (`server/replies.py` for the rule,
+  `server/reply_surface.py` for the write, `server/storage/replies.py` for the
+  row). A completed direct conversation turn -- main or side chat, text-only,
+  tool-assisted or attachment-only -- writes one `feed_items` row titled
+  `Reply ready`, which `GET /api/notifications` delivers on the `chat_reply`
+  category and Android posts on `tb_chat_reply`. It is written **without**
+  `server/feed.py:feed_post`, because that helper is the proactive dial and a
+  reply you asked for is not a proactive message: `proactive = off` suppresses
+  digests, never your answers.
+- **The absence digest** (gh #43): a user-source turn that stored a `tool_call`
+  or an error while nobody was watching earns one important-or-not `Work done`
+  row, gated by the dial and by `hub.count`. It keeps that hub gate because a
+  watcher really does make a digest redundant; the reply notice does not,
+  because a hidden tab, a second device and a chat left open in the background
+  all hold sockets and none of them means you read the reply. Suppression is
+  `chats.last_read_seq`, the same cursor the unread dot subtracts, so the alert
+  and the dot agree by construction. Read on any device, no alert on any other.
+
+Two numbers, deliberately different: a notice is keyed by the closing row's
+**global** `events.id` (unique across chats, so two chats can never dedup each
+other away) while the read test uses the **per-chat** `events.seq` (the only
+thing comparable with `last_read_seq`). A wall clock was tried first and is
+wrong: `Store._now` truncates to whole seconds while `last_read_at` is
+fractional, so a reply in its chat's own second reads as already-seen.
+
+Stopped and failed turns never raise a reply notice -- a cancellation earns
+silence and an error earns the important `Work done` row -- and internal
+channels and project transcripts never do either (gh #38). The deep link is
+`chat/<chat id>/<event id>`: `parseDeepLink` (`web/android.js`) opens exactly
+that chat, and the trailing id keeps two replies in one chat apart, since
+Android dedups a poll batch on `(category, title, target)` (`Notify.java`).
 
 ## Phones and the Android app
 
