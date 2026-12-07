@@ -4,7 +4,7 @@ The owner's question was "did the agent actually take that screenshot, and
 did the model get it?" The old harness answered it in neither direction: a
 frame resurrected from history rode every later request silently, and a
 frame that could not be read vanished without a trace. Both are now events
-(``agentcore/loop.py`` ``_attach_shot``), and this suite proves they REACH
+(``agentcore/loop.py`` ``_attach_image``), and this suite proves they REACH
 THE SCREEN, driven through the real flow: register, send a message, the
 model calls ``desktop.screenshot``, look at the transcript.
 
@@ -106,7 +106,7 @@ class FakeLLM(BaseHTTPRequestHandler):
         # Key the capture on the human ask, once per ask -- not on a shared
         # flag, and not on the request tail. The tail cannot work: a
         # successful tool round is answered with an attached-frame USER row
-        # (agentcore/loop.py _attach_shot), so the closing request does not
+        # (agentcore/loop.py _attach_image), so the closing request does not
         # end with a tool message, and a failed round appends nothing at
         # all. Answering either with another call loops the turn until the
         # harness caps it (242 attach rows, no reply).

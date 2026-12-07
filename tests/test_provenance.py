@@ -5,7 +5,7 @@ the harness performed.
 Script-style like the other tests/: plain checks, one PASS/FAIL line
 per check, exit non-zero on any FAIL. No server, no docker: a
 FakeSandbox returns canned base64. Pinned contract:
-- the text part of every vision message appended by loop._attach_shot
+- the text part of every vision message appended by loop._attach_image
   states the frame is harness-attached and NOT user input;
 - the label still carries its context (tool name / latest marker);
 - the superseded-frame placeholder keeps provenance too (a bare
@@ -62,14 +62,14 @@ class FakeSandbox:
 
 
 msgs: list = []
-idx = loop._attach_shot(msgs, FakeSandbox(), 1, "/tmp/a.png", "desktop.click")
+idx = loop._attach_image(msgs, FakeSandbox(), 1, "/tmp/a.png", "desktop.click")
 text = msgs[idx]["content"][0]["text"]
 low = text.lower()
 check("attach_states_not_user_input", "not user input" in low, repr(text[:120]))
 check("attach_states_harness", "harness" in low, repr(text[:120]))
 check("attach_keeps_context", "desktop.click" in text, repr(text[:120]))
 
-idx2 = loop._attach_shot(msgs, FakeSandbox(), 1, "/tmp/b.png", "desktop.key", idx)
+idx2 = loop._attach_image(msgs, FakeSandbox(), 1, "/tmp/b.png", "desktop.key", idx)
 old = msgs[idx]["content"]
 old_text = old if isinstance(old, str) else str(old)
 check("placeholder_keeps_provenance",
@@ -87,7 +87,7 @@ check("auto_frame_does_not_claim_ui_visibility",
       and "the user sees this same frame" not in new_text,
       repr(new_text[:160]))
 seen_msgs: list = []
-loop._attach_shot(seen_msgs, FakeSandbox(), 1, "/tmp/c.png",
+loop._attach_image(seen_msgs, FakeSandbox(), 1, "/tmp/c.png",
                   "desktop.screenshot", None, None, user_sees=True)
 seen_text = seen_msgs[0]["content"][0]["text"].lower()
 check("published_frame_claims_ui_visibility",
@@ -179,7 +179,7 @@ def _attach_events():
     """Attach one frame with ``emit`` wired; return ``(idx, events)``."""
     ev: list = []
     msgs: list = []
-    idx = loop._attach_shot(msgs, FakeSandbox(), 1, "/tmp/shot.png",
+    idx = loop._attach_image(msgs, FakeSandbox(), 1, "/tmp/shot.png",
                             "desktop.screenshot", None,
                             lambda t, p: ev.append((t, p)))
     return idx, ev
@@ -200,14 +200,14 @@ safe("frame_uses_the_downscale_contract", lambda: (
     (lambda m, i: (m[i]["content"][1]["image_url"]["url"]
                    .startswith("data:image/jpeg;base64,"),
                    m[i]["content"][1]["image_url"]["url"][:30]))(
-        *(lambda ms: (ms, loop._attach_shot(ms, FakeSandbox(), 1,
+        *(lambda ms: (ms, loop._attach_image(ms, FakeSandbox(), 1,
                                             "/tmp/shot.png",
                                             "desktop.screenshot")))([]))))
 
 def _lost_capture_events():
     """Attach a capture whose file is gone; return the events emitted."""
     ev: list = []
-    loop._attach_shot([], DeadSandbox(), 1, "/tmp/gone.png",
+    loop._attach_image([], DeadSandbox(), 1, "/tmp/gone.png",
                       "desktop.screenshot", None,
                       lambda t, p: ev.append((t, p)))
     return ev

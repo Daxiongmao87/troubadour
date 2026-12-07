@@ -7,6 +7,12 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+- **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
+  image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
+  instead of the agent having to paint the file onto the user's desktop and screenshot it.
+  The image shares the single slot the desktop frame already maintains, so three reads leave
+  one `image_url` part; unreadable bytes and vision-off degrade loudly in-array and as a
+  status row (`agentcore/loop.py`, `agentcore/tools.py`, `tests/test_fs_image_read.py`). Minor.
 - **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
   now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
   every code the signing directory has used (a clock set back, or two builds in one minute,

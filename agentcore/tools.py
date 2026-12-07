@@ -81,6 +81,9 @@ TOOL_SCHEMAS = [
     _fn("fs.list", "List files at path (default workspace root).",
         {"path": _P}),
     _fn("fs.read", "Read a text file.", {"path": _P}, ["path"]),
+    _fn("fs.read_image", "Read an image file so the model can see it "
+        "(attached, <=1024px JPEG q85). gh #64.",
+        {"path": _P}, ["path"]),
     _fn("fs.write", "Write content to a file (creates dirs).",
         {"path": _P, "content": _P}, ["path", "content"]),
     _fn("shell", "Run a shell command in the sandbox.", {"cmd": _P},
@@ -478,7 +481,8 @@ def _chat_read_at(store, user_id, a):
 
 TOOL_CLASS = {
     "settings.get": "read", "settings.set": "write",
-    "fs.list": "read", "fs.read": "read", "shell.readonly": "read",
+    "fs.list": "read", "fs.read": "read", "fs.read_image": "read",
+    "shell.readonly": "read",
     "chat.list": "read", "chat.read": "read",
     "chat.recall": "read", "chat.read_at": "read",
     "desktop.screenshot": "read", "desktop.cursor": "read",
@@ -658,6 +662,15 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         return _out(sandbox.run(user_id, f"ls -la {shlex.quote(_path(a.get('path')))}"))
     if name == "fs.read":
         return _out(sandbox.run(user_id, f"cat {shlex.quote(_path(a['path']))}"))
+    if name == "fs.read_image":
+        # gh #64: the whole output IS the resolved path -- the loop
+        # attaches it (gh #77 capture convention). A missing file
+        # fails here; undecodable bytes fail loudly in the loop.
+        path = _path(a["path"])
+        res = sandbox.run(user_id, f"test -f {shlex.quote(path)}")
+        if res.get("rc") != 0:
+            return False, f"no such file: {a['path']}"
+        return True, path
     if name == "fs.write":
         return _write_b64(sandbox, user_id, _path(a["path"]),
                           (a.get("content") or "").encode())

@@ -199,6 +199,12 @@ def test_unit_cards_templates_32() -> None:
 
 def seed(store, uid, main_chat):
     store.claim_greeting(uid)
+    # The 16K Env default leaves no headroom for the tool schemas: the
+    # #28 turn's second request already sits ~60 tokens over its fold
+    # budget, so a mid-turn fold eats a scripted step and the reply lands
+    # as a hidden summary. Sibling journey seeds (27/30/31/33, wave-1)
+    # already set their own window; 32K is the product default.
+    store.settings_put(uid, {"context_window": 32768})
     # Match child server's UPLOAD_ROOT: honor TROUBADOUR_UPLOAD_ROOT when set (e.g. run_all.py),
     # otherwise tmp/uploads beside TROUBADOUR_SANDBOX_ROOT (tmp/sand).
     import os
