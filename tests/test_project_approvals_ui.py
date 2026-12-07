@@ -23,8 +23,7 @@ def seed(store, uid, anchor):
     expires every pending approval of a human chat, by design (E-3).
     """
     for vp in ("d", "m"):
-        p = store.project_add(uid, f"Unattended job {vp}", "spec", time.time(),
-                              10, 10000)
+        p = store.project_add(uid, f"Unattended job {vp}", "spec", time.time())
         store.project_set(p["id"], {"status": "waiting"})
         aid = store.approvals_create(uid, p["chat_id"], "shell", "write",
                                      {"cmd": "x"}, f"project purpose {vp}")

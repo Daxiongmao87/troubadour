@@ -92,12 +92,12 @@ disrupting the user's primary desktop `:1`, each project lazily provisions its
 own temporary desktop session (`DISPLAY=:2..:N`) inside the *same* account
 container on first `desktop.*` tool use, with separate `Xvfb`, `Xauthority`,
 D-Bus session, `XDG_RUNTIME_DIR`, `HOME`, `TMPDIR`, and isolated browser
-profiles (`--user-data-dir` / `-profile`). Non-GUI projects never consume a
-desktop slot. A per-account priority lease broker
+profiles (`--user-data-dir` / `-profile`). Non-GUI projects never start a
+desktop. A per-account priority lease broker
 (`user_takeover > manager > worker > subagent`) enforces exclusive control per
 session, stale-frame invalidation after any ownership handoff until a fresh
-screenshot is taken, bounded slot queuing (`TROUBADOUR_MAX_PROJECT_DESKTOPS`),
-parent-child deadlock avoidance, and idle/completion teardown without touching
+screenshot is taken, no cap on concurrent project desktops,
+and completion teardown (idle reaping only if `TROUBADOUR_DESKTOP_IDLE_S` > 0) without touching
 `/config/workspace`. Authenticated owner-scoped routes (`GET /api/desktop/sessions`,
 `POST /api/desktop/sessions/{session_id}/takeover|release`,
 `DELETE /api/desktop/sessions/{session_id}`, and

@@ -44,7 +44,7 @@ def seed_rich(store, uid, anchor):
     store.goal_add(uid, "Watch price", "", section="tracking")
     for title, status in (("Run job", "running"), ("Wait job", "waiting"), ("Done job", "done"),
                           ("Failed job", "failed")):
-        p = store.project_add(uid, title, "spec", time.time(), 40, 100000)
+        p = store.project_add(uid, title, "spec", time.time())
         store.project_set(p["id"], {"status": status, "checks": 2, "last_report": f"{title} report"})
     store.memory_write(uid, "MEMORY", "# MEMORY\n- fact\n")
     now = int(time.time())

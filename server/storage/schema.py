@@ -259,9 +259,12 @@ class SchemaMixin:
                 status TEXT NOT NULL DEFAULT 'queued',
                 next_check_at REAL NOT NULL DEFAULT 0,
                 checks INTEGER NOT NULL DEFAULT 0,
-                max_turns INTEGER NOT NULL,
+                -- retired worker caps: nothing reads these any more. Kept
+                -- (always 0) so a database written by this version still
+                -- opens in the previous one (rollback after an update).
+                max_turns INTEGER NOT NULL DEFAULT 0,
+                budget_chars INTEGER NOT NULL DEFAULT 0,
                 spent_chars INTEGER NOT NULL DEFAULT 0,
-                budget_chars INTEGER NOT NULL,
                 last_report TEXT,
                 error TEXT,
                 created_at REAL NOT NULL,

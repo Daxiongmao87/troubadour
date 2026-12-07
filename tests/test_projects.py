@@ -16,12 +16,12 @@ The contract this pins, blocker by blocker:
 
 Plus the shipped surface: verdict classification (continue keeps the
 worker going; done and needs-input are CLAIMS that park the project in
-review and wake the manager, never ``done``), backoff strictly
-increasing through the ladder then capped, the worker's per-stint caps
-returning the project to its manager (never failed, never done, no model
-call spent), the manager's accept being the only road to done, stop and
-accept winning over a late verdict, subagent_max queuing a third
-project, project.note starting a fresh stint on a parked project, the
+review and wake the manager, never ``done``), a continue verdict
+scheduling the next check at once (no backoff ladder), no stint cap
+on checks or output, the manager's accept being the only road to done,
+stop and accept winning over a late verdict, no fixed ceiling on how many
+projects run at once, project.note starting a fresh stint on a parked
+project, the
 main chat gaining zero events across a plain lifecycle, and project.*
 schemas rebuilt away - not refused - when SUBAGENT_ENABLED=false.
 
@@ -79,7 +79,6 @@ class Manager:
 
 tmp = Path(tempfile.mkdtemp(prefix="tbprj-"))
 config.UPLOAD_ROOT = str(tmp / "uploads")
-config.SUBAGENT_MAX = 2
 config.PROJECT_TICK_S = 1
 store = Store(str(tmp / "d.db"))
 # server/feed.feed_post resolves the store through the deps
@@ -180,10 +179,8 @@ _orig_chat = client.chat
 
 
 
-def new_project(title="ship the report", spec="write the 200-word report",
-                max_turns=40, budget=200000):
-    return store.project_add(uid, title, spec, time.time(),
-                             max_turns=max_turns, budget_chars=budget)
+def new_project(title="ship the report", spec="write the 200-word report"):
+    return store.project_add(uid, title, spec, time.time())
 
 
 def wait_for(fn, timeout=6.0):
@@ -241,8 +238,7 @@ try:
     due = [r["id"] for r in store.project_due(time.time())]
     check("project_due returns the due queued project",
           p["id"] in due, str(due))
-    later = store.project_add(uid, "later", "s", time.time() + 900,
-                              max_turns=5, budget_chars=1000)
+    later = store.project_add(uid, "later", "s", time.time() + 900)
     due2 = [r["id"] for r in store.project_due(time.time())]
     check("project_due skips a not-yet-due project",
           later["id"] not in due2 and p["id"] in due2)
@@ -306,11 +302,10 @@ except Exception as exc:  # noqa: BLE001
               "the supervision turn is an engine-sourced row in its chat"):
         check(n, False, repr(exc))
 
-# ---------------------------------------------------------------- backoff
+# ---------------------------------------------------------------- next check
 try:
     p = new_project()
     deltas = []
-    prev = p["next_check_at"]
     for i in range(4):
         row = store.project_get(p["id"])
         s = run_script([("ok", "more work. [project: continue]")])
@@ -319,14 +314,11 @@ try:
         restore()
         row = store.project_get(p["id"])
         deltas.append(round(row["next_check_at"] - time.time()))
-    check("backoff climbs strictly through the ladder",
-          deltas[0] < deltas[1] < deltas[2], str(deltas))
-    check("backoff is capped at the top of the ladder",
-          deltas[3] <= deltas[2] + 2 and deltas[3] > 0, str(deltas))
+    check("a continue verdict makes the next check due at once, every time (no ladder)",
+          all(d <= 1 for d in deltas) and row["status"] == "running", str(deltas))
 except Exception as exc:  # noqa: BLE001
-    for n in ("backoff climbs strictly through the ladder",
-              "backoff is capped at the top of the ladder"):
-        check(n, False, repr(exc))
+    check("a continue verdict makes the next check due at once, every time (no ladder)",
+          False, repr(exc))
 
 # ---------------------------------------------------------------- done is a claim
 try:
@@ -427,96 +419,54 @@ except Exception as exc:  # noqa: BLE001
               "B4: the gated tool never ran"):
         check(n, False, repr(exc))
 
-# ---------------------------------------------------------------- stint caps
+# ---------------------------------------------------------------- no stint caps
 try:
-    p = new_project(max_turns=2)
-    store.project_set(p["id"], {"stint_checks": 2})
+    p = new_project()
+    store.project_set(p["id"], {"stint_checks": 5000, "stint_chars": 10 ** 8})
     seq0 = store.events_last_seq(store.assistant_chat(uid))
-    s = run_script([("ok", "sneaky. [project: done]")])
+    s = run_script([("ok", "claim. [project: done]")])
     eng._project_tick(store.project_get(p["id"]))
     wait_for(lambda: store.project_get(p["id"])["status"]
-             in ("review", "failed", "running"), 3)
+             in ("review", "failed"), 6)
     await_report_turn(store.assistant_chat(uid), seq0)
     restore()
     row = store.project_get(p["id"])
-    check("a worker out of turns goes back to its manager: review, cap",
-          row["status"] == "review" and row["review_reason"] == "cap"
-          and row["next_check_at"] == 0 and not row["finished_at"],
-          json.dumps({k: row[k] for k in ("status", "review_reason",
-                                          "error")}))
     wchat = store.events_after(p["chat_id"], 0)
-    check("the cap is checked before the worker spends a model call",
-          len(wchat) == 0, f"worker events={len(wchat)}")
+    check("5000 checks and 100M chars into a stint, the worker still runs and its verdict decides",
+          row["status"] == "review" and row["review_reason"] == "done-claimed"
+          and len(wchat) > 0,
+          json.dumps({k: row[k] for k in ("status", "review_reason")}))
 except Exception as exc:  # noqa: BLE001
-    for n in ("a worker out of turns goes back to its manager: review, cap",
-              "the cap is checked before the worker spends a model call"):
-        check(n, False, repr(exc))
-
-try:
-    p = new_project(budget=100)
-    store.project_set(p["id"], {"stint_chars": 100})
-    seq0 = store.events_last_seq(store.assistant_chat(uid))
-    s = run_script([("ok", "sneaky. [project: done]")])
-    eng._project_tick(store.project_get(p["id"]))
-    wait_for(lambda: store.project_get(p["id"])["status"]
-             in ("review", "failed", "running"), 3)
-    await_report_turn(store.assistant_chat(uid), seq0)
-    restore()
-    row = store.project_get(p["id"])
-    check("a worker out of output budget goes back to its manager",
-          row["status"] == "review" and row["review_reason"] == "cap",
-          json.dumps({k: row[k] for k in ("status", "stint_chars")}))
-except Exception as exc:  # noqa: BLE001
-    check("a worker out of output budget goes back to its manager",
+    check("5000 checks and 100M chars into a stint, the worker still runs and its verdict decides",
           False, repr(exc))
 
+# ---------------------------------------------------------------- a turn is not cut
 try:
-    p = new_project(max_turns=1)
-    seq0 = store.events_last_seq(store.assistant_chat(uid))
-    s = run_script([("ok", "one step. [project: continue]")])
-    eng._project_tick(store.project_get(p["id"]))
-    wait_for(lambda: store.project_get(p["id"])["status"] == "review", 6)
-    await_report_turn(store.assistant_chat(uid), seq0)
-    restore()
-    row = store.project_get(p["id"])
-    check("the cap lands the moment the last allowed check ends",
-          row["status"] == "review" and row["review_reason"] == "cap"
-          and row["stint_checks"] == 1 and row["checks"] == 1,
-          json.dumps({k: row[k] for k in ("status", "stint_checks")}))
-except Exception as exc:  # noqa: BLE001
-    check("the cap lands the moment the last allowed check ends",
-          False, repr(exc))
-
-# ---------------------------------------------------------------- a turn is bounded
-try:
-    p = new_project(max_turns=40, budget=30000)
+    p = new_project()
     s = run_script([("big",)] * 80 + [("ok", "finished. [project: continue]")])
     eng._project_tick(store.project_get(p["id"]))
-    wait_for(lambda: store.project_get(p["id"])["status"] == "review", 15)
-    await_report_turn(store.assistant_chat(uid), 0, 5)
+    wait_for(lambda: store.project_get(p["id"])["status"] == "running"
+             and not eng.is_busy(p["chat_id"]) and s.n >= 80, 40)
     restore()
     row = store.project_get(p["id"])
     rounds = len([e for e in store.events_after(p["chat_id"], 0)
                   if e["type"] == "tool_result"])
-    # one round is ~4.4 KB of stored output; the cap may be overshot by
-    # the round that crossed it, never by a whole runaway turn (a real
-    # worker once spent 554,000 characters in one check against 30,000)
-    check("one worker turn cannot spend a multiple of the stint budget",
-          row["stint_chars"] < 30000 + 2 * 4600 and rounds < 15,
+    # (the scripted model's fold summaries share its call counter, so a
+    # few of the 80 scripted rounds are spent on them: well past the 7
+    # rounds a 30000-char budget used to allow is what matters)
+    check("one worker turn runs 60+ tool rounds; no output budget cuts it off",
+          rounds >= 60 and row["stint_chars"] > 100000,
           f"stint_chars={row['stint_chars']} tool rounds={rounds}")
-    check("a turn that hits the budget hands back as a cap, not a verdict; the harness's sentence is not its report",
-          row["status"] == "review" and row["review_reason"] == "cap"
-          and "output budget" not in (row["last_report"] or "")
-          and (row["last_report"] or "") != "Stopped.",
-          f"{row['status']} {row['review_reason']} {row['last_report'][:80]!r}")
+    check("a long turn ending in continue keeps the project running, not handed back",
+          row["status"] == "running" and row["review_reason"] is None,
+          f"{row['status']} {row['review_reason']}")
 except Exception as exc:  # noqa: BLE001
-    for n in ("one worker turn cannot spend a multiple of the stint budget",
-              "a turn that hits the budget hands back as a cap, not a "
-              "verdict"):
+    for n in ("one worker turn runs 60+ tool rounds; no output budget cuts it off",
+              "a long turn ending in continue keeps the project running, not handed back"):
         check(n, False, repr(exc))
 
 try:
-    p = new_project(max_turns=40, budget=10 ** 9)
+    p = new_project()
     s = run_script([("toolsleep", 0.25)] * 60 + [("ok", "end. [project: continue]")])
     eng._project_tick(store.project_get(p["id"]))
     wait_for(lambda: s.n >= 2, 10)
@@ -548,8 +498,7 @@ try:
     # this one is about stop reaching a RUNNING turn, so the
     # section now waits until the scripted request is in flight -
     # past every guard - before flipping the row and stopping.
-    slots = wait_for(lambda: eng._project_sem._value == config.SUBAGENT_MAX,
-                     10)
+    slots = wait_for(lambda: not eng._project_live, 10)
     s = run_script([("sleep", 1.0, "late. [project: done]")])
     eng._project_tick(store.project_get(p["id"]))
     inflight = wait_for(lambda: s.n >= 1, 10)
@@ -571,36 +520,27 @@ except Exception as exc:  # noqa: BLE001
               "cancelled wins over the turn's late done verdict"):
         check(n, False, repr(exc))
 
-# ---------------------------------------------------------------- sem queueing
+# ---------------------------------------------------------------- no ceiling
 try:
-    a = new_project("job a", "sa", max_turns=9)
-    b = new_project("job b", "sb", max_turns=9)
-    c = new_project("job c", "sc", max_turns=9)
+    a = new_project("job a", "sa")
+    b = new_project("job b", "sb")
+    c = new_project("job c", "sc")
     s = run_script([("sleep", 1.2, "x. [project: continue]")])
-    eng._project_tick(store.project_get(a["id"]))
-    eng._project_tick(store.project_get(b["id"]))
-    wait_for(lambda: eng.is_busy(a["chat_id"]) and eng.is_busy(b["chat_id"]),
-             3)
-    before = store.project_get(c["id"])["next_check_at"]
-    t0 = time.time()
-    eng._project_tick(store.project_get(c["id"]))
-    dt = time.time() - t0
-    row_c = store.project_get(c["id"])
-    check("the third project queues at subagent_max instead of failing",
-          dt < 0.25 and row_c["status"] == "queued"
-          and not eng.is_busy(c["chat_id"])
-          and row_c["next_check_at"] > before,
-          f"dt={dt:.3f} status={row_c['status']}")
-    wait_for(lambda: not eng.is_busy(a["chat_id"])
-             and not eng.is_busy(b["chat_id"]), 6)
+    for pr in (a, b, c):
+        eng._project_tick(store.project_get(pr["id"]))
+    together = wait_for(lambda: all(eng.is_busy(pr["chat_id"])
+                                    for pr in (a, b, c)), 3)
+    check("three projects run at the same time: no fixed ceiling queues one",
+          together, f"busy={[eng.is_busy(pr['chat_id']) for pr in (a, b, c)]}")
+    wait_for(lambda: not any(eng.is_busy(pr["chat_id"]) for pr in (a, b, c)), 8)
     restore()
 except Exception as exc:  # noqa: BLE001
-    check("the third project queues at subagent_max instead of failing",
+    check("three projects run at the same time: no fixed ceiling queues one",
           False, repr(exc))
 
 # ---------------------------------------------------------------- B3 bounded
 try:
-    p = new_project("long job", "keep going", max_turns=40)
+    p = new_project("long job", "keep going")
     # Measured at HEAD (probe this session): window 24000 resolves
     # budget 18880 tokens at the default 2.0 ratio -- above the
     # skeleton floor, so the fold cuts history instead of the fit
@@ -708,15 +648,14 @@ def manager_call(name, chat_id=0, **args):
 
 
 try:
-    p = new_project(max_turns=3, budget=5000)
-    store.project_set(p["id"], {"status": "review", "review_reason": "cap",
+    p = new_project()
+    store.project_set(p["id"], {"status": "review", "review_reason": "needs-input",
                                 "next_check_at": 0, "stint_checks": 3,
                                 "stint_chars": 4000, "checks": 3,
                                 "last_report": "halfway there",
                                 "notified_at": time.time()})
     ok, out = manager_call("project.note", project_id=p["id"],
-                           note="keep going on part two",
-                           max_turns=10, budget_chars=90000)
+                           note="keep going on part two")
     row = store.project_get(p["id"])
     check("a note on a project in review starts a fresh stint",
           ok and row["status"] == "queued" and row["stint"] == 2
@@ -724,9 +663,6 @@ try:
           and row["review_reason"] is None and not row["notified_at"],
           json.dumps({k: row[k] for k in ("status", "stint",
                                           "stint_checks", "stint_chars")}))
-    check("the manager's note widens the worker's caps for the stint",
-          row["max_turns"] == 10 and row["budget_chars"] == 90000,
-          json.dumps({k: row[k] for k in ("max_turns", "budget_chars")}))
     check("the next review can compare against the previous stint's report",
           row["prev_report"] == "halfway there", str(row["prev_report"]))
     kept = [e for e in store.events_after(p["chat_id"], 0)
@@ -734,16 +670,15 @@ try:
             and "part two" in str(e["payload"].get("text"))]
     check("the note is stored as a kept row in the worker's transcript",
           len(kept) == 1)
-    check("lifetime checks are not the cap: a new stint can run past them",
-          row["checks"] == 3 and row["stint_checks"] < row["max_turns"])
+    check("lifetime checks are only a count: a new stint starts its own at zero",
+          row["checks"] == 3 and row["stint_checks"] == 0)
 except Exception as exc:  # noqa: BLE001
     for n in ("a note on a project in review starts a fresh stint",
-              "the manager's note widens the worker's caps for the stint",
               "the next review can compare against the previous stint's "
               "report",
               "the note is stored as a kept row in the worker's transcript",
-              "lifetime checks are not the cap: a new stint can run past "
-              "them"):
+              "lifetime checks are only a count: a new stint starts its own "
+              "at zero"):
         check(n, False, repr(exc))
 
 try:
@@ -793,8 +728,7 @@ except Exception as exc:  # noqa: BLE001
 
 try:
     p = new_project()
-    slots = wait_for(lambda: eng._project_sem._value == config.SUBAGENT_MAX,
-                     10)
+    slots = wait_for(lambda: not eng._project_live, 10)
     s = run_script([("sleep", 1.0, "late. [project: continue]")])
     eng._project_tick(store.project_get(p["id"]))
     inflight = wait_for(lambda: s.n >= 1, 10)
@@ -812,13 +746,11 @@ except Exception as exc:  # noqa: BLE001
 
 try:
     mgr = store.chat_create(uid, "the manager", "side")["id"]
-    p = store.project_add(uid, "owned", "spec", time.time(), max_turns=5,
-                          budget_chars=1000, manager_chat_id=mgr)
+    p = store.project_add(uid, "owned", "spec", time.time(), manager_chat_id=mgr)
     check("the project remembers the chat that created it as its manager",
           p["manager_chat_id"] == mgr, str(p["manager_chat_id"]))
     hidden = store.chat_create(uid, "a worker chat", "agent")["id"]
-    q = store.project_add(uid, "nested", "spec", time.time(), max_turns=5,
-                          budget_chars=1000, manager_chat_id=hidden)
+    q = store.project_add(uid, "nested", "spec", time.time(), manager_chat_id=hidden)
     check("a hidden worker chat never manages: the main chat does",
           q["manager_chat_id"] == store.assistant_chat(uid),
           str(q["manager_chat_id"]))

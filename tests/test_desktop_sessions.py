@@ -61,7 +61,7 @@ def main():
     desktop._OPEN_SETTLE_S = 0.0
 
     sb = _MockSandbox()
-    broker = DesktopSessionBroker(max_project_desktops=2, idle_s=60.0, lease_s=30.0)
+    broker = DesktopSessionBroker(idle_s=60.0, lease_s=30.0)
     uid = 101
 
     # 1. Lazy provisioning: snapshot starts with primary :1 only (zero project sessions)
@@ -112,18 +112,18 @@ def main():
           and f"--user-data-dir={s2.chrome_dir}" in sb.detached[1][1],
           str(sb.detached))
 
-    # 4. Slot cap queuing: 3rd project cannot exceed max_project_desktops=2
+    # 4. No slot cap: a 3rd project gets its own desktop at once
     cfg_p3 = {
         "_desktop_broker": broker, "_project": 33, "_desktop_role": "worker",
         "_desktop_holder": "project:33:worker", "_desktop_wait_s": 0.05,
     }
     ok3, out3 = desktop.execute("desktop.screenshot", {}, sb, uid, cfg=cfg_p3)
-    check("3rd project respects slot cap and reports waiting for desktop slot",
-          not ok3 and "waiting for desktop slot" in out3.lower(), out3)
+    check("a 3rd project gets its own desktop immediately; there is no slot cap",
+          ok3 and "desktop-project-33" in out3, out3)
 
     # Non-GUI work does not touch broker or consume slots (broker state untouched)
-    check("active project desktops remains capped at 2",
-          broker.snapshot(uid)["active_project_desktops"] == 2)
+    check("all three project desktops are active together",
+          broker.snapshot(uid)["active_project_desktops"] == 3)
 
     # 5. Within-project mutual exclusion & priority preemption (manager > worker)
     # Another worker of same priority cannot steal project-11's lease
@@ -166,19 +166,19 @@ def main():
     check("after user releases takeover, agent must take fresh screenshot before clicking",
           not ok_post_tk and "stale desktop view" in out_post_tk.lower(), out_post_tk)
 
-    # 7. Deadlock avoidance: parent holding scarce slot spawns child needing another slot
-    # Currently 2/2 slots used (project-11 held by project:11:manager, project-22 held by project:22:worker)
+    # 7. A subagent of a leased project takes its own desktop without waiting
     cfg_child = {
         "_desktop_broker": broker, "_project": 44, "_desktop_role": "subagent",
         "_desktop_holder": "subagent:900", "_desktop_parent_holder": "project:22:worker",
         "_desktop_wait_s": 0.05,
     }
     ok_child, out_child = desktop.execute("desktop.screenshot", {}, sb, uid, cfg=cfg_child)
-    check("deadlock avoidance yields parent scarce slot so child proceeds",
-          ok_child and broker.get_session(uid, "project-44") is not None,
+    check("a child session proceeds while its parent keeps its lease",
+          ok_child and broker.get_session(uid, "project-44") is not None
+          and broker.get_session(uid, "project-22").holder_id == "project:22:worker",
           f"{ok_child}:{out_child}")
 
-    # 8. Clean teardown preserves /config/workspace and frees slot for waiting project 33
+    # 8. Clean teardown preserves /config/workspace 
     n_cmds_before = len(sb.commands)
     released = broker.release_project(uid, 44, sandbox=sb)
     teardown_cmds = [c for _, c in sb.commands[n_cmds_before:]]
@@ -186,18 +186,15 @@ def main():
           released and any("xvfb.pid" in c and "/config/workspace" not in c for c in teardown_cmds),
           str(teardown_cmds))
 
-    # Now project 33 acquires the freed slot immediately!
-    ok3_now, out3_now = desktop.execute("desktop.screenshot", {}, sb, uid, cfg=cfg_p3)
-    check("waiting project 33 acquires slot after project 44 teardown",
-          ok3_now and broker.get_session(uid, "project-33") is not None,
-          f"{ok3_now}:{out3_now}")
+    check("project 33 keeps its desktop after project 44 teardown",
+          broker.get_session(uid, "project-33") is not None)
 
     # 9. Idle reclamation reaps unheld idle project sessions
     broker.release_holder(uid, "project:33:worker")
     broker.release_holder(uid, "project:11:manager")
     reaped = broker.reclaim_idle(sandbox=sb, now=time.time() + 120.0)
     check("reclaim_idle reaps idle project sessions and preserves primary :1",
-          set(reaped) == {"project-11", "project-33"}
+          set(reaped) == {"project-11", "project-22", "project-33"}
           and broker.snapshot(uid)["active_project_desktops"] == 0
           and broker.get_session(uid, PRIMARY_SESSION_ID) is not None,
           f"reaped={reaped}")

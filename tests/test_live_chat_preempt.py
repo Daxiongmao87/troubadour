@@ -279,8 +279,7 @@ class StubSandbox:
 
 
 # 1a. project worker turns
-proj = store.project_add(uid, "routed worker", "do it", time.time(), 1, 100000,
-                         manager_chat_id=store.assistant_chat(uid))
+proj = store.project_add(uid, "routed worker", "do it", time.time(), manager_chat_id=store.assistant_chat(uid))
 calls: list[dict] = []
 seen_cfg: list[dict] = []
 orig_run_turn = loop.run_turn
@@ -785,8 +784,7 @@ check("3f. Stop beats preemption: the turn ends Stopped, it does not requeue",
       f"raised={raised6!r} events={[(t, str(p)[:60]) for t, p in evs6]}")
 
 # 3g. a preempted project turn requeues at the front without consuming a check
-proj2 = store.project_add(uid, "preempted worker", "do it", time.time(), 3,
-                          100000, manager_chat_id=store.assistant_chat(uid))
+proj2 = store.project_add(uid, "preempted worker", "do it", time.time(), manager_chat_id=store.assistant_chat(uid))
 turn_cfgs: list[dict] = []
 turn_calls = {"n": 0}
 

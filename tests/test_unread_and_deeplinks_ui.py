@@ -40,12 +40,10 @@ def seed(store, uid, chat_id):
 
     # Two projects: one archived/done (completed) and one waiting for stakeholder review.
     now = time.time()
-    p_done = store.project_add(uid, "Build Widgets", "Ship widgets", now + 3600, 5, 100000,
-                               manager_chat_id=chat_id)
+    p_done = store.project_add(uid, "Build Widgets", "Ship widgets", now + 3600, manager_chat_id=chat_id)
     store.project_set(p_done["id"], {"status": "done", "last_report": "Widgets built and verified."})
     store.project_archive(uid, p_done["id"])
-    p_rev = store.project_add(uid, "Active Job", "Review ready", now + 3600, 5, 100000,
-                              manager_chat_id=side_unread)
+    p_rev = store.project_add(uid, "Active Job", "Review ready", now + 3600, manager_chat_id=side_unread)
     store.project_set(p_rev["id"], {"status": "stakeholder_review",
                                     "last_report": "Ready for stakeholder approval."})
     IDS["p_done"] = p_done["id"]

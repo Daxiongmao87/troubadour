@@ -30,7 +30,6 @@ jobs:
     name: Release dry run
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -72,7 +71,6 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     # Most of this is waiting for CI on the tagged commit (below).
-    timeout-minutes: 60
     permissions:
       contents: write
       checks: read  # the tagged commit's CI result

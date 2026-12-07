@@ -31,7 +31,7 @@ os.environ.update(TROUBADOUR_ENV_FILE="", TROUBADOUR_DB_PATH=str(tmp / "d.db"),
                   TROUBADOUR_SANDBOX_ROOT=str(tmp / "sb"), TROUBADOUR_UPLOAD_ROOT=str(tmp / "up"))
 
 from agentcore import client, llm_gate, tools  # noqa: E402
-from server import config, deps  # noqa: E402
+from server import deps  # noqa: E402
 from server.db import Store  # noqa: E402
 from server.engine import Engine  # noqa: E402
 
@@ -69,7 +69,6 @@ uid = store.create_user("g@e.dev", "pass-123")
 store.settings_put(uid, {"base_url": "http://one/v1", "api_key": "k", "model": "m", "context_window": 24000})
 eng = Engine(store, Sandbox(), Hub())
 main = store.assistant_chat(uid)
-config.SUBAGENT_MAX = 3
 tools.SUBAGENT_ENABLED = True
 
 LOG: list[tuple[str, str, float]] = []      # (who, "start"/"end", t)
@@ -102,7 +101,7 @@ def when(who, kind):
 
 
 # 1 + 2: the person's turn is in the model; a worker is due
-p = store.project_add(uid, "slow worker", "do it", time.time(), 1, 100000, manager_chat_id=main)
+p = store.project_add(uid, "slow worker", "do it", time.time(), manager_chat_id=main)
 eng.submit_user_message(uid, main, "hello from the person", source="user") if hasattr(eng, "submit_user_message") else None
 t_end = time.time() + 5
 while not when("user", "start") and time.time() < t_end:
@@ -142,7 +141,7 @@ eng.submit_user_message(uid, main, "hello from the person", source="user")
 t_end = time.time() + 5
 while not when("user", "start") and time.time() < t_end:
     time.sleep(0.02)
-q = store.project_add(uid, "free worker", "do it", time.time(), 1, 100000, manager_chat_id=main)
+q = store.project_add(uid, "free worker", "do it", time.time(), manager_chat_id=main)
 eng._project_tick(store.project_get(q["id"]))
 time.sleep(0.5)
 ws, ue = when("worker", "start"), when("user", "end")
@@ -156,7 +155,7 @@ from server import project_routes as pr  # noqa: E402
 pr.user_from_request = lambda req: {"id": uid}
 pr.store = store
 store.settings_put(uid, {"user_first": "pause"})
-probe_proj = store.project_add(uid, "probe", "x", time.time(), 1, 1000)
+probe_proj = store.project_add(uid, "probe", "x", time.time())
 llm_gate.turn_begin("probe-turn", "http://one/v1")
 waiter = threading.Thread(target=lambda: llm_gate.slot(
     dict(base_url="http://one/v1", _priority="background", user_first="pause",

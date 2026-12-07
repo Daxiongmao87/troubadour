@@ -13,10 +13,9 @@ MARKER = "audit-output: all 40 records imported"
 def seed(store, uid, manager):
     store.claim_greeting(uid)
     now = time.time()
-    waiting = store.project_add(uid, "Pending the agent", "Check the import", now, 5, 1000)
+    waiting = store.project_add(uid, "Pending the agent", "Check the import", now)
     store.project_set(waiting["id"], {"status": "review", "review_reason": "cap"})
-    review = store.project_add(uid, "Import audit", "Import all records", now, 5, 1000,
-                               manager_chat_id=manager)
+    review = store.project_add(uid, "Import audit", "Import all records", now, manager_chat_id=manager)
     store.events_append(manager, "user_message", {"text": "An unrelated private request"})
     store.events_append(manager, "tool_call", {"name": "shell", "args": {"cmd": "import-check"}, "call_id": "check"})
     store.events_append(manager, "tool_result", {"call_id": "check", "ok": True, "output": MARKER})

@@ -1,16 +1,14 @@
-"""Project supervision: a capped worker, and a manager who decides.
+"""Project supervision: an uncapped worker, and a manager who decides.
 
-A project is long work with a spec. Two agents are involved and they have
-different limits, on purpose:
+A project is long work with a spec. Two agents are involved:
 
 * The **worker** is the project's own hidden chat. The engine wakes it for
-  one supervision check at a time, and it is capped per *stint*: at most
-  ``max_turns`` checks and ``budget_chars`` characters of output. A cap
-  bounds the worker's spend; it says nothing about whether the project is
-  finished.
+  one supervision check after another, with no turn, output or time cap: it
+  works until it claims the spec is met or needs something it does not
+  have.
 * The **manager** is the chat that created the project (the main agent). It
-  is never capped. It is woken when a stint ends -- the worker claims done,
-  asks for input, or reaches its cap -- and it decides: submit the project
+  is woken when a stint ends -- the worker claims done or asks for input --
+  and it decides: submit the project
   to the stakeholder (``project.submit``), send the worker out again with a
   note and, if it wants, more room (``project.note``), or stop it. The
   manager never declares a project done: the owner, the stakeholder, does.
@@ -62,11 +60,6 @@ _REASON = {
         "The worker cannot go further without something it does not "
         "have. Answer it yourself if you can; ask the user here if the "
         "decision is theirs."),
-    "cap": (
-        "The worker reached its stint cap ({stint_checks} of "
-        "{max_turns} checks, {stint_chars} of {budget_chars} characters) "
-        "without finishing. The cap bounds the worker, not you: decide "
-        "whether it is making progress and should go again."),
 }
 
 
@@ -82,28 +75,10 @@ class _LeaveMissing(dict):
     def __missing__(self, key):
         return "{" + key + "}"
 
-#: A stint's output this many times its budget is an overrun the human is
-#: told about, with the numbers (a deterministic floor, not a judgement).
-OVERRUN_FACTOR = 2
 #: A status card about the same project is not posted again within this many
 #: seconds: a stint that ends the same way every time is one fact, not a ticker.
 _CARD_REPEAT_S = 6 * 3600
-#: Maximum characters of a worker's final stint message kept in last_report
-#: before announcing the cut and pointing to the full stored event (gh #24).
-REPORT_CAP = 6000
 _TRUNC_RE = re.compile(r"\n?\[truncated:[^\]]*\]\s*$")
-
-
-def format_report(text: str, *, cap: int = REPORT_CAP,
-                  chat_id: int | None = None, seq: int | None = None) -> str:
-    """Keep up to ``cap`` chars of a stint report; announce any cut and handle."""
-    if len(text) <= cap:
-        return text
-    omitted = len(text) - cap
-    ref = (f"; full message at chat {chat_id} seq {seq} "
-           f"(read with chat.read_at refs=[\"{chat_id}:{seq}\"])"
-           if chat_id and seq else "")
-    return f"{text[:cap]}\n[truncated: {omitted} of {len(text)} chars omitted{ref}]"
 
 
 def _norm(report: str) -> str:
@@ -122,11 +97,9 @@ def same_report(a: str, b: str) -> bool:
 
 
 def _event_chars(kind: str, payload: dict) -> int:
-    """What one stored event costs against a stint's output budget.
-
-    The one measure, used both while a turn runs (so a turn can be cut
-    off at the budget) and when it is classified afterwards: assistant
-    text, plus tool calls and results as stored.
+    """What one stored event adds to a project's output counters
+    (``spent_chars``, ``stint_chars``): assistant text, plus tool calls and
+    results as stored. A measure for the ledger, never a limit.
     """
     if kind == "assistant_message":
         return len(str((payload or {}).get("text") or ""))
@@ -166,37 +139,21 @@ class ProjectSupervisor:
             except Exception:  # noqa: BLE001 - loop must not die
                 log.exception("project review notices failed")
 
-    def _project_backoff(self, checks: int) -> float:
-        """Ladder rung for the next check; checks counts the
-        supervision turns this stint has taken so far (1 = the turn
-        that just ran). The last rung is terminal; a new stint starts
-        the ladder over."""
-        ladder = config.PROJECT_BACKOFF
-        return float(ladder[min(max(int(checks), 1) - 1,
-                                len(ladder) - 1)])
-
     def _project_tick(self, row: dict) -> None:
         """Launch one supervision check for a due project, return.
 
-        At the ceiling (subagent_max) the project queues instead of
-        failing: its next check simply advances by the same ladder.
         The chat's turn slot is claimed synchronously here, so "the
         tick submitted" is a fact the instant the tick returns, not a
         race against the thread scheduler.
         """
         pid = row["id"]
-        backoff = self._project_backoff(row["stint_checks"] or 1)
         if self.store.paused(row["user_id"]):
-            # gh #39: a paused account's due check is deferred.
+            # gh #39: a paused account's due check is deferred a tick.
             self.store.project_set(
-                pid, {"next_check_at": time.time() + backoff})
+                pid, {"next_check_at": time.time() + config.PROJECT_TICK_S})
             return
         with self._project_lock:
             if pid in self._project_live:
-                return
-            if not self._project_sem.acquire(blocking=False):
-                self.store.project_set(
-                    pid, {"next_check_at": time.time() + backoff})
                 return
             self._project_live.add(pid)
         chat_id = row["chat_id"]
@@ -217,15 +174,12 @@ class ProjectSupervisor:
         briefing = "" if brief["text"] else project_brief.bootstrap(p["id"])
         cycle_ctx = work_cycle_engine.worker_cycle_context(self.store, p)
         return (
-            f"Supervision check {p['stint_checks'] + 1} of "
-            f"{p['max_turns']} in stint {p['stint']} of your project "
-            f"(id {p['id']}).\n"
+            f"Supervision check {p['stint_checks'] + 1} in stint "
+            f"{p['stint']} of your project (id {p['id']}).\n"
             f"Title: {p['title']}\nSpec: {p['spec']}\n"
             f"{briefing}{cycle_ctx}\n"
-            f"Stint output: {p['stint_chars']} of {p['budget_chars']} "
-            "characters. These caps bound this stint only: your "
-            "manager is told when it ends and decides what happens "
-            "next.\n"
+            "Your manager is told when your stint ends and decides what "
+            "happens next.\n"
             "Continue the work toward the spec with your tools. If a "
             "step needs an approval nobody can give right now, say "
             "what you need instead of retrying it.\n"
@@ -263,10 +217,8 @@ class ProjectSupervisor:
                       blocked: threading.Event) -> None:
         """Run one supervision turn for one project, then classify it.
 
-        The stint caps are checked before anything runs: a worker out
-        of turns or budget never spends a model call, it goes back to
-        its manager. A late verdict cannot overwrite a cancelled,
-        accepted or reviewed ledger.
+        A late verdict cannot overwrite a cancelled, accepted or reviewed
+        ledger.
         """
         pid, uid, chat_id = row["id"], row["user_id"], row["chat_id"]
         preempted = False
@@ -274,12 +226,6 @@ class ProjectSupervisor:
             p = self.store.project_get(pid)
             if p is None or p["status"] in ("cancelled", "done",
                                             "review", "stakeholder_review"):
-                return
-            if (p["stint_checks"] >= p["max_turns"]
-                    or p["stint_chars"] >= p["budget_chars"]):
-                self.store.project_settle(
-                    pid, {"status": "review", "review_reason": "cap",
-                          "next_check_at": 0, "notified_at": 0})
                 return
             # gh #99 (overlaps #80 cause 1): a worker turn runs on the
             # subagent endpoint and never silently falls back to the
@@ -315,27 +261,15 @@ class ProjectSupervisor:
                        "turn_boundary": True})
             from agentcore.loop import run_turn
             # The turn's own Stop signal: without it Stop, project.stop and
-            # project.submit could never interrupt a running worker. The same
-            # signal enforces the stint's output budget *inside* the turn:
-            # the cap used to be checked only between turns, and one turn
-            # has no other bound (a worker spent 554,000 characters in one
-            # check against a 30,000 budget).
+            # project.submit could never interrupt a running worker.
             stop_ev = self._stops.get(chat_id)
             cfg["_stop"] = stop_ev
             cfg["_project"] = pid
             cfg["_desktop_role"] = "worker"
             cfg["_desktop_holder"] = f"project:{pid}:worker"
-            budget = max(1, p["budget_chars"] - p["stint_chars"])
-            spent = [0]
-            over = threading.Event()
 
             def emit(t, pl):
                 self.emit(chat_id, t, pl)
-                spent[0] += _event_chars(t, pl)
-                if spent[0] >= budget and stop_ev is not None \
-                        and not over.is_set():
-                    over.set()
-                    stop_ev.set()
 
             try:
                 run_turn(uid, chat_id, prompt, store=self.store,
@@ -353,18 +287,6 @@ class ProjectSupervisor:
                 preempted = True
                 log.info("project %s turn preempted for a live user "
                          "request", pid)
-            if not preempted and over.is_set() and (self.store.project_get(pid) or {}).get(
-                    "status") not in ("cancelled", "done",
-                                    "stakeholder_review"):
-                # the harness's own words, not the worker's: marked so the
-                # ledger never mistakes them for a report (a worker that
-                # keeps hitting its budget was being called "stalled" on
-                # this sentence)
-                self.emit(chat_id, "assistant_message", {"harness": True,
-                                                         "text": (
-                    f"This check reached the stint's output budget "
-                    f"({p['stint_chars'] + spent[0]} of {p['budget_chars']} "
-                    "characters) and was stopped. [project: continue]")})
         except Exception as exc:  # noqa: BLE001 - report every failure
             log.exception("project turn failed")
             try:
@@ -383,7 +305,6 @@ class ProjectSupervisor:
                 self._release(chat_id)
                 with self._project_lock:
                     self._project_live.discard(pid)
-                self._project_sem.release()
             try:
                 # Only a turn that parked the project in review has
                 # anything to say; the claim makes this exactly-once.
@@ -394,9 +315,8 @@ class ProjectSupervisor:
     def _requeue_preempted(self, row: dict) -> None:
         """gh #99: a preempted turn goes back to the front of the queue.
 
-        The turn produced no verdict, so it does not consume one of the
-        stint's checks; its next check is due now, not on the backoff
-        ladder. Completed tool results stay stored, so the re-run
+        The turn produced no verdict, so it does not count as a check;
+        its next check is due now. Completed tool results stay stored, so the re-run
         resumes from them. The settle is conditional on the project
         still running: a stop, accept or review that landed meanwhile
         wins, and a late requeue never revives it.
@@ -414,8 +334,7 @@ class ProjectSupervisor:
     def _project_fail(self, p: dict, error: str) -> None:
         """The infrastructure could not run the project (gh #72).
 
-        A cap is not a failure: it returns the project to its
-        manager. ``failed`` is for what nobody inside the project can
+        ``failed`` is for what nobody inside the project can
         fix -- no model endpoint, no sandbox -- and it tells the user.
         A manager's note after the fix starts the project again.
         """
@@ -431,12 +350,11 @@ class ProjectSupervisor:
 
         The verdict line says what the worker believes; it never ends
         the project. ``done`` and ``needs-input`` park it in review for
-        the manager, and so does a stint cap. A blocked approval parks
-        it ``waiting``: the user has something to decide, and ticking
-        again cannot decide it. Anything else keeps the worker going on
-        the backoff ladder. Spent is measured from what the turn stored
-        (assistant text plus tool frames), so the budget tracks work,
-        not wall clock. Every write is conditional on the project still
+        the manager. A blocked approval parks it ``waiting``: the user
+        has something to decide, and ticking again cannot decide it.
+        Anything else keeps the worker going, its next check due at
+        once. Spent is measured from what the turn stored (assistant
+        text plus tool frames). Every write is conditional on the project still
         being live: a stop or a submission outvotes any late verdict.
         """
         pid = p0["id"]
@@ -445,18 +363,17 @@ class ProjectSupervisor:
                                             "done", "review",
                                             "stakeholder_review"):
             return
-        spent, final, final_seq = 0, "", None
+        spent, final = 0, ""
         for ev in self.store.events_after(p0["chat_id"], seq0):
             pl = ev["payload"] or {}
             spent += _event_chars(ev["type"], pl)
             if ev["type"] == "assistant_message" and not pl.get("harness"):
                 txt = str(pl.get("text") or "")
                 if txt:
-                    final, final_seq = txt, ev.get("seq")
+                    final = txt
         m = _VERDICT.search(final)
         verdict = m.group(1) if m else "continue"
-        report = (format_report(final, chat_id=p0["chat_id"], seq=final_seq)
-                  if final else (cur["last_report"] or ""))
+        report = final or (cur["last_report"] or "")
         fields: dict = {"spent_chars": cur["spent_chars"] + spent,
                         "stint_chars": cur["stint_chars"] + spent,
                         "last_report": report}
@@ -467,13 +384,9 @@ class ProjectSupervisor:
             review = "done-claimed"
         elif verdict == "needs-input":
             review = "needs-input"
-        elif (cur["stint_checks"] >= cur["max_turns"]
-              or fields["stint_chars"] >= cur["budget_chars"]):
-            review = "cap"
         else:
-            fields.update({"status": "running", "next_check_at":
-                           time.time() + self._project_backoff(
-                               cur["stint_checks"])})
+            fields.update({"status": "running",
+                           "next_check_at": time.time()})
         if review:
             # "same report" is about the worker's own words: a stint where it
             # said nothing new (or nothing at all) is not evidence either way
@@ -527,14 +440,14 @@ class ProjectSupervisor:
             settings = self.store.settings_get(user_id)
             deliver_at = (quiet.window_end(settings, now)
                           if quiet.within(settings, now) else None)
-        row = feed_post(user_id, kind, title, str(body)[:2000],
+        row = feed_post(user_id, kind, title, str(body),
                         chat_id=chat_id, important=important,
                         ref_id=ref_id, deliver_at=deliver_at)
         if row:
             target = chat_id or self.store.assistant_chat(user_id)
             self.emit(target, "notice", {"feed_id": row["id"], "kind": kind,
                                          "title": title,
-                                         "text": str(body)[:2000],
+                                         "text": str(body),
                                          "important": bool(important)})
         return row
 
@@ -544,8 +457,8 @@ class ProjectSupervisor:
         A project entering review always wakes the manager (that is its
         job). These three also reach the person, because nobody should
         have to ask a model whether they qualify: the worker needs
-        something the manager may not have, the worker overran its budget
-        by a multiple, or stint after stint ends on the same report.
+        something the manager may not have, or stint after stint ends on
+        the same report.
         And any transition while nobody is looking at the manager's chat or
         the project's own always reaches the person (under their dial):
         someone away should learn the stint ended without having to ask.
@@ -558,16 +471,6 @@ class ProjectSupervisor:
             told += 1
             self.notify_human(p["user_id"], f"Project needs you: {p['title']}",
                               (p["last_report"] or p["spec"])[:300], chat_id=chat)
-        if p["stint_chars"] >= OVERRUN_FACTOR * p["budget_chars"]:
-            told += 1
-            self.notify_human(
-                p["user_id"], f"Project overran its budget: {p['title']}",
-                f"Stint {p['stint']} wrote {p['stint_chars']} characters "
-                f"against a budget of {p['budget_chars']} "
-                f"({p['stint_chars'] / max(1, p['budget_chars']):.1f}x). "
-                "It is still working; this only says its limits are small "
-                "for what it is doing.",
-                chat_id=chat, once_per_s=_CARD_REPEAT_S)
         if p["stall_count"] >= 1:
             told += 1
             self.notify_human(
@@ -585,8 +488,8 @@ class ProjectSupervisor:
         # gh #8 rule 3: with nobody watching either chat, the stint
         # ending is itself worth one card -- someone away should learn
         # it ended without having to ask. The deterministic floor above
-        # already covered needs-input, overrun and stall, so this is
-        # only the routine remainder (a cap or a done claim), told with
+        # already covered needs-input and stall, so this is
+        # only the routine remainder (a done claim), told with
         # the reason's own first sentence and the worker's words.
         # #38's "invisible by default" still holds wherever someone is
         # watching: this branch is reached only when nobody is.
@@ -602,8 +505,8 @@ class ProjectSupervisor:
         # template naming a field the row lacks from raising KeyError
         # here (the changes-requested guard above already returns, but
         # this branch must not depend on that ordering alone).
-        why = _REASON.get(p.get("review_reason") or "cap",
-                          _REASON["cap"]).format_map(_LeaveMissing(p))
+        why = _REASON.get(p.get("review_reason") or "done-claimed",
+                          _REASON["done-claimed"]).format_map(_LeaveMissing(p))
         # First sentence only. A template with no ". " separator is one
         # sentence already, so do not append a second period.
         why = why.split(". ", 1)[0]
@@ -661,7 +564,8 @@ class ProjectSupervisor:
 
     def _review_message(self, p: dict) -> str:
         """What the manager is told when a stint ends."""
-        why = _REASON.get(p["review_reason"] or "cap", _REASON["cap"])
+        why = _REASON.get(p["review_reason"] or "done-claimed",
+                          _REASON["done-claimed"])
         lines = [
             f"Project {p['id']} \"{p['title']}\" is waiting for your "
             f"decision (stint {p['stint']}).",
@@ -712,23 +616,20 @@ class ProjectSupervisor:
             + ". An independent reader checks the evidence against the "
             "ask and the spec before it lands.",
             f"- project.note {p['id']}: tell the worker what is missing "
-            "or what to do differently. It starts a fresh stint; pass "
-            "max_turns or budget_chars to give it more room.",
+            "or what to do differently. It starts a fresh stint.",
             f"- project.stop {p['id']}: abandon it.",
             "If the decision is the user's, ask them here. The project "
             "stays in review until you act."]
         return "\n".join(lines)
 
-    def project_note(self, row: dict, text: str, max_turns=None,
-                     budget_chars=None, ask_more=None,
+    def project_note(self, row: dict, text: str, ask_more=None,
                      criteria=None) -> tuple[bool, str]:
         """The manager speaks to the worker (the project.note tool).
 
         The note is stored in the worker's transcript flagged ``keep``,
         so it stays in the worker's context. A parked project (waiting,
-        in review, or failed) starts a fresh stint, with the caps the
-        manager chose; a live one just hears it, and widened caps apply
-        from its next check. New work for the same body of work also lands
+        in review, or failed) starts a fresh stint; a live one just hears
+        it. New work for the same body of work also lands
         here: a project that is done, or with the stakeholder, picks up
         again, with the owner's further words (``ask_more``) and new
         checklist entries added so that work is held to what they said.
@@ -739,19 +640,13 @@ class ProjectSupervisor:
         if ask_more or criteria:
             self.store.project_extend(row["id"], ask_more, criteria)
         self.emit(row["chat_id"], "user_message",
-                  {"text": str(text)[:4000], "source": "engine",
+                  {"text": str(text), "source": "engine",
                    "label": "Project note", "keep": True})
         if row["status"] in ("waiting", "review", "failed", "done",
                              "stakeholder_review"):
-            self.store.project_new_stint(
-                row["id"], time.time(), max_turns, budget_chars)
+            self.store.project_new_stint(row["id"], time.time())
             return True, (f"note delivered; project {row['id']} starts "
                           "a fresh stint")
-        widen = {k: int(v) for k, v in (("max_turns", max_turns),
-                                        ("budget_chars", budget_chars))
-                 if v}
-        if widen:
-            self.store.project_set(row["id"], widen)
         return True, f"note delivered to project {row['id']}"
 
     def project_submit(self, row: dict, summary: str, evidence=None,
@@ -829,7 +724,7 @@ class ProjectSupervisor:
             note = f"Open objection from the independent reader: {objection}"
         elif objection is None:
             note = "The independent check could not run (model unreachable)."
-        summary = str(summary or "").strip()[:1500]
+        summary = str(summary or "").strip()
         lines = acceptance.provenance_lines(row, graded) if criteria else (
             ["No checklist was recorded for this project, so there is "
              "nothing to hold this proposal to but your agent's own word."]

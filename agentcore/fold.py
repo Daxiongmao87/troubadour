@@ -73,15 +73,16 @@ def _is_image(row) -> bool:
 def _img_window(turns):
     """Split image-bearing human turns into ``(ride, marked)``.
 
-    ``TROUBADOUR_IMAGE_TURNS`` bounds what rides: image tokens are paid on
-    every call, so the window is the honest cost knob (gh #76). What falls
-    outside it is written into its own turn text rather than dropped in
+    ``TROUBADOUR_IMAGE_TURNS`` is an opt-in window (0, the default, sends
+    every picture-bearing turn). What falls outside a configured window is written into its own turn text rather than dropped in
     silence -- that silence made a user re-upload one screenshot eight
     times, and the marker is what lets the agent answer "I saw it then, I
     cannot see it now" instead of inventing or denying.
     """
     from server import config as _config
-    n = max(1, int(_config.IMAGE_TURNS))
+    n = int(_config.IMAGE_TURNS)
+    if n <= 0:
+        return turns, []        # default: every picture-bearing turn rides
     return turns[-n:], turns[:-n]
 
 
@@ -152,11 +153,11 @@ def _project(events):
                                  p.get("args") or {})}})
         elif t == "tool_result":
             out = p.get("output", "")
-            content = f"ok={p.get('ok')} {out}"[:6000]
+            content = f"ok={p.get('ok')} {out}"
             if pending_cards:
                 extra = "\n".join(pending_cards)
                 pending_cards.clear()
-                content = (content + "\n" + extra)[:6000]
+                content = content + "\n" + extra
             messages.append({"role": "tool",
                              "tool_call_id": p.get("call_id", ""),
                              "content": content})

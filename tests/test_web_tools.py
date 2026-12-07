@@ -23,7 +23,7 @@ TOOLS (agentcore/tools.py)
     read-class (no approval card)
  7. web.search lists numbered results with source, date, url and snippet; an
     empty result says so; a failed search is ok=False with the reason
- 8. web.read returns the title and the first part with next_offset; the next
+ 8. web.read returns the title and the whole page text; the next
     offset continues; past the end says so; an unreadable page is ok=False
  9. web.read refuses a private address (the real guarded fetcher)
 10. the system prompt names web.search only when the tools are offered
@@ -213,9 +213,9 @@ w = FakeWeb()
 w.rows = [{"title": "MCP goes stateless", "url": "https://i.example/mcp", "snippet": "The spec changed.",
            "published": "2026-11-24", "source": "InfoWorld"}]
 ok, text = run("web.search", {"query": "mcp", "news": True, "max_results": 99}, w)
-check("7a. results are numbered with source, date, url and snippet; max_results is bounded",
+check("7a. results are numbered with source, date, url and snippet; max_results is honoured as asked",
       ok and text.startswith("1. MCP goes stateless (InfoWorld · 2026-11-24)\n   https://i.example/mcp\n   The spec")
-      and w.last == ("mcp", 15, True), text[:120])
+      and w.last == ("mcp", 99, True), text[:120])
 w.rows = []
 ok2, text2 = run("web.search", {"query": "zzz"}, w)
 w.err = RuntimeError("engines refused")
@@ -229,17 +229,13 @@ check("7b. no results says so; a failure is ok=False with the reason; search off
 w = FakeWeb()
 w.page = {"title": "Godot 4.8 RC 1", "text": "A" * 3700 + "B" * 3700 + "C" * 100, "image": ""}
 ok, p1 = run("web.read", {"url": "https://godotengine.org/a"}, w)
-ok2, p2 = run("web.read", {"url": "https://godotengine.org/a", "offset": 3700}, w)
-ok3, p3 = run("web.read", {"url": "https://godotengine.org/a", "offset": 7400}, w)
-ok4, p4 = run("web.read", {"url": "https://godotengine.org/a", "offset": 9000}, w)
 w.page = None
 ok5, p5 = run("web.read", {"url": "https://gone.example/"}, w)
-check("8. web.read pages through a page: title, parts, next_offset, end, unreadable",
-      ok and p1.startswith("Godot 4.8 RC 1\nAAA") and p1.endswith("[next_offset=3700]") and len(p1) <= 4000
-      and ok2 and p2.startswith("BBB") and p2.endswith("[next_offset=7400]")
-      and ok3 and p3.startswith("CCC") and p3.endswith("[end of page]")
-      and ok4 and "nothing more" in p4 and not ok5 and "could not read" in p5,
-      f"{p1[-25:]} | {p2[-25:]} | {p3[-20:]} | {p4[:40]}")
+check("8. web.read returns the title and the whole page text, uncut; unreadable says so",
+      ok and p1.startswith("Godot 4.8 RC 1\nAAA") and p1.endswith("C" * 100)
+      and len(p1) == len("Godot 4.8 RC 1\n") + 7500 and "next_offset" not in p1
+      and not ok5 and "could not read" in p5,
+      f"{p1[:30]!r} len={len(p1)} | {p5[:40]}")
 
 # 9
 real = __import__("importlib").reload(research)

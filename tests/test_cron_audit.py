@@ -189,7 +189,6 @@ def run_one_pass(eng, stop_after=2.5):
     from server import config
     config.CRON_ENABLED = True
     config.CRON_TICK_S = 1
-    config.CRON_WAIT_S = 1
     stop = threading.Event()
     t = threading.Thread(target=eng.cron_loop, args=(stop,), daemon=True)
     t.start()
@@ -248,16 +247,17 @@ def loop_part():
         check("a finished turn finalizes its run row ok (gh #69)",
               fs.finished == [(1, "ok")], f"finished={fs.finished}")
 
-        # #53: a turn still running at the deadline earns NO digest row.
+        # #53: a turn that is still running earns NO digest row, and its
+        # run row stays 'running' however long it takes (no deadline).
         posts.clear()
         fs = FakeStore(events=[{"type": "assistant_message",
                                 "payload": {"text": "old"}}])
         run_one_pass(loop_engine(fs, busy=True))
-        time.sleep(1.6)   # CRON_WAIT_S is 1 in this process
-        check("#53 busy at the deadline: no digest harvested",
+        time.sleep(1.6)
+        check("#53 still busy: no digest harvested",
               posts == [], f"posts={posts}")
-        check("busy-at-deadline finalizes as timeout (gh #69)",
-              fs.finished == [(1, "timeout")], f"finished={fs.finished}")
+        check("still busy: the run row is not closed, nothing is timed out (gh #69)",
+              fs.finished == [], f"finished={fs.finished}")
 
         # #43: a turn that said nothing surfaces nothing.
         posts.clear()

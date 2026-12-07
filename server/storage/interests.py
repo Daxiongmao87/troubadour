@@ -14,6 +14,10 @@ from .base import (
 )
 
 
+#: expires_at of a watch the owner made by hand and never retired.
+_NEVER = 253402300799  # 9999-12-31
+
+
 class InterestsMixin:
     """What the agent has inferred from chats (gh #56/#69)."""
 
@@ -162,7 +166,8 @@ class InterestsMixin:
                 "state = 'active', source = excluded.source, "
                 "expires_at = excluded.expires_at "
                 "WHERE interests.state != 'retired'",
-                (user_id, topic[:120], now, now + ttl_s, url))
+                (user_id, topic[:120], now,
+                 now + ttl_s if ttl_s > 0 else _NEVER, url))
             row = self._conn.execute(
                 "SELECT id, state FROM interests WHERE user_id = ? "
                 "AND topic = ? AND kind = 'watch'",

@@ -6,7 +6,6 @@ Messages are rebuilt from stored events every turn; the loop is
 unbounded — a turn ends only when the model stops calling tools.
 """
 import base64
-import hashlib
 import json
 import logging
 import os
@@ -358,7 +357,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # gh #55: a non-length contentless completion retries once; gh #42:
     # finish_reason=length uses cause-specific recovery (lift cap, compact,
     # continue partial output, or steer concise completion) instead of blind
-    # identical retries, and progress detection halts runaway failure loops.
+    # identical retries. Nothing halts a turn but the user's stop.
     blank_retried = False
     # gh #21: a tool call written as plain text gets one corrected resend,
     # then ends on a terminal error row -- never on a bare status row.
@@ -368,7 +367,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     compacted_for_length = False
     steered_length = False
     partial_parts: list[str] = []
-    progress = budgets.LoopProgressTracker(budgets.stall_limit(cfg))
     # gh #45: rows attached during tool rounds ride the final emit.
     turn_atts: list = []
     # gh #58: the tool schemas ride every real request while
@@ -664,27 +662,18 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                              {"text": "".join(partial_parts), "block_id": blocks.id("text")})
                     emit("assistant_message", {"text": "Stopped.", "harness": True})
                     return
-                if progress.continuations < progress.max_continuations:
-                    progress.record_progress()
-                    progress.continuations += 1
-                    if req_max_tokens is not None and not budget_lifted:
-                        lift = budgets.plan_empty_length_recovery(
-                            diag, cfg, can_compact=False,
-                            compacted_for_length=True,
-                            budget_lifted=budget_lifted, steered=True)
-                        if lift["action"] == "raise_budget":
-                            req_max_tokens = lift["next_max_tokens"]
-                            budget_lifted = True
-                    messages.append({"role": "assistant", "content": content})
-                    messages.append({"role": "user",
-                                     "content": budgets.continuation_prompt()})
-                    continue
-                payload = {"text": "".join(partial_parts),
-                           "block_id": blocks.id("text")}
-                if turn_atts:
-                    payload["attachments"] = turn_atts
-                emit("assistant_message", payload)
-                return
+                if req_max_tokens is not None and not budget_lifted:
+                    lift = budgets.plan_empty_length_recovery(
+                        diag, cfg, can_compact=False,
+                        compacted_for_length=True,
+                        budget_lifted=budget_lifted, steered=True)
+                    if lift["action"] == "raise_budget":
+                        req_max_tokens = lift["next_max_tokens"]
+                        budget_lifted = True
+                messages.append({"role": "assistant", "content": content})
+                messages.append({"role": "user",
+                                 "content": budgets.continuation_prompt()})
+                continue
             if not text:
                 if diag.finish_reason == "length":
                     can_compact = (not depth
@@ -776,8 +765,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                                          if c["name"] == cards.NAME
                                                          else c["arguments"])}}
                              for c in calls]})
-        round_progressed = False
-        round_failures: list[str] = []
         for index, c in enumerate(calls):
             name = c["name"]
             block_id = blocks.id(index)
@@ -789,14 +776,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if not isinstance(args, dict):
                 result = budgets.incomplete_tool_feedback(
                     name, resp.get("finish_reason"))
-                # PR#50/review: include raw args so distinct malformed calls
-                # aren't hashed identically, but bound size + add a stable
-                # digest so a huge truncated payload can't collide or blow up.
-                sig_raw = raw if len(raw) <= 4000 else (
-                    raw[:4000] + "…" + hashlib.sha256(
-                        raw.encode("utf-8", "replace")).hexdigest()[:16])
-                round_failures.append(
-                    f"invalid:{name}:{resp.get('finish_reason') or ''}:{sig_raw}")
                 emit("tool_call", {"call_id": c["id"], "name": name,
                                    "args": {}, "invalid_arguments": (
                                        "[invalid card schema]" if name == cards.NAME else raw[:4000]),
@@ -872,10 +851,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 ok, out = False, f"no result: {exc!r}"
             raw_out = str(out)
             result_pl = {"call_id": c["id"], "ok": bool(ok),
-                         "output": raw_out[:4000]}
-            if len(raw_out) > 4000:
-                result_pl["truncated"] = True
-                result_pl["output_chars"] = len(raw_out)
+                         "output": raw_out}
             emit("tool_result", result_pl)
             if pending_cards:
                 # Emit cards after tool_result (matching message.attach) so
@@ -885,11 +861,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     emit(card_type, card_payload)
                 pending_cards.clear()
             tools_ran = True
-            if ok:
-                round_progressed = True
-            else:
-                round_failures.append(
-                    f"err:{name}:{json.dumps(args, sort_keys=True)}:{raw_out}")
             if ok and name in ("identity.set", "persona.write"):
                 try:
                     s_now = store.settings_get(user_id)
@@ -914,7 +885,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                          "context",
                     "kind": "activity"})
             messages.append({"role": "tool", "tool_call_id": c["id"],
-                             "content": f"ok={ok} {out}"[:6000]})
+                             "content": f"ok={ok} {out}"})
             if ok and name == "message.attach":
                 try:
                     row = json.loads(str(out))
@@ -979,19 +950,3 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 if lift["action"] == "raise_budget":
                     req_max_tokens = lift["next_max_tokens"]
                     budget_lifted = True
-        if round_progressed:
-            progress.record_progress()
-        elif round_failures and progress.record_failure_round(round_failures):
-            # gh #42/PR#50: preserve accumulated length-truncated output before
-            # halting a stalled loop -- cancellation/transport-error paths
-            # flush partial_parts; this one must not silently drop them.
-            if partial_parts:
-                payload = {"text": "".join(partial_parts),
-                           "block_id": blocks.id("text")}
-                if turn_atts:
-                    payload["attachments"] = turn_atts
-                emit("assistant_message", payload)
-            emit("error", {
-                "text": "Stopped repeating a non-progressing tool failure "
-                        "loop after multiple identical attempts."})
-            return
