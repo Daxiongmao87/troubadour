@@ -28,6 +28,24 @@ def jobs(text: str) -> dict[str, str]:
     return {parts[i]: parts[i + 1] for i in range(1, len(parts) - 1, 2)}
 
 
+def permissions(job: str) -> list[list[str]]:
+    """Each `permissions:` map in a job block, as its entries ("contents: read")."""
+    found, lines = [], job.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip() != "permissions:":
+            continue
+        indent = len(line) - len(line.lstrip())
+        entries = []
+        for nxt in lines[i + 1:]:
+            if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
+                break
+            entry = nxt.split("#", 1)[0].strip()
+            if entry:
+                entries.append(entry)
+        found.append(entries)
+    return found
+
+
 def run_blocks(text: str) -> list[str]:
     """The body of every `run: |` script: the lines indented deeper than `run:`."""
     blocks, lines = [], text.splitlines()
@@ -53,8 +71,8 @@ def main() -> int:
 
     check("no permission is granted to the workflow as a whole",
           re.search(r"^permissions: \{\}$", text, re.MULTILINE) is not None)
-    check("the dry run only reads",
-          "permissions:\n      contents: read\n" in dry and "write" not in dry)
+    check("the dry run only reads: its one permission is contents: read",
+          permissions(dry) == [["contents: read"]], repr(permissions(dry)))
     check("the dry run never runs on a tag push and the release only does",
           "if: github.event_name != 'push'" in dry
           and "if: github.event_name == 'push'" in release)
