@@ -7,6 +7,12 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Added
+- **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
+  that changes the release path, and by hand, building and verifying the release files from that
+  commit without tagging or publishing, with read-only access, and keeping them as a workflow
+  artifact. The tag release and the dry run share one build-and-verify action
+  (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
+  it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
 - **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
   image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
   instead of the agent having to paint the file onto the user's desktop and screenshot it.
