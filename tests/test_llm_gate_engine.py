@@ -31,7 +31,7 @@ os.environ.update(TROUBADOUR_ENV_FILE="", TROUBADOUR_DB_PATH=str(tmp / "d.db"),
                   TROUBADOUR_SANDBOX_ROOT=str(tmp / "sb"), TROUBADOUR_UPLOAD_ROOT=str(tmp / "up"))
 
 from agentcore import client, llm_gate, tools  # noqa: E402
-from server import config, deps  # noqa: E402
+from server import deps  # noqa: E402
 from server.db import Store  # noqa: E402
 from server.engine import Engine  # noqa: E402
 

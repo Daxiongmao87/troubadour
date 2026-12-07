@@ -363,14 +363,14 @@ class ProjectSupervisor:
                                             "done", "review",
                                             "stakeholder_review"):
             return
-        spent, final, final_seq = 0, "", None
+        spent, final = 0, ""
         for ev in self.store.events_after(p0["chat_id"], seq0):
             pl = ev["payload"] or {}
             spent += _event_chars(ev["type"], pl)
             if ev["type"] == "assistant_message" and not pl.get("harness"):
                 txt = str(pl.get("text") or "")
                 if txt:
-                    final, final_seq = txt, ev.get("seq")
+                    final = txt
         m = _VERDICT.search(final)
         verdict = m.group(1) if m else "continue"
         report = final or (cur["last_report"] or "")

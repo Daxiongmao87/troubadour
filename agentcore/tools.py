@@ -10,7 +10,6 @@ import json
 import os
 import re
 import shlex
-import threading
 import time
 
 from . import account_settings, builtin_docs, cards, desktop, exec_env, project_tools, web_tools
