@@ -21,8 +21,8 @@ def check(root):
     db = Store(root / "db")
     uid = db.create_user("project@example.test", "test-password")
     other = db.create_user("else@example.test", "test-password")
-    project = db.project_add(uid, "Build tools", "Check the build", 10, 4, 1000)
-    peer = db.project_add(uid, "Review", "Review changes", 10, 2, 1000)
+    project = db.project_add(uid, "Build tools", "Check the build", 10)
+    peer = db.project_add(uid, "Review", "Review changes", 10)
     sandbox_dir = config.SANDBOX_ROOT / str(uid) / "config"
     workspace = sandbox_dir / "workspace"
     workspace.mkdir(parents=True)

@@ -36,7 +36,7 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 
 def seed(store, uid, chat):
-    a = store.project_add(uid, "indie release", "ship it", time.time(), 5, 1000, ask="make this an indie-level release",
+    a = store.project_add(uid, "indie release", "ship it", time.time(), ask="make this an indie-level release",
                           criteria=[{"text": "has a licence", "origin": "owner"},
                                     {"text": "has a CI job", "origin": "manager"}])
     store.project_submit(a["id"], {
@@ -44,11 +44,11 @@ def seed(store, uid, chat):
         "evidence": ["cat LICENSE", "cat ci.yml"],
         "notes": ["Criteria your agent chose itself, not from your words: has a CI job"],
         "submitted_at": time.time()}, time.time())
-    b = store.project_add(uid, "second job", "do it", time.time(), 5, 1000)
+    b = store.project_add(uid, "second job", "do it", time.time())
     store.project_submit(b["id"], {"summary": "ok", "not_done": "nothing else asked", "evidence": ["ls"],
                                    "notes": [], "submitted_at": time.time()}, time.time())
     store.project_decide(uid, b["id"], "accept", "", time.time())
-    c = store.project_add(uid, "still running", "go", time.time(), 5, 1000)
+    c = store.project_add(uid, "still running", "go", time.time())
     store.project_set(c["id"], {"status": "running", "next_check_at": time.time() + 3600})
 
 

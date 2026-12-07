@@ -5,12 +5,9 @@ Pins the five worker->manager legibility invariants:
 2. project.evidence(project_id, after_seq?, limit?) returns the worker's tool
    calls and outputs in order (reusing acceptance.checks_run) with next_after
    pagination, same-user non-probe scoping, and read-class gating.
-3. Stint reports above the old 1500-char silent cut survive intact up to the
-   raised cap, and reports above the cap announce the omitted length plus the
-   chat:seq handle where the full assistant_message is reachable via chat.read_at.
-4. Write-time 4000-char tool_result truncation records truncated=True and
-   output_chars on the event and is surfaced by project.evidence (including for
-   legacy 4000-char rows without the flag).
+3. Stint reports are stored whole, however long: no cut, nothing withheld.
+4. A tool_result is stored whole (no write-time truncation); project.evidence
+   announces a cut only where the stored row carries the truncated flag.
 5. When cross_chat_reads is off, project.evidence drops from schemas_for, direct
    calls refuse, and _review_message explicitly names the blind spot.
 """
@@ -69,7 +66,6 @@ HUGE_REPORT = ("H" * 6400) + f"\n{HUGE_TAIL}\n[project: done]"
 tmp = Path(tempfile.mkdtemp(prefix="tbev24-"))
 config.UPLOAD_ROOT = str(tmp / "uploads")
 config.SANDBOX_ROOT = tmp / "sand"
-config.SUBAGENT_MAX = 2
 store = Store(str(tmp / "d.db"))
 deps.store = store
 uid = store.create_user("owner@e.dev", "pass-123")
@@ -102,8 +98,7 @@ try:
 
     # 1. Boot a project whose worker runs commands via the real loop/engine.
     proj = store.project_add(uid, "Audit target", "Verify marker output",
-                             time.time(), max_turns=3, budget_chars=120000,
-                             manager_chat_id=mgr_chat,
+                             time.time(), manager_chat_id=mgr_chat,
                              ask="Show marker output and report")
     pid = proj["id"]
     wchat = proj["chat_id"]
@@ -176,18 +171,18 @@ try:
           and MARKER in ev_checks[0]["output"],
           out_ev[:200])
 
-    # Write-time truncation flag on stored event AND reported by project.evidence.
+    # The stored event holds the whole output; project.evidence reports it as is.
     tr_rows = [e for e in store.events_after(wchat, 0)
                if e["type"] == "tool_result" and e["payload"].get("call_id") == "c2"]
     tr_pl = tr_rows[-1]["payload"] if tr_rows else {}
-    check("loop.py marks >4000 tool_result with truncated=True and output_chars",
-          tr_pl.get("truncated") is True and tr_pl.get("output_chars") == len(LONG_OUT),
-          f"keys={sorted(tr_pl.keys())} output_chars={tr_pl.get('output_chars')}")
-    check("project.evidence reports write-time truncation on >4000 output",
-          len(ev_checks) >= 2 and ev_checks[1].get("truncated") is True
-          and ev_checks[1].get("output_chars") == len(LONG_OUT)
-          and "truncated" in str(ev_checks[1].get("truncation_notice", "")).lower(),
-          str(ev_checks[1] if len(ev_checks) >= 2 else ev_checks))
+    check("loop.py stores a >4000 tool_result whole: no truncated flag, full output",
+          not tr_pl.get("truncated") and tr_pl.get("output") == LONG_OUT,
+          f"keys={sorted(tr_pl.keys())} len={len(tr_pl.get('output') or '')}")
+    check("project.evidence returns the whole >4000 output with no truncation notice",
+          len(ev_checks) >= 2 and ev_checks[1].get("output") == LONG_OUT
+          and not ev_checks[1].get("truncated")
+          and "truncation_notice" not in ev_checks[1],
+          str(ev_checks[1])[:200] if len(ev_checks) >= 2 else str(ev_checks))
 
     # 6. Medium report (4150 chars) survives intact (no silent 1500 cut).
     row_med = store.project_get(pid)
@@ -196,11 +191,10 @@ try:
           and len(row_med["last_report"] or "") > 4000,
           f"len={len(row_med['last_report'] or '')}")
 
-    # 7. Report longer than the raised cap arrives marked with withheld length
-    #    and its full text is reachable via chat.read_at.
+    # 7. A huge report is kept whole: no cap on last_report, so the manager
+    #    reads all of it in its request.
     proj2 = store.project_add(uid, "Huge report", "Write long report",
-                              time.time(), max_turns=2, budget_chars=120000,
-                              manager_chat_id=mgr_chat)
+                              time.time(), manager_chat_id=mgr_chat)
     pid2 = proj2["id"]
     wchat2 = proj2["chat_id"]
 
@@ -212,33 +206,17 @@ try:
 
     client.chat = huge_chat
     eng._project_tick(store.project_get(pid2))
-    check("huge report stint completed into review",
-          wait_for(lambda: store.project_get(pid2)["status"] == "review"))
+    check("huge report stint completed", wait_for(
+        lambda: len(store.project_get(pid2)["last_report"] or "") > 0))
     rep2 = store.project_get(pid2)["last_report"] or ""
-    from server import supervisor as sup_mod
-    cap = getattr(sup_mod, "REPORT_CAP", 6000)
-    expected_omitted = len(HUGE_REPORT) - cap
-    check("report over cap is marked with withheld length and chat:seq handle",
-          "[truncated:" in rep2
-          and str(expected_omitted) in rep2
-          and f"chat {wchat2} seq " in rep2,
-          rep2[-200:])
-
-    # Verify full message is reachable via chat.read_at using the handle in last_report.
-    import re
-    m_ref = re.search(rf"{wchat2}:(\d+)", rep2)
-    ref_str = f"{wchat2}:{m_ref.group(1)}" if m_ref else ""
-    ok_ra, out_ra = tools.execute(uid, "chat.read_at",
-                                  {"refs": [ref_str], "max_bytes": 16000},
-                                  store, sandbox, cfg, mgr_chat) if ref_str else (False, "no ref")
-    check("full truncated report is reachable via chat.read_at",
-          ok_ra and HUGE_TAIL in out_ra,
-          f"ref={ref_str!r} found={HUGE_TAIL in out_ra}")
+    check("a huge report is stored whole: nothing withheld, tail intact",
+          rep2.startswith("H") and HUGE_TAIL in rep2 and "[truncated:" not in rep2
+          and len(rep2) >= len(HUGE_REPORT) - 40,
+          f"len={len(rep2)} of {len(HUGE_REPORT)}")
 
     # 8. Pagination (next_after) + legacy 4000-char row truncation detection.
     proj3 = store.project_add(uid, "Paged project", "Run 5 checks",
-                              time.time(), max_turns=3, budget_chars=120000,
-                              manager_chat_id=mgr_chat)
+                              time.time(), manager_chat_id=mgr_chat)
     pid3 = proj3["id"]
     wchat3 = proj3["chat_id"]
     for i in range(1, 6):
@@ -272,9 +250,9 @@ try:
           pages == 3 and len(collected) == 5
           and [json.loads(c["args"])["cmd"] for c in collected] == [f"step-{i}" for i in range(1, 6)],
           f"pages={pages} count={len(collected)}")
-    check("legacy 4000-char tool_result without flag is still reported as truncated",
-          len(collected) >= 3 and collected[2].get("truncated") is True
-          and "4000" in str(collected[2].get("truncation_notice", "")),
+    check("a 4000-char tool_result without the stored flag is reported whole",
+          len(collected) >= 3 and not collected[2].get("truncated")
+          and "truncation_notice" not in collected[2],
           str(collected[2] if len(collected) >= 3 else collected))
 
     # 9. cross_chat_reads off: schema dropped, direct call refused, _review_message honest.
@@ -320,8 +298,7 @@ try:
 
     # 10. Parallel tool calls paginate across a limit=1 boundary without drops.
     proj4 = store.project_add(uid, "Parallel calls", "Run two calls",
-                              time.time(), max_turns=2, budget_chars=120000,
-                              manager_chat_id=mgr_chat)
+                              time.time(), manager_chat_id=mgr_chat)
     wchat4 = proj4["chat_id"]
     store.events_append(wchat4, "tool_call",
                         {"call_id": "parA", "name": "shell", "args": {"cmd": "alpha"}})

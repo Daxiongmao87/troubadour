@@ -152,11 +152,11 @@ def _project(events):
                                  p.get("args") or {})}})
         elif t == "tool_result":
             out = p.get("output", "")
-            content = f"ok={p.get('ok')} {out}"[:6000]
+            content = f"ok={p.get('ok')} {out}"
             if pending_cards:
                 extra = "\n".join(pending_cards)
                 pending_cards.clear()
-                content = (content + "\n" + extra)[:6000]
+                content = content + "\n" + extra
             messages.append({"role": "tool",
                              "tool_call_id": p.get("call_id", ""),
                              "content": content})

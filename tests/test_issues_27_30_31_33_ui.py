@@ -54,10 +54,10 @@ def seed(store, uid, main_chat):
         store.events_append(main_chat, "assistant_message", {"text": f"History answer {i} " + ("detail " * 8)})
 
     side = store.chat_create(uid, "Release Side Chat", "side")
-    proj = store.project_add(uid, "Orbital Relay", "Ship relay", now + 3600, 5, 10000)
+    proj = store.project_add(uid, "Orbital Relay", "Ship relay", now + 3600)
 
     other_uid = store.create_user("neighbor@e.dev", "pass-123456")
-    other_proj = store.project_add(other_uid, "Secret Neighbor Project", "Private", now + 3600, 5, 10000)
+    other_proj = store.project_add(other_uid, "Secret Neighbor Project", "Private", now + 3600)
 
     # Seed typed refs message in side chat (include a user turn so it stays kind='side')
     store.events_append(side["id"], "user_message", {"text": "Show me project and chat references"})

@@ -849,8 +849,7 @@ def test_project_add_nested_commit_fence() -> None:
                 return getattr(self._real, name)
 
         store._local.conn = _HookConn(real_conn)
-        proj = store.project_add(uid, "P1 project", "spec", time.time(),
-                                 5, 1000)
+        proj = store.project_add(uid, "P1 project", "spec", time.time())
         check("project_add returns the project",
               proj is not None and proj.get("title") == "P1 project",
               f"proj={proj!r}")

@@ -89,7 +89,6 @@ class Sandbox:
 
 tmp = Path(tempfile.mkdtemp(prefix="tbacc-"))
 config.UPLOAD_ROOT = str(tmp / "up")
-config.SUBAGENT_MAX = 3
 store = Store(str(tmp / "d.db"))
 deps.store = store
 uid = store.create_user("acc@e.dev", "pass-123")
@@ -164,8 +163,6 @@ def dial(value):
 
 
 def new_project(**kw):
-    kw.setdefault("max_turns", 40)
-    kw.setdefault("budget_chars", 200000)
     return store.project_add(uid, kw.pop("title", "write the report"),
                              kw.pop("spec", "report.md covers parts one and two"),
                              time.time(), manager_chat_id=main, **kw)
@@ -247,7 +244,7 @@ check("6. the reader saw the checklist with origins, and not the summary or the 
       and "SUMMARY-MARKER" not in reader_body and "cat ci.yml" not in reader_body, reader_body[:200])
 
 # an ask, with a checklist none of which is the owner's
-q = store.project_add(uid, "all mine", "x", time.time(), 40, 200000, manager_chat_id=main,
+q = store.project_add(uid, "all mine", "x", time.time(), manager_chat_id=main,
                       ask="make it feel finished", criteria=[{"text": "has a menu", "origin": "manager"}])
 in_review(q["id"])
 seed_turn(q["id"])
@@ -369,9 +366,9 @@ try:
     s.post(f"{BASE}/api/register", json={"email": "r@e.dev", "password": "pass-123"}, timeout=10).raise_for_status()
     srv_store = Store(str(tmp / "srv.db"))
     rid = srv_store._conn.execute("SELECT id FROM users WHERE email='r@e.dev'").fetchone()[0]
-    sub_p = srv_store.project_add(rid, "d", "s", time.time(), 5, 1000)
+    sub_p = srv_store.project_add(rid, "d", "s", time.time())
     srv_store.project_submit(sub_p["id"], {"summary": "made it", "not_done": "nothing much", "evidence": ["ls"], "notes": []}, time.time())
-    live_p = srv_store.project_add(rid, "l", "s", time.time(), 5, 1000)
+    live_p = srv_store.project_add(rid, "l", "s", time.time())
     d = lambda pid, **b: s.post(f"{BASE}/api/projects/{pid}/decision", json=b, timeout=10)  # noqa: E731
     r1 = d(sub_p["id"], decision="nope")
     r2 = d(sub_p["id"], decision="changes", note="  ")

@@ -35,11 +35,11 @@ def seed(store, uid, manager):
         "submitted_at": now,
     }
     first = store.project_add(uid, "Import audit", "Import all records",
-                              now, 5, 1000)
+                              now)
     store.project_submit(first["id"], dict(proposal), now)
     store.project_decide(uid, first["id"], "accept", "", now)
     second = store.project_add(uid, "Second import", "Import the rest",
-                               now, 5, 1000)
+                               now)
     store.project_submit(second["id"], dict(proposal), now)
     store.project_decide(uid, second["id"], "accept", "", now)
     seed.first = first["id"]

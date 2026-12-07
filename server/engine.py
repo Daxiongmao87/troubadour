@@ -47,10 +47,9 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         self._queue: dict[int, list[dict]] = {}
         self._qid = 0
         self._lock = threading.Lock()
-        # gh #72: project supervision state. The semaphore is the
-        # concurrency ceiling (projects and subagents share the one
-        # subagent_max); the live set guards against double-launch.
-        self._project_sem = threading.Semaphore(int(config.SUBAGENT_MAX))
+        # gh #72: project supervision state. The live set guards against
+        # double-launch; how many requests run at once is the account's own
+        # LLM-concurrency setting (agentcore/llm_gate.py), not a fixed count.
         self._project_live: set[int] = set()
         self._project_lock = threading.Lock()
 
@@ -282,7 +281,6 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
                                 or config.COMPACT_CHARS)
         cfg["timeout"] = config.LLM_TIMEOUT_S
         cfg["sandbox_root"] = config.SANDBOX_ROOT
-        cfg["subagent_max"] = config.SUBAGENT_MAX
         # Requests allowed at once, per endpoint address (0 = no limit).
         # When the subagent runs on the same address as the main model the
         # stricter positive limit applies to both.
@@ -298,8 +296,6 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         cfg["_llm_limits"] = limits
         # gh #72: the project ceilings travel on the same cfg rail;
         # config owns the numbers, the tools read them from here.
-        cfg["project_max_turns"] = config.PROJECT_MAX_TURNS
-        cfg["project_budget_chars"] = config.PROJECT_BUDGET_CHARS
         # gh #58: token-based compaction inputs. The window resolves
         # account -> host env -> endpoint discovery -> default, and
         # the source travels so the loop can say out loud when the

@@ -346,8 +346,6 @@ COMPACT_IMAGE_TOKENS = int(_env("TROUBADOUR_COMPACT_IMAGE_TOKENS", "1024"))
 #: Explicit compaction opt-out (gh #58): "off" restores the pre-#58
 #: behavior where a blown window kills the chat. Any other value = on.
 COMPACT_ENABLED = _env("TROUBADOUR_COMPACT", "on").strip().lower() != "off"
-#: Concurrent subagents allowed per turn.
-SUBAGENT_MAX = int(_env("TROUBADOUR_SUBAGENT_MAX", "4"))
 
 #: When true, the nightly pass thread starts with the app.
 NIGHTLY_ENABLED = _env("TROUBADOUR_NIGHTLY_ENABLED", "true") == "true"
@@ -409,22 +407,6 @@ SUBAGENT_ENABLED = _env("TROUBADOUR_SUBAGENT_ENABLED", "false") == "true"
 #: due project gets one supervision launch per wake.
 PROJECT_BRIEF_MAX_BYTES = max(1024, int(_env("TROUBADOUR_PROJECT_BRIEF_MAX_BYTES", "12000")))
 PROJECT_TICK_S = int(_env("TROUBADOUR_PROJECT_TICK_S", "15"))
-#: gh #72: backoff ladder (seconds) between supervision checks of a
-#: running project, restarted by each new stint. The last rung is
-#: terminal: work that is not finished gets looked at less often,
-#: never abandoned.
-PROJECT_BACKOFF = [int(x) for x in
-                   _env("TROUBADOUR_PROJECT_BACKOFF", "60,300,1200")
-                   .split(",") if x.strip()]
-#: gh #72: the worker's caps *per stint*: how many supervision checks
-#: it may take, and how many characters of assistant/tool output it may
-#: spend, before the project goes back to its manager. These are the
-#: defaults a project starts with; the manager (the main agent) may
-#: widen them for a stint. They bound the worker, never the project:
-#: the manager is told when a stint ends and decides what happens next.
-PROJECT_MAX_TURNS = int(_env("TROUBADOUR_PROJECT_MAX_TURNS", "40"))
-PROJECT_BUDGET_CHARS = int(_env("TROUBADOUR_PROJECT_BUDGET_CHARS",
-                                "200000"))
 #: gh #72: master switch for the project supervision loop.
 PROJECT_ENABLED = _env("TROUBADOUR_PROJECTS", "on").strip().lower() \
     != "off"

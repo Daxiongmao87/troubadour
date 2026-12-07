@@ -1,17 +1,15 @@
 """Project cards say something true, once.
 
 Expected values, written before running (the owner's Feed showed "Project stalled ... 3 stints
-in a row ended on the same report: 'This check reached the stint's output budget ...'" and four
-bare "Your agent stopped this project." cards):
+in a row ended on the same report" and four bare "Your agent stopped this project." cards):
 
-1. a stint cut off at its budget does not make the harness's own sentence the project's report:
-   last_report stays the worker's words
-2. three budget cutoffs with different worker words -> no stall (stall_count 0, no stalled card)
+1. last_report is the worker's own words
+2. three stints with different worker words -> no stall (stall_count 0, no stalled card)
 3. a stint where the worker said nothing does not count as "the same report" either way
 4. the worker saying the same thing stint after stint IS a stall: one card at the 2nd stint, none
    repeated at the 3rd and 4th, and one more once six hours have passed; the card says it may not be
    getting anywhere
-5. an overrun card is posted once per project per six hours, with "still working" in it
+5. (retired: there is no stint budget to overrun)
 6. the manager stopping a project says why on the card, in its own words; no reason -> says so
 7. project.stop requires a reason in its schema
 
@@ -64,7 +62,6 @@ class Sandbox:
 
 tmp = Path(tempfile.mkdtemp(prefix="tbacc-"))
 config.UPLOAD_ROOT = str(tmp / "up")
-config.SUBAGENT_MAX = 3
 store = Store(str(tmp / "d.db"))
 deps.store = store
 uid = store.create_user("acc@e.dev", "pass-123")
@@ -139,8 +136,6 @@ def dial(value):
 
 
 def new_project(**kw):
-    kw.setdefault("max_turns", 40)
-    kw.setdefault("budget_chars", 200000)
     return store.project_add(uid, kw.pop("title", "write the report"),
                              kw.pop("spec", "report.md covers parts one and two"),
                              time.time(), manager_chat_id=main, **kw)
@@ -173,19 +168,14 @@ def in_review(pid):
 
 
 
-def review_stint(pid, says, cut=False, chars=1000, budget=200000):
-    """One finished supervision turn, as the ledger sees it."""
+def review_stint(pid, says):
+    """One finished supervision turn that asks for input, as the ledger sees it."""
     row = store.project_get(pid)
-    store.project_set(pid, {"status": "running", "next_check_at": 0, "stint_chars": chars,
-                            "budget_chars": budget, "max_turns": 1, "stint_checks": 1})
+    store.project_set(pid, {"status": "running", "next_check_at": 0, "stint_checks": 1})
     chat_id = row["chat_id"]
     seq0 = store.events_last_seq(chat_id)
     if says:
-        store.events_append(chat_id, "assistant_message", {"text": says + " [project: continue]"})
-    if cut:
-        store.events_append(chat_id, "assistant_message", {
-            "harness": True, "text": "This check reached the stint's output budget (60251 of 60000 characters) "
-                                     "and was stopped. [project: continue]"})
+        store.events_append(chat_id, "assistant_message", {"text": says + " [project: needs-input]"})
     eng._finish_project(store.project_get(pid), seq0, threading.Event())
     # the manager "decides": a fresh stint, as project.note would start
     store.project_new_stint(pid, time.time())
@@ -196,18 +186,18 @@ def stalled_cards(title):
 
 
 a = new_project(title="alpha")
-review_stint(a["id"], "wrote the portal header", cut=True)
-review_stint(a["id"], "wrote the diary generator", cut=True)
-review_stint(a["id"], "fixed the ledger totals", cut=True)
+review_stint(a["id"], "wrote the portal header")
+review_stint(a["id"], "wrote the diary generator")
+review_stint(a["id"], "fixed the ledger totals")
 row = store.project_get(a["id"])
-check("1. a budget cutoff's sentence is never the project's report",
-      "output budget" not in (row["last_report"] or "") and "ledger totals" in row["last_report"], row["last_report"])
-check("2. three budget cutoffs with different worker words: not a stall",
+check("1. the project's report is the worker's own words",
+      "ledger totals" in row["last_report"], row["last_report"])
+check("2. three stints with different worker words: not a stall",
       row["stall_count"] == 0 and not stalled_cards("alpha"), f"stall={row['stall_count']}")
 
 b = new_project(title="beta")
 review_stint(b["id"], "found the bug in the cadence gate")
-review_stint(b["id"], None, cut=True)
+review_stint(b["id"], None)
 r1 = store.project_get(b["id"])
 check("3. a stint with no worker words neither adds to nor clears the stall count",
       r1["stall_count"] == 0 and (r1["last_report"] or "").startswith("found the bug"), f"{r1['stall_count']}")
@@ -228,15 +218,6 @@ later = stalled_cards("gamma")
 check("4. the same words stint after stint: one card, not one per stint; another after six hours",
       two == 1 and three == 1 and len(four) == 1 and len(later) == 2 and "may not be getting anywhere" in four[0]["body"],
       f"after2={two} after3={three} after4={len(four)} later={len(later)}")
-
-clear_cards()
-o = new_project(title="delta", budget_chars=30000)
-for _ in range(3):
-    store.project_set(o["id"], {"stint_chars": 99000, "review_reason": "cap", "status": "review"})
-    eng._announce_review(store.project_get(o["id"]))
-ov = [c for c in cards() if "overran" in c["title"] and "delta" in c["title"]]
-check("5. the overrun card is posted once, and says the worker is still working",
-      len(ov) == 1 and "still working" in ov[0]["body"], f"{len(ov)} {ov[0]['body'][:80] if ov else ''}")
 
 clear_cards()
 s1 = new_project(title="epsilon")

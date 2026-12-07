@@ -63,8 +63,8 @@ def project_public(row):
                "chat_ref": f"#Chat_{row['chat_id']}"},
             **{k: row.get(k) for k in
                ("id", "title", "status", "review_reason", "chat_id",
-                "manager_chat_id", "stint", "stint_checks", "max_turns",
-                "stint_chars", "budget_chars", "checks", "spent_chars",
+                "manager_chat_id", "stint", "stint_checks",
+                "stint_chars", "checks", "spent_chars",
                 "last_report", "error", "ask", "stall_count", "archived",
                 "review_rounds", "stakeholder_note", "criteria")}}
 
@@ -151,15 +151,12 @@ def project_tool(name, user_id, a, store, cfg, chat_id):
                            "work, call project.add again with "
                            "separate=true")
         row = store.project_add(
-            user_id, str(a["title"])[:120], str(a["spec"])[:4000],
+            user_id, str(a["title"])[:120], str(a["spec"]),
             time.time(),
-            max_turns=_pos(a.get("max_turns")) or cfg["project_max_turns"],
-            budget_chars=(_pos(a.get("budget_chars"))
-                          or cfg["project_budget_chars"]),
             manager_chat_id=chat_id, ask=a.get("ask"),
             criteria=acceptance.parse_criteria(a.get("criteria")))
         return True, (f"project {row['id']} (#Project_{row['id']}) queued: a worker runs it "
-                      "in capped stints and you manage it. When a "
+                      "and you manage it. When a "
                       "stint ends you get a Project report in this "
                       "chat; decide with project.submit, project.note "
                       "or project.stop. Watch the Projects tab or ask "
@@ -188,8 +185,6 @@ def project_tool(name, user_id, a, store, cfg, chat_id):
                 a.get("not_done") or "", chat_id, a.get("verdicts"))
         from server import acceptance
         return engine.project_note(row, a["note"],
-                                   _pos(a.get("max_turns")),
-                                   _pos(a.get("budget_chars")),
                                    ask_more=a.get("ask"),
                                    criteria=acceptance.parse_criteria(
                                        a.get("criteria")))

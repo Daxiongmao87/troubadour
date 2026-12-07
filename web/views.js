@@ -195,9 +195,6 @@ const PROJECT_ORDER = ['stakeholder_review', 'review', 'running', 'waiting', 'qu
 const PROJECT_LIVE = ['queued', 'running', 'waiting', 'review'];
 const PROJECT_REPORT_MAX = 160;
 const PROJECT_FINISHED = ['done', 'cancelled', 'failed'];
-/* an overrun is a stint that wrote this many times its budget (server:
-   supervisor.OVERRUN_FACTOR) */
-const PROJECT_OVERRUN = 2;
 /* review = the worker's stint ended and the main agent has to decide; waiting
    = a person has to (an approval). The words say whose move it is. */
 const PROJECT_LABEL = { review: 'Needs your agent', waiting: 'Waiting on you',
@@ -205,7 +202,6 @@ const PROJECT_LABEL = { review: 'Needs your agent', waiting: 'Waiting on you',
 const PROJECT_REVIEW_WHY = {
   'done-claimed': 'The worker says it is done; your agent is checking.',
   'needs-input': 'The worker needs input; your agent is deciding.',
-  cap: 'The worker reached its stint cap; your agent is deciding what next.',
   'changes-requested': 'You asked for changes; your agent is working on them.',
 };
 
@@ -383,10 +379,8 @@ function projectRow(p) {
     reportEl,
     ...(p.status === 'stakeholder_review' ? [] : [
       el('div', 'list-item__meta',
-        `Worker, stint ${p.stint}: check ${p.stint_checks} of ${p.max_turns}, `
-        + `${p.stint_chars} of ${p.budget_chars} chars`),
-      el('div', 'list-item__meta',
-        'A worker limit hands the project back to your agent; it never ends it.')]));
+        `Worker, stint ${p.stint}: ${p.stint_checks} checks, `
+        + `${p.stint_chars} chars written`)]));
   if ((p.status === 'failed' || p.status === 'cancelled') && p.error) {
     appendLinkified(mainEl, p.error, 'list-item__sub');
   }
@@ -406,11 +400,6 @@ function projectRow(p) {
   if (p.stall_count > 0 && PROJECT_LIVE.includes(p.status)) {
     mainEl.appendChild(el('div', 'list-item__sub',
       `Stalled: ${p.stall_count + 1} stints in a row ended on the same report.`));
-  }
-  if (p.budget_chars && p.stint_chars >= PROJECT_OVERRUN * p.budget_chars) {
-    mainEl.appendChild(el('div', 'list-item__sub',
-      `Overran its budget: ${p.stint_chars} of ${p.budget_chars} characters `
-      + `(${(p.stint_chars / p.budget_chars).toFixed(1)}\u00d7).`));
   }
   if (p.status === 'stakeholder_review' && p.proposal) {
     appendProjectSubmission(mainEl, p);

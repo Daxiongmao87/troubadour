@@ -132,16 +132,14 @@ def seed_main(store, uid, main_chat):
 
     # Project in stakeholder_review + workspace deliverable + briefing (J07-E09, J07-E10, J03-E23)
     proj = store.project_add(
-        uid, "Orbital Audit", "Deliver verified audit report.", now + 3600, 5, 20000,
-        ask="Build and audit the release.",
+        uid, "Orbital Audit", "Deliver verified audit report.", now + 3600, ask="Build and audit the release.",
         criteria=[
             {"text": "Audit report exists", "origin": "owner"},
             {"text": "Checks pass cleanly", "origin": "manager"},
         ],
     )
     proj_done = store.project_add(
-        uid, "Archived Demo", "Finished demo project.", now + 3600, 5, 20000,
-        ask="Run finished demo.",
+        uid, "Archived Demo", "Finished demo project.", now + 3600, ask="Run finished demo.",
     )
     store.project_settle(proj_done["id"], {"status": "done", "last_report": "All done."})
 
@@ -175,7 +173,7 @@ def seed_main(store, uid, main_chat):
 
     # Second user + foreign project + foreign attachment for cross-account boundaries
     other_uid = store.create_user("neighbor@e.dev", "pass-123456")
-    other_proj = store.project_add(other_uid, "Neighbor Secret", "Private", now + 3600, 5, 10000)
+    other_proj = store.project_add(other_uid, "Neighbor Secret", "Private", now + 3600)
     (up_root / str(other_uid)).mkdir(parents=True, exist_ok=True)
     o_rel = f"{other_uid}/secret.txt"
     (up_root / o_rel).write_text("top-secret-neighbor-data", encoding="utf-8")

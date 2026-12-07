@@ -851,10 +851,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 ok, out = False, f"no result: {exc!r}"
             raw_out = str(out)
             result_pl = {"call_id": c["id"], "ok": bool(ok),
-                         "output": raw_out[:4000]}
-            if len(raw_out) > 4000:
-                result_pl["truncated"] = True
-                result_pl["output_chars"] = len(raw_out)
+                         "output": raw_out}
             emit("tool_result", result_pl)
             if pending_cards:
                 # Emit cards after tool_result (matching message.attach) so
@@ -888,7 +885,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                          "context",
                     "kind": "activity"})
             messages.append({"role": "tool", "tool_call_id": c["id"],
-                             "content": f"ok={ok} {out}"[:6000]})
+                             "content": f"ok={ok} {out}"})
             if ok and name == "message.attach":
                 try:
                     row = json.loads(str(out))

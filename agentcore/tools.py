@@ -38,8 +38,6 @@ _FIND_MUTATORS = {"-delete", "-exec", "-execdir", "-ok", "-okdir",
 #: The only git subcommands that never write a ref, the index or a file.
 _GIT_READ = {"status", "log", "diff", "show", "rev-parse", "ls-files",
              "blame", "describe", "shortlog"}
-_sem: threading.Semaphore | None = None
-_sem_lock = threading.Lock()
 
 
 def _fn(name, desc, props=None, required=None):
@@ -150,11 +148,11 @@ TOOL_SCHEMAS = [
     _fn("project.add", "Start a project (a whole body of work, not one task; "
         "add follow-up work to an existing project with project.note). Check "
         "project.status first. Pass title, checkable spec, verbatim owner ask, "
-        "optional max_turns/budget_chars caps, and criteria [{text, origin: "
+        "and criteria [{text, origin: "
         "'owner'|'manager'}] covering every owner clause. If a project exists, "
         "repeat with separate=true only for a distinct body of work.",
-        {"title": _P, "spec": _P, "ask": _P, "max_turns": _I,
-         "budget_chars": _I, "separate": {"type": "boolean"},
+        {"title": _P, "spec": _P, "ask": _P,
+         "separate": {"type": "boolean"},
          "criteria": {"type": "array", "items": {
              "type": "object", "properties": {
                  "text": _P, "origin": {"type": "string",
@@ -162,7 +160,7 @@ TOOL_SCHEMAS = [
              "required": ["text", "origin"]}}},
         ["title", "spec"]),
     _fn("project.status", "Read one project (project_id) or list yours: "
-        "status, review reason, chat_id/manager_chat_id, stint, caps, last report.",
+        "status, review reason, chat_id/manager_chat_id, stint, last report.",
         {"project_id": _I}),
     _fn("project.evidence", "Read worker tool calls/outputs for a project "
         "in order; paginate with after_seq.",
@@ -170,10 +168,8 @@ TOOL_SCHEMAS = [
         ["project_id"]),
     _fn("project.note", "Send the worker an instruction or add new work to a "
         "project (resumes done/review/waiting projects with a fresh stint). "
-        "Pass verbatim ask and criteria [{text, origin}] for new requirements, "
-        "plus optional max_turns/budget_chars.",
-        {"project_id": _I, "note": _P, "max_turns": _I,
-         "budget_chars": _I, "ask": _P,
+        "Pass verbatim ask and criteria [{text, origin}] for new requirements.",
+        {"project_id": _I, "note": _P, "ask": _P,
          "criteria": {"type": "array", "items": {
              "type": "object", "properties": {
                  "text": _P, "origin": {"type": "string",
@@ -224,12 +220,6 @@ _RECALL_BYTES = 2000
 _READAT_BYTES = 8000
 _RECALL_SNIP = 2
 _FOOTER_MAX = 72
-# loop.py stores tool_result as str(out)[:4000]: the tail is gone
-# before the event exists, so a drill that would look complete
-# must announce the ceiling instead of lying (#71).
-_OUTPUT_CAP = 4000
-_CAP_NOTICE = ("[stored output truncated to 4000 chars at write "
-               "time]")
 _RECALL_TYPES = ("user_message", "assistant_message", "system",
                  "tool_call", "tool_result", "thinking")
 
@@ -449,14 +439,11 @@ def _chat_read_at(store, user_id, a):
         total = len(lines)
         lo = max(1, span[0]) if span else 1
         hi = min(total, span[1]) if span else total
-        capped = (t == "tool_result" and (bool((row.get("payload") or {}).get("truncated"))
-                                          or len(text) >= _OUTPUT_CAP))
-        note = f"\n{_CAP_NOTICE}" if capped else ""
         chunk: list = []
         for ln in (lines[lo - 1:hi] if lo <= hi else []):
             head = (f"chat {chat_id} seq {seq} {t} lines "
                     f"{lo}-{lo + len(chunk)} (of {total})")
-            probe = head + "\n" + "\n".join(chunk + [ln]) + note
+            probe = head + "\n" + "\n".join(chunk + [ln])
             if len((probe + "\n").encode()) > budget - 80:
                 break
             chunk.append(ln)
@@ -467,7 +454,6 @@ def _chat_read_at(store, user_id, a):
         if chunk and b_eff < hi:
             block += (f"\n[{total - b_eff} more lines remain; "
                       "ask with lines=]")
-        block += note
         if used + len(block.encode()) > budget:
             break
         blocks.append(block)
@@ -589,7 +575,7 @@ def _readonly_refusal(cmd):
 
 def _out(res):
     text = (res.get("out") or "") + (res.get("err") or "")
-    return res.get("rc") == 0, text[:6000]
+    return res.get("rc") == 0, text
 
 
 def _write_b64(sandbox, user_id, path, data: bytes):
@@ -848,67 +834,58 @@ def _cron_tool(name, a, store, user_id):
 
 
 def _subagent(user_id, task, store, sandbox, cfg):
-    global _sem
-    with _sem_lock:
-        if _sem is None:
-            _sem = threading.Semaphore(int(cfg.get("subagent_max", 4)))
-    if not _sem.acquire(blocking=False):
-        return False, "subagent limit reached; try later"
+    from .loop import run_turn, subagent_cfg
+    chat = store.chat_create(user_id, task[:60], "agent", internal=True)
+    seen = []
+    # gh #22: the last closing row the subagent's turn wrote, so a turn
+    # that ended on an error reports that error to the parent instead
+    # of "(no answer)".
+    last_end: list = [None]
+
+    def emit(t, p):
+        store.events_append(chat["id"], t, p)
+        if t == "assistant_message":
+            seen.append(p.get("text", ""))
+        if t in ("assistant_message", "error"):
+            last_end[0] = (t, p)
+
+    sub_cfg = subagent_cfg(cfg)
+    if cfg.get("_desktop_broker") is not None:
+        sub_cfg["_desktop_broker"] = cfg["_desktop_broker"]
+        sub_cfg["_desktop_role"] = "subagent"
+        sub_cfg["_desktop_holder"] = f"subagent:{chat['id']}"
+        sub_cfg["_desktop_parent_holder"] = cfg.get("_desktop_holder") or (
+            f"project:{cfg['_project']}:worker" if cfg.get("_project") else f"main:{user_id}:manager"
+        )
+        if cfg.get("_project"):
+            sub_cfg["_desktop_project_id"] = cfg["_project"]
     try:
-        from .loop import run_turn, subagent_cfg
-        chat = store.chat_create(user_id, task[:60], "agent", internal=True)
-        seen = []
-        # gh #22: the last closing row the subagent's turn wrote, so a turn
-        # that ended on an error reports that error to the parent instead
-        # of "(no answer)".
-        last_end: list = [None]
-
-        def emit(t, p):
-            store.events_append(chat["id"], t, p)
-            if t == "assistant_message":
-                seen.append(p.get("text", ""))
-            if t in ("assistant_message", "error"):
-                last_end[0] = (t, p)
-
-        sub_cfg = subagent_cfg(cfg)
-        if cfg.get("_desktop_broker") is not None:
-            sub_cfg["_desktop_broker"] = cfg["_desktop_broker"]
-            sub_cfg["_desktop_role"] = "subagent"
-            sub_cfg["_desktop_holder"] = f"subagent:{chat['id']}"
-            sub_cfg["_desktop_parent_holder"] = cfg.get("_desktop_holder") or (
-                f"project:{cfg['_project']}:worker" if cfg.get("_project") else f"main:{user_id}:manager"
-            )
-            if cfg.get("_project"):
-                sub_cfg["_desktop_project_id"] = cfg["_project"]
-        try:
-            run_turn(user_id, chat["id"], task, store=store,
-                     sandbox=sandbox, cfg=sub_cfg, emit=emit,
-                     gate=cfg.get("_gate"), depth=1)
-        except Exception as exc:  # noqa: BLE001 - the transcript must close
-            # gh #22: run_turn raises on a transport failure and leaves the
-            # closing row to its caller. The engine and the supervisor write
-            # one; this call site wrote none, so the hidden transcript ended
-            # mid-turn and the next boot rewrote it as "interrupted".
-            said = f"subagent failed: {exc!r}"[:400]
-            emit("error", {"text": said})
-        finally:
-            if sub_cfg.get("_desktop_broker") is not None:
-                sub_cfg["_desktop_broker"].release_holder(
-                    user_id, sub_cfg["_desktop_holder"])
-        # Name the transcript so the person can open what the subagent did:
-        # it lives in a hidden agent chat, and the parent turn used to show
-        # them only this answer. The UI turns the trailing marker into an
-        # "Open transcript" link.
-        mark = f"\n[agent chat {chat['id']}]"
-        if last_end[0] is not None and last_end[0][0] == "error":
-            # gh #22: a turn that ended on an error is a failed call, and the
-            # parent model is told why rather than handed "(no answer)".
-            why = str(last_end[0][1].get("text") or "error")[:4000]
-            return False, f"subagent ended on an error: {why}{mark}"
-        answer = (seen[-1] if seen else "(no answer)")[:4000]
-        return True, f"{answer}{mark}"
+        run_turn(user_id, chat["id"], task, store=store,
+                 sandbox=sandbox, cfg=sub_cfg, emit=emit,
+                 gate=cfg.get("_gate"), depth=1)
+    except Exception as exc:  # noqa: BLE001 - the transcript must close
+        # gh #22: run_turn raises on a transport failure and leaves the
+        # closing row to its caller. The engine and the supervisor write
+        # one; this call site wrote none, so the hidden transcript ended
+        # mid-turn and the next boot rewrote it as "interrupted".
+        said = f"subagent failed: {exc!r}"[:400]
+        emit("error", {"text": said})
     finally:
-        _sem.release()
+        if sub_cfg.get("_desktop_broker") is not None:
+            sub_cfg["_desktop_broker"].release_holder(
+                user_id, sub_cfg["_desktop_holder"])
+    # Name the transcript so the person can open what the subagent did:
+    # it lives in a hidden agent chat, and the parent turn used to show
+    # them only this answer. The UI turns the trailing marker into an
+    # "Open transcript" link.
+    mark = f"\n[agent chat {chat['id']}]"
+    if last_end[0] is not None and last_end[0][0] == "error":
+        # gh #22: a turn that ended on an error is a failed call, and the
+        # parent model is told why rather than handed "(no answer)".
+        why = str(last_end[0][1].get("text") or "error")
+        return False, f"subagent ended on an error: {why}{mark}"
+    answer = seen[-1] if seen else "(no answer)"
+    return True, f"{answer}{mark}"
 
 
 def publish_file(user_id, sandbox, store, cfg, chat_id, path, title=None):

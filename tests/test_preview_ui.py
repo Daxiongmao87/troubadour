@@ -74,7 +74,7 @@ def seed(store, uid, chat):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(png((30, 160, 90)))
     store.artifacts_add(uid, chat, "pic.png", "png", rel)
-    proj = store.project_add(uid, "live job", "keep working", time.time() + 3600, 5, 100000)
+    proj = store.project_add(uid, "live job", "keep working", time.time() + 3600)
     store.project_set(proj["id"], {"status": "running", "next_check_at": time.time() + 3600})
     store.events_append(proj["chat_id"], "assistant_message", {"text": "starting the render"})
     IDS.update(worker=proj["chat_id"], project=proj["id"])
