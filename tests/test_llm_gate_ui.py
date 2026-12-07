@@ -30,10 +30,10 @@ def check(name, ok, detail=""):
 
 
 def seed(store, uid, chat):
-    a = store.project_add(uid, "waits for the model", "go", time.time(), 5, 1000)
+    a = store.project_add(uid, "waits for the model", "go", time.time())
     store.project_set(a["id"], {"status": "running", "next_check_at": time.time() + 3600})
     SEED["wait_chat"] = a["chat_id"]
-    b = store.project_add(uid, "runs freely", "go", time.time(), 5, 1000)
+    b = store.project_add(uid, "runs freely", "go", time.time())
     store.project_set(b["id"], {"status": "running", "next_check_at": time.time() + 3600})
 
 

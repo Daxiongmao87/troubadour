@@ -208,9 +208,9 @@ def check_external(store, engine, user_id, settings, now):
         and not store.follow_up_sent(destination, row["id"])
         and not store.feed_watch_reported(user_id, row["id"])
         and not suppression.hits(row["topic"], never)
-    ][:3]
+    ]
     for row in watches:
-        timeout = min(config.NIGHTLY_WAIT_S, 10)
+        timeout = config.RESEARCH_TIMEOUT_S
         important = row["source"] == "steam"
         if important:
             hit = steam_watch.sale_for_title(row["topic"], config.STEAM_WATCH_COUNTRY, timeout)

@@ -186,6 +186,6 @@ def execute(name: str, args: dict, user_id: int, store, sandbox, cfg: dict) -> t
         env = resolve_environment(user_id, nid, store, sandbox, broker)
         assert isinstance(env, RemoteNodeEnv)
         res = env.run(op, a.get("params") or {}, cancel_event=cancel_ev, holder=holder)
-        return True, json.dumps(res, ensure_ascii=False)[:12000]
+        return True, json.dumps(res, ensure_ascii=False)
     except NodeError as exc:
         return False, str(exc)

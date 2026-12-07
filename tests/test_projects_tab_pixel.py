@@ -61,13 +61,13 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 store = Store(DB)
 uid = store.create_user("px@e.dev", "pass-123")
 p_run = store.project_add(uid, "ship the report", "write 200 words",
-                          time.time() + 3600, 40, 200000)
+                          time.time() + 3600)
 p_wait = store.project_add(uid, "watch the bake", "monitor",
-                           time.time() + 3600, 12, 50000)
+                           time.time() + 3600)
 p_fail = store.project_add(uid, "old job", "done badly",
-                           time.time(), 5, 1000)
+                           time.time())
 p_rev = store.project_add(uid, "audit the repo", "fix what you find",
-                          time.time() + 3600, 8, 20000)
+                          time.time() + 3600)
 store.project_set(p_run["id"], {"status": "running", "checks": 9,
                                 "stint": 2, "stint_checks": 3,
                                 "spent_chars": 5200, "stint_chars": 1200,
@@ -84,7 +84,7 @@ store.project_set(p_fail["id"], {"status": "failed", "checks": 5,
                                           "docker is not running"})
 store.project_set(p_rev["id"], {"status": "review", "checks": 8,
                                 "stint_checks": 8, "stint_chars": 60000,
-                                "review_reason": "cap", "stall_count": 1,
+                                "review_reason": "done-claimed", "stall_count": 1,
                                 "last_report": "found three issues"})
 cookie = store.new_session(uid)
 
@@ -145,7 +145,7 @@ try:
         why = pg.locator(".list-item[data-id]").nth(0).locator(
             ".list-item__sub").all_text_contents()
         check("review_row_says_why_the_worker_handed_it_back",
-              any("stint cap" in t for t in why), str(why))
+              any("says it is done" in t for t in why), str(why))
         stops = pg.locator(".list-item button:has-text('Stop')").count()
         check("stop_on_live_rows_only", stops == 3, str(stops))
         trans = pg.locator(
@@ -153,10 +153,8 @@ try:
         check("transcript_on_every_row", trans == 4, str(trans))
         metas = pg.locator(".list-item[data-id]").nth(1).locator(
             ".list-item__meta").all_text_contents()
-        check("meta_names_stint_checks_and_budget",
-              metas == ["Worker, stint 2: check 3 of 40, 1200 of 200000 chars",
-                        "A worker limit hands the project back to your agent;"
-                        " it never ends it."],
+        check("meta_names_stint_and_checks",
+              metas == ["Worker, stint 2: 3 checks, 1200 chars written"],
               str(metas))
         rep = pg.locator(".list-item[data-id]").nth(1).locator(
             ".list-item__sub").first.text_content()
@@ -169,10 +167,8 @@ try:
               any("could not start" in t for t in err), str(err))
         subs = " ".join(pg.locator(".list-item[data-id]").nth(0).locator(
             ".list-item__sub").all_text_contents())
-        check("a stalled project says so, and an overrun shows both numbers",
-              "Stalled: 2 stints in a row" in subs
-              and "Overran its budget: 60000 of 20000" in subs
-              and "3.0\u00d7" in subs, subs[:200])
+        check("a stalled project says so",
+              "Stalled: 2 stints in a row" in subs, subs[:200])
         arch = pg.locator(".list-item[data-id]").nth(3).locator("button:has-text('Archive')")
         check("a finished project offers Archive; a live one does not",
               arch.count() == 1 and pg.locator(

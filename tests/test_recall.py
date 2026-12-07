@@ -340,9 +340,9 @@ try:
     capped_seq = seq_of(main, "tool_result",
                         lambda p: p.get("call_id") == "rc2")
     ok, out = ex("chat.read_at", {"refs": [f"{main}:{capped_seq}"]})
-    check("11 capped tool_result announces the ceiling",
-          ok and "[stored output truncated to 4000 chars at write "
-          "time]" in str(out), str(out)[:150])
+    check("11 a 4000-char tool_result reads back whole, no ceiling notice",
+          ok and "truncated" not in str(out) and "ccccc" in str(out),
+          str(out)[:150])
 
     # 12. thinking is drillable at line precision (row > 100 lines).
     ok, out = ex("chat.read_at", {"refs": [f"{main}:{THINK_SEQ}"],

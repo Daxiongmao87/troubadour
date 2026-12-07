@@ -20,21 +20,17 @@ class ProjectsMixin:
     # -- projects (gh #72) ------------------------------------------------------
 
     @_rolls_back
-    def project_add(self, user_id, title, spec, now, max_turns,
-                    budget_chars, manager_chat_id=None, ask=None,
-                    criteria=None):
+    def project_add(self, user_id, title, spec, now,
+                    manager_chat_id=None, ask=None, criteria=None):
         """Queue a long-running project with its own agent-kind chat.
 
         gh #72: a project is a title plus a spec plus a supervision
         ledger. The transcript lives in a hidden ``agent`` chat, so
         worker turns never appear in the main conversation. The
-        worker is capped per *stint*: ``max_turns`` checks and
-        ``budget_chars`` of output. The project is managed from
-        ``manager_chat_id``, the chat that created it (a hidden agent
-        chat never manages: the account's main chat does). When a
-        stint ends the manager is told; the caps are the worker's,
-        never the manager's. The ceilings have one owner (config);
-        the caller passes them through.
+        worker has no turn, output or time cap. The project is managed
+        from ``manager_chat_id``, the chat that created it (a hidden
+        agent chat never manages: the account's main chat does). When a
+        stint ends the manager is told.
         """
         now = float(now)
         manager = None
@@ -65,10 +61,9 @@ class ProjectsMixin:
                 "INSERT INTO projects (user_id, chat_id, title, spec, "
                 "status, next_check_at, checks, max_turns, spent_chars, "
                 "budget_chars, created_at, manager_chat_id, ask, criteria) "
-                "VALUES (?, ?, ?, ?, 'queued', ?, 0, ?, 0, ?, ?, ?, ?, ?)",
-                (user_id, chat["id"], title, spec, now, int(max_turns),
-                 int(budget_chars), now, manager,
-                 (str(ask).strip()[:4000] or None) if ask else None,
+                "VALUES (?, ?, ?, ?, 'queued', ?, 0, 0, 0, 0, ?, ?, ?, ?)",
+                (user_id, chat["id"], title, spec, now, now, manager,
+                 (str(ask).strip() or None) if ask else None,
                  json.dumps(criteria) if criteria else None))
             self._conn.commit()
             return self.project_get(cur.lastrowid)
@@ -151,8 +146,8 @@ class ProjectsMixin:
 
     @_rolls_back
     def _project_update(self, pid, fields, only_in):
-        cols = {"status", "next_check_at", "checks", "max_turns",
-                "spent_chars", "budget_chars", "last_report", "error",
+        cols = {"status", "next_check_at", "checks",
+                "spent_chars", "last_report", "error",
                 "started_at", "finished_at", "stint", "stint_checks",
                 "stint_chars", "review_reason", "notified_at",
                 "prev_report", "stall_count", "audit_objection"}
@@ -206,7 +201,7 @@ class ProjectsMixin:
         if ask_more and str(ask_more).strip():
             sets.append("ask = ?")
             args.append(((row["ask"] or "") + "\n\nLater, the owner said: "
-                         + str(ask_more).strip())[:8000].strip())
+                         + str(ask_more).strip()).strip())
         if criteria:
             have = json.loads(row["criteria"]) if row["criteria"] else []
             sets.append("criteria = ?")
@@ -221,8 +216,7 @@ class ProjectsMixin:
         return self.project_get(pid)
 
     @_rolls_back
-    def project_new_stint(self, pid, now, max_turns=None,
-                          budget_chars=None):
+    def project_new_stint(self, pid, now):
         """The manager sends the worker back out for another stint.
 
         Only a parked project resumes: ``waiting`` (it asked a person),
@@ -231,8 +225,7 @@ class ProjectsMixin:
         cleared), or one that is ``done`` or with the stakeholder: new work
         for the same body of work (the game itself is the project) picks
         it up again. Cancelled is final. The stint counters
-        start over, the caps are the manager's to widen, and the
-        report that triggered the review becomes ``prev_report`` so
+        start over, and the report that triggered the review becomes ``prev_report`` so
         the next review can say whether anything moved.
         """
         sets = ["status = 'queued'", "next_check_at = ?", "archived = 0",
@@ -241,12 +234,6 @@ class ProjectsMixin:
                 "notified_at = 0", "error = NULL", "finished_at = NULL",
                 "prev_report = last_report"]
         args: list = [float(now)]
-        if max_turns:
-            sets.append("max_turns = ?")
-            args.append(int(max_turns))
-        if budget_chars:
-            sets.append("budget_chars = ?")
-            args.append(int(budget_chars))
         with self._lock:
             cur = self._conn.execute(
                 f"UPDATE projects SET {', '.join(sets)} WHERE id = ? "  # fixed fragments above, values bound  # nosec B608
@@ -309,7 +296,7 @@ class ProjectsMixin:
                    "stall_count = 0, archived = 0 WHERE id = ? AND "
                    "user_id = ? AND status IN ('stakeholder_review', "
                    "'done')")
-            args = (str(note or "").strip()[:4000], int(pid), int(user_id))
+            args = (str(note or "").strip(), int(pid), int(user_id))
         with self._lock:
             cur = self._conn.execute(sql, args)
             if decision == "accept" and cur.rowcount == 1:
@@ -356,12 +343,12 @@ class ProjectsMixin:
             "project_id": int(pid), "user_id": int(user_id),
             "accepted_at": float(now),
             "submitted_at": proposal.get("submitted_at"),
-            "summary": str(proposal.get("summary") or "")[:1500],
+            "summary": str(proposal.get("summary") or ""),
             "evidence_json": json.dumps(proposal.get("evidence") or []),
             "evidence_detail_json": json.dumps(
                 proposal.get("evidence_detail") or []),
             "verdicts_json": json.dumps(proposal.get("verdicts") or []),
-            "not_done": str(proposal.get("not_done") or "")[:1500],
+            "not_done": str(proposal.get("not_done") or ""),
             "notes_json": json.dumps(proposal.get("notes") or []),
         }
 

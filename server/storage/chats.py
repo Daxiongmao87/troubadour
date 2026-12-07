@@ -234,7 +234,7 @@ class ChatsMixin:
                 (title, self._now(), chat_id, user_id))
             self._conn.commit()
 
-    def chats_pending_auto_title(self, user_id, now, *, max_failures=4,
+    def chats_pending_auto_title(self, user_id, now, *, max_failures=0,
                                  limit=5, offset=0):
         """Visible side chats eligible for one contextual auto-title (#41)."""
         rows = self._conn.execute(
@@ -244,9 +244,9 @@ class ChatsMixin:
             "AND COALESCE(internal, 0) = 0 "
             "AND title_source IN ('default', 'first_message') "
             "AND auto_titled_at = 0 "
-            "AND title_failures < ? AND title_retry_after <= ? "
+            "AND (? <= 0 OR title_failures < ?) AND title_retry_after <= ? "
             "ORDER BY updated_at DESC LIMIT ? OFFSET ?",
-            (user_id, int(max_failures), float(now), int(limit),
+            (user_id, int(max_failures), int(max_failures), float(now), int(limit),
              max(0, int(offset)))).fetchall()
         return [dict(r) for r in rows]
 

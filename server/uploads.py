@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import config
 
-#: Hard per-file cap in bytes, derived from the env-tunable MB value.
+#: Per-file cap in bytes from the env-tunable MB value; 0 = no cap.
 _MAX_BYTES = config.MAX_UPLOAD_MB * 1024 * 1024
 #: The per-file cap in bytes, for callers outside the upload stream (the
 #: agent's artifact.save from a sandbox file).
@@ -122,7 +122,7 @@ def save_upload(user_id: int, filename: str, stream) -> dict:
             if not chunk:
                 break
             total += len(chunk)
-            if total > _MAX_BYTES:
+            if _MAX_BYTES and total > _MAX_BYTES:
                 dest.unlink(missing_ok=True)
                 raise UploadError(
                     f"file exceeds the {config.MAX_UPLOAD_MB} MB cap")

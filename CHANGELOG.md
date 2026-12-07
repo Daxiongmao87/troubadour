@@ -6,6 +6,28 @@ fix bumps the patch.
 
 ## [Unreleased]
 
+### Removed
+- **Arbitrary caps and timers on the agent and its background work.** Only the
+  user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
+  the partial-output continuation limit are gone (`agentcore/loop.py`,
+  `agentcore/budgets.py`). A scheduled task that fails keeps its own schedule: no
+  doubling backoff, no auto-off after five failures (`CRON_FAIL_LIMIT`,
+  `CRON_BACKOFF_MAX_S`); the owner is still told on the first failure. The nightly
+  review and cron digests wait for their turn however long it takes
+  (`NIGHTLY_WAIT_S`, `CRON_WAIT_S` removed), so a long turn is no longer reported as a
+  timeout and its digest is no longer dropped; orphaned run rows are closed
+  `interrupted` once at startup instead of by an age threshold. Interest watches are
+  all checked each pass (the first three used to starve the rest). Minor.
+- **Arbitrary caps on projects, tool output and the sandbox.** A project worker's stint no
+  longer ends on a turn or character budget, project checks no longer back off, and there is
+  no concurrency semaphore or report cap. Tool results, subagent answers, `web.read` pages and
+  project briefs are stored and shown whole. There is no limit on concurrent project
+  desktops, and idle project desktops are no longer reaped by default. Sandbox
+  memory/CPU/pids/shares ceilings, the host-RAM and disk admission checks, the upload size
+  cap, the image-turn window, the interactive LLM timeout, the warm-start limits and the
+  Feed research caps now default to "no limit" and apply only when an operator sets them
+  (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
+
 ### Added
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
   that changes the release path, and by hand, building and verifying the release files from that
@@ -13,6 +35,13 @@ fix bumps the patch.
   artifact. The tag release and the dry run share one build-and-verify action
   (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
   it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
+- **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
+  cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
+  behaviour or verified technical dependency, defaults to no limit and never drops completed work.
+  The PR template asks for it in a `Limits` section, `docs/generation-caps.md` carries a limit
+  ledger, and `scripts/check_docs.py` fails a limit-like setting with no ledger row
+  (`tests/test_docs_gate.py`). Auto-title retries and manual watches no longer give up by default
+  (`TROUBADOUR_AUTO_TITLE_MAX_FAILURES`, `TROUBADOUR_WATCH_TTL_S`). Minor.
 - **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
   image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
   instead of the agent having to paint the file onto the user's desktop and screenshot it.

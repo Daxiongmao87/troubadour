@@ -16,11 +16,6 @@ def _fn(name, desc, props=None, required=None):
 
 _P = {"type": "string"}
 _I = {"type": "integer"}
-#: web.read's part size: under the 4000 characters a tool result keeps in the
-#: chat log (loop.py), so what is stored is what the model read.
-_WEB_PART = 3700
-#: The furthest into a page web.read goes (characters of its text).
-_WEB_MAX = 60000
 SCHEMAS = [
     _fn("web.search", "Search the web. Returns numbered results: title, "
         "source and date when known, url, snippet. news=true searches news "
@@ -29,14 +24,11 @@ SCHEMAS = [
         "with web.read before relying on it; cite the url you used.",
         {"query": _P, "news": {"type": "boolean"}, "max_results": _I},
         ["query"]),
-    _fn("web.read", "Read a public web page as plain text, in parts of "
-        f"{_WEB_PART} characters; offset=<next_offset> reads the next part. "
+    _fn("web.read", "Read a public web page as plain text. "
         "Private and local addresses are refused.",
-        {"url": _P, "offset": _I}, ["url"]),
+        {"url": _P}, ["url"]),
 ]
 NAMES = {s["function"]["name"] for s in SCHEMAS}
-#: Mirrors agentcore.tools._OUTPUT_CAP (what a tool result keeps).
-_OUTPUT_CAP = 4000
 
 
 def execute(name, a, web):
@@ -49,7 +41,7 @@ def execute(name, a, web):
         if not query:
             return False, "give a query"
         try:
-            limit = max(1, min(int(a.get("max_results") or 8), 15))
+            limit = max(1, int(a.get("max_results") or 8))
         except (TypeError, ValueError):
             limit = 8
         try:
@@ -63,23 +55,13 @@ def execute(name, a, web):
             meta = " · ".join(x for x in (r.get("source"), r.get("published")) if x)
             lines.append(f"{i}. {r['title']}" + (f" ({meta})" if meta else "")
                          + f"\n   {r['url']}" + (f"\n   {r['snippet']}" if r.get("snippet") else ""))
-        return True, "\n".join(lines)[:_OUTPUT_CAP]
+        return True, "\n".join(lines)
     url = str(a.get("url") or "").strip()
-    try:
-        offset = max(0, int(a.get("offset") or 0))
-    except (TypeError, ValueError):
-        offset = 0
-    if offset >= _WEB_MAX:
-        return False, f"web.read stops at {_WEB_MAX} characters of a page"
-    page = web.fetch_excerpt(url, chars=min(offset + _WEB_PART + 1, _WEB_MAX))
+    # The whole of what the fetcher reads (it stops at RESEARCH_PAGE_MAX_KB
+    # of the page's bytes, a memory-bomb guard): no parts, no offset.
+    from server import config
+    page = web.fetch_excerpt(url, chars=config.RESEARCH_PAGE_MAX_KB * 1024)
     if page is None:
         return False, ("could not read that page (not public, not text, too slow, "
                        "or refused)")
-    text = page.get("text") or ""
-    part = text[offset:offset + _WEB_PART]
-    if not part:
-        return True, f"{page.get('title') or url}: nothing more after offset {offset}"
-    more = len(text) > offset + _WEB_PART and offset + _WEB_PART < _WEB_MAX
-    tail = (f"\n[next_offset={offset + _WEB_PART}]" if more else "\n[end of page]")
-    head = f"{page.get('title') or url}\n" if offset == 0 else ""
-    return True, head + part + tail
+    return True, f"{page.get('title') or url}\n{page.get('text') or ''}"

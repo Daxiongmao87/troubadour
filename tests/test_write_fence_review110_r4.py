@@ -528,7 +528,7 @@ def test_open_transaction_blocks_drain() -> None:
     try:
         store = Store(str(db_path))
         uid = store.create_user("drain@example.com", "password-123456")
-        row = store.project_add(uid, "Drain", "spec", time.time(), 5, 1000)
+        row = store.project_add(uid, "Drain", "spec", time.time())
         store._acceptance_insert(row["id"], uid, time.time())
         check("acceptance insert leaves its transaction open",
               store._conn.in_transaction)

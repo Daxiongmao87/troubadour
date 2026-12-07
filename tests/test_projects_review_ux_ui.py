@@ -54,8 +54,7 @@ def seed(store, uid, manager_chat):
         uid,
         "Q4 Release Audit",
         "Audit release artifacts and produce stakeholder deliverables",
-        now + 3600, 10, 50000,
-        manager_chat_id=manager_chat,
+        now + 3600, manager_chat_id=manager_chat,
         criteria=[
             {"text": "Produce HTML audit report", "origin": "owner"},
             {"text": "Export metrics CSV", "origin": "owner"},

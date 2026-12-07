@@ -1,5 +1,5 @@
-"""gh #90: a transient model-endpoint outage must not disable scheduled tasks,
-cron runs must always close, and the disable card must name the task.
+"""gh #90: a transient model-endpoint outage must not count against scheduled
+tasks, cron runs must always close, and the failure card must name the task.
 
 Expected values, written before running:
 
@@ -9,9 +9,9 @@ CLASSIFIER (agentcore.errtext.is_endpoint_down)
 
 UNREACHABLE (defect 1)
  2. five consecutive endpoint-down outcomes leave the task enabled,
-    failures 0, last_status 'unreachable', next run backed off, and
+    failures 0, last_status 'unreachable', its schedule untouched, and
     nobody is told to fix a task that is not broken; five consecutive
-    genuine errors after that still disable it.
+    genuine errors after that count five failures and leave it enabled.
  3. end to end: a cron turn that dies with an endpoint-down error event
     closes its run row 'unreachable' with finished_at set, leaves the
     task enabled with failures 0, and sends no failure notice; a turn
@@ -19,12 +19,11 @@ UNREACHABLE (defect 1)
     and its first-failure notice names the task id and the error text.
 
 RUNS CLOSE (defect 2, acceptance 2)
- 4. after a completed run, cron_runs.status is ok/silent/error/timeout
+ 4. after a completed run, cron_runs.status is ok/silent/error
     and finished_at is non-NULL — asserted for ok, error and unreachable
-    turns, and for a stale row closed by the sweep.
- 5. the sweep closes a 'running' row older than the threshold as
-    'timeout' without touching the task's failure count, and leaves a
-    fresh running row alone.
+    turns, and for an orphan closed by the startup sweep.
+ 5. the startup sweep closes every 'running' row as 'interrupted'
+    without touching the task's failure count.
  6. a submit that raises closes the run row 'error' instead of leaving
     it 'running' forever.
 
@@ -47,8 +46,7 @@ sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp(prefix="tbcron90-"))
 os.environ.update(TROUBADOUR_ENV_FILE="", TROUBADOUR_DB_PATH=str(TMP / "d.db"),
                   TROUBADOUR_SANDBOX_ROOT=str(TMP / "sand"), TROUBADOUR_UPLOAD_ROOT=str(TMP / "up"),
-                  TROUBADOUR_CRON_WAIT_S="2", TROUBADOUR_CRON_TICK_S="1",
-                  TROUBADOUR_CRON_FAIL_LIMIT="5", TROUBADOUR_CRON_BACKOFF_MAX_S="86400")
+                  TROUBADOUR_CRON_TICK_S="1")
 from agentcore import errtext  # noqa: E402
 from agentcore.client import LLMError  # noqa: E402
 from server import deps  # noqa: E402
@@ -140,16 +138,16 @@ for _ in range(5):
     eng._cron_outcome(uid, row(uid, cid), "unreachable")
 mid = dict(row(uid, cid))
 wait = mid["next_run"] - time.time()
-check("2a. five endpoint-down outcomes: still enabled, failures 0, backed off, silent",
+check("2a. five endpoint-down outcomes: still enabled, failures 0, schedule untouched, silent",
       mid["active"] == 1 and mid["failures"] == 0
       and mid["last_status"] == "unreachable"
-      and 100 <= wait <= 140 and not notices(uid),
+      and abs(wait - 60) <= 5 and not notices(uid),
       f"{mid} wait={wait:.0f} notices={len(notices(uid))}")
 for _ in range(5):
     eng._cron_outcome(uid, row(uid, cid), "error")
 after = dict(row(uid, cid))
-check("2b. five genuine errors after that still disable the task",
-      after["active"] == 0 and after["failures"] == 5
+check("2b. five genuine errors after that are counted and leave the task enabled",
+      after["active"] == 1 and after["failures"] == 5
       and after["last_status"] == "error", dict(after))
 
 # 3 + 4: end to end, scripted turns (no LLM, no sandbox)
@@ -211,24 +209,19 @@ check("4. a completed ok turn closes 'ok' with finished_at set and resets failur
       f"run={run_ok}")
 eng.submit_user_message = real_submit
 
-# 5: the sweep closes stale rows only, without counting a failure
+# 5: the startup sweep closes orphans, without counting a failure
 uid3 = store.create_user("cron90c@x.io", "pass-123")
 store.settings_put(uid3, {"base_url": "http://127.0.0.1:9/v1", "model": "m"})
 cid3 = store.cron_add(uid3, "nightly sweep check", "60")
-rid_old = store.cron_run_start(cid3, uid3)
-store._conn.execute("UPDATE cron_runs SET started_at = ? WHERE id = ?",
-                    (time.time() - 10000, rid_old))
-store._conn.commit()
-rid_fresh = store.cron_run_start(cid3, uid3)
-closed = store.cron_runs_close_stale(3600)
+rid_a = store.cron_run_start(cid3, uid3)
+rid_b = store.cron_run_start(cid3, uid3)
+closed = store.cron_runs_close_orphans()
 runs3 = {r["id"]: r for r in store.cron_runs(uid3, cid3, limit=5)}
-check("5. sweep closes the stale row as 'timeout', leaves the fresh one, count untouched",
-      closed == 1 and runs3[rid_old]["status"] == "timeout"
-      and runs3[rid_old]["finished_at"]
-      and runs3[rid_fresh]["status"] == "running"
-      and row(uid3, cid3)["failures"] == 0,
-      f"closed={closed} old={runs3[rid_old]} fresh={runs3[rid_fresh]}")
-store.cron_run_finish(rid_fresh, "ok")
+check("5. sweep closes every running row as 'interrupted', count untouched",
+      closed >= 2 and runs3[rid_a]["status"] == "interrupted"
+      and runs3[rid_b]["status"] == "interrupted"
+      and runs3[rid_a]["finished_at"] and row(uid3, cid3)["failures"] == 0,
+      f"closed={closed} a={runs3[rid_a]} b={runs3[rid_b]}")
 
 # 6: a submit that raises closes the row instead of stranding it
 uid4 = store.create_user("cron90d@x.io", "pass-123")
@@ -248,20 +241,20 @@ check("6. a raising submit closes the run 'error' with finished_at set",
       and row(uid4, cid4)["failures"] == 1, f"run={run_raise}")
 eng.submit_user_message = real_submit
 
-# 7: the disable card names the task and the last error, cut at a word
+# 7: the failure card names the task and the last error, cut at a word
 uid5 = store.create_user("cron90e@x.io", "pass-123")
 store.settings_put(uid5, {"base_url": "http://127.0.0.1:9/v1", "model": "m"})
 cid5 = store.cron_add(uid5, "check " + "x" * 100, "60")
 for _ in range(5):
     eng._cron_outcome(uid5, row(uid5, cid5), "error",
                       detail="The sandbox could not start: docker CLI not found")
-off = [r for r in notices(uid5) if r["title"] == "Scheduled task turned off"]
-check("7. turned-off notice names task id + last error, name cut at a word boundary",
-      len(off) == 1 and f"(task #{cid5})" in off[0]["body"]
-      and "Last error: The sandbox could not start" in off[0]["body"]
-      and "\u201ccheck\u2026\u201d" in off[0]["body"]
-      and "xxxx" not in off[0]["body"],
-      f"{off[0]['body'][:220] if off else None!r}")
+failed_cards = [r for r in notices(uid5) if r["title"] == "Scheduled task failed"]
+check("7. failure notice names task id + last error, name cut at a word boundary, sent once",
+      len(failed_cards) == 1 and f"(task #{cid5})" in failed_cards[0]["body"]
+      and "Last error: The sandbox could not start" in failed_cards[0]["body"]
+      and "\u201ccheck\u2026\u201d" in failed_cards[0]["body"]
+      and "xxxx" not in failed_cards[0]["body"],
+      f"{failed_cards[0]['body'][:220] if failed_cards else None!r}")
 
 failed = [n for n, ok in RESULTS if not ok]
 print(f"TOTAL {len(RESULTS)} FAIL {len(failed)}")

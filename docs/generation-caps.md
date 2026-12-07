@@ -15,9 +15,12 @@ Canonical audit and policy for model generation budgets, execution limits, and
    remaining context capacity (`agentcore/budgets.py`). When an endpoint does
    not report an output ceiling, omit `max_tokens` rather than fabricating a
    small cap that starves reasoning models.
-3. **Every retained limit needs a documented justification.** Only technical,
-   resource-admission, security, storage, or explicit user-policy limits are
-   permitted, and each must cite its rationale, evidence, and test coverage.
+3. **Every retained limit needs evidence, not a rationale.** A limit is allowed
+   only when an explicit requirement, documented intended behaviour or a verified
+   technical dependency needs it, and the number has been checked against the real
+   workload. It gets a row in the [limit ledger](#limit-ledger) naming its kind and
+   that evidence, and defaults to no limit unless the evidence says otherwise.
+   Work already done is never discarded to enforce one.
 4. **Cause-specific `finish_reason=length` recovery.** Never blindly retry an
    identical request after `finish_reason=length`. Inspect finish/usage
    telemetry (`prompt_tokens`, `completion_tokens`, `reasoning_tokens`), log
@@ -32,10 +35,10 @@ Canonical audit and policy for model generation budgets, execution limits, and
      feedback so the model emits smaller/split calls.
    - Reasoning-only exhaustion with room left → inject concise-conclusion
      turn-local guidance once; halt cleanly if a provider hard limit persists.
-5. **Progress-based loop protection.** Do not cap productive multi-step tasks
-   with an arbitrary turn ceiling. Halt only repeated identical non-progressing
-   failure loops via `LoopProgressTracker` (`TROUBADOUR_LOOP_STALL_LIMIT`,
-   default `4`), while honoring cancellation (`_stop`) at every boundary.
+5. **Nothing but the user's stop ends a turn.** No turn ceiling, no failure
+   streak limit, no continuation-hop limit: a model that fails the same way
+   many times and then succeeds finishes the turn. Cancellation (`_stop`) is
+   honored at every boundary.
 6. **Background visibility (`#38`).** Background failures on internal channels
    stay persisted in their internal channel and server logs without flooding
    user chat or notifications.
@@ -49,7 +52,7 @@ Canonical audit and policy for model generation budgets, execution limits, and
 | `server/project_attention.py:decide` | `max_tokens=150`, `timeout=10` | Arbitrary small cap starved reasoning models before emitting JSON, silently dropping milestone updates. | Removed both; omits `max_tokens` (capability-aware) and inherits `LLM_TIMEOUT_S`. Deterministic schema validation bounds accepted output. |
 | `server/feed_notifications.py:_compose` | `max_tokens=220` | Arbitrary small cap starved reasoning models before emitting grounded summary JSON. | Removed; omits `max_tokens`. `_grounded_text` enforces concise grounded output deterministically. |
 | `server/acceptance.py:read` | `timeout=120` | Hardcoded override ignored configured LLM timeout and background idle streaming policy. | Removed override; inherits caller/configured timeout policy. |
-| `agentcore/loop.py:run_turn` | Single blind identical retry on empty `finish_reason=length`; no partial-output resume; no progress-based stall guard | Replayed identical failing requests under `finish_reason=length`, causing repeated `model returned no content after retry (finish_reason=length)` failures on project reports; silently emitted truncated partial outputs; could spin infinitely on repeated malformed tool calls. | Replaced with `agentcore/budgets.py`: capability-aware budget lift, tight-context compaction, partial-output continuation with checkpoint preservation, non-executing incomplete tool-call feedback preserving side effects, concise-completion steer, and `LoopProgressTracker`. |
+| `agentcore/loop.py:run_turn` | Single blind identical retry on empty `finish_reason=length`; no partial-output resume; no progress-based stall guard | Replayed identical failing requests under `finish_reason=length`, causing repeated `model returned no content after retry (finish_reason=length)` failures on project reports; silently emitted truncated partial outputs; could spin infinitely on repeated malformed tool calls. | Replaced with `agentcore/budgets.py`: capability-aware budget lift, tight-context compaction, partial-output continuation with checkpoint preservation, non-executing incomplete tool-call feedback preserving side effects, concise-completion steer. |
 | `agentcore/client.py:_probe_window` | Context window only; no output limit discovery | Callers had no visibility into model `max_output_tokens` / `max_completion_tokens`. | Extended to `discover_capabilities()` probing `meta`, `top_provider`, and top-level fields without fabricating unknown limits. |
 
 ### Retained Justified Limits (Technical / Resource / Security / User Policy)
@@ -59,8 +62,65 @@ Canonical audit and policy for model generation budgets, execution limits, and
 | `agentcore/context.py`, `server/config.py` | `TROUBADOUR_CONTEXT_WINDOW`, `TROUBADOUR_CONTEXT_WINDOW_DEFAULT` (`32768`), `TROUBADOUR_MAX_OUTPUT_TOKENS` (`4096`), `TROUBADOUR_COMPACT_MARGIN_TOKENS` (`1024`) | Technical / Provider Window | Reserves headroom for prompt calibration and replies when calculating compaction trigger; overridden by account setting, host env, or `/models` discovery. |
 | `agentcore/summary.py`, `agentcore/fold.py` | `_SUMMARY_TOKENS_SHARE` (`0.12`), floor `256`, ceil `12288`, `_SUMMARY_HEADROOM_TOKENS` (`4096`), `_clamp_summary` | Technical (Compaction Invariant) | A compaction summary must be strictly smaller than the ~80% history it replaces; otherwise compaction fails to shrink the request. |
 | `agentcore/fit.py` | `_MIN_MSG_CHARS` (`200`), `_RETRY_SLACK` (`0.75`), `_RECALIBRATE` (`0.8`) | Technical (Guaranteed Fit) | Guarantees outgoing prompt arrays fit endpoint context windows without infinite trim loops. |
-| `agentcore/budgets.py`, `server/config.py` | `TROUBADOUR_LOOP_STALL_LIMIT` (`4`), `_DEFAULT_CONTINUATION_LIMIT` (`8`) | Resource / Runaway Guard | Bounds repeated identical non-progressing failure rounds and degenerate continuation loops while leaving productive long tasks uncapped. |
-| `server/config.py`, `agentcore/client.py` | `TROUBADOUR_LLM_TIMEOUT_S` (`300`), `TROUBADOUR_BACKGROUND_IDLE_S` (`1800`), `BACKGROUND_RETRIES` (`4`), `ENDPOINT_COOLDOWN_*` | Resource / Transport | Interactive calls fail fast on hung sockets; background calls stream with silence-only timeout and exponential backoff/cooldown so dead endpoints never starve job slots. |
-| `server/config.py`, `server/supervisor.py` | `TROUBADOUR_PROJECT_MAX_TURNS` (`40`), `TROUBADOUR_PROJECT_BUDGET_CHARS` (`200000`), `REPORT_CAP` (`6000`) | Explicit User/Manager Policy | Per-stint worker supervision checkpoint returning control to the uncapped manager (which can widen limits via `project.note`). `REPORT_CAP` preserves a pointer (`chat.read_at`) to the full stored message. |
-| `server/config.py` | `SANDBOX_MEMORY`, `SANDBOX_CPUS`, `SANDBOX_PIDS`, `SANDBOX_RAM_RESERVE_GB`, `MAX_UPLOAD_MB`, `RESEARCH_PAGE_MAX_KB`, `SUBAGENT_MAX`, `MAX_PROJECT_DESKTOPS` | Resource / Security | Host admission control, container isolation, SSRF/memory-bomb defense, and concurrency governance. |
-| `server/storage/base.py`, `agentcore/tools.py` | `MAX_TITLE`, `MAX_TEXT`, `MAX_SETTING`, tool output storage truncation (`4000` / `6000` with explicit truncation flag) | Storage / Context Hygiene | Prevents single tool dumps or form fields from blowing SQLite rows or context windows; full outputs remain on disk in the sandbox. |
+| `server/config.py`, `agentcore/client.py` | `TROUBADOUR_BACKGROUND_IDLE_S` (`1800`), `BACKGROUND_RETRIES` (`4`), `ENDPOINT_COOLDOWN_*` | Transport (dead-peer detection) | Nobody is watching a background call, so a connection that has gone silent is the only thing that would otherwise hold a job forever. These bound silence and retry transient failures; they never bound how long a model may work. Interactive calls have no timeout (`TROUBADOUR_LLM_TIMEOUT_S`, default `0`): Stop ends them. |
+| `server/config.py` | `RESEARCH_PAGE_MAX_KB` (`1024`), `RESEARCH_ALLOW_PRIVATE` | Security | SSRF and memory-bomb defense on pages the server fetches for the Feed; the model sees the page up to that bound. |
+| `server/config.py` | `LOGIN_MAX_FAILURES`, `LOGIN_WINDOW_S`, `SESSION_TTL_S` | Security | Credential-guessing throttle and session lifetime. |
+| `server/config.py` | `TROUBADOUR_SANDBOX_MEMORY/CPUS/PIDS/CPU_SHARES/RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB`, `TROUBADOUR_MAX_UPLOAD_MB`, `TROUBADOUR_IMAGE_TURNS`, `TROUBADOUR_LLM_TIMEOUT_S`, `TROUBADOUR_WARM_*`, `TROUBADOUR_RESEARCH_TOPICS/FETCH_MAX/IMAGES_MAX`, `TROUBADOUR_DESKTOP_IDLE_S` | Operator opt-in | All default to "no limit". An operator who has a real constraint on their host sets one; nothing is imposed by default. |
+| `sandboxctl/manager.py` | `--shm-size=1g` | Technical | Chromium crashes on the container default 64 MB `/dev/shm`. |
+| `server/storage/base.py` | `MAX_TITLE`, `MAX_SETTING` | Storage hygiene | Field-length bounds on titles and settings rows. |
+
+### Removed with the project and tool-output work
+
+| Location | Prior cap | Remediation |
+|---|---|---|
+| `server/supervisor.py`, `server/config.py` | `PROJECT_MAX_TURNS` (40), `PROJECT_BUDGET_CHARS` (200000), overrun stop, check backoff ladder, `REPORT_CAP` (6000), `SUBAGENT_MAX` concurrency semaphore | Removed. A worker stint ends when the worker hands back; reports are stored and shown whole. The `max_turns`/`budget_chars` columns stay at 0 so a rollback still reads the database. |
+| `agentcore/loop.py`, `tools.py`, `fold.py`, `exec_env.py`, `web_tools.py` | tool results cut to 4000/6000 chars on write, in the model's context, in subagent answers, and `web.read` paging | Stored and shown whole. |
+| `sandboxctl/desktop_sessions.py` | `MAX_PROJECT_DESKTOPS` (2) with a slot queue | One desktop per project, no cap. |
+| `server/project_brief.py` | `PROJECT_BRIEF_MAX_BYTES` (12000) | Read and written whole. |
+
+## Limit ledger
+
+Every setting whose name reads as a limit (`MAX`, `LIMIT`, `TIMEOUT`, `TTL`,
+`FLOOR`, `RESERVE`, `RETRIES`, `BACKOFF`, `COOLDOWN`, `IDLE`, `WINDOW`, `_S`,
+`_MB`, `BYTES`, `CHARS`, `TOKENS`, ...) has a row here, or `python3
+scripts/check_docs.py` fails. The row is where a limit has to earn its place:
+
+- **Kind** is one of `opt-in` (default 0 / empty / -1 = no limit), `cadence`
+  (how often something runs; no work is dropped), `pacing` (spaces retries; never
+  gives up or drops work), `security` (a named boundary), `transport` (detects a
+  dead peer), `integrity` (protects stored data from a bad write) or
+  `technical` (a named external bound).
+- **Evidence** names the requirement, behaviour or measurement that needs it. "To
+  be safe", "to avoid runaway", "a sensible default" and a guessed number are
+  not evidence. A limit with a non-zero default and no evidence is a defect.
+
+| Setting | Default | Kind | Evidence |
+|---|---|---|---|
+| `TROUBADOUR_SANDBOX_MEMORY`, `TROUBADOUR_SANDBOX_CPUS`, `TROUBADOUR_SANDBOX_PIDS`, `TROUBADOUR_SANDBOX_CPU_SHARES` | none | opt-in | An operator with a shared host sets them; the product imposes none. |
+| `TROUBADOUR_SANDBOX_RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB` | 0 | opt-in | Admission checks an operator turns on for their host. |
+| `TROUBADOUR_SANDBOX_IDLE_S` | 1800 | cadence | Used only in `elastic` mode (the owner's choice to stop idle containers); `always-on` ignores it. |
+| `TROUBADOUR_MAX_UPLOAD_MB` | 0 | opt-in | No cap unless the operator sets one. |
+| `TROUBADOUR_IMAGE_TURNS` | 0 | opt-in | 0 sends every picture-bearing turn. |
+| `TROUBADOUR_LLM_TIMEOUT_S` | 0 | opt-in | 0 waits for the model; Stop ends the call. |
+| `TROUBADOUR_WARM_ACTIVE_DAYS`, `TROUBADOUR_WARM_MAX` | 0 | opt-in | 0 warms every account, as `always-on` mode promises. |
+| `TROUBADOUR_DESKTOP_IDLE_S` | 0 | opt-in | A project desktop is released when its project ends. |
+| `TROUBADOUR_DESKTOP_LEASE_S` | 120 | transport | Frees a lease whose holder died; a live holder renews it on every action. |
+| `TROUBADOUR_RESEARCH_TOPICS`, `TROUBADOUR_RESEARCH_FETCH_MAX`, `TROUBADOUR_RESEARCH_IMAGES_MAX` | 0 / 0 / -1 | opt-in | All interests, all pages, every card gets its picture unless set. |
+| `TROUBADOUR_RESEARCH_PAGE_MAX_KB` | 1024 | security | Bounds what one fetched page may make the server hold (memory-bomb defence); a page is read to this bound, then given whole. |
+| `TROUBADOUR_RESEARCH_TIMEOUT_S` | 10 | transport | Fetching a third-party page; a hung site must not hold a Feed pass. |
+| `TROUBADOUR_RESEARCH_EXCERPT_MIN_CHARS` | 400 | integrity | A page read to fewer characters gives the writer nothing to cite; posts written from a snippet were empty ("trending list" with no names). |
+| `TROUBADOUR_AUTO_TITLE_MIN_CHARS` | 40 | integrity | A chat shorter than this has no context to title from. |
+| `TROUBADOUR_AUTO_TITLE_MAX_FAILURES` | 0 | opt-in | 0 never gives up on a chat's title. |
+| `TROUBADOUR_AUTO_TITLE_BACKOFF_S` | 300 | pacing | Spaces retries of a failing title call; the chat is retried indefinitely. |
+| `TROUBADOUR_BACKGROUND_IDLE_S`, `TROUBADOUR_BACKGROUND_RETRIES`, `TROUBADOUR_BACKGROUND_BACKOFF_S`, `TROUBADOUR_BACKGROUND_BACKOFF_MAX_S` | 1800 / 4 / 15 / 120 | transport | Nobody watches a background call, so silence is the only sign a connection died; retries ride out a struggling server. A model that is still producing tokens is never cut off. |
+| `TROUBADOUR_ENDPOINT_COOLDOWN_S`, `TROUBADOUR_ENDPOINT_COOLDOWN_MAX_S` | 60 / 1800 | pacing | Stops background work hammering an endpoint that answers nothing; resumes by itself. |
+| `TROUBADOUR_CRON_TICK_S`, `TROUBADOUR_HEARTBEAT_TICK_S`, `TROUBADOUR_PROJECT_TICK_S` | 30 / 1800 / 15 | cadence | How often a scheduler looks for due work. |
+| `TROUBADOUR_FEED_REFRESH_S`, `TROUBADOUR_FEED_RETRY_S`, `TROUBADOUR_FEED_NOTIFY_BATCH_S` | 14400 / 1800 / 120 | cadence | When the Feed researches, retries a failed pass, and groups notifications. |
+| `TROUBADOUR_FEED_MAX_PAGE` | 500 | security | Bounds what one `?limit=` request may demand; the whole feed stays reachable through the `before` cursor. |
+| `TROUBADOUR_LOGIN_MAX_FAILURES`, `TROUBADOUR_LOGIN_WINDOW_S` | 8 / 600 | security | Credential-guessing throttle on one (client, email). |
+| `TROUBADOUR_SESSION_TTL_S` | 604800 | security | Session cookie lifetime; a day signed users out mid-use. |
+| `TROUBADOUR_WATCH_TTL_S` | 0 | opt-in | A page watch the owner made lasts until retired. |
+| `TROUBADOUR_UPDATE_CHECK_TTL_S` | 3600 | cadence | How often the release check hits GitHub (rate limits). |
+| `TROUBADOUR_COMPACT_CHARS` | 0 | opt-in | Extra history bound; the token trigger alone decides by default. |
+| `TROUBADOUR_COMPACT_IMAGE_TOKENS` | 1024 | technical | What an attached 1024 px frame costs against the context window; about a thousand tokens on the vision encoders this app talks to (`server/config.py`); overridable per deployment. |
+| `TROUBADOUR_MEMORY_TIDY_FLOOR`, `TROUBADOUR_MEMORY_TIDY_MIN_RATIO`, `TROUBADOUR_MEMORY_TIDY_MAX_RATIO` | 2000 / 0.25 / 1.2 | integrity | A model rewrite of MEMORY.md outside this band is discarded unwritten, so a bad tidy can never gut or inflate the file; the old file stays. |

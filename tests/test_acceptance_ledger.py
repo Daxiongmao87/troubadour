@@ -63,7 +63,7 @@ PROPOSAL = {
 def accept_project(store, eng, uid, title, now=None):
     """Seed one project, submit it with the canned proposal, accept it."""
     now = now or time.time()
-    row = store.project_add(uid, title, "Import all records", now, 5, 1000)
+    row = store.project_add(uid, title, "Import all records", now)
     store.project_submit(row["id"], dict(PROPOSAL), now)
     decided = eng.project_decide(uid, row["id"], "accept")
     return row["id"], decided
@@ -155,7 +155,7 @@ def run():
           and counts["overclaim_rate"] == 0.5)
 
     # A project that was never submitted cannot produce an acceptance.
-    live = store.project_add(uid, "Never submitted", "Do things", now, 5, 1000)
+    live = store.project_add(uid, "Never submitted", "Do things", now)
     check("deciding on a live project records no acceptance",
           eng.project_decide(uid, live["id"], "accept") is None
           and len(store.project_acceptance_list(uid)) == 3)
@@ -179,7 +179,7 @@ def run():
     store1 = Store(str(legacy / "d.db"))
     luid = store1.create_user("legacy@example.test", "pass-1")
     lpid = store1.project_add(luid, "Legacy import", "Import all records",
-                              now, 5, 1000)["id"]
+                              now)["id"]
     store1.project_submit(lpid, dict(PROPOSAL), now)
     accept_at = now + 30
     store1.project_set(lpid, {"status": "done", "finished_at": accept_at})

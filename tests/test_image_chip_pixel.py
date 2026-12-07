@@ -120,7 +120,7 @@ def write_stub(tmp: Path) -> Path:
 
 def boot_server(tmp: Path) -> subprocess.Popen:
     stub = write_stub(tmp)
-    env = dict(os.environ,
+    env = dict(os.environ, TROUBADOUR_IMAGE_TURNS="2",
                PATH=f"{stub.parent}:{os.environ['PATH']}",
                TROUBADOUR_PORT=PORT,
                TROUBADOUR_DB_PATH=str(tmp / "d.db"),

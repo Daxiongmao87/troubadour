@@ -176,7 +176,7 @@ def checks_run(events: list[dict]) -> list[dict]:
         cid = p.get("call_id")
         result = outs.get(cid, {})
         output = str(result.get("output") or "")
-        truncated = bool(result.get("truncated")) or len(output) >= 4000
+        truncated = bool(result.get("truncated"))
         found.append({"seq": ev.get("seq"),
                       "result_seq": out_seqs.get(cid, ev.get("seq")),
                       "name": p.get("name", ""),

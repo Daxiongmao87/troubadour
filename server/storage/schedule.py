@@ -167,72 +167,50 @@ class ScheduleMixin:
             return cur.rowcount > 0
 
     @_rolls_back
-    def cron_runs_close_stale(self, max_age_s):
-        """gh #90: close run rows whose watcher never reported back.
+    def cron_runs_close_orphans(self):
+        """gh #90: close run rows whose watcher died with the old process.
 
-        A daemon watcher dies with the process, so a run opened before a
-        restart stays 'running' forever. Close rows older than
-        ``max_age_s`` as 'timeout' — the watcher would have finished by
-        then — without touching the task's failure count: the outcome
-        was never recorded, so there is nothing to count.
-        Returns how many rows were closed.
+        A watcher is a daemon thread, so a run opened before a restart
+        stays 'running' forever. Called once at startup, before any
+        watcher of this process exists: every 'running' row is an orphan.
+        Closed as 'interrupted', without touching the task's failure
+        count (the outcome was never recorded). Returns how many rows
+        were closed.
         """
         with self._lock:
             cur = self._conn.execute(
-                "UPDATE cron_runs SET status = 'timeout', finished_at = ? "
-                "WHERE status = 'running' AND started_at < ?",
-                (self._now(), self._now() - max_age_s))
+                "UPDATE cron_runs SET status = 'interrupted', finished_at = ? "
+                "WHERE status = 'running'", (self._now(),))
             self._conn.commit()
             return cur.rowcount
 
     @_rolls_back
-    def cron_outcome(self, cron_id, status, *, limit, backoff_max):
+    def cron_outcome(self, cron_id, status):
         """gh #12: record how a run ended and return what that means.
 
-        ok/silent reset the failure count. error/timeout/misconfigured add one;
-        the next run is pushed out to the interval doubled per failure (up to
-        ``backoff_max``), and at ``limit`` failures in a row the task is turned
-        off. gh #90: 'unreachable' (the model endpoint is down, not the task)
-        neither counts nor disables — it only pushes the next run out one
-        doubling step, and leaves the failure count as it was, so genuine
-        failures from before the outage still stand.
-        Returns {"failures", "disabled", "previous"} (previous: the last
-        status before this one), or None when the cron is gone."""
+        ok/silent reset the failure count. error/misconfigured add one.
+        'unreachable' (the model endpoint is down, not the task) leaves
+        the count as it was. The task keeps its own schedule either way:
+        a failing task is reported, never slowed down or turned off.
+        Returns {"failures", "previous"} (previous: the last status
+        before this one), or None when the cron is gone."""
         with self._lock:
             row = self._conn.execute(
-                "SELECT cron, failures, last_status, active FROM crons WHERE id = ?",
+                "SELECT failures, last_status FROM crons WHERE id = ?",
                 (cron_id,)).fetchone()
             if row is None:
                 return None
             if status in ("ok", "silent"):
-                self._conn.execute(
-                    "UPDATE crons SET failures = 0, last_status = ? WHERE id = ?",
-                    (status, cron_id))
-                self._conn.commit()
-                return {"failures": 0, "disabled": False, "previous": row["last_status"]}
-            if status == "unreachable":
-                spec = str(row["cron"]).strip()
-                interval = int(spec) if spec.isdigit() else 86400
-                delay = min(interval * 2, max(backoff_max, interval))
-                self._conn.execute(
-                    "UPDATE crons SET last_status = ?, next_run = "
-                    "MAX(next_run, ?) WHERE id = ?",
-                    (status, self._now() + delay, cron_id))
-                self._conn.commit()
-                return {"failures": int(row["failures"] or 0), "disabled": False,
-                        "previous": row["last_status"]}
-            fails = int(row["failures"] or 0) + 1
-            spec = str(row["cron"]).strip()
-            interval = int(spec) if spec.isdigit() else 86400
-            delay = min(interval * (2 ** (fails - 1)), max(backoff_max, interval))
-            disabled = fails >= limit
+                fails = 0
+            elif status == "unreachable":
+                fails = int(row["failures"] or 0)
+            else:
+                fails = int(row["failures"] or 0) + 1
             self._conn.execute(
-                "UPDATE crons SET failures = ?, last_status = ?, next_run = "
-                "MAX(next_run, ?), active = CASE WHEN ? THEN 0 ELSE active END "
-                "WHERE id = ?",
-                (fails, status, self._now() + delay, 1 if disabled else 0, cron_id))
+                "UPDATE crons SET failures = ?, last_status = ? WHERE id = ?",
+                (fails, status, cron_id))
             self._conn.commit()
-            return {"failures": fails, "disabled": disabled, "previous": row["last_status"]}
+            return {"failures": fails, "previous": row["last_status"]}
 
     def cron_runs(self, user_id, cron_id, limit=20):
         """Run history for one cron, newest first (gh #69)."""

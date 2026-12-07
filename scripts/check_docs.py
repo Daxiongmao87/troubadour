@@ -41,6 +41,8 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+import docs_limits
+
 RUNTIME_DIRS = ("server", "agentcore", "sandboxctl")
 CONFIG_MODULE = "server/config.py"
 ENV_EXAMPLE = ".env.example"
@@ -914,6 +916,10 @@ def check_config(root: Path, files: list[str]) -> list[str]:
     return problems
 
 
+def check_limits(root: Path, files: list[str]) -> list[str]:
+    return docs_limits.check(root, runtime_settings(root, files))
+
+
 def check_journeys(root: Path, files: list[str]) -> list[str]:
     problems = []
     for rel in files:
@@ -954,6 +960,7 @@ CHECKS = (
     ("paths", "repository paths named in docs exist", check_paths),
     ("canonical", "every file the built-in docs skill serves exists", check_canonical),
     ("config", ".env.example matches the settings the runtime reads", check_config),
+    ("limits", "every limit-like setting has a ledger row with its evidence", check_limits),
     ("journeys", "journey maps are well-formed graphs", check_journeys),
 )
 

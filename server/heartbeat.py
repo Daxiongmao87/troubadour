@@ -114,7 +114,7 @@ def _collect_notes(items, notes, previous, subjects):
             continue
         known = {**previous.get(item, {}), **current[item]}
         if any(known.get(ref) != state for ref, state in keys.items()):
-            message = text.strip()[:500]
+            message = text.strip()
             if message not in messages:
                 messages.append(message)
         current[item].update(keys)

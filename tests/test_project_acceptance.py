@@ -19,10 +19,10 @@ SUBMIT (server/acceptance.py + supervisor.project_submit)
 
 TELLING THE PERSON (the deterministic floor + the agent's own verdict)
  8. needs-input        -> an important card in the manager's chat
- 9. a routine cap      -> NO card while someone watches the manager's chat (the
-    manager decides); ONE "Project update" card when nobody does, and no
-    second card on top of a needs-input/overrun/stall one
-10. a stint budget overrun >= 2x -> a card with both numbers
+ 9. a routine done claim -> NO card while someone watches the manager's chat
+    (the manager decides); ONE "Project update" card when nobody does, and no
+    second card on top of a needs-input/stall one
+10. (retired with the stint budget: nothing can overrun any more)
 11. the same report two stints in a row -> a "stalled" card, not after one
 12. the manager stopping a project -> a card; the owner stopping it -> none
 13. inside quiet hours a card is held (deliver_at), not dropped
@@ -91,7 +91,6 @@ class Sandbox:
 
 tmp = Path(tempfile.mkdtemp(prefix="tbacc-"))
 config.UPLOAD_ROOT = str(tmp / "up")
-config.SUBAGENT_MAX = 3
 store = Store(str(tmp / "d.db"))
 deps.store = store
 uid = store.create_user("acc@e.dev", "pass-123")
@@ -170,8 +169,6 @@ def dial(value):
 
 
 def new_project(**kw):
-    kw.setdefault("max_turns", 40)
-    kw.setdefault("budget_chars", 200000)
     return store.project_add(uid, kw.pop("title", "write the report"),
                              kw.pop("spec", "report.md covers parts one and two"),
                              time.time(), manager_chat_id=main, **kw)
@@ -301,30 +298,24 @@ check("8. needs-input reaches the person: important, in the manager's chat",
       and c[0]["title"].startswith("Project needs you"), str(c)[:160])
 
 clear_cards()
-WORKER["says"] = "kept going. [project: continue]"
+WORKER["says"] = "all finished. [project: done]"
 Hub.VIEWERS = {main}
-r = new_project(title="routine", max_turns=1)
+r = new_project(title="routine")
 eng._project_tick(store.project_get(r["id"]))
 wait_for(lambda: store.project_get(r["id"])["status"] == "review")
 idle(main, r["chat_id"])
-check("9a. a routine cap with someone watching the originating chat stays silent",
+check("9a. a routine done claim with someone watching the originating chat stays silent",
       not [x for x in cards() if "routine" in x["title"]], str(cards())[:120])
 Hub.VIEWERS = set()
 clear_cards()
-r2 = new_project(title="away", max_turns=1)
+r2 = new_project(title="away")
 eng._project_tick(store.project_get(r2["id"]))
 wait_for(lambda: store.project_get(r2["id"])["status"] == "review")
 idle(main, r2["chat_id"])
 c = [x for x in cards() if "away" in x["title"]]
 check("9b. the same transition with nobody watching: ONE Project update card, in the manager's chat",
       len(c) == 1 and c[0]["title"].startswith("Project update") and c[0]["chat_id"] == main
-      and "stint cap" in c[0]["body"], str(c)[:200])
-clear_cards()
-o0 = new_project(title="away and overran", budget_chars=30000)
-store.project_set(o0["id"], {"stint_chars": 99000, "review_reason": "cap", "status": "review"})
-eng._announce_review(store.project_get(o0["id"]))
-c = [x for x in cards() if "away and overran" in x["title"]]
-check("9c. an overrun card is not doubled by the update card", len(c) == 1 and "overran" in c[0]["title"], str(c)[:160])
+      and "says the spec is satisfied" in c[0]["body"], str(c)[:200])
 check("9d. the deterministic floor and live originating chat skip the extra decision",
       not ATTENTION["calls"])
 
@@ -354,22 +345,13 @@ check("9f. an unrecognized target from the model produces no update", not cards(
 Hub.VIEWERS = set()
 
 clear_cards()
-o = new_project(title="overran", budget_chars=30000)
-store.project_set(o["id"], {"stint_chars": 99000, "review_reason": "cap", "status": "review"})
-eng._announce_review(store.project_get(o["id"]))
-c = [x for x in cards() if "overran" in x["title"]]
-check("10. a 3.3x overrun tells the person, with both numbers",
-      len(c) == 1 and "99000" in c[0]["body"] and "30000" in c[0]["body"] and c[0]["important"] == 1,
-      str(c)[:160])
-
-clear_cards()
-WORKER["says"] = "Same report again. [project: continue]"
-s1 = new_project(title="stalling", max_turns=1)
+WORKER["says"] = "Same report again. [project: needs-input]"
+s1 = new_project(title="stalling")
 eng._project_tick(store.project_get(s1["id"]))
 wait_for(lambda: store.project_get(s1["id"])["status"] == "review")
 idle(main, s1["chat_id"])
 after_one = [x for x in cards() if "stalled" in x["title"].lower()]
-ok, _ = tools.execute(uid, "project.note", {"project_id": s1["id"], "note": "keep going", "max_turns": 1},
+ok, _ = tools.execute(uid, "project.note", {"project_id": s1["id"], "note": "keep going"},
                       store, Sandbox(), eng._cfg(uid), main)
 eng._project_tick(store.project_get(s1["id"]))
 wait_for(lambda: store.project_get(s1["id"])["status"] == "review"

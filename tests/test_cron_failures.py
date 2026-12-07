@@ -1,4 +1,4 @@
-"""gh #12 + gh #11: a scheduled task cannot fail forever, and the agent can see,
+"""gh #12 + gh #11: a failing scheduled task is reported, and the agent can see,
 cancel, expire and one-off its tasks; the server answers a health probe.
 
 Live, 2026-11-30: cron 1 (an account with no model set) had 126 runs, 126
@@ -10,17 +10,14 @@ Expected values, written before running:
 FAILURES (gh #12)
  1. a task on an account with no model is NOT submitted: the run is recorded
     'misconfigured' and the chat gets no turn
- 2. each failure pushes the next run out further: interval 60 -> waits of
-    60, 120, 240, 480 s (doubling)
- 3. after 5 failures in a row the task is off (active 0), failures = 5,
-    last_status 'misconfigured'
- 4. the owner is told exactly twice: once on the first failure, once when it
-    turned off; neither notice lands in the Feed tab (notifications are not
-    Feed content)
- 5. a failing task's error/timeout outcomes count the same way, and one
-    success resets the count to 0 (and last_status to 'ok')
- 6. turning the task back on starts fresh: failures 0
- 7. the backoff is capped (CRON_BACKOFF_MAX_S), never shorter than the interval
+ 2. a failing task keeps its own schedule: interval 60 -> every wait is 60 s,
+    never doubled
+ 3. it is never turned off: after 8 failures in a row it is still active,
+    failures = 8, last_status 'misconfigured'
+ 4. the owner is told exactly once, on the first failure; the notice does not
+    land in the Feed tab (notifications are not Feed content)
+ 5. a failing task's error outcomes count the same way, and one success
+    resets the count to 0 (and last_status to 'ok')
 
 ONE-OFF AND EXPIRY (gh #11)
  8. a once task that came due while the server was down fires the first
@@ -49,8 +46,7 @@ sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp(prefix="tbcronf-"))
 os.environ.update(TROUBADOUR_ENV_FILE="", TROUBADOUR_DB_PATH=str(TMP / "d.db"),
                   TROUBADOUR_SANDBOX_ROOT=str(TMP / "sand"), TROUBADOUR_UPLOAD_ROOT=str(TMP / "up"),
-                  TROUBADOUR_CRON_WAIT_S="2", TROUBADOUR_CRON_TICK_S="1",
-                  TROUBADOUR_CRON_FAIL_LIMIT="5", TROUBADOUR_CRON_BACKOFF_MAX_S="86400")
+                  TROUBADOUR_CRON_TICK_S="1")
 from agentcore import tools  # noqa: E402
 from server import config, deps  # noqa: E402
 
@@ -88,10 +84,8 @@ uid = store.create_user("cronf@x.io", "pass-123")
 chat = store.assistant_chat(uid)
 cid = store.cron_add(uid, "check the build", "60")
 waits = []
-for i in range(6):
+for i in range(8):
     r = row(uid, cid)
-    if not r["active"]:
-        break
     store.cron_mark_run(cid, "60")              # what cron_loop does first
     eng.fire_cron(uid, r)
     waits.append(round(row(uid, cid)["next_run"] - time.time()))
@@ -100,23 +94,23 @@ user_turns = [e for e in store.events_after(chat, 0) if e.get("type") == "user_m
 check("1. no model: nothing submitted, runs recorded 'misconfigured'",
       not SUBMITS and not user_turns and runs and all(x["status"] == "misconfigured" for x in runs),
       f"submits={len(SUBMITS)} statuses={[x['status'] for x in runs]}")
-check("2. the wait doubles after each failure (60, 120, 240, 480)",
-      all(abs(w - e) <= 2 for w, e in zip(waits, (60, 120, 240, 480))) and len(waits) >= 4, waits)
+check("2. a failing task keeps its schedule: every wait is the interval",
+      len(waits) == 8 and all(abs(w - 60) <= 2 for w in waits), waits)
 r = row(uid, cid)
-check("3. after 5 in a row the task is off", r["active"] == 0 and r["failures"] == 5
-      and r["last_status"] == "misconfigured" and len(runs) == 5, dict(r))
+check("3. 8 failures in a row: still on, failures counted", r["active"] == 1 and r["failures"] == 8
+      and r["last_status"] == "misconfigured" and len(runs) == 8, dict(r))
 n = notices(uid)
 content = [x["title"] for x in store.feed_list(uid, content_only=True)]
-check("4. told exactly twice (first failure, turned off), not in the Feed tab",
-      n == ["Scheduled task failed", "Scheduled task turned off"]
+check("4. told exactly once (first failure), not in the Feed tab",
+      n == ["Scheduled task failed"]
       and not any(t.startswith("Scheduled task") for t in content), n)
 
-# 5: error/timeout count; a success resets
+# 5: errors count; a success resets
 uid2 = store.create_user("cronf2@x.io", "pass-123")
 store.settings_put(uid2, {"base_url": "http://127.0.0.1:9/v1", "model": "m"})
 cid2 = store.cron_add(uid2, "summarize", "3600")
 chat2 = store.assistant_chat(uid2)
-for st in ("error", "timeout"):
+for st in ("error", "error"):
     eng._cron_outcome(uid2, row(uid2, cid2), st)
 mid = dict(row(uid2, cid2))
 SUBMITS.clear()
@@ -133,26 +127,10 @@ deadline = time.time() + 10
 while row(uid2, cid2)["last_status"] != "ok" and time.time() < deadline:
     time.sleep(0.1)
 after = dict(row(uid2, cid2))
-check("5. error and timeout count; one success resets to 0",
-      mid["failures"] == 2 and mid["last_status"] == "timeout"
+check("5. errors count; one success resets to 0",
+      mid["failures"] == 2 and mid["last_status"] == "error"
       and after["failures"] == 0 and after["last_status"] == "ok", f"{mid} -> {after}")
 eng.submit_user_message = counting_submit
-
-# 6: re-enable starts fresh
-store.cron_update(uid, cid, active=True)
-check("6. turning it back on starts fresh", row(uid, cid)["failures"] == 0 and row(uid, cid)["active"] == 1)
-
-# 7: cap
-cid3 = store.cron_add(uid2, "daily", "07:30")
-for _ in range(3):
-    store.cron_outcome(cid3, "error", limit=99, backoff_max=3600)
-w3 = row(uid2, cid3)["next_run"] - time.time()
-cid4 = store.cron_add(uid2, "fast", "10")
-for _ in range(12):
-    store.cron_outcome(cid4, "error", limit=99, backoff_max=300)
-w4 = row(uid2, cid4)["next_run"] - time.time()
-check("7. backoff is capped, and never shorter than the interval",
-      86400 - 5 <= w3 <= 86400 + 5 and 295 <= w4 <= 305, f"daily={w3:.0f} fast={w4:.0f}")
 
 # 8: a once task that came due during downtime
 uid3 = store.create_user("cronf3@x.io", "pass-123")
