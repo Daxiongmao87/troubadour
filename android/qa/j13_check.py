@@ -457,8 +457,6 @@ def main() -> int:
             reply_notice.run(dict(env=env, uid=uid, edge=edge, shot=shot,
                                   ui=ui, center=center, cdp=cdp, adb=adb,
                                   pkg=PKG))
-
-            seg_reply()
             # the session ends on the server
             env.store._conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
             env.store._conn.commit()
