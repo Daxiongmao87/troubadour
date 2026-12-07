@@ -139,7 +139,6 @@ win). Copy `.env.example` to `.env` and edit. Every variable is documented in
 | `TROUBADOUR_DB_PATH` | `./data/troubadour.db` | The SQLite database (kept `0600`). |
 | `TROUBADOUR_SANDBOX_ROOT` | `./data/sandboxes` | Where each account's desktop files live. |
 | `TROUBADOUR_SANDBOX_MODE` | `always-on` | `elastic` starts sandboxes lazily and stops idle ones. |
-| `TROUBADOUR_MAX_PROJECT_DESKTOPS` | `2` | Max simultaneous isolated project desktop sessions (`:2..:N`) per account container. |
 | `TROUBADOUR_SEARCH` | `ddgs` | Built-in web search for the Feed and the assistant; `off` turns it off. Queries go to public search engines from this server. |
 | `TROUBADOUR_SEARCH_URL` | none | Search your own SearXNG-compatible endpoint instead of the built-in search. |
 

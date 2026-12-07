@@ -98,10 +98,11 @@ SEARCH_REGION = _env("TROUBADOUR_SEARCH_REGION", "us-en").strip()
 #: off: a search result must not be able to point the server at its own
 #: network. For a closed lab where the "internet" is internal.
 RESEARCH_ALLOW_PRIVATE = _env("TROUBADOUR_RESEARCH_ALLOW_PRIVATE", "false") == "true"
-#: Interests researched per Feed pass, pages fetched per pass, seconds each
-#: fetch may take, and the most of a page that is read (KB).
-RESEARCH_TOPICS = int(_env("TROUBADOUR_RESEARCH_TOPICS", "4"))
-RESEARCH_FETCH_MAX = int(_env("TROUBADOUR_RESEARCH_FETCH_MAX", "16"))
+#: Opt-in bounds on a Feed pass: interests researched and pages fetched
+#: (0 = all of them). Seconds each fetch may take and the most of a page that
+#: is read (KB) follow below.
+RESEARCH_TOPICS = int(_env("TROUBADOUR_RESEARCH_TOPICS", "0"))
+RESEARCH_FETCH_MAX = int(_env("TROUBADOUR_RESEARCH_FETCH_MAX", "0"))
 #: A result is offered to the Feed writer only when its page could be read to
 #: at least this many characters: a search snippet alone carries no facts, and
 #: the posts written from one said nothing (a "trending list" with no names).
@@ -109,17 +110,15 @@ RESEARCH_EXCERPT_MIN_CHARS = int(_env("TROUBADOUR_RESEARCH_EXCERPT_MIN_CHARS", "
 RESEARCH_TIMEOUT_S = int(_env("TROUBADOUR_RESEARCH_TIMEOUT_S", "10"))
 RESEARCH_PAGE_MAX_KB = int(_env("TROUBADOUR_RESEARCH_PAGE_MAX_KB", "1024"))
 #: Source-page images kept per Feed pass (the page's own og:image, re-encoded
-#: as a bounded JPEG and shown as the card's picture, like a link preview). 0
-#: shows no pictures. Nothing is generated.
-RESEARCH_IMAGES_MAX = int(_env("TROUBADOUR_RESEARCH_IMAGES_MAX", "3"))
+#: as a bounded JPEG and shown as the card's picture, like a link preview).
+#: -1 (default) = every card gets one; 0 shows no pictures. Nothing is generated.
+RESEARCH_IMAGES_MAX = int(_env("TROUBADOUR_RESEARCH_IMAGES_MAX", "-1"))
 
 # --- Vision -----------------------------------------------------------------
-#: The newest N human turns whose image attachments ride the request as
-#: image content parts (gh #76). Image tokens are paid on every call, so
-#: this is a budget knob and not an oversight; one turn was too few. The
-#: owner re-uploaded the same screenshot eight times in chat 1246 because
-#: nothing in the transcript or the prompt said the pixels had left.
-IMAGE_TURNS = int(_env("TROUBADOUR_IMAGE_TURNS", "2"))
+#: Opt-in window (gh #76): when > 0, only the newest N human turns' image
+#: attachments ride the request as image content parts, older ones are marked
+#: "image not sent this turn". 0 (default) sends every picture-bearing turn.
+IMAGE_TURNS = int(_env("TROUBADOUR_IMAGE_TURNS", "0"))
 
 # --- HTTP surface -----------------------------------------------------------
 #: Host address the server binds. 0.0.0.0 serves the LAN (the design target);
@@ -159,9 +158,9 @@ SANDBOX_ROOT = str(Path(_env("TROUBADOUR_SANDBOX_ROOT",
 ANDROID_DIR = _env("TROUBADOUR_ANDROID_DIR", "./data/android")
 UPLOAD_ROOT = _env("TROUBADOUR_UPLOAD_ROOT",
                    str(Path(SANDBOX_ROOT).parent / "uploads"))
-#: Per-file upload cap in MB. Enforced while streaming: the instant a body
-#: crosses this it is discarded, so a runaway file never fills the disk.
-MAX_UPLOAD_MB = int(_env("TROUBADOUR_MAX_UPLOAD_MB", "25"))
+#: Opt-in per-file upload cap in MB. 0 (default) = no cap. When set it is
+#: enforced while streaming: the instant a body crosses it, it is discarded.
+MAX_UPLOAD_MB = int(_env("TROUBADOUR_MAX_UPLOAD_MB", "0"))
 
 # --- Sandbox image / lifecycle ----------------------------------------------
 #: Container image name for the virtualized Linux desktop.
@@ -182,13 +181,13 @@ SANDBOX_MANAGER_IDLE_S = 0 if SANDBOX_MODE == "always-on" else SANDBOX_IDLE_S
 #: Warm only accounts seen within this many days at startup; 0 warms
 #: every account (audit H-1). A dormant account's sandbox still starts
 #: lazily on its first turn.
-WARM_ACTIVE_DAYS = int(_env("TROUBADOUR_WARM_ACTIVE_DAYS", "14"))
+WARM_ACTIVE_DAYS = int(_env("TROUBADOUR_WARM_ACTIVE_DAYS", "0"))
 #: ...and never more than this many, most recently seen first (0 = no
 #: cap). A bound on what a restart may start however many accounts look
 #: recent: the live host had 761 "recent" accounts, all test runs.
-WARM_MAX = int(_env("TROUBADOUR_WARM_MAX", "25"))
-#: Minimum free disk (GB) the sandbox volume must retain.
-DISK_FLOOR_GB = int(_env("TROUBADOUR_DISK_FLOOR_GB", "30"))
+WARM_MAX = int(_env("TROUBADOUR_WARM_MAX", "0"))
+#: Minimum free disk (GB) the sandbox volume must retain. 0 (default) = none.
+DISK_FLOOR_GB = int(_env("TROUBADOUR_DISK_FLOOR_GB", "0"))
 
 # --- Session / auth ---------------------------------------------------------
 #: Name of the session cookie.
@@ -252,14 +251,15 @@ SANDBOX_ICC = _env("TROUBADOUR_SANDBOX_ICC", "false").lower() in (
 #: Per-account sandbox resource ceilings (gh #29). Applied at container create
 #: and reconciled live via ``docker update`` for memory, cpus, pids, and cpu
 #: shares (shm_size takes effect on container create/reset).
-SANDBOX_MEMORY = _env("TROUBADOUR_SANDBOX_MEMORY", "4g").strip() or "4g"
-SANDBOX_CPUS = _env("TROUBADOUR_SANDBOX_CPUS", "4").strip() or "4"
-SANDBOX_PIDS = int(_env("TROUBADOUR_SANDBOX_PIDS", "1024"))
+#: Opt-in: empty / 0 means no ceiling (the host is the limit).
+SANDBOX_MEMORY = _env("TROUBADOUR_SANDBOX_MEMORY", "").strip()
+SANDBOX_CPUS = _env("TROUBADOUR_SANDBOX_CPUS", "").strip()
+SANDBOX_PIDS = int(_env("TROUBADOUR_SANDBOX_PIDS", "0"))
 SANDBOX_SHM = _env("TROUBADOUR_SANDBOX_SHM", "1g").strip() or "1g"
-SANDBOX_CPU_SHARES = int(_env("TROUBADOUR_SANDBOX_CPU_SHARES", "512"))
-#: Host RAM headroom (GB) reserved when admitting a new running sandbox.
-#: 0 disables host-RAM admission control.
-SANDBOX_RAM_RESERVE_GB = float(_env("TROUBADOUR_SANDBOX_RAM_RESERVE_GB", "2"))
+SANDBOX_CPU_SHARES = int(_env("TROUBADOUR_SANDBOX_CPU_SHARES", "0"))
+#: Host RAM headroom (GB) required when admitting a sandbox that has a memory
+#: ceiling. 0 (default) disables host-RAM admission control.
+SANDBOX_RAM_RESERVE_GB = float(_env("TROUBADOUR_SANDBOX_RAM_RESERVE_GB", "0"))
 #: Wrong passwords one (client, email) may submit within LOGIN_WINDOW_S
 #: before further attempts - even with the right password - answer 429.
 LOGIN_MAX_FAILURES = int(_env("TROUBADOUR_LOGIN_MAX_FAILURES", "8"))
@@ -299,8 +299,9 @@ ENABLE_MESSAGE_ECHO = _env("TROUBADOUR_ENABLE_MESSAGE_ECHO", "true") == "true"
 CRON_ENABLED = _env("TROUBADOUR_CRON_ENABLED", "true") == "true"
 #: Seconds between cron runner passes.
 CRON_TICK_S = int(_env("TROUBADOUR_CRON_TICK_S", "30"))
-#: Per-LLM-call timeout in seconds.
-LLM_TIMEOUT_S = int(_env("TROUBADOUR_LLM_TIMEOUT_S", "300"))
+#: Opt-in socket timeout (seconds without a byte) for interactive LLM calls.
+#: 0 (default) waits for the model as long as it takes; Stop ends the call.
+LLM_TIMEOUT_S = int(_env("TROUBADOUR_LLM_TIMEOUT_S", "0"))
 #: Advanced char floor on the history a request may carry (gh #49,
 #: redefined by gh #58): when > 0 it caps history BELOW whatever the
 #: token window allows. 0 no longer means "off" — it means "no extra
@@ -405,14 +406,14 @@ WATCH_TTL_S = int(_env("TROUBADOUR_WATCH_TTL_S", str(365 * 86400)))
 SUBAGENT_ENABLED = _env("TROUBADOUR_SUBAGENT_ENABLED", "false") == "true"
 #: gh #72: how often the project supervision scheduler wakes. Each
 #: due project gets one supervision launch per wake.
-PROJECT_BRIEF_MAX_BYTES = max(1024, int(_env("TROUBADOUR_PROJECT_BRIEF_MAX_BYTES", "12000")))
 PROJECT_TICK_S = int(_env("TROUBADOUR_PROJECT_TICK_S", "15"))
 #: gh #72: master switch for the project supervision loop.
 PROJECT_ENABLED = _env("TROUBADOUR_PROJECTS", "on").strip().lower() \
     != "off"
 #: gh #79: isolated project desktop sessions inside the same account container.
-MAX_PROJECT_DESKTOPS = max(1, int(_env("TROUBADOUR_MAX_PROJECT_DESKTOPS", "2")))
-DESKTOP_IDLE_S = max(30, int(_env("TROUBADOUR_DESKTOP_IDLE_S", "900")))
+#: 0 (default) never reaps an idle project desktop: a desktop is released when
+#: its project finishes or is cancelled, which is what ends its use.
+DESKTOP_IDLE_S = max(0, int(_env("TROUBADOUR_DESKTOP_IDLE_S", "0")))
 DESKTOP_LEASE_S = max(10, int(_env("TROUBADOUR_DESKTOP_LEASE_S", "120")))
 
 

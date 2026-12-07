@@ -769,7 +769,7 @@ def j08_e09(ctx):
                 tk.status_code == 200
                 and snap.get("active_project_desktops") == 1
                 and foreign.status_code == 404
-                and ":2" in meta and "1/" in meta and ov
+                and ":2" in meta and "1 project desktops" in meta and ov
             )
             return ok, f"tk={tk.status_code} foreign={foreign.status_code} meta={meta} ov={ov}"
         finally:

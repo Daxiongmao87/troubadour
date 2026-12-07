@@ -66,7 +66,7 @@ async function refreshDesktopSessions() {
 
     const meta = $('.pane__session-meta');
     if (meta) {
-      const cap = `${data?.active_project_desktops || 0}/${data?.max_project_desktops || 2} project desktops`;
+      const cap = `${data?.active_project_desktops || 0} project desktops`;
       const ctl = active?.user_takeover ? 'you have control'
         : (active?.holder_role ? `controlled by ${active.holder_role}` : 'idle');
       const waitTxt = waiting.length

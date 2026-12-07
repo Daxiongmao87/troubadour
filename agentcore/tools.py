@@ -670,8 +670,8 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
             if res.get("rc") != 0:
                 return _out(res)
             data = base64.b64decode((res.get("out") or "").strip())
-            cap = getattr(cfg.get("_uploads"), "MAX_BYTES", 25 * 1024 * 1024)
-            if len(data) > cap:
+            cap = getattr(cfg.get("_uploads"), "MAX_BYTES", 0)
+            if cap and len(data) > cap:
                 return False, f"file exceeds the {cap // (1024 * 1024)} MB cap"
         elif a.get("content") is not None:
             data = str(a["content"]).encode()

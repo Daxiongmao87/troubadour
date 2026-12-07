@@ -39,7 +39,7 @@ def _card_image(store, user_id, item, saved):
     """The attachment id of a card's picture (the source page's own image,
     fetched and re-encoded by research.fetch_image), or None. Capped per pass;
     done only for items that became a card."""
-    if saved[0] >= config.RESEARCH_IMAGES_MAX or not item.get("image_url"):
+    if (0 <= config.RESEARCH_IMAGES_MAX <= saved[0]) or not item.get("image_url"):
         return None
     data = research.fetch_image(item["image_url"])
     if not data:
@@ -185,7 +185,8 @@ def gather_research(store, user_id, interests, never):
     if not research.enabled():
         return []
     cited, items, fetched = store.feed_source_urls(user_id), [], 0
-    for topic in interests[:config.RESEARCH_TOPICS]:
+    for topic in (interests[:config.RESEARCH_TOPICS]
+                  if config.RESEARCH_TOPICS > 0 else interests):
         if suppression.hits(topic, never):
             continue
         taken = {True: 0, False: 0}          # dated, undated
@@ -196,7 +197,7 @@ def gather_research(store, user_id, interests, never):
                     or any(i["url"] == hit["url"] for i in items)
                     or suppression.hits(hit["title"], never)):
                 continue
-            if fetched >= config.RESEARCH_FETCH_MAX:
+            if 0 < config.RESEARCH_FETCH_MAX <= fetched:
                 break
             fetched += 1
             page = research.fetch_excerpt(hit["url"])

@@ -98,13 +98,14 @@ def check(root):
     assert project_brief.read(uid, project["id"], proposal=True)["text"].strip() == (
         "Proposed new test runner.")
     print("PASS explicit refresh proposal preserves existing edits")
-    path.write_bytes(b"a" * (config.PROJECT_BRIEF_MAX_BYTES + 10))
-    assert project_brief.read(uid, project["id"])["truncated"]
-    assert "briefing truncated" in project_brief.context(project_brief.read(uid, project["id"]))
+    path.write_bytes(b"a" * 200_000)
+    whole = project_brief.read(uid, project["id"])
+    assert len(whole["text"]) == 200_000 and not whole["truncated"]
+    assert "truncated" not in project_brief.context(whole)
     path.unlink()
     path.symlink_to(root / "db")
     assert not project_brief.read(uid, project["id"])["text"]
-    print("PASS oversized brief announces truncation and symlink is not read")
+    print("PASS a long brief is read whole and symlink is not read")
 
 
 if __name__ == "__main__":

@@ -40,7 +40,6 @@ from .bus import Hub          # noqa: E402  (after store/manager exist)
 from .engine import Engine    # noqa: E402
 from .node_broker import NodeBroker  # noqa: E402
 desktop_broker = DesktopSessionBroker(
-    max_project_desktops=config.MAX_PROJECT_DESKTOPS,
     idle_s=config.DESKTOP_IDLE_S,
     lease_s=config.DESKTOP_LEASE_S,
 )

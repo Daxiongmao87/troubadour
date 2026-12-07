@@ -40,7 +40,7 @@ def _folder(user_id, project_id, *, create=False):
 
 
 def read(user_id, project_id, *, proposal=False, metadata=False):
-    """Read a regular file only, with a separately reported byte cap."""
+    """Read a regular file only; the whole file, however long."""
     name = _PROPOSAL if proposal else _ORIGINAL
     result = {"text": "", "bytes": 0, "truncated": False}
     try:
@@ -52,9 +52,7 @@ def read(user_id, project_id, *, proposal=False, metadata=False):
                     return result
                 result["bytes"] = info.st_size
                 if not metadata:
-                    data = stream.read(config.PROJECT_BRIEF_MAX_BYTES + 1)
-                    result["truncated"] = len(data) > config.PROJECT_BRIEF_MAX_BYTES
-                    result["text"] = data[:config.PROJECT_BRIEF_MAX_BYTES].decode(
+                    result["text"] = stream.read().decode(
                         "utf-8", errors="replace")
     except OSError:
         pass
@@ -66,8 +64,6 @@ def create(user_id, project_id, text, *, proposal=False):
     if not isinstance(text, str) or not text.strip():
         raise StoreError("write a briefing based on the actual project files")
     body = text.encode("utf-8")
-    if len(body) > config.PROJECT_BRIEF_MAX_BYTES:
-        raise StoreError(f"brief must fit within {config.PROJECT_BRIEF_MAX_BYTES} bytes")
     name = _PROPOSAL if proposal else _ORIGINAL
     pending = f".brief-{uuid.uuid4().hex}"
     try:
@@ -91,8 +87,7 @@ def context(brief):
     """Format the newest brief for this call only."""
     if not brief["text"]:
         return ""
-    tail = "\n[project briefing truncated]" if brief["truncated"] else ""
-    return "## Project brief\n" + brief["text"] + tail
+    return "## Project brief\n" + brief["text"]
 
 
 def bootstrap(project_id):

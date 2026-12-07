@@ -18,6 +18,15 @@ fix bumps the patch.
   timeout and its digest is no longer dropped; orphaned run rows are closed
   `interrupted` once at startup instead of by an age threshold. Interest watches are
   all checked each pass (the first three used to starve the rest). Minor.
+- **Arbitrary caps on projects, tool output and the sandbox.** A project worker's stint no
+  longer ends on a turn or character budget, project checks no longer back off, and there is
+  no concurrency semaphore or report cap. Tool results, subagent answers, `web.read` pages and
+  project briefs are stored and shown whole. There is no limit on concurrent project
+  desktops, and idle project desktops are no longer reaped by default. Sandbox
+  memory/CPU/pids/shares ceilings, the host-RAM and disk admission checks, the upload size
+  cap, the image-turn window, the interactive LLM timeout, the warm-start limits and the
+  Feed research caps now default to "no limit" and apply only when an operator sets them
+  (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Minor.
 
 ### Added
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request

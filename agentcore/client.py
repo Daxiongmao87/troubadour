@@ -186,7 +186,9 @@ def _post(cfg, messages, tools, stream, want_usage=True, max_tokens=None,
           http_stream=True):
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     _guard_url(cfg, url)
-    timeout = cfg.get("timeout", 300)
+    # 0 / unset: wait for the model as long as it takes (the Stop button ends
+    # the call); background callers pass their own idle bound.
+    timeout = cfg.get("timeout") or None
     last = None
     for _ in range(1 if cfg.get("_single_attempt") else 2):
         try:
