@@ -35,6 +35,13 @@ fix bumps the patch.
   artifact. The tag release and the dry run share one build-and-verify action
   (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
   it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
+- **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
+  cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
+  behaviour or verified technical dependency, defaults to no limit and never drops completed work.
+  The PR template asks for it in a `Limits` section, `docs/generation-caps.md` carries a limit
+  ledger, and `scripts/check_docs.py` fails a limit-like setting with no ledger row
+  (`tests/test_docs_gate.py`). Auto-title retries and manual watches no longer give up by default
+  (`TROUBADOUR_AUTO_TITLE_MAX_FAILURES`, `TROUBADOUR_WATCH_TTL_S`). Minor.
 - **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
   image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
   instead of the agent having to paint the file onto the user's desktop and screenshot it.

@@ -15,9 +15,12 @@ Canonical audit and policy for model generation budgets, execution limits, and
    remaining context capacity (`agentcore/budgets.py`). When an endpoint does
    not report an output ceiling, omit `max_tokens` rather than fabricating a
    small cap that starves reasoning models.
-3. **Every retained limit needs a documented justification.** Only technical,
-   resource-admission, security, storage, or explicit user-policy limits are
-   permitted, and each must cite its rationale, evidence, and test coverage.
+3. **Every retained limit needs evidence, not a rationale.** A limit is allowed
+   only when an explicit requirement, documented intended behaviour or a verified
+   technical dependency needs it, and the number has been checked against the real
+   workload. It gets a row in the [limit ledger](#limit-ledger) naming its kind and
+   that evidence, and defaults to no limit unless the evidence says otherwise.
+   Work already done is never discarded to enforce one.
 4. **Cause-specific `finish_reason=length` recovery.** Never blindly retry an
    identical request after `finish_reason=length`. Inspect finish/usage
    telemetry (`prompt_tokens`, `completion_tokens`, `reasoning_tokens`), log
@@ -74,3 +77,50 @@ Canonical audit and policy for model generation budgets, execution limits, and
 | `agentcore/loop.py`, `tools.py`, `fold.py`, `exec_env.py`, `web_tools.py` | tool results cut to 4000/6000 chars on write, in the model's context, in subagent answers, and `web.read` paging | Stored and shown whole. |
 | `sandboxctl/desktop_sessions.py` | `MAX_PROJECT_DESKTOPS` (2) with a slot queue | One desktop per project, no cap. |
 | `server/project_brief.py` | `PROJECT_BRIEF_MAX_BYTES` (12000) | Read and written whole. |
+
+## Limit ledger
+
+Every setting whose name reads as a limit (`MAX`, `LIMIT`, `TIMEOUT`, `TTL`,
+`FLOOR`, `RESERVE`, `RETRIES`, `BACKOFF`, `COOLDOWN`, `IDLE`, `WINDOW`, `_S`,
+`_MB`, `BYTES`, `CHARS`, `TOKENS`, ...) has a row here, or `python3
+scripts/check_docs.py` fails. The row is where a limit has to earn its place:
+
+- **Kind** is one of `opt-in` (default 0 / empty / -1 = no limit), `cadence`
+  (how often something runs; no work is dropped), `pacing` (spaces retries; never
+  gives up or drops work), `security` (a named boundary), `transport` (detects a
+  dead peer), `integrity` (protects stored data from a bad write) or
+  `technical` (a named external bound).
+- **Evidence** names the requirement, behaviour or measurement that needs it. "To
+  be safe", "to avoid runaway", "a sensible default" and a guessed number are
+  not evidence. A limit with a non-zero default and no evidence is a defect.
+
+| Setting | Default | Kind | Evidence |
+|---|---|---|---|
+| `TROUBADOUR_SANDBOX_MEMORY`, `TROUBADOUR_SANDBOX_CPUS`, `TROUBADOUR_SANDBOX_PIDS`, `TROUBADOUR_SANDBOX_CPU_SHARES` | none | opt-in | An operator with a shared host sets them; the product imposes none. |
+| `TROUBADOUR_SANDBOX_RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB` | 0 | opt-in | Admission checks an operator turns on for their host. |
+| `TROUBADOUR_SANDBOX_IDLE_S` | 1800 | cadence | Used only in `elastic` mode (the owner's choice to stop idle containers); `always-on` ignores it. |
+| `TROUBADOUR_MAX_UPLOAD_MB` | 0 | opt-in | No cap unless the operator sets one. |
+| `TROUBADOUR_IMAGE_TURNS` | 0 | opt-in | 0 sends every picture-bearing turn. |
+| `TROUBADOUR_LLM_TIMEOUT_S` | 0 | opt-in | 0 waits for the model; Stop ends the call. |
+| `TROUBADOUR_WARM_ACTIVE_DAYS`, `TROUBADOUR_WARM_MAX` | 0 | opt-in | 0 warms every account, as `always-on` mode promises. |
+| `TROUBADOUR_DESKTOP_IDLE_S` | 0 | opt-in | A project desktop is released when its project ends. |
+| `TROUBADOUR_DESKTOP_LEASE_S` | 120 | transport | Frees a lease whose holder died; a live holder renews it on every action. |
+| `TROUBADOUR_RESEARCH_TOPICS`, `TROUBADOUR_RESEARCH_FETCH_MAX`, `TROUBADOUR_RESEARCH_IMAGES_MAX` | 0 / 0 / -1 | opt-in | All interests, all pages, every card gets its picture unless set. |
+| `TROUBADOUR_RESEARCH_PAGE_MAX_KB` | 1024 | security | Bounds what one fetched page may make the server hold (memory-bomb defence); a page is read to this bound, then given whole. |
+| `TROUBADOUR_RESEARCH_TIMEOUT_S` | 10 | transport | Fetching a third-party page; a hung site must not hold a Feed pass. |
+| `TROUBADOUR_RESEARCH_EXCERPT_MIN_CHARS` | 400 | integrity | A page read to fewer characters gives the writer nothing to cite; posts written from a snippet were empty ("trending list" with no names). |
+| `TROUBADOUR_AUTO_TITLE_MIN_CHARS` | 40 | integrity | A chat shorter than this has no context to title from. |
+| `TROUBADOUR_AUTO_TITLE_MAX_FAILURES` | 0 | opt-in | 0 never gives up on a chat's title. |
+| `TROUBADOUR_AUTO_TITLE_BACKOFF_S` | 300 | pacing | Spaces retries of a failing title call; the chat is retried indefinitely. |
+| `TROUBADOUR_BACKGROUND_IDLE_S`, `TROUBADOUR_BACKGROUND_RETRIES`, `TROUBADOUR_BACKGROUND_BACKOFF_S`, `TROUBADOUR_BACKGROUND_BACKOFF_MAX_S` | 1800 / 4 / 15 / 120 | transport | Nobody watches a background call, so silence is the only sign a connection died; retries ride out a struggling server. A model that is still producing tokens is never cut off. |
+| `TROUBADOUR_ENDPOINT_COOLDOWN_S`, `TROUBADOUR_ENDPOINT_COOLDOWN_MAX_S` | 60 / 1800 | pacing | Stops background work hammering an endpoint that answers nothing; resumes by itself. |
+| `TROUBADOUR_CRON_TICK_S`, `TROUBADOUR_HEARTBEAT_TICK_S`, `TROUBADOUR_PROJECT_TICK_S` | 30 / 1800 / 15 | cadence | How often a scheduler looks for due work. |
+| `TROUBADOUR_FEED_REFRESH_S`, `TROUBADOUR_FEED_RETRY_S`, `TROUBADOUR_FEED_NOTIFY_BATCH_S` | 14400 / 1800 / 120 | cadence | When the Feed researches, retries a failed pass, and groups notifications. |
+| `TROUBADOUR_FEED_MAX_PAGE` | 500 | security | Bounds what one `?limit=` request may demand; the whole feed stays reachable through the `before` cursor. |
+| `TROUBADOUR_LOGIN_MAX_FAILURES`, `TROUBADOUR_LOGIN_WINDOW_S` | 8 / 600 | security | Credential-guessing throttle on one (client, email). |
+| `TROUBADOUR_SESSION_TTL_S` | 604800 | security | Session cookie lifetime; a day signed users out mid-use. |
+| `TROUBADOUR_WATCH_TTL_S` | 0 | opt-in | A page watch the owner made lasts until retired. |
+| `TROUBADOUR_UPDATE_CHECK_TTL_S` | 3600 | cadence | How often the release check hits GitHub (rate limits). |
+| `TROUBADOUR_COMPACT_CHARS` | 0 | opt-in | Extra history bound; the token trigger alone decides by default. |
+| `TROUBADOUR_COMPACT_IMAGE_TOKENS` | 1024 | technical | What an attached 1024 px frame costs against the context window; about a thousand tokens on the vision encoders this app talks to (`server/config.py`); overridable per deployment. |
+| `TROUBADOUR_MEMORY_TIDY_FLOOR`, `TROUBADOUR_MEMORY_TIDY_MIN_RATIO`, `TROUBADOUR_MEMORY_TIDY_MAX_RATIO` | 2000 / 0.25 / 1.2 | integrity | A model rewrite of MEMORY.md outside this band is discarded unwritten, so a bad tidy can never gut or inflate the file; the old file stays. |

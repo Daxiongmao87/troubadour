@@ -33,14 +33,27 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
 - **Configuration comes from the environment** (`server/config.py`), never from
   a hard-coded path or host. Real values never go in the repository; `.env.example`
   is the template.
-- **No arbitrary generation or execution caps.** Do not add hardcoded fixed
-  token, word, character, turn, iteration, or time ceilings without a
-  demonstrated technical, resource, security, or explicit user-policy
-  justification. Prefer capability-aware budgets (discovered via
-  `agentcore/client.py:discover_capabilities`, derived from remaining context,
-  or configured via `server/config.py`) and progress-based loop guards over
-  magic numbers. Any new limit must document its rationale and evidence in
-  [docs/generation-caps.md](docs/generation-caps.md) and include tests.
+- **A limit needs evidence, and the default is no limit.** A limit is any cap,
+  quota, timeout, retry ceiling, backoff, auto-disable, truncation, page size,
+  concurrency bound, size ceiling or "give up after N". Do not add or tighten one
+  unless you can name what requires it: an explicit requirement in the issue,
+  documented intended behaviour, or a verified technical dependency (a named API
+  or protocol bound, a security boundary), and you have checked the number against
+  the real workload. "To be safe", "to avoid a runaway", "a sensible default" and
+  a number you picked are not evidence. Concretely:
+  - Write the evidence in the pull request (`Limits` section) and as a row in the
+    [limit ledger](docs/generation-caps.md#limit-ledger). `scripts/check_docs.py`
+    fails a limit-like setting with no row.
+  - Prefer **no limit by default**: an operator who has a real constraint on their
+    host opts in through `server/config.py` / `.env.example` (0, empty or -1 =
+    unlimited).
+  - **Never drop work to enforce a limit.** Keep completed work, resume from where
+    it stopped, and make paginated reads able to reach the whole input.
+  - A guard that stops a loop must be about **progress or cancellation**, not a
+    count: only the user's Stop ends a turn.
+  - Fail loudly and say which limit fired and how to change it; never truncate
+    silently.
+  - Do not "fix" an arbitrary number by replacing it with a bigger one.
 - **Replace, do not accumulate.** When a path is superseded, remove the old
   path, its flag and its tests.
 - **Documentation is part of the definition of done.** Every change must review

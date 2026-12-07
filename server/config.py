@@ -354,7 +354,9 @@ NIGHTLY_ENABLED = _env("TROUBADOUR_NIGHTLY_ENABLED", "true") == "true"
 #: context-based title once without adding interactive latency.
 AUTO_TITLE_ENABLED = _env("TROUBADOUR_AUTO_TITLE_ENABLED", "true") == "true"
 AUTO_TITLE_MIN_CHARS = max(1, int(_env("TROUBADOUR_AUTO_TITLE_MIN_CHARS", "40")))
-AUTO_TITLE_MAX_FAILURES = max(1, int(_env("TROUBADOUR_AUTO_TITLE_MAX_FAILURES", "4")))
+#: Opt-in: stop retrying a chat's title after this many failures. 0 (default)
+#: never gives up; the backoff below only spaces the retries.
+AUTO_TITLE_MAX_FAILURES = max(0, int(_env("TROUBADOUR_AUTO_TITLE_MAX_FAILURES", "0")))
 AUTO_TITLE_BACKOFF_S = max(1, int(_env("TROUBADOUR_AUTO_TITLE_BACKOFF_S", "300")))
 #: gh #67: the heartbeat's clock belongs to the server (HEARTBEAT.md
 #: owns only the content). A note found inside the quiet window
@@ -398,9 +400,10 @@ MEMORY_TIDY_MIN_RATIO = float(
 MEMORY_TIDY_MAX_RATIO = float(
     _env("TROUBADOUR_MEMORY_TIDY_MAX_RATIO", "1.2"))
 #: How long a page watch the user created by hand (gh #69 graduation)
-#: stays current. A distilled interest expires on its chat evidence;
-#: a manual watch has none, so it carries its own fixed horizon.
-WATCH_TTL_S = int(_env("TROUBADOUR_WATCH_TTL_S", str(365 * 86400)))
+#: stays current. A distilled interest expires on its chat evidence; a
+#: manual watch is the owner's explicit request, so by default (0) it lasts
+#: until retired. N > 0 gives it an N-second horizon.
+WATCH_TTL_S = int(_env("TROUBADOUR_WATCH_TTL_S", "0"))
 
 #: When true, the subagent.spawn tool is available.
 SUBAGENT_ENABLED = _env("TROUBADOUR_SUBAGENT_ENABLED", "false") == "true"

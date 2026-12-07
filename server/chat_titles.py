@@ -188,7 +188,7 @@ def _resolve_model_cfg(store, engine, user_id: int) -> dict:
 
 
 def run_for_user(store, engine, user_id: int, now: float | None = None, *,
-                 chat_fn=None, max_per_run: int = 3) -> int:
+                 chat_fn=None, max_per_run: int | None = None) -> int:
     """Auto-title eligible idle chats for ``user_id``; returns count renamed."""
     if not config.AUTO_TITLE_ENABLED:
         return 0
@@ -203,7 +203,7 @@ def run_for_user(store, engine, user_id: int, now: float | None = None, *,
     attempted = 0
     page_size = 25
     offset = 0
-    while attempted < max_per_run:
+    while max_per_run is None or attempted < max_per_run:
         pending = store.chats_pending_auto_title(
             user_id, ts, max_failures=config.AUTO_TITLE_MAX_FAILURES,
             limit=page_size, offset=offset,
@@ -212,7 +212,7 @@ def run_for_user(store, engine, user_id: int, now: float | None = None, *,
             break
         offset += len(pending)
         for row in pending:
-            if attempted >= max_per_run:
+            if max_per_run is not None and attempted >= max_per_run:
                 break
             cid = row["id"]
             if store.paused(user_id):
