@@ -299,11 +299,6 @@ ENABLE_MESSAGE_ECHO = _env("TROUBADOUR_ENABLE_MESSAGE_ECHO", "true") == "true"
 CRON_ENABLED = _env("TROUBADOUR_CRON_ENABLED", "true") == "true"
 #: Seconds between cron runner passes.
 CRON_TICK_S = int(_env("TROUBADOUR_CRON_TICK_S", "30"))
-#: gh #12: a scheduled task that keeps failing waits longer each time (its
-#: interval doubling, up to CRON_BACKOFF_MAX_S) and is turned off after this
-#: many failures in a row, with one notice to its owner.
-CRON_FAIL_LIMIT = int(_env("TROUBADOUR_CRON_FAIL_LIMIT", "5"))
-CRON_BACKOFF_MAX_S = int(_env("TROUBADOUR_CRON_BACKOFF_MAX_S", "86400"))
 #: Per-LLM-call timeout in seconds.
 LLM_TIMEOUT_S = int(_env("TROUBADOUR_LLM_TIMEOUT_S", "300"))
 #: Advanced char floor on the history a request may carry (gh #49,
@@ -368,12 +363,6 @@ AUTO_TITLE_BACKOFF_S = max(1, int(_env("TROUBADOUR_AUTO_TITLE_BACKOFF_S", "300")
 HEARTBEAT_TICK_S = int(_env("TROUBADOUR_HEARTBEAT_TICK_S", "1800"))
 #: When true, the heartbeat thread starts with the app.
 HEARTBEAT_ENABLED = _env("TROUBADOUR_HEARTBEAT_ENABLED", "true") == "true"
-#: Seconds the nightly digest waits for its own turn to finish before
-#: harvesting it (gh #53). A turn still running at the deadline posts
-#: no digest row at all; cadence advances regardless. Background turns have
-#: no wall-clock cap and retry with backoff (BACKGROUND_*), so this is a
-#: last-resort bound, not a budget: two hours, waited off the loop thread.
-NIGHTLY_WAIT_S = int(_env("TROUBADOUR_NIGHTLY_WAIT_S", "7200"))
 #: How often the Feed researches the account's interests and writes posts
 #: (seconds). The Feed is a news feed: once a day left it empty for a day.
 #: Hold discovery notifications to group posts published close together.
@@ -409,10 +398,6 @@ MEMORY_TIDY_MIN_RATIO = float(
     _env("TROUBADOUR_MEMORY_TIDY_MIN_RATIO", "0.25"))
 MEMORY_TIDY_MAX_RATIO = float(
     _env("TROUBADOUR_MEMORY_TIDY_MAX_RATIO", "1.2"))
-#: Seconds a cron digest waits for its own turn before harvesting
-#: (gh #53); same no-post-while-busy rule, same two-hour last resort (the
-#: watcher has its own thread).
-CRON_WAIT_S = int(_env("TROUBADOUR_CRON_WAIT_S", "7200"))
 #: How long a page watch the user created by hand (gh #69 graduation)
 #: stays current. A distilled interest expires on its chat evidence;
 #: a manual watch has none, so it carries its own fixed horizon.

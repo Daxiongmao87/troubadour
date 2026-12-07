@@ -65,7 +65,6 @@ class EngineCronMixin:
         return chat_id
 
     _CRON_WHY = {"misconfigured": "this account has no model set (Settings)",
-                 "timeout": "its turn was still running when its time ran out",
                  "error": "its turn ended in an error"}
 
     @staticmethod
@@ -79,59 +78,44 @@ class EngineCronMixin:
         return (cut or prompt[:80]) + "…"
 
     def _cron_outcome(self, uid, cron, status, detail=None):
-        """gh #12: record a run's outcome on the task (backoff, auto-off) and
-        tell its owner once on the first failure and once when it turns off.
+        """gh #12: record a run's outcome on the task and tell its owner
+        once, on the first failure after a success.
 
-        gh #90: 'unreachable' is recorded and backed off but never
-        notified — the endpoint is down, not the task, and there is
-        nothing for the owner to fix. ``detail`` is the last error text,
-        carried into the notification so the owner can see what failed.
+        gh #90: 'unreachable' is recorded but never notified — the
+        endpoint is down, not the task, and there is nothing for the
+        owner to fix. ``detail`` is the last error text, carried into the
+        notification so the owner can see what failed. A failing task
+        keeps its schedule: it is never slowed down or turned off.
         """
         if cron is None:
             return
-        r = self.store.cron_outcome(cron["id"], status, limit=config.CRON_FAIL_LIMIT,
-                                    backoff_max=config.CRON_BACKOFF_MAX_S)
-        if not r:
-            return
-        if status == "unreachable":
-            return
-        if status not in self._CRON_WHY:
+        r = self.store.cron_outcome(cron["id"], status)
+        if not r or status not in self._CRON_WHY or r["failures"] != 1:
             return
         name = self._cron_name(cron)
-        why = self._CRON_WHY[status]
         err = f" Last error: {detail[:200]}" if detail else ""
-        if r["disabled"]:
-            self.notify_human(uid, "Scheduled task turned off",
-                              f"\u201c{name}\u201d (task #{cron['id']}) failed {r['failures']} times in a row "
-                              f"({why}).{err} It is off now. Turn it back on in Settings "
-                              "under Scheduled once that is fixed.")
-        elif r["failures"] == 1:
-            self.notify_human(uid, "Scheduled task failed",
-                              f"\u201c{name}\u201d (task #{cron['id']}) failed ({why}).{err} It will try again, "
-                              "waiting longer after each failure, and turns itself off "
-                              f"after {config.CRON_FAIL_LIMIT} failures in a row.")
+        self.notify_human(uid, "Scheduled task failed",
+                          f"\u201c{name}\u201d (task #{cron['id']}) failed "
+                          f"({self._CRON_WHY[status]}).{err} It will run again "
+                          "on its schedule; fix the cause or turn it off in "
+                          "Settings under Scheduled.")
 
     def _watch_cron_run(self, uid, chat_id, seq0, run_id, cron=None):
         """Close one cron run row when its turn ends (gh #69).
 
-        The status is the honest outcome: timeout (still busy when
-        CRON_WAIT_S expires — gh #53, no digest is harvested from a
-        half-finished turn), error, silent (the turn said nothing,
-        gh #43), or ok — which alone also posts the quiet digest.
+        Waits for the turn however long it takes (gh #53: no digest is
+        harvested from a half-finished turn). The status is the honest
+        outcome: error, silent (the turn said nothing, gh #43), or ok —
+        which alone also posts the quiet digest.
         """
-        deadline = time.time() + config.CRON_WAIT_S
-        while self.is_busy(chat_id) and time.time() < deadline:
+        while self.is_busy(chat_id):
             time.sleep(0.2)
-        if self.is_busy(chat_id):
-            self.store.cron_run_finish(run_id, "timeout")
-            self._cron_outcome(uid, cron, "timeout")
-            return
         evs = self.store.events_after(chat_id, seq0)
         errs = [e for e in evs if e.get("type") == "error"]
         if errs:
             # gh #90: an endpoint-down turn is 'unreachable', not a task
-            # failure — it backs off without counting toward the fail
-            # limit. Any other error carries its text into the notice.
+            # failure — it is not counted. Any other error carries its
+            # text into the notice.
             from agentcore import errtext
             text = str((errs[0].get("payload") or {}).get("text") or "")
             if errtext.is_endpoint_down(text):
@@ -158,20 +142,20 @@ class EngineCronMixin:
                        chat_id=chat_id, important=verdict == "urgent")
 
     def cron_loop(self, stop: threading.Event) -> None:
+        # gh #90: no watcher of this process exists yet, so every run
+        # still 'running' belongs to a process that died. Duck-typed
+        # like internal_channel: minimal stores (the scripted fake in
+        # tests/test_cron_audit.py) need not implement the sweep.
+        sweep = getattr(self.store, "cron_runs_close_orphans", None)
+        if sweep is not None:
+            try:
+                sweep()
+            except Exception:  # noqa: BLE001 - loop must not die
+                log.exception("cron orphan sweep failed")
         while not stop.wait(config.CRON_TICK_S):
             if not config.CRON_ENABLED:
                 continue
             try:
-                # gh #90: close run rows whose watcher died with an old
-                # process (a daemon thread cannot finish them), so no run
-                # stays 'running' forever. A row is only stale once its
-                # watcher would have finished: CRON_WAIT_S plus grace.
-                # Duck-typed like internal_channel: minimal stores (the
-                # scripted fake in tests/test_cron_audit.py) need not
-                # implement the sweep.
-                sweep = getattr(self.store, "cron_runs_close_stale", None)
-                if sweep is not None:
-                    sweep(config.CRON_WAIT_S + 300)
                 for cron in self.store.crons_due(time.time()):
                     # gh #39: a paused user's due occurrence is skipped
                     # (next_run still advances, so unpausing does not

@@ -251,17 +251,11 @@ def _fire(user_id):
 
 def _harvest_digest(store, engine, user_id, chat_id, seq0):
     """Wait for the nightly turn to finish, then post its digest (gh #43/#53)."""
-    # wait for completion
-    deadline = time.time() + config.NIGHTLY_WAIT_S
-    while engine.is_busy(chat_id) and time.time() < deadline:
+    # gh #53: wait for the turn however long it takes - harvesting a
+    # half-finished turn would post some older turn's text as this
+    # turn's summary.
+    while engine.is_busy(chat_id):
         time.sleep(0.5)
-    # gh #53: a turn still running at the deadline earns no digest row
-    # - harvesting now would post some older turn's text as this
-    # turn's summary. Cadence still advances so the loop does not
-    # retry all day.
-    if engine.is_busy(chat_id):
-        store.settings_set_nightly_last(user_id, time.time())
-        return
     # gh #43: blank assistant text posts nothing - an empty digest is
     # noise; cadence still advances so the loop does not retry all day.
     from .notify_verdict import parse

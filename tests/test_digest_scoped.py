@@ -1,27 +1,24 @@
 """gh #53 regression: digest harvest is scoped to the turn that fired.
 
 The nightly and cron digest harvests ran events_after(chat_id, 0) -
-the last assistant_message in the whole chat - so a turn still running
-at the deadline, or a silent turn after an older reply, posted a stale
-digest of a previous turn. Pins:
+the last assistant_message in the whole chat - so a silent turn after an
+older reply posted a stale digest of a previous turn. Pins:
 
-  1. the wait deadlines are config.py env knobs (TROUBADOUR_NIGHTLY_WAIT_S
-     / TROUBADOUR_CRON_WAIT_S), not hardcoded literals;
+  1. there is no wait deadline: no NIGHTLY_WAIT_S / CRON_WAIT_S knob exists;
   2. fresh turn: digest body == the fresh reply capped to 200 chars like
      work_done; no stale text rides along; cadence advances;
   3. silent turn with an OLD reply in the chat: posts nothing;
   4. silent turn with an OLD reply covered by an active compaction
      summary: posts nothing (harvest window starts at the turn);
-  5. busy-at-deadline: posts nothing, cadence still advances;
+  5. a turn that stays busy is waited for as long as it takes, and its
+     own digest posts when it ends;
   6. cron digest, same call: a completed silent turn with an OLD reply
-     in the chat posts no stale Cron summary; the wait deadline comes
-     from config.CRON_WAIT_S read at fire time.
+     in the chat posts no stale Cron summary.
 
 Script-style like test_compaction.py: PASS/FAIL per check, exit non-zero
 on any FAIL. Pure store + scripted fake engine - no server, no LLM, no
 browser. Env is set before the first server import so config picks the
-wait knobs and the temp DB up. Against the unfixed code checks 1-6 FAIL;
-check 5 pays the hardcoded 120 s deadline, the green run is ~4 s.
+temp DB up.
 """
 from __future__ import annotations
 
@@ -40,8 +37,6 @@ TMP = Path(tempfile.mkdtemp(prefix="tb53-"))
 os.environ["TROUBADOUR_DB_PATH"] = str(TMP / "d.db")
 os.environ["TROUBADOUR_SANDBOX_ROOT"] = str(TMP / "sandboxes")
 os.environ["TROUBADOUR_UPLOAD_ROOT"] = str(TMP / "uploads")
-os.environ["TROUBADOUR_NIGHTLY_WAIT_S"] = "1"
-os.environ["TROUBADOUR_CRON_WAIT_S"] = "1"
 os.environ["TROUBADOUR_CRON_TICK_S"] = "1"
 
 from server import config  # noqa: E402
@@ -110,13 +105,10 @@ def nightly_fire(uid):
 def main():
     store = deps.store
 
-    # 1. the wait deadlines are env-driven config, not literals.
-    check("config NIGHTLY_WAIT_S reads env",
-          getattr(config, "NIGHTLY_WAIT_S", None) == 1,
-          repr(getattr(config, "NIGHTLY_WAIT_S", None)))
-    check("config CRON_WAIT_S reads env",
-          getattr(config, "CRON_WAIT_S", None) == 1,
-          repr(getattr(config, "CRON_WAIT_S", None)))
+    # 1. no wait deadline exists.
+    check("no NIGHTLY_WAIT_S / CRON_WAIT_S knob",
+          not hasattr(config, "NIGHTLY_WAIT_S")
+          and not hasattr(config, "CRON_WAIT_S"))
 
     # 2. fresh turn: digest == fresh reply capped to 200; no stale text.
     uid2, chat2 = make_user(store, "b")
@@ -153,18 +145,19 @@ def main():
     check("silent turn posts nothing under active summary", not rows4,
           str(rows4)[:200])
 
-    # 5. busy at the deadline: posts nothing, cadence still advances.
+    # 5. a turn that stays busy is waited for, then its digest posts.
     uid5, chat5 = make_user(store, "e")
     store.events_append(chat5, "assistant_message", {"text": "OLD DIGEST"})
-    deps.engine = FakeEngine(store, reply=None, tail_busy=True)
+    deps.engine = FakeEngine(store, reply="LATE FRESH", busy_q=[True] * 6)
     t0 = time.time()
     nightly_fire(uid5)
     waited = time.time() - t0
     rows5 = digest_rows(store, uid5)
-    check("busy-at-deadline posts no digest", not rows5,
+    check("a long-running turn is waited for and posts its own digest",
+          len(rows5) == 1 and rows5[0]["body"] == "LATE FRESH" and waited >= 2.5,
           f"waited={waited:.1f}s rows={str(rows5)[:120]}")
     st5 = store.settings_get(uid5)
-    check("busy-at-deadline advances cadence",
+    check("a long-running turn advances cadence",
           float(st5.get("nightly_last") or 0) > 0)
 
     # 6. cron digest, silent turn: the old full-chat harvest posts the
