@@ -14,12 +14,15 @@ own them:
 3. needs_you rows carry ref_id: a pending approval's feed row stores
    the approval id (Engine.gate in-process; approval id observed via
    the engine's own _pending map, resolved with engine.resolve).
-4. absence-driven work_done surfacing: Engine._surface_done posts only
-   for user-source turns that stored tool_call/error events while no
-   viewer was subscribed (hub count); the viewer, non-user, and
-   nothing-happened cases post nothing. Pinned at the engine layer
-   with an in-process Hub; the viewer case uses hub.subscribe, the
-   same call the WS handler makes.
+4. what a finished user turn tells the person. Engine._surface_done writes
+   gh #70's reply notice first -- one per turn, never gated by the proactive
+   dial, suppressed only by a read cursor -- and only then gh #43's
+   absence-driven work_done row, which keeps its hub-count gate because the
+   dial owns that row and a watcher really does make a digest redundant.
+   Pinned at the engine layer with an in-process Hub; the viewer case uses
+   hub.subscribe, the same call the WS handler makes. gh #70 removed the two
+   assertions that said a text-only reply and a watched chat earn nothing:
+   both were the defect, and #70 is the case the dial must not reach.
 5. blank-digest guard: nightly._digest_text strips blank assistant
    text so a turn that said nothing surfaces nothing.
 
@@ -281,26 +284,69 @@ def main() -> int:
                     hub.unsubscribe(c2, q)
             return feed_rows(store, uid, "work_done")
 
+        # gh #70 rewrote this group, because two of the assertions below were
+        # the defect and not the contract: "no tool events -> no surfacing"
+        # said a plain reply may never notify, and "viewer present -> no
+        # surfacing" said a connected socket means the person already read it.
+        # What the layers now promise, one check each:
         long_text = "x" * 250
         before = len(feed_rows(store, uid, "work_done"))
         rows = surface("engine", [("tool_call", {"tool": "shell"}),
                                   ("assistant_message",
                                    {"text": "engine said"})])
         check("engine-source never surfaces", len(rows) == before)
-        rows = surface("user", [("assistant_message",
+        rows = surface("user", [("user_message", {"text": "hi"}),
+                                ("assistant_message",
                                  {"text": "just chatting"})])
-        check("no tool events -> no surfacing", len(rows) == before)
-        rows = surface("user", [("tool_call", {"tool": "shell"}),
+        notice = [x for x in rows if x["title"] == "Reply ready"]
+        check("#70 text-only reply surfaces exactly one row",
+              len(rows) == before + 1 and len(notice) == 1,
+              f"{before}->{len(rows)}")
+        check("#70 reply notice is not important and previews the reply",
+              bool(notice) and not notice[-1]["important"]
+              and notice[-1]["body"] == "just chatting", str(notice[-1:])[:120])
+        before = len(feed_rows(store, uid, "work_done"))
+        rows = surface("user", [("assistant_message", {"text": "unsolicited"})])
+        # Not "earns nothing". The tail cannot prove authorship -- seq0 is taken
+        # after the echo row is written, so no caller's tail ever holds a human
+        # row -- and a machine-authored turn is excluded where the evidence
+        # actually is: source != "user" above, and is_direct_chat for gh #38's
+        # surfaces. Asserting silence here would pin a rule the code cannot have.
+        check("a bare assistant row is a reply; authorship is the caller's test",
+              [x["title"] for x in rows][before:] == ["Reply ready"],
+              str([x["title"] for x in rows][before:])[:120])
+        before = len(feed_rows(store, uid, "work_done"))
+        rows = surface("user", [("user_message", {"text": "hi"}),
+                                ("tool_call", {"tool": "shell"}),
                                 ("assistant_message",
                                  {"text": long_text})], viewer=True)
-        check("viewer present -> no surfacing", len(rows) == before)
+        check("#70 a connected viewer does not suppress the reply",
+              len(rows) == before + 1
+              and [x["title"] for x in rows][before:] == ["Reply ready"],
+              f"{before}->{len(rows)} {str([x['title'] for x in rows][before:])}")
+        before = len(feed_rows(store, uid, "work_done"))
         rows = surface("user", [("tool_call", {"tool": "shell"}),
                                 ("assistant_message",
                                  {"text": long_text})])
         wd = [x for x in rows if x["title"] == "Work done"]
-        check("absent tool turn surfaces", len(rows) == before + 1,
-              f"{before}->{len(rows)}")
-        check("work_done body is the whole reply",
+        check("a tool turn that ends in a reply earns the notice, not the digest",
+              len(rows) == before + 1 and not wd, f"{before}->{len(rows)}")
+        # gh #43's row is not gone: it owns the turn that did work and stored no
+        # reply the notice may claim. That is a real shape, not a contrivance --
+        # a turn the person stopped keeps its harness-written "Stopped." row
+        # (agentcore/loop.py), which is provenance, not an answer, while the
+        # tool call it did is still worth one row. Long text here exercises the
+        # documented 200 bound; the harness flag is what keeps the reply notice
+        # from claiming the turn first.
+        before = len(feed_rows(store, uid, "work_done"))
+        rows = surface("user", [("user_message", {"text": "hi"}),
+                                ("tool_call", {"tool": "shell"}),
+                                ("assistant_message",
+                                 {"text": long_text, "harness": True})])
+        wd = [x for x in rows if x["title"] == "Work done"]
+        check("absent tool turn with no reply still surfaces one row",
+              len(rows) == before + 1 and len(wd) == 1, f"{before}->{len(rows)}")
+        check("work_done body is the whole reply (#124 removed the cut)",
               len(wd[-1]["body"]) == 250 if wd else False,
               str(len(wd[-1]["body"])) if wd else "no row")
         check("work_done not important when clean",

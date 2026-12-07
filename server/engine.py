@@ -15,6 +15,7 @@ from agentcore import llm_gate
 from .storage.base import MAX_SETTING
 
 from . import config
+from .reply_surface import surface_reply
 from . import research
 from . import uploads
 from .db import StoreError, WriteFencedError
@@ -673,12 +674,25 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         this turn's tail with zero live viewers; whether the row then
         arrives is owned by the proactive dial inside feed_post, never
         re-implemented here.
+
+        gh #70 put the ordinary case in front of it. A completed direct
+        reply is not proactive -- the person asked for it, so the dial must
+        not be able to suppress it, and a connected socket is not "already
+        read". That notice is written first, by a path that never consults
+        the dial. When it is written, this turn has said its one thing and
+        returns, so a tool-assisted reply never arrives as both "Reply
+        ready" and "Work done". Everything the notice does not claim -- a
+        stopped or failed turn, an internal channel, a machine-authored
+        turn -- falls through to the gh #43 behaviour unchanged, including
+        its hub-count gate, which is the right test for a row the dial owns.
         """
         if source != "user":
             return
+        tail = self.store.events_after(chat_id, seq0)
+        if surface_reply(self.store, user_id, chat_id, tail=tail) is not None:
+            return
         if self.hub.count(chat_id) > 0:
             return
-        tail = self.store.events_after(chat_id, seq0)
         has_tool = any(ev.get("type") == "tool_call" for ev in tail)
         err = next((ev for ev in reversed(tail)
                     if ev.get("type") == "error"), None)

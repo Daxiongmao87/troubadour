@@ -19,7 +19,7 @@
    "id": "J13-V02",
    "name": "checking",
    "desc": "Connect pressed",
-   "invariant": "button disabled and reads 'Checking…'; the field keeps the text"
+   "invariant": "button disabled and reads 'Checking\u2026'; the field keeps the text"
   },
   {
    "id": "J13-V03",
@@ -49,7 +49,7 @@
    "id": "J13-V07",
    "name": "offline, saved",
    "desc": "signed in, server unreachable, a copy was saved",
-   "invariant": "the shell draws; the connection line says 'offline — showing what was saved'; chats and Feed show what was last seen; works for http and https addresses"
+   "invariant": "the shell draws; the connection line says 'offline \u2014 showing what was saved'; chats and Feed show what was last seen; works for http and https addresses"
   },
   {
    "id": "J13-V08",
@@ -79,7 +79,7 @@
    "id": "J13-V12",
    "name": "opened from a notification",
    "desc": "notification tapped",
-   "invariant": "the app opens on the Feed"
+   "invariant": "the app opens the target the notification named: a Feed post on Feed, a reply in the chat it answered (gh #70), an approval on Approvals, a project on Projects"
   },
   {
    "id": "J13-V13",
@@ -102,7 +102,7 @@
   {
    "id": "J13-V16",
    "name": "handed an address",
-   "desc": "the server's page opened troubadour://connect?server=…",
+   "desc": "the server's page opened troubadour://connect?server=\u2026",
    "invariant": "the setup screen with that address filled in and checked; nothing stored until the person confirms"
   },
   {
@@ -154,7 +154,7 @@
    "from": "J13-V01",
    "to": "J13-V03",
    "trigger": "enter text that is not an address ('my server')",
-   "expected_before_capture": "'That is not a web address…' ; field keeps the text",
+   "expected_before_capture": "'That is not a web address\u2026' ; field keeps the text",
    "oracle": [
     "structural",
     "pixel"
@@ -169,7 +169,7 @@
    "from": "J13-V02",
    "to": "J13-V03",
    "trigger": "the address does not answer (wrong IP / VPN off)",
-   "expected_before_capture": "'Nothing answered at <address>…' naming the address",
+   "expected_before_capture": "'Nothing answered at <address>\u2026' naming the address",
    "oracle": [
     "structural",
     "pixel"
@@ -403,7 +403,7 @@
    "id": "J13-E20",
    "from": "J13-V06",
    "to": "J13-V15",
-   "trigger": "Settings → Android app → Change server",
+   "trigger": "Settings \u2192 Android app \u2192 Change server",
    "expected_before_capture": "setup screen with the current address",
    "oracle": [
     "structural",
@@ -511,6 +511,34 @@
    "personas": [
     "P1",
     "P2"
+   ]
+  },
+  {
+   "id": "J13-E28",
+   "from": "J13-V06",
+   "to": "J13-V11",
+   "trigger": "a direct reply completes while the app is in the background (gh #70: text-only, no tool call, proactive dial off)",
+   "expected_before_capture": "one notification titled 'Reply ready' whose body previews the reply; the same turn posted twice still shows one",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P3"
+   ]
+  },
+  {
+   "id": "J13-E29",
+   "from": "J13-V11",
+   "to": "J13-V12",
+   "trigger": "tap the 'Reply ready' notification",
+   "expected_before_capture": "the app opens on that conversation, not on Feed and not on a different chat",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P3"
    ]
   }
  ],

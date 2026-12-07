@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from . import config
 from .auth import user_from_request
+from .replies import is_reply_notice, is_seen, notice_target
 from .deps import store
 from .storage.base import StoreError
 from .storage.settings import NOTIFICATION_CATEGORIES
@@ -117,10 +118,24 @@ def _match_project_id(projects: list[dict], title: str, chat_id: int | None) -> 
 
 
 def _notification_route(row: dict, projects: list[dict]) -> tuple[str, str, int | None]:
-    """Return ``(view, target, project_id)`` where tapping a notification lands."""
+    """Return ``(view, target, project_id)`` where tapping a notification lands.
+
+    gh #70: a reply notice carries the event that closed its turn in
+    ``ref_id``, and the target ends with it, which makes the target unique per
+    turn. Android collapses a poll batch on ``(category, title, target)``
+    (``Notify.java``), so without that element a second reply in the same chat
+    is silently dropped -- the issue's "distinct turns with identical titles
+    must not disappear", decided by a string built here. ``parseDeepLink``
+    (``web/android.js``) reads ``chat`` and the id and ignores the rest, so the
+    link still opens exactly the right chat.
+    """
     title = str(row.get("title") or "")
     kind = row.get("kind") or ""
     chat_id = row.get("chat_id")
+    if is_reply_notice(row):
+        return ("chat",
+                notice_target(int(chat_id or 0), int(row["ref_id"])),
+                None)
     if kind == "post" or row.get("feed_summary"):
         return "feed", "feed", None
     if kind == "needs_you" and row.get("ref_id"):
@@ -247,12 +262,37 @@ def notifications(request: Request, since: float = 0, limit: int = 20):
                for p in _PROJECT_TITLE_PREFIXES) for r in rows):
         projects = (store.project_list(user["id"], archived=False)
                     + store.project_list(user["id"], archived=True))
+    # gh #70: a reply that has been read since it was written must not alert,
+    # whichever device read it. The write end applies the same test
+    # (server/replies.py:is_seen via server/reply_surface.py); this is the
+    # other end of the race -- the reply landed while the phone was asleep and
+    # the person read it in the browser before the next poll. One batched
+    # query for every chat the batch touches, and only when the batch actually
+    # holds a reply notice, so a Feed-only poll pays nothing extra.
+    # gh #70, the other end of the race. The write end refused to notify a
+    # reply that was already read; this refuses to alert for a reply that was
+    # read AFTER it was written -- the phone asleep while the person answered
+    # in the browser. The notice row stores the global event id, and the read
+    # cursor is per-chat seq, so the bridge is one batched query
+    # (Store.event_seqs_by_id). An id that no longer resolves is treated as
+    # unread: losing an alert is worse than repeating one on a deleted chat.
+    reply_ids = {int(r["ref_id"]) for r in rows if is_reply_notice(r)}
+    seq_by_id = store.event_seqs_by_id(user["id"], reply_ids) if reply_ids else {}
+    read_seqs = store.chat_read_seqs(user["id"],
+                                     [c for c, _ in seq_by_id.values()]) \
+        if seq_by_id else {}
     items = []
     seen_keys: set[tuple[str, str, str]] = set()
     for r in rows:
         cat = classify_notification(r)
         if not prefs["categories"].get(cat, True):
             continue
+        if is_reply_notice(r):
+            where = seq_by_id.get(int(r["ref_id"]))
+            if where is not None and is_seen(
+                    reply_seq=where[1],
+                    chat_last_read_seq=read_seqs.get(where[0], 0)):
+                continue
         view, target, project_id = _notification_route(r, projects)
         dedup_key = (cat, str(r.get("title") or ""), target)
         if dedup_key in seen_keys:
@@ -268,6 +308,13 @@ def notifications(request: Request, since: float = 0, limit: int = 20):
             "body": (r["body"] or "")[:NOTIFY_BODY_MAX],
             "important": bool(r["important"]),
             "chat_id": r["chat_id"],
+            # gh #70: the row's own identity, so a client can dedupe retries
+            # itself and, for a reply notice, name the exact event (``ref_id``
+            # is the closing event's seq -- ``server/replies.py:notice_ref``).
+            # For other kinds it is an approval id (gh #61) and must not be
+            # read as an event seq: ``server/replies.py:is_reply_notice`` is
+            # what says which namespace applies.
+            "ref_id": r.get("ref_id"),
             "view": view,
             "target": target,
         }

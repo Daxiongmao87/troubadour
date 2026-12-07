@@ -48,6 +48,29 @@ fix bumps the patch.
   The image shares the single slot the desktop frame already maintains, so three reads leave
   one `image_url` part; unreadable bytes and vision-off degrade loudly in-array and as a
   status row (`agentcore/loop.py`, `agentcore/tools.py`, `tests/test_fs_image_read.py`). Minor.
+- **A completed reply can finally notify you (gh #70).** A finished direct
+  conversation turn -- main or side chat, text-only, tool-assisted or
+  attachment-only -- now writes one durable notification, `Reply ready`, on the
+  existing `chat_reply` category and Android `tb_chat_reply` channel. It is
+  written beside the proactive dial, never through it, so `proactive = off`
+  silences digests and not your answers. Intrusion is suppressed only when that
+  specific reply has been read: the test is the chat's own read cursor, which
+  any device advances, so a hidden tab, a second device, or a chat left open in
+  the background no longer swallows an alert the way a connected socket did.
+  Polling notifications marks nothing read. A stopped or failed turn never poses
+  as a completed reply (a cancellation stays silent; an error keeps its
+  important `Work done` row), internal channels and project transcripts never
+  raise reply alerts, and a turn is announced at most once: identity is the
+  closing row's global event id, so a reconnect, an offline catch-up or a retried
+  write cannot double it, while two replies in one chat stay two notices. The
+  deep link names the exact chat (`chat/<id>/<event id>`), and a turn never
+  arrives as both `Reply ready` and `Work done`. Rule in `server/replies.py`,
+  write in `server/reply_surface.py` and `server/storage/replies.py`, dispatch
+  filter in `server/android.py`, pinned by `tests/test_reply_notifications.py`
+  and Android journey edges `J13-E28`/`J13-E29`; the two assertions in
+  `tests/test_feed_signal.py` that a text-only reply and a watched chat earn
+  nothing are replaced -- they were the defect. Minor: `GET /api/notifications`
+  items now carry `ref_id`, and a new notification path exists.
 - **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
   now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
   every code the signing directory has used (a clock set back, or two builds in one minute,
