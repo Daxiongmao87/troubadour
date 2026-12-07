@@ -306,10 +306,6 @@ CRON_FAIL_LIMIT = int(_env("TROUBADOUR_CRON_FAIL_LIMIT", "5"))
 CRON_BACKOFF_MAX_S = int(_env("TROUBADOUR_CRON_BACKOFF_MAX_S", "86400"))
 #: Per-LLM-call timeout in seconds.
 LLM_TIMEOUT_S = int(_env("TROUBADOUR_LLM_TIMEOUT_S", "300"))
-#: Consecutive identical non-progressing failure rounds inside a single agent
-#: turn before halting (#42). Bounds runaway failure loops without imposing an
-#: arbitrary ceiling on long productive multi-step tasks.
-LOOP_STALL_LIMIT = max(2, int(_env("TROUBADOUR_LOOP_STALL_LIMIT", "4")))
 #: Advanced char floor on the history a request may carry (gh #49,
 #: redefined by gh #58): when > 0 it caps history BELOW whatever the
 #: token window allows. 0 no longer means "off" — it means "no extra

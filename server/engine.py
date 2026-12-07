@@ -307,7 +307,6 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         cfg["compact_enabled"] = config.COMPACT_ENABLED
         cfg["max_output_tokens"] = config.MAX_OUTPUT_TOKENS
         cfg["compact_margin_tokens"] = config.COMPACT_MARGIN_TOKENS
-        cfg["loop_stall_limit"] = config.LOOP_STALL_LIMIT
         cfg["token_ratio"] = self.store.settings_token_ratio(
             user_id).get(cfg.get("model") or "")
         cfg["context_window"], cfg["context_window_source"] = \
