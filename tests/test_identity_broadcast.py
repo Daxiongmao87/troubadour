@@ -238,7 +238,14 @@ class _ChatsListBroken:
         raise RuntimeError("database is locked")
 
     def chat_owner(self, chat_id):
-        return uid
+        # Only the chats this test made have an owner, so a garbage id can
+        # never resolve to a real user here (#122).
+        return uid if chat_id in (x_chat, y_chat) else None
+
+
+check("the broken-audience fake store resolves only real chat ids (#122)",
+      _ChatsListBroken().chat_owner(x_chat) == uid
+      and _ChatsListBroken().chat_owner("not-a-chat") is None, "")
 
 
 class _Hub:
