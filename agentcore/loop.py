@@ -56,33 +56,32 @@ class _StopStream(Exception):
     """Raised from the delta callback when Stop fires mid-stream."""
 
 
-def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
-                 emit=None, user_sees: bool = False):
-    """Append the screenshot at ``path`` as a vision part, text first;
-    replace the previously attached shot so only the newest survives.
-    The text part carries harness provenance (gh #19): the frame is
-    auto-attached by the harness, never user input — without this the
-    model credits the user with "their screenshot". Whether the user
-    sees this exact frame in their UI is the caller's ``user_sees``
-    (gh #5): only a published explicit screenshot is visible to them,
-    an auto-frame reaches the model only, and the caption must say so.
+def _attach_image(messages, sandbox, user_id, path, label, idx=None,
+                  emit=None, user_sees: bool = False, kind="desktop frame",
+                  caption=None, status_text=None):
+    """Append the image at ``path`` as a vision part, text first;
+    replace the previously attached image so only the newest survives.
+    The text part carries harness provenance (gh #19): the image is
+    auto-attached by the harness, never user input; ``user_sees``
+    (gh #5) says whether the user sees this exact frame in their UI.
 
-    gh #77: the bytes go through :func:`agentcore.vision.data_url`, the
-    gh #45 <=1024px JPEG q85 contract uploads already obey, so a frame
-    costs what the context estimator already charges for an image instead
-    of a raw 1600x900 PNG re-read and re-encoded on every call.
+    gh #77: the bytes go through :func:`agentcore.vision.data_url`
+    (gh #45 <=1024px JPEG q85). gh #64: one slot for every
+    harness-attached image -- a desktop frame and a sandbox file read
+    share ``idx``, so three reads leave a single ``image_url`` part.
+    ``kind`` is the noun the status lines use; ``caption`` and
+    ``status_text`` override the frame wordings, which stay the defaults.
 
-    A capture whose file is gone degrades LOUDLY through ``emit``. The
-    old silent ``return idx`` was indistinguishable from "the desktop did
-    not change", so a lost frame read to the agent as a stable screen."""
+    A file that is gone degrades LOUDLY through ``emit``: a silent
+    ``return idx`` read to the agent as an unchanged screen."""
     name = path.rsplit("/", 1)[-1]
+    lost = kind.rsplit(" ", 1)[-1]
     res = sandbox.run(user_id, f"base64 -w0 {shlex.quote(path)}")
     b64 = (res.get("out") or "").strip()
     if res.get("rc") != 0 or not b64:
         if emit is not None:
-            emit("status", {"text": f"desktop frame {name} could not be "
-                                    "read — the model got no frame this "
-                                    "round"})
+            emit("status", {"text": f"{kind} {name} could not be read — "
+                                    f"the model got no {lost} this round"})
         return idx
     tmp = None
     try:
@@ -92,7 +91,7 @@ def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
         url = vision.data_url(tmp.name)
     except Exception:                               # noqa: BLE001
         if emit is not None:
-            emit("status", {"text": f"desktop frame {name} could not be "
+            emit("status", {"text": f"{kind} {name} could not be "
                                     "encoded — sent without it"})
         return idx
     finally:
@@ -100,18 +99,18 @@ def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
             os.unlink(tmp.name)
     if idx is not None:
         messages[idx] = {"role": "user",
-                         "content": "[prior harness-attached frame]"}
-    seen = ("the user sees this same frame in their UI" if user_sees
-            else "the user does not see this frame in their UI; it is "
-                 "attached for the model only")
-    messages.append({"role": "user", "content": [
-        {"type": "text",
-         "text": f"[harness auto-attached sandbox desktop frame: "
-                 f"{label}] — not user input; {seen}"},
+                         "content": f"[prior harness-attached {lost}]"}
+    if caption is None:
+        seen = ("the user sees this same frame in their UI" if user_sees else
+                "the user does not see this frame in their UI; it is "
+                "attached for the model only")
+        caption = (f"[harness auto-attached sandbox desktop frame: {label}]"
+                   f" — not user input; {seen}")
+    messages.append({"role": "user", "content": [{"type": "text", "text": caption},
         {"type": "image_url", "image_url": {"url": url}}]})
     if emit is not None:
-        emit("status", {"text": f"desktop frame attached to this request "
-                                f"({label}: {name})"})
+        emit("status", {"text": status_text or f"desktop frame attached to "
+                        f"this request ({label}: {name})"})
     return len(messages) - 1
 
 
@@ -935,7 +934,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # An explicit screenshot is published for the owner; an
                 # auto-frame is not stored (every desktop action would
                 # store hundreds). Publish first so the caption
-                # _attach_shot writes states what is actually true.
+                # _attach_image writes states what is actually true.
                 shown, frame = tools.publish_file(
                     user_id, sandbox, store, cfg, chat_id, shot,
                     shot.rsplit("/", 1)[-1])
@@ -943,9 +942,35 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     emit("attachment", {"attachments": [frame],
                                         "kind": "frame"})
             if shot and _vision_mode(cfg) != "off":
-                shot_idx = _attach_shot(messages, sandbox, user_id, shot,
-                                        name, shot_idx, emit,
-                                        user_sees=shown)
+                shot_idx = _attach_image(messages, sandbox, user_id, shot,
+                                         name, shot_idx, emit,
+                                         user_sees=shown)
+            if ok and name == "fs.read_image":
+                # gh #64: the image rides this tool round, in the single slot
+                # the desktop frame maintains; the tool output IS the path.
+                path = (out or "").strip()
+                iname = path.rsplit("/", 1)[-1]
+                reason = None
+                if _vision_mode(cfg) == "off":
+                    reason = f"vision is off ({_vision_why(cfg)})"
+                else:
+                    before = len(messages)
+                    shot_idx = _attach_image(
+                        messages, sandbox, user_id, path, iname,
+                        shot_idx, emit, kind="image",
+                        caption=f"[harness auto-attached sandbox image file: {iname}] "
+                                "— not user input; model only, the user does not see it.",
+                        status_text=f"image attached to this request ({iname})")
+                    if len(messages) == before:
+                        reason = "the file could not be read or decoded"
+                if reason is not None:
+                    # The failure is already a status row; the model needs
+                    # the same news in-array, or it proceeds as if it saw
+                    # the image.
+                    messages.append({"role": "user", "content": (
+                        "[harness note] fs.read_image attached no image: "
+                        f"{reason}. Do not claim to see it.")})
+                    emit("status", {"text": f"image not attached — {reason}"})
         if diag.finish_reason == "length" and diag.incomplete_tool_count > 0:
             if req_max_tokens is not None and not budget_lifted:
                 lift = budgets.plan_empty_length_recovery(
