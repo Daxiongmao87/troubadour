@@ -123,6 +123,10 @@ def _collect_notes(items, notes, previous, subjects):
 
 def tick(store, engine, user_id, settings, now=None):
     """Observe open incidents and send at most one new notice per tick."""
+    # gh #99: the heartbeat is autonomous work: it runs on the subagent
+    # endpoint and never silently falls back to the interactive slot.
+    from agentcore.loop import subagent_cfg
+    settings = subagent_cfg(settings, allow_main_fallback=False)
     now = time.time() if now is None else now
     items = checks(store.memory_read(user_id, "HEARTBEAT"))
     previous = store.heartbeat_observations(user_id)

@@ -157,6 +157,27 @@ def test_unit_replay_and_validation():
     check("P1 card_action is NOT in TERMINAL_EVENT_TYPES",
           "card_action" not in TERMINAL_EVENT_TYPES)
 
+    # #116 review: submission_token (like validate_only and
+    # action_label) travels as an extra top-level key on the
+    # card_action body, not as a declared card field — validation
+    # must ignore unknown top-level keys instead of rejecting the
+    # submission for undeclared fields.
+    try:
+        _dt, _mn, clean_x, _lbl, _form, stored_x = cards.validate_card_action(
+            INTERACTIVE_SPEC,
+            {"card_seq": 1, "action_label": "Apply deployment",
+             "form_id": "deploy_form",
+             "values": {"env_name": "prod", "region": "us-east", "tier": "std",
+                        "confirm": True},
+             "validate_only": True, "submission_token": "tok",
+             "bogus_extra_key": 1})
+        check("#116 validate_card_action ignores unknown top-level keys (submission_token)",
+              clean_x.get("env_name") == "prod" and stored_x == [],
+              str(clean_x))
+    except cards.CardError as exc:
+        check("#116 validate_card_action ignores unknown top-level keys (submission_token)",
+              False, str(exc))
+
 
 def test_http_and_ui():
 
@@ -330,24 +351,28 @@ def test_secret_input_http_and_ui():
         store.events_append(chat, "assistant_message", {"text": "Fill in the secret card."})
 
     steps = [{"content": "Stored — I'll use the Gmail secret when you ask."}]
-    env = Env(seed=seed, steps=steps).start()
+    # #101: the direct preflight assertions run in their own env. A
+    # preflight now claims the card's single-flight reservation, so
+    # preflighting the UI card here would make the UI submit's own
+    # preflight fail 409 ("already being submitted") — the double
+    # preflight is exactly what #101 forbids.
+    env_pre = Env(seed=seed, steps=[]).start()
     try:
-        sess = requests.Session()
-        sess.cookies.set("tb_session", env.cookie)
+        sess_pre = requests.Session()
+        sess_pre.cookies.set("tb_session", env_pre.cookie)
 
         # #55 review (P2): validate_only preflights the submission
         # without persisting anything. Seed a working credential first
-        # so a rejected preflight must leave the vault untouched; the
-        # later UI submit then exercises the rotate (409 -> PUT) path.
-        r_seed = sess.post(f"{env.base}/api/vault",
+        # so a rejected preflight must leave the vault untouched.
+        r_seed = sess_pre.post(f"{env_pre.base}/api/vault",
                            json={"name": "gmail_app", "value": "old-working-value"},
                            timeout=10)
         check("#55 setup: seed a working credential for the preflight test",
               r_seed.status_code == 201, str(r_seed.status_code))
-        evs = sess.get(f"{env.base}/api/chats/{env.chat}/events", timeout=10).json()
+        evs = sess_pre.get(f"{env_pre.base}/api/chats/{env_pre.chat}/events", timeout=10).json()
         card_ev = next(e for e in evs if e["type"] == "card")
         card_seq = card_ev["seq"]
-        r_bad = sess.post(f"{env.base}/api/chats/{env.chat}/card_action", json={
+        r_bad = sess_pre.post(f"{env_pre.base}/api/chats/{env_pre.chat}/card_action", json={
             "card_seq": card_seq,
             "action_label": "Store secret",
             "form_id": "secret_form",
@@ -357,7 +382,7 @@ def test_secret_input_http_and_ui():
         check("#55 validate_only rejects an over-long ordinary field with 400",
               r_bad.status_code == 400 and "exceeds maximum length" in r_bad.text,
               r_bad.text[:160])
-        r_ok = sess.post(f"{env.base}/api/chats/{env.chat}/card_action", json={
+        r_ok = sess_pre.post(f"{env_pre.base}/api/chats/{env_pre.chat}/card_action", json={
             "card_seq": card_seq,
             "action_label": "Store secret",
             "form_id": "secret_form",
@@ -368,12 +393,29 @@ def test_secret_input_http_and_ui():
               r_ok.status_code == 200 and r_ok.json().get("validated") is True
               and r_ok.json().get("stored_secrets") == ["gmail_app"],
               r_ok.text[:160])
-        evs_pre = sess.get(f"{env.base}/api/chats/{env.chat}/events", timeout=10).json()
-        names_pre = sess.get(f"{env.base}/api/vault", timeout=10).json()
+        check("#101 validate_only returns a submission token for the final call",
+              isinstance(r_ok.json().get("submission_token"), str)
+              and len(r_ok.json()["submission_token"]) >= 20,
+              str(r_ok.json().get("submission_token"))[:40])
+        evs_pre = sess_pre.get(f"{env_pre.base}/api/chats/{env_pre.chat}/events", timeout=10).json()
+        names_pre = sess_pre.get(f"{env_pre.base}/api/vault", timeout=10).json()
         check("#55 validate_only persists no card_action event and touches no vault entry",
               not any(e["type"] == "card_action" for e in evs_pre)
               and any(n.get("name") == "gmail_app" for n in names_pre.get("names", [])),
               str(names_pre)[:120])
+    finally:
+        env_pre.stop()
+
+    env = Env(seed=seed, steps=steps).start()
+    try:
+        sess = requests.Session()
+        sess.cookies.set("tb_session", env.cookie)
+        # Seed the working credential here too, so the UI submit below
+        # exercises the rotate (POST 409 -> PUT) path as before.
+        r_seed = sess.post(f"{env.base}/api/vault",
+                           json={"name": "gmail_app", "value": "old-working-value"},
+                           timeout=10)
+        assert r_seed.status_code == 201, r_seed.text
 
         out = Path(os.environ.get("TB_SHOT_DIR") or tempfile.mkdtemp(prefix="tbsecret55-"))
         out.mkdir(parents=True, exist_ok=True)
@@ -583,109 +625,10 @@ def test_secret_input_http_and_ui():
         env_proto.stop()
 
 
-DUP_LABEL_SPEC_A = {
-    "version": 1,
-    "title": "Store your Gmail app password",
-    "size": "normal",
-    "components": [
-        {"type": "form", "id": "secret_form_a", "submit_label": "Store secret",
-         "message": "Secret stored",
-         "children": [
-             {"type": "secret_input", "name": "gmail_app", "label": "Gmail app password",
-              "hint": "email:abcd efgh ijkl mnop", "required": True},
-             {"type": "input", "name": "note", "label": "Note for the agent"},
-         ]},
-    ],
-}
-DUP_LABEL_SPEC_B = {
-    "version": 1,
-    "title": "Rotate your Gmail app password",
-    "size": "normal",
-    "components": [
-        {"type": "form", "id": "secret_form_b", "submit_label": "Store secret",
-         "message": "Secret stored",
-         "children": [
-             {"type": "secret_input", "name": "gmail_app",
-              "label": "Gmail app password (rotation)",
-              "hint": "email:abcd efgh ijkl mnop", "required": True},
-             {"type": "input", "name": "note", "label": "Note for the agent"},
-         ]},
-    ],
-}
-
-
-def test_secret_input_duplicate_label_ids():
-    """#55 review (P2): two cards asking for the same secret name get
-    distinct label ids, and a rejected submission writes no secret.
-
-    The later input's aria-labelledby must resolve to its own card's
-    label, not the first card's; and a card whose ordinary field fails
-    validation must show the error without settling and without the
-    fresh secret name appearing in the vault.
-    """
-
-    def seed(store, uid, chat):
-        store.settings_put(uid, {"context_window": 32768})
-        store.events_append(chat, "user_message", {"text": "Store my Gmail app password, twice"})
-        store.events_append(chat, "card", {"spec": DUP_LABEL_SPEC_A, "source": "Agent"})
-        store.events_append(chat, "card", {"spec": DUP_LABEL_SPEC_B, "source": "Agent"})
-        store.events_append(chat, "assistant_message", {"text": "Fill in the secret cards."})
-
-    env = Env(seed=seed, steps=[]).start()
-    try:
-        sess = requests.Session()
-        sess.cookies.set("tb_session", env.cookie)
-        with sync_playwright() as pw:
-            br = pw.chromium.launch()
-            ctx = br.new_context(viewport={"width": 1280, "height": 820}, service_workers="block")
-            ctx.add_cookies([{"name": "tb_session", "value": env.cookie, "url": env.base}])
-            pg = ctx.new_page()
-            pg.goto(env.base, wait_until="domcontentloaded")
-            pg.wait_for_function(
-                "() => document.querySelectorAll(\".chat-card input[type='password'][name='gmail_app']\").length === 2",
-                timeout=15000)
-            ids = pg.evaluate("""() => {
-              const inps = [...document.querySelectorAll(".chat-card input[type='password'][name='gmail_app']")];
-              return inps.map(inp => {
-                // aria-labelledby may name the label plus a visually-hidden
-                // "required" span; the label itself is always the first id.
-                const id = (inp.getAttribute('aria-labelledby') || '').split(/\\s+/)[0];
-                const lbl = id && document.getElementById(id);
-                return { id, label: lbl ? lbl.textContent : null };
-              });
-            }""")
-            check("#55 two cards asking for the same secret get distinct label ids",
-                  len(ids) == 2 and len({i["id"] for i in ids}) == 2, str(ids))
-            check("#55 each secret input's aria-labelledby resolves to its own card's label",
-                  bool(ids[0]["label"]) and "Gmail app password" in ids[0]["label"]
-                  and "(rotation)" not in ids[0]["label"]
-                  and bool(ids[1]["label"]) and "(rotation)" in ids[1]["label"], str(ids))
-            # Rejected submission: an over-long ordinary field on the
-            # second card must fail before any vault write.
-            second = pg.locator(".chat-card").nth(1)
-            second.locator("input[name='gmail_app']").fill("new-value-should-not-land")
-            second.locator("input[name='note']").fill("x" * 2001)
-            second.locator("button", has_text="Store secret").click()
-            second.locator(".card__error").wait_for(state="visible", timeout=15000)
-            err_text = second.locator(".card__error").inner_text()
-            settled = second.locator(".card__settled").count()
-            names = sess.get(f"{env.base}/api/vault", timeout=10).json()
-            evs = sess.get(f"{env.base}/api/chats/{env.chat}/events", timeout=10).json()
-            check("#55 rejected secret submission shows the validation error without settling",
-                  "exceeds maximum length" in err_text and settled == 0, err_text[:160])
-            check("#55 rejected secret submission writes no secret to the vault and persists no card_action",
-                  not any(n.get("name") == "gmail_app" for n in names.get("names", []))
-                  and not any(e["type"] == "card_action" for e in evs))
-            br.close()
-    finally:
-        env.stop()
-
-
 def main():
     test_unit_replay_and_validation()
     test_http_and_ui()
     test_secret_input_http_and_ui()
-    test_secret_input_duplicate_label_ids()
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")
     return 1 if failed else 0

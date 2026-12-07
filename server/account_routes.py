@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from . import config, onboarding, security
 from .auth import user_from_request
+from .db import WriteFencedError
 from .deps import store
 
 router = APIRouter(prefix="/api")
@@ -17,6 +18,18 @@ router = APIRouter(prefix="/api")
 
 def _err(status: int, detail: str):
     return JSONResponse({"detail": detail}, status_code=status)
+
+
+def _err_or_raise(exc: Exception, status: int):
+    """Answer ``status`` for ``exc`` -- unless it is a fence refusal (#97).
+
+    A WriteFencedError must reach the app-level handler that answers
+    503 with Retry-After; the register route catches bare Exception
+    around its Store write and would otherwise swallow it into a 400.
+    """
+    if isinstance(exc, WriteFencedError):
+        raise exc
+    return _err(status, str(exc))
 
 
 def _is_https(request: Request) -> bool:
@@ -69,7 +82,7 @@ def register(body: dict, request: Request):
     except Exception as exc:  # StoreError
         msg = str(exc)
         status = 403 if "invite" in msg.lower() else 400
-        return _err(status, msg)
+        return _err_or_raise(exc, status)
     security.signups.hit(who)
     onboarding.seed(store, uid)
     resp = JSONResponse({"email": body.get("email", "").lower().strip()},

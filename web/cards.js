@@ -530,6 +530,12 @@ async function submitCardAction(card, opts) {
   card.dataset.submitting = '1';
   const controls = [...card.querySelectorAll('input, textarea, select, button')];
   controls.forEach(c => { c.disabled = true; });
+  /* #101: the preflight claims this card's single-flight reservation
+     and returns its token; the final call below must present it, so
+     a second concurrent submission fails at preflight — before its
+     vault PUT — instead of rotating the credential and only then
+     learning the card was settled. */
+  let submissionToken = null;
   try {
     if (hasSecrets) {
       /* #55 review (P2): validate the whole submission server-side
@@ -539,16 +545,34 @@ async function submitCardAction(card, opts) {
          the working credential irreversibly replaced on a rejected
          submission. The preflight carries no secret values — they
          still go to /api/vault only, after this passes. */
-      await api(`/api/chats/${chatId}/card_action`, {
-        method: 'POST',
-        body: {
-          card_seq: seq,
-          action_label: opts.action_label,
-          form_id: opts.form_id || null,
-          values,
-          validate_only: true,
-        },
-      });
+      let pre;
+      try {
+        pre = await api(`/api/chats/${chatId}/card_action`, {
+          method: 'POST',
+          body: {
+            card_seq: seq,
+            action_label: opts.action_label,
+            form_id: opts.form_id || null,
+            values,
+            validate_only: true,
+          },
+        });
+      } catch (e) {
+        if (e && e.status === 409) {
+          /* #116 review: a preflight 409 means another tab holds
+             this card's reservation (up to 60 s) — say so plainly
+             instead of the bare server detail, so the user knows
+             to wait a moment and retry rather than seeing a
+             generic failure. Other failures rethrow to the shared
+             catch below, which re-enables the controls. */
+          delete card.dataset.submitting;
+          controls.forEach(c => { c.disabled = false; });
+          showCardError(card, 'This card is being submitted in another tab — please wait a moment and try again.');
+          return;
+        }
+        throw e;
+      }
+      submissionToken = pre && pre.submission_token;
     }
     /* Secrets go to the vault and never enter the card_action body;
        a vault failure aborts before anything is submitted or persisted. */
@@ -562,6 +586,7 @@ async function submitCardAction(card, opts) {
         action_label: opts.action_label,
         form_id: opts.form_id || null,
         values,
+        submission_token: submissionToken,
       },
     });
     settleCardAction({

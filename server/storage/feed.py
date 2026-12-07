@@ -383,12 +383,19 @@ class FeedMixin:
         return [r["item_id"] for r in rows]
 
     @_rolls_back
-    def feed_mark_seen_ref(self, user_id, ref_id, kind="needs_you"):
+    def feed_mark_seen_ref(self, user_id, ref_id, kind="needs_you",
+                           _commit=True):
         """Mark the feed row naming one approval as seen (gh #61).
 
         A needs_you row whose approval was decided on the Approvals tab
         or in the chat stayed unread forever and kept the badge lit;
         resolving the approval IS the resolution of that row.
+
+        ``_commit=False`` (#110 review, round 9) lets
+        ``approvals_resolve`` compose this mark into the same
+        transaction as the decision itself, so a fence landing between
+        the two cannot strand a resolved approval with an unsignaled
+        waiting slot.
         """
         if ref_id is None:
             return False
@@ -397,7 +404,8 @@ class FeedMixin:
                 "UPDATE feed_items SET seen_at = ? WHERE user_id = ? "
                 "AND kind = ? AND ref_id = ? AND seen_at IS NULL",
                 (time.time(), user_id, kind, int(ref_id)))
-            self._conn.commit()
+            if _commit:
+                self._conn.commit()
             return cur.rowcount > 0
 
     @_rolls_back

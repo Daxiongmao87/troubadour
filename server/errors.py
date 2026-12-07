@@ -8,6 +8,8 @@ Object]". Three handlers make the contract structural:
 
 * :class:`~server.db.StoreError` -> 404 when the message says "not
   found", else 400. The store raises it for every validation failure.
+* :class:`~server.db.WriteFencedError` -> 503 with a Retry-After header:
+  a write refused while an update's write fence is active (#97).
 * request validation -> 422 with ONE human string naming the field.
 * anything else -> 500 ``{"detail": "internal error"}``. The traceback
   goes to the log (uvicorn prints it when the handler re-raises); the
@@ -20,7 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from . import security
-from .db import StoreError
+from .db import StoreError, WriteFencedError
 
 #: Location prefixes that name the transport, not the field.
 _TRANSPORT = {"body", "query", "path", "header", "cookie"}
@@ -43,7 +45,20 @@ def validation_detail(errors: list[dict]) -> str:
 
 
 def install(app: FastAPI) -> None:
-    """Register the three handlers on ``app``."""
+    """Register the four handlers on ``app``."""
+
+    @app.exception_handler(WriteFencedError)
+    async def _write_fenced(_request: Request, exc: WriteFencedError):
+        # #97: a write refused by the update fence is a 503 with
+        # Retry-After, not a 400: the request is fine, the server is
+        # briefly not accepting writes. A dedicated handler (not a
+        # branch of the StoreError one) because WriteFencedError is
+        # deliberately not a StoreError -- see its docstring.
+        return JSONResponse(
+            {"detail": str(exc)},
+            status_code=503,
+            headers={"Retry-After": str(exc.retry_after_s)},
+        )
 
     @app.exception_handler(StoreError)
     async def _store_error(_request: Request, exc: StoreError):

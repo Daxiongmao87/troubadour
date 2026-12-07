@@ -296,7 +296,8 @@ def manager_final_review(store, engine, row: dict, chat_id: int, *,
         from agentcore import client
         from agentcore.loop import subagent_cfg
         objection = acceptance.read(
-            client.chat, subagent_cfg(engine._cfg(row["user_id"])), row, detail,
+            client.chat, subagent_cfg(engine._cfg(row["user_id"]),
+                                      allow_main_fallback=False), row, detail,
         ) or ""
 
     res_text = str(objection_resolution or "").strip()

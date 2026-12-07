@@ -83,7 +83,13 @@ class ChatsMixin:
         return float(row["last_read_at"]) if row else now
 
     @_rolls_back
-    def _insert_chat(self, user_id, title, kind, internal=False):
+    def _insert_chat(self, user_id, title, kind, internal=False,
+                     _commit=True):
+        # #110 review, round 5 (Codex P2): _commit=False lets a caller
+        # compose this insert into its own transaction (create_user
+        # with an invite use) instead of committing a half-composed
+        # registration. The default still commits, as chat_create and
+        # assistant_chat rely on.
         now = self._now()
         now_f = time.time()
         clean = (title or "").strip()
@@ -104,11 +110,13 @@ class ChatsMixin:
                 "VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, 0)",
                 (user_id, final_title, kind, 1 if internal else 0, source,
                  now, now, now_f))
-            self._conn.commit()
+            if _commit:
+                self._conn.commit()
         return self.chat_get(user_id, cur.lastrowid)
 
     @_rolls_back
-    def chat_create(self, user_id, title, kind="side", internal=False):
+    def chat_create(self, user_id, title, kind="side", internal=False,
+                    _commit=True):
         """A new chat owned by ``user_id`` -- never an anchor.
 
         gh #64: the default was ``main``, a stamp meaning "this row
@@ -117,12 +125,20 @@ class ChatsMixin:
         :meth:`create_user` and :meth:`assistant_chat` through
         :meth:`_insert_chat`, so no caller can hand a second
         ``assistant`` row into existence through this door.
+
+        ``_commit=False`` (#110 review, round 8, Codex P1) lets a
+        caller compose this insert into its own transaction -- see
+        ``ProjectsMixin.project_add``: a nested commit releases the
+        SQLite write lock, so a fence set after it can snapshot
+        between the chat and the project insert and revert the
+        acknowledged project on rollback.
         """
         if kind not in CHAT_KINDS:
             raise StoreError(f"unknown chat kind {kind!r}")
         if kind == "assistant":
             raise StoreError("the assistant anchor is not created here")
-        return self._insert_chat(user_id, title, kind, internal=internal)
+        return self._insert_chat(user_id, title, kind, internal=internal,
+                                 _commit=_commit)
 
     @_rolls_back
     def internal_channel(self, user_id, title="Scheduled tasks"):
@@ -134,6 +150,18 @@ class ChatsMixin:
         if row is not None:
             return int(row["id"])
         return int(self._insert_chat(user_id, title, "agent", internal=True)["id"])
+
+    def chat_owner(self, chat_id):
+        """The user a chat belongs to, or None if there is no such chat.
+
+        gh #65: a user-wide frame needs the audience, and the audience
+        must come from the stored row, never from whatever the caller
+        asserts -- a fan-out keyed on a caller-supplied user id is how a
+        private name change would leak into someone else's open tab.
+        """
+        row = self._conn.execute(
+            "SELECT user_id FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return None if row is None else int(row["user_id"])
 
     def chat_get(self, user_id, chat_id):
         row = self._conn.execute(
@@ -288,15 +316,23 @@ class ChatsMixin:
             self._conn.commit()
             return True
 
-    def assistant_chat(self, user_id):
+    def assistant_chat(self, user_id, _commit=True):
         """The anchored main chat (gh #48). One per user; created on
-        demand so a read between migration steps never fails."""
+        demand so a read between migration steps never fails.
+
+        ``_commit=False`` (#110 review, round 8, Codex P1) composes
+        the anchor insert into the caller's transaction -- see
+        ``ProjectsMixin.project_add``: a nested commit mid-method
+        releases the SQLite write lock and breaks the fence's
+        drain synchronization for the caller's later writes.
+        """
         row = self._conn.execute(
             "SELECT id FROM chats WHERE user_id = ? AND kind = "
             "'assistant' ORDER BY id LIMIT 1", (user_id,)).fetchone()
         if row:
             return row["id"]
-        return self._insert_chat(user_id, ANCHOR_TITLE, "assistant")["id"]
+        return self._insert_chat(user_id, ANCHOR_TITLE, "assistant",
+                                 _commit=_commit)["id"]
 
     def is_fresh(self, user_id):
         """First-login state (gh #48): no HUMAN turn anywhere and an

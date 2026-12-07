@@ -43,9 +43,23 @@ class ProjectsMixin:
             if row is not None and row["kind"] != "agent":
                 manager = row["id"]
         if manager is None:
-            manager = self.assistant_chat(user_id)
+            # #110 review, round 8 (Codex P1): _commit=False composes
+            # the anchor insert into this method's transaction -- a
+            # missing anchor must not commit on its own (see below).
+            manager = self.assistant_chat(user_id, _commit=False)
+        # #110 review, round 8 (Codex P1): one transaction for the
+        # whole composition. chat_create used to commit the agent chat
+        # on its own, releasing the SQLite write lock; a fence set
+        # after that commit let the updater drain and snapshot between
+        # the chat and the project insert, so the insert committed
+        # after the snapshot and a rollback reverted the acknowledged
+        # project. With _commit=False the single commit below settles
+        # the chat and the project together, inside the write
+        # transaction _fenced_call opened -- the drain waits on it, so
+        # the snapshot cannot land between them. Same compose pattern
+        # as create_user / create_user_with_invite (round 5).
         chat = self.chat_create(user_id, (title or "project")[:60],
-                                "agent")
+                                "agent", _commit=False)
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO projects (user_id, chat_id, title, spec, "

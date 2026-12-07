@@ -30,6 +30,84 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: .gitleaks.toml
+      - name: gitleaks allowlist proof (issue #106)
+        # The generic-api-key allowlist must silence ONLY the four fixed
+        # fixture passwords under tests/: a new secret planted under tests/
+        # must still fail, and a fixture password outside tests/ must too.
+        # `gitleaks` is expected on PATH from the gitleaks-action step
+        # above, which installs it as a side effect; the action's README
+        # does not promise that, so if it is missing the step downloads a
+        # pinned fallback binary (gitleaks v8.24.3, linux x64) instead of
+        # silently passing. Re-verify the pinned version when bumping
+        # gitleaks/gitleaks-action. This step tests the committed
+        # .gitleaks.toml with that binary.
+        run: |
+          set -euo pipefail
+          if ! command -v gitleaks >/dev/null; then
+            echo "gitleaks not on PATH after the gitleaks-action step; downloading pinned fallback v8.24.3"
+            curl -sSL -o /tmp/gitleaks-fallback.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
+            mkdir -p /tmp/gitleaks-fallback && tar --no-same-owner -xzf /tmp/gitleaks-fallback.tar.gz -C /tmp/gitleaks-fallback gitleaks
+            PATH="/tmp/gitleaks-fallback:$PATH"
+          fi
+          command -v gitleaks >/dev/null || { echo "gitleaks still not available"; exit 1; }
+          proof="$(mktemp -d)/allowlist-proof"
+          mkdir -p "$proof/tests" "$proof/server"
+          cp .gitleaks.toml "$proof/.gitleaks.toml"
+          # Scan from inside the proof dir: `gitleaks dir` reports paths
+          # relative to the target, and the allowlist anchors on ^tests/.
+          # Both secrets below are built at runtime, so no literal secret is
+          # committed in this workflow file (it would trip the scan itself).
+          cd "$proof"
+          # 1. A new secret planted under tests/ must still be caught.
+          python3 -c 'import secrets; print("api_key = \"" + secrets.token_urlsafe(27) + "\"")' > "$proof/tests/planted.py"
+          if gitleaks dir . --config .gitleaks.toml --no-banner --exit-code 1 >/tmp/gitleaks-proof-planted.log 2>&1; then
+            echo "FAIL: planted secret under tests/ was not caught"
+            cat /tmp/gitleaks-proof-planted.log
+            exit 1
+          fi
+          # 2. A fixture password under tests/ must be silenced by the
+          # allowlist — and the rule must actually fire on it: exit 0 with
+          # the allowlist alone would also pass if the rule ever stopped
+          # matching the fixture string, making the check vacuous.
+          rm "$proof/tests/planted.py"
+          printf 'password = "journey-pass-%s"\n' 1 > "$proof/tests/fixture.py"
+          # 2a. With no allowlist at all, the same fixture must be caught
+          # as generic-api-key — proves the rule fires on this string.
+          printf '[extend]\nuseDefault = true\n' > "$proof/.gitleaks-no-allowlist.toml"
+          if gitleaks dir . --config .gitleaks-no-allowlist.toml --no-banner --exit-code 1 --report-format json --report-path /tmp/gitleaks-proof-naked.json >/tmp/gitleaks-proof-naked.log 2>&1; then
+            echo "FAIL: fixture password was not caught with the allowlist stripped (rule no longer fires?)"
+            cat /tmp/gitleaks-proof-naked.log
+            exit 1
+          fi
+          python3 -c 'import json; findings = json.load(open("/tmp/gitleaks-proof-naked.json")); assert any(f.get("RuleID") == "generic-api-key" and f.get("File") == "tests/fixture.py" for f in findings), "FAIL: no generic-api-key finding for tests/fixture.py in the allowlist-stripped scan"'
+          # 2b. With the committed allowlist, the fixture must be silenced.
+          if ! gitleaks dir . --config .gitleaks.toml --no-banner --exit-code 1 >/tmp/gitleaks-proof-fixture.log 2>&1; then
+            echo "FAIL: fixture password under tests/ was flagged (allowlist not applied)"
+            cat /tmp/gitleaks-proof-fixture.log
+            exit 1
+          fi
+          # 3. The same fixture password outside tests/ must still be caught.
+          printf 'password = "journey-pass-%s"\n' 1 > "$proof/server/fixture.py"
+          # 3a. With no allowlist at all, the same fixture must be caught
+          # as generic-api-key — proves the rule fires on this string, so
+          # a later "not caught" failure means the allowlist regressed,
+          # not that the rule stopped matching the fixture.
+          if gitleaks dir . --config .gitleaks-no-allowlist.toml --no-banner --exit-code 1 --report-format json --report-path /tmp/gitleaks-proof-naked-outside.json >/tmp/gitleaks-proof-naked-outside.log 2>&1; then
+            echo "FAIL: fixture password outside tests/ was not caught with the allowlist stripped (rule no longer fires?)"
+            cat /tmp/gitleaks-proof-naked-outside.log
+            exit 1
+          fi
+          python3 -c 'import json; findings = json.load(open("/tmp/gitleaks-proof-naked-outside.json")); assert any(f.get("RuleID") == "generic-api-key" and f.get("File") == "server/fixture.py" for f in findings), "FAIL: no generic-api-key finding for server/fixture.py in the allowlist-stripped scan"'
+          # 3b. With the committed allowlist, the fixture outside tests/
+          # must be caught — and the finding must be generic-api-key, so
+          # the proof stays tied to the rule it is meant to validate.
+          if gitleaks dir . --config .gitleaks.toml --no-banner --exit-code 1 --report-format json --report-path /tmp/gitleaks-proof-outside.json >/tmp/gitleaks-proof-outside.log 2>&1; then
+            echo "FAIL: fixture password outside tests/ was not caught"
+            cat /tmp/gitleaks-proof-outside.log
+            exit 1
+          fi
+          python3 -c 'import json; findings = json.load(open("/tmp/gitleaks-proof-outside.json")); assert any(f.get("RuleID") == "generic-api-key" and f.get("File") == "server/fixture.py" for f in findings), "FAIL: no generic-api-key finding for server/fixture.py in the allowlisted scan"'
+          echo "gitleaks allowlist proof passed: fixture silenced only under tests/ (rule verified firing), new secrets still caught"
 
   dependencies:
     name: dependencies

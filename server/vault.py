@@ -119,10 +119,23 @@ class Vault:
                 for name, item in mine.items()]
 
     def add(self, user_id: int, name: str, value: str) -> None:
-        """Create or overwrite the account's secret ``name``."""
+        """Create or overwrite the account's secret ``name``.
+
+        A write carrying the value already stored is a no-op (#116):
+        rewriting the entry only bumps ``created_at`` and rewrites
+        the vault file for no change. A card retry after a failed
+        final call used to rotate the vault entry again with the
+        same value; a genuinely changed value still rotates, as it
+        must — the comparison is against the value actually stored,
+        so a rotation by another tab is never skipped over.
+        """
         with self._lock:
             data = self._load()
-            self._mine(data, user_id)[name] = {
+            mine = self._mine(data, user_id)
+            current = mine.get(name)
+            if current is not None and current.get("value") == value:
+                return
+            mine[name] = {
                 "value": value, "created_at": int(time.time())}
             self._save(data)
 

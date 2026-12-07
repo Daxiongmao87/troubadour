@@ -1,9 +1,9 @@
-"""Agent engine: turn submission, event emission, approval gate, cron.
+"""Agent engine: turn submission, approval gate, cron.
 
 One turn per chat at a time; a message sent mid-turn joins a FIFO
 queue (gh #24) and runs when the running turn releases. Turns run in
-threads because the agent loop is blocking (requests + docker). Events
-append to the Store and fan out through the hub.
+threads because the agent loop is blocking (requests + docker). Event
+emission lives in :mod:`server.engine_events`.
 """
 import base64
 import logging
@@ -17,8 +17,10 @@ from .storage.base import MAX_SETTING
 from . import config
 from . import research
 from . import uploads
-from .db import StoreError, TERMINAL_EVENT_TYPES
-from .streams import BLOCK_TYPES, ChatStreams
+from .db import StoreError, WriteFencedError
+from .engine_cron import EngineCronMixin
+from .engine_events import EngineEventsMixin
+from .streams import ChatStreams
 from .feed import feed_post
 from .notify_verdict import NOTE as _NOTIFY_NOTE
 from .notify_verdict import parse as _parse_notify
@@ -26,16 +28,13 @@ from .supervisor import ProjectSupervisor
 
 log = logging.getLogger("troubadour.engine")
 
-# UI-only event frames: published live, never stored (gh #23, #24, #28, #41).
-_TRANSIENT = BLOCK_TYPES | {"queued", "unqueued", "identity_updated", "chat_renamed"}
-
 #: Seconds between the approval gate's looks at the turn's Stop signal
 #: (audit E-2). Short enough that Stop feels immediate, long enough that
 #: a parked gate costs nothing; the decision itself wakes the wait at once.
 _GATE_POLL_S = 0.25
 
 
-class Engine(ProjectSupervisor):
+class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
     def __init__(self, store, manager, hub, vault=None):
         self.store = store
         self.manager = manager
@@ -54,48 +53,6 @@ class Engine(ProjectSupervisor):
         self._project_sem = threading.Semaphore(int(config.SUBAGENT_MAX))
         self._project_live: set[int] = set()
         self._project_lock = threading.Lock()
-
-    # -- events -----------------------------------------------------------------
-
-    def emit(self, chat_id: int, type: str, payload: dict) -> dict:
-        if type in _TRANSIENT:
-            # gh #23/#24: UI-only frames. Never stored — deltas would
-            # flood the log, and queued rows live in the engine plus
-            # the snapshot endpoint; stored rows stay the transcript.
-            if type in BLOCK_TYPES:
-                payload = self.streams.frame(chat_id, type, payload)
-            self.hub.publish(chat_id, {"id": None, "chat_id": chat_id,
-                                       "seq": None, "type": type,
-                                       "payload": payload,
-                                       "created_at": time.time()})
-            return {}
-        self.streams.settled(chat_id, payload,
-                             terminal=type in TERMINAL_EVENT_TYPES)
-        row = self.store.events_append(chat_id, type, payload)
-        self.hub.publish(chat_id, row)
-        return row
-
-    def events_after(self, user_id: int, chat_id: int, after: int):
-        if self.store.chat_get(user_id, chat_id) is None:
-            return []
-        return self.store.events_after(chat_id, after)
-
-    def broadcast_chat_renamed(self, user_id: int, chat_id: int, title: str) -> None:
-        """Notify open tabs for ``user_id`` of a silent title update (#41).
-
-        Published as a transient WS frame only: never stored in the event log,
-        never bumps unread counts, and never creates a Feed/notification row.
-        """
-        frame = {
-            "id": None, "chat_id": chat_id, "seq": None,
-            "type": "chat_renamed",
-            "payload": {"chat_id": int(chat_id), "title": str(title)},
-            "created_at": time.time(),
-        }
-        for c in self.store.chats_list(user_id, include_internal=True):
-            cid = c["id"]
-            if self.hub.count(cid) > 0:
-                self.hub.publish(cid, {**frame, "chat_id": cid})
 
     # -- turns --------------------------------------------------------------------
 
@@ -141,18 +98,59 @@ class Engine(ProjectSupervisor):
         qid = (qid if isinstance(qid, int) and not isinstance(qid, bool)
                and qid > 0 else None)
         item = None
+        refusal = None
+        refused_queued = False
         with self._lock:
             if chat_id in self._busy:
                 if qid is None:
                     self._qid += 1
                     qid = self._qid
-                item = {"qid": qid, "user_id": user_id,
-                        "text": text, "source": source, "label": label,
-                        "attachments": atts, "note": note}
-                self._queue.setdefault(chat_id, []).append(item)
+                # #97 (Codex P2 on #110): a message arriving while the
+                # fence is active is refused now, not queued -- a queued
+                # message would vanish on restart with no refusal, or
+                # run once the fence lifts despite being submitted during
+                # the refusal window. Anything admitted just before the
+                # fence was set is refused when its turn starts (_release).
+                refusal = self._fence_refusal()
+                if refusal is None:
+                    item = {"qid": qid, "user_id": user_id,
+                            "text": text, "source": source, "label": label,
+                            "attachments": atts, "note": note}
+                    self._queue.setdefault(chat_id, []).append(item)
+                else:
+                    refused_queued = True
             else:
-                self._busy.add(chat_id)
-                self._stops[chat_id] = threading.Event()
+                # #110 review (round 3): check the fence BEFORE claiming
+                # the chat busy, so both admission paths refuse
+                # symmetrically. The idle path used to claim busy, enter
+                # the turn machinery, and only then be refused by the
+                # echo-row write -- a window where the chat appeared busy
+                # for a message that never ran, and an engine-sourced
+                # turn (cron, heartbeat, nightly review) had already
+                # opened its side effects by then. The cron watcher still
+                # closes the run row (_watch_cron_run: a turn that never
+                # runs reads as silent, not stuck), but the refusal now
+                # happens before any of it.
+                refusal = self._fence_refusal()
+                if refusal is None:
+                    self._busy.add(chat_id)
+                    self._stops[chat_id] = threading.Event()
+        if refusal is not None:
+            # #110 review (CodeQL 61): no chat id in this log line -- it is
+            # a user-supplied path value and CodeQL flags any user-controlled
+            # value in a log call. (Codex P2): mark a queued-message
+            # refusal, so the client retires only that message's optimistic
+            # row and leaves the running turn's busy flag and stream alone.
+            # An idle-path refusal carries no queued flag: no turn is
+            # running, so the client clears busy and the stream.
+            log.info("queued message refused by write fence"
+                     if refused_queued else "turn refused by write fence")
+            try:
+                self.emit_write_fenced(chat_id, refusal, qid=qid,
+                                       queued=refused_queued)
+            except Exception:  # the hub must not strand the chat
+                log.exception("could not deliver fence refusal")
+            return
         if item is not None:
             payload = {"qid": item["qid"], "text": item["text"]}
             if atts:
@@ -176,12 +174,28 @@ class Engine(ProjectSupervisor):
         """
         try:
             self._start_turn(user_id, chat_id, text, chat, **kw)
+        except WriteFencedError as exc:
+            # #97: the echo row itself was refused; report transiently,
+            # not as a stored error (same fenced append, same silent death).
+            # #110 review (CodeQL 62): no chat id in this log line, as above.
+            log.info("turn refused by write fence")
+            try:
+                self.emit_write_fenced(chat_id, exc, qid=kw.get("qid"))
+            except Exception:  # the hub must not strand the chat
+                log.exception("could not deliver fence refusal")
+            self._release(chat_id)
         except Exception:  # noqa: BLE001 - any start failure must unclaim
             log.exception("turn failed to start")
             try:
                 self.emit(chat_id, "error",
                           {"text": "That message could not be started. "
                                    "Nothing ran; send it again."})
+            except WriteFencedError as exc:
+                # The fence refused the error report itself: go transient.
+                try:
+                    self.emit_write_fenced(chat_id, exc, qid=kw.get("qid"))
+                except Exception:  # the hub must not strand the chat
+                    log.exception("could not deliver fence refusal")
             except Exception:  # noqa: BLE001 - the store is what failed
                 pass
             self._release(chat_id)
@@ -213,6 +227,12 @@ class Engine(ProjectSupervisor):
             payload["qid"] = qid
         if attachments:
             payload["attachments"] = attachments
+        # #110 review, round 4: re-check the fence before the echo-row
+        # emit -- the fence may have been set after the submit-time
+        # check. The echo-row write would refuse anyway; this keeps the
+        # refusal at the turn boundary.
+        if (refusal := self._fence_refusal()) is not None:
+            raise refusal
         self.emit(chat_id, "user_message", payload)
         if source == "user" and chat["title"] == "New chat":
             # gh #45: an attachment-only turn has no first line to name
@@ -356,15 +376,22 @@ class Engine(ProjectSupervisor):
                   label: str | None = None) -> None:
         from agentcore.loop import run_turn
         cfg = self._cfg(user_id)
+        if source != "user":
+            # gh #99: a turn the engine starts on its own (a scheduled
+            # task, a check-in, a nightly review) runs on the subagent
+            # endpoint and never silently falls back to the interactive
+            # slot; a down subagent endpoint defers the job instead.
+            from agentcore.loop import subagent_cfg
+            cfg = subagent_cfg(cfg, allow_main_fallback=False)
         cfg["_stop"] = self._stops.get(chat_id)
         # A turn the person started has the model first; everything the
         # engine starts on its own (a scheduled task, a check-in, a project
         # report) yields to it. Subagents inherit this through the cfg.
         cfg["_priority"] = "user" if source == "user" else "background"
         if not cfg["base_url"] or not cfg["model"]:
-            self.emit(chat_id, "error",
-                      {"text": "set the LLM base URL and model in Settings"})
-            self._release(chat_id)
+            # #110 r6: the report runs before the main try/finally.
+            self._fail_turn_before_loop(
+                chat_id, "set the LLM base URL and model in Settings")
             return
         if cfg.get("vision", "auto") not in (False, "off", "on"):
             # gh #6: the cheap capability probe for vision "auto". The
@@ -381,9 +408,8 @@ class Engine(ProjectSupervisor):
         try:
             self.manager.ensure(user_id)
         except Exception as exc:  # noqa: BLE001 - surface sandbox failure
-            self.emit(chat_id, "error",
-                      {"text": f"The sandbox could not start: {exc}"[:300]})
-            self._release(chat_id)
+            self._fail_turn_before_loop(
+                chat_id, f"The sandbox could not start: {exc}"[:300])
             return
         if attachments:
             self._copy_to_sandbox(user_id, chat_id, attachments)
@@ -399,6 +425,12 @@ class Engine(ProjectSupervisor):
             self._surface_done(user_id, chat_id, source, seq0)
             if source == "engine":
                 self._after_engine_turn(user_id, chat_id, label, seq0)
+        except llm_gate.Preempted:
+            # gh #99: a live user request took the slot; the turn ends
+            # silently and its job retries on its own schedule. Not an
+            # error, not a Stop: no error event, no notification.
+            log.info("background turn preempted for a live user request "
+                     "(chat=%s)", chat_id)
         except Exception as exc:  # noqa: BLE001 - report every failure
             from agentcore import errtext
             from agentcore.client import LLMError
@@ -409,7 +441,16 @@ class Engine(ProjectSupervisor):
             else:
                 log.exception("turn failed")
             said = errtext.explain(exc, cfg.get("base_url"))
-            self.emit(chat_id, "error", {"text": said})
+            # #110 review, round 8 (Codex P2): the stored error report
+            # must go through the transient fallback -- a fence that
+            # activated mid-turn makes the plain emit raise
+            # WriteFencedError itself, so no terminal or write_fenced
+            # frame ever reached the browser and the turn looked busy
+            # forever (the claim still released in the finally below).
+            # _emit_error_or_fenced keeps the stored report when
+            # writes are allowed and falls back to the transient frame
+            # when they are fenced, exactly as the pre-loop path does.
+            self._emit_error_or_fenced(chat_id, said)
             if source == "engine" and not self._is_internal_chat(user_id, chat_id) \
                     and label != "Scheduled task":
                 # #38 / #42: failures on internal background channels stay
@@ -452,9 +493,10 @@ class Engine(ProjectSupervisor):
                                        [:120])
             except Exception as exc:  # noqa: BLE001 - degrade loudly
                 log.exception("attachment copy failed")
-                self.emit(chat_id, "error",
-                          {"text": "attachment copy to sandbox failed: "
-                                   f"{exc!r}"[:200]})
+                # #110 r6: a fenced report here used to strand the chat.
+                self._emit_error_or_fenced(
+                    chat_id, "attachment copy to sandbox failed: "
+                             f"{exc!r}"[:200])
 
 
     def _release(self, chat_id: int) -> None:
@@ -477,6 +519,19 @@ class Engine(ProjectSupervisor):
         if chat is None:
             self._release(chat_id)
             return
+        # #110 review, round 4: re-check the fence when the queued
+        # message dequeues -- the echo-row write would refuse it too,
+        # but this keeps the refusal marked queued and does not depend
+        # on the append path. A lifted fence lets the turn run. Runs
+        # before the paused branch, whose stored error would itself be
+        # refused while fenced.
+        refusal = self._fence_refusal()
+        if refusal is not None:
+            try:
+                self.emit_write_fenced(chat_id, refusal, qid=nxt["qid"], queued=True)
+            except Exception:  # the hub must not strand the chat
+                log.exception("could not deliver fence refusal")
+            return self._release(chat_id)
         if self.store.paused(nxt["user_id"]):
             # gh #39: paused mid-turn - queued messages do not run.
             self.emit(chat_id, "unqueued", {"qid": nxt["qid"]})
@@ -759,190 +814,64 @@ class Engine(ProjectSupervisor):
             raise StoreError("a project runs unattended, so an approval "
                              "is a standing permission: choose Allow "
                              "always, or Deny")
-        self.store.approvals_set(approval_id, decision)
         # gh #61: a needs_you Feed row names this approval. Decided
         # anywhere -- the Approvals tab or the chat's own card -- the row
         # is resolved too, and must stop counting as something to look
         # at. It stays in the list as history; only its unread state
-        # clears.
-        self.store.feed_mark_seen_ref(user_id, approval_id)
+        # clears. #110 review, round 9 (Codex P2): the decision and the
+        # Feed seen-mark are one handoff, settled in a single transaction
+        # by approvals_resolve. Two separate writes used to let a
+        # fence land between them: the decision committed, the Feed
+        # mark raised, and the waiting slot was never signaled -- the
+        # turn stayed blocked in gate() while a retry failed with
+        # "approval already resolved". Now either the whole handoff
+        # commits and the slot below is signaled, or the whole write
+        # is refused and the approval stays pending for a retry.
+        self.store.approvals_resolve(user_id, approval_id, decision)
+        # #110 review, round 9 (Codex P2): hand the committed decision
+        # to the waiting slot FIRST, before any post-commit write the
+        # fence can refuse. The decision is durable now; the emit and
+        # the project note below both store rows, so a fence landing
+        # after the commit used to raise out of here with the turn
+        # still blocked in gate(). Signaling first means the turn
+        # proceeds even when those ancillary writes are refused.
         with self._lock:
             slot = self._pending.pop(approval_id, None)
-        if row["chat_id"]:
-            self.emit(row["chat_id"], "approval_resolved",
-                      {"approval_id": approval_id, "decision": decision})
         if slot:
             slot["decision"] = {"secret": secret} if capture and secret else decision
             slot["event"].set()
+        if row["chat_id"]:
+            try:
+                self.emit(row["chat_id"], "approval_resolved",
+                          {"approval_id": approval_id, "decision": decision})
+            except WriteFencedError:
+                # Round 6/8 precedent (_emit_error_or_fenced): a
+                # notification that cannot be stored while fenced is
+                # delivered transiently instead of failing a decision
+                # that already landed -- otherwise the caller gets a
+                # 503 and a retry fails "approval already resolved".
+                try:
+                    self.hub.publish(
+                        row["chat_id"],
+                        {"id": None, "chat_id": row["chat_id"],
+                         "seq": None, "type": "approval_resolved",
+                         "payload": {"approval_id": approval_id,
+                                     "decision": decision},
+                         "created_at": time.time()})
+                except Exception:  # noqa: BLE001 - the hub must not
+                    # strand a landed decision
+                    log.exception("could not deliver approval_resolved")
         if proj is not None:
-            self._tell_project(proj, row, decision)
-
-    # -- cron loop ---------------------------------------------------------------------
-
-    def fire_cron(self, uid, cron, triggered_by="scheduler"):
-        """Fire one cron occurrence: recorded, engine-sourced, watched.
-
-        gh #69 run history: the cron_runs row opens 'running' and
-        the watcher thread closes it with what actually happened.
-        Returns the assistant chat the turn runs in.
-        """
-        chat_id = (self.store.internal_channel(uid, "Scheduled tasks")
-                   if hasattr(self.store, "internal_channel")
-                   else self.store.assistant_chat(uid))
-        # gh #53: the digest may only carry what this cron turn
-        # stores - capture the tip before submitting.
-        seq0 = self.store.events_last_seq(chat_id)
-        run_id = self.store.cron_run_start(cron["id"], uid, triggered_by)
-        settings = self.store.settings_get(uid)
-        if not settings.get("base_url") or not settings.get("model"):
-            # gh #12: no model, no turn. Submitting anyway wrote the same
-            # error into the chat every hour for days; this is one outcome.
-            self.store.cron_run_finish(run_id, "misconfigured")
-            self._cron_outcome(uid, cron, "misconfigured")
-            return chat_id
-        try:
-            self.submit_user_message(uid, chat_id, cron["prompt"],
-                                     source="engine",
-                                     label="Scheduled task")
-        except Exception:  # noqa: BLE001 - gh #90: a submit that raises
-            # must not leave the run row 'running' forever (no watcher
-            # was started); the turn never ran, so this is a task error.
-            log.exception("cron submit failed")
             try:
-                self.store.cron_run_finish(run_id, "error")
-                self._cron_outcome(uid, cron, "error")
-            except Exception:  # noqa: BLE001 - never mask the submit failure
-                log.exception("could not close failed cron run")
-            return chat_id
-        threading.Thread(target=self._watch_cron_run,
-                         args=(uid, chat_id, seq0, run_id, cron),
-                         daemon=True).start()
-        return chat_id
-
-    _CRON_WHY = {"misconfigured": "this account has no model set (Settings)",
-                 "timeout": "its turn was still running when its time ran out",
-                 "error": "its turn ended in an error"}
-
-    @staticmethod
-    def _cron_name(cron):
-        """The task's name for a notification: its prompt's first line,
-        cut at a word boundary (gh #90: never truncated mid-word)."""
-        prompt = " ".join(str(cron.get("prompt") or "").split())
-        if len(prompt) <= 80:
-            return prompt
-        cut = prompt[:80].rsplit(" ", 1)[0]
-        return (cut or prompt[:80]) + "…"
-
-    def _cron_outcome(self, uid, cron, status, detail=None):
-        """gh #12: record a run's outcome on the task (backoff, auto-off) and
-        tell its owner once on the first failure and once when it turns off.
-
-        gh #90: 'unreachable' is recorded and backed off but never
-        notified — the endpoint is down, not the task, and there is
-        nothing for the owner to fix. ``detail`` is the last error text,
-        carried into the notification so the owner can see what failed.
-        """
-        if cron is None:
-            return
-        r = self.store.cron_outcome(cron["id"], status, limit=config.CRON_FAIL_LIMIT,
-                                    backoff_max=config.CRON_BACKOFF_MAX_S)
-        if not r:
-            return
-        if status == "unreachable":
-            return
-        if status not in self._CRON_WHY:
-            return
-        name = self._cron_name(cron)
-        why = self._CRON_WHY[status]
-        err = f" Last error: {detail[:200]}" if detail else ""
-        if r["disabled"]:
-            self.notify_human(uid, "Scheduled task turned off",
-                              f"\u201c{name}\u201d (task #{cron['id']}) failed {r['failures']} times in a row "
-                              f"({why}).{err} It is off now. Turn it back on in Settings "
-                              "under Scheduled once that is fixed.")
-        elif r["failures"] == 1:
-            self.notify_human(uid, "Scheduled task failed",
-                              f"\u201c{name}\u201d (task #{cron['id']}) failed ({why}).{err} It will try again, "
-                              "waiting longer after each failure, and turns itself off "
-                              f"after {config.CRON_FAIL_LIMIT} failures in a row.")
-
-    def _watch_cron_run(self, uid, chat_id, seq0, run_id, cron=None):
-        """Close one cron run row when its turn ends (gh #69).
-
-        The status is the honest outcome: timeout (still busy when
-        CRON_WAIT_S expires — gh #53, no digest is harvested from a
-        half-finished turn), error, silent (the turn said nothing,
-        gh #43), or ok — which alone also posts the quiet digest.
-        """
-        deadline = time.time() + config.CRON_WAIT_S
-        while self.is_busy(chat_id) and time.time() < deadline:
-            time.sleep(0.2)
-        if self.is_busy(chat_id):
-            self.store.cron_run_finish(run_id, "timeout")
-            self._cron_outcome(uid, cron, "timeout")
-            return
-        evs = self.store.events_after(chat_id, seq0)
-        errs = [e for e in evs if e.get("type") == "error"]
-        if errs:
-            # gh #90: an endpoint-down turn is 'unreachable', not a task
-            # failure — it backs off without counting toward the fail
-            # limit. Any other error carries its text into the notice.
-            from agentcore import errtext
-            text = str((errs[0].get("payload") or {}).get("text") or "")
-            if errtext.is_endpoint_down(text):
-                self.store.cron_run_finish(run_id, "unreachable")
-                self._cron_outcome(uid, cron, "unreachable")
-                return
-            self.store.cron_run_finish(run_id, "error")
-            self._cron_outcome(uid, cron, "error", detail=text)
-            return
-        from .nightly import _digest_text
-        verdict, text = _parse_notify(_digest_text(evs))
-        if not text:
-            self.store.cron_run_finish(run_id, "silent")
-            self._cron_outcome(uid, cron, "silent")
-            return
-        self.store.cron_run_finish(run_id, "ok")
-        self._cron_outcome(uid, cron, "ok")
-        if verdict not in ("feed", "urgent"):
-            return                     # #38: routine cron stays silent unless explicitly escalated
-        feed_post(uid, "digest", "Cron summary", text[:200],
-                  chat_id=chat_id, important=verdict == "urgent")
-
-    def cron_loop(self, stop: threading.Event) -> None:
-        while not stop.wait(config.CRON_TICK_S):
-            if not config.CRON_ENABLED:
-                continue
-            try:
-                # gh #90: close run rows whose watcher died with an old
-                # process (a daemon thread cannot finish them), so no run
-                # stays 'running' forever. A row is only stale once its
-                # watcher would have finished: CRON_WAIT_S plus grace.
-                # Duck-typed like internal_channel: minimal stores (the
-                # scripted fake in tests/test_cron_audit.py) need not
-                # implement the sweep.
-                sweep = getattr(self.store, "cron_runs_close_stale", None)
-                if sweep is not None:
-                    sweep(config.CRON_WAIT_S + 300)
-                for cron in self.store.crons_due(time.time()):
-                    # gh #39: a paused user's due occurrence is skipped
-                    # (next_run still advances, so unpausing does not
-                    # replay a backlog of missed runs at once).
-                    self.store.cron_mark_run(cron["id"], cron["cron"])
-                    if cron.get("once"):
-                        # gh #11: a one-off fires this once (also when it
-                        # came due while the server was down), then is off
-                        self.store.cron_update(cron["user_id"], cron["id"],
-                                               active=False)
-                    if self.store.paused(cron["user_id"]):
-                        continue
-                    self.fire_cron(cron["user_id"], cron)
-            except Exception:  # noqa: BLE001 - loop must not die
-                log.exception("cron pass failed")
-
-    def nightly_loop(self, stop: threading.Event) -> None:
-        from . import nightly as _nightly
-        _nightly.nightly_loop(stop)
+                self._tell_project(proj, row, decision)
+            except WriteFencedError as exc:
+                # Same: the grant/decision is durable, and a fenced
+                # project note must not fail the call. The project
+                # re-checks on its own schedule and sees the grant
+                # (or re-gates on a denial), so this is a delay, not
+                # a loss.
+                log.warning("approval %s: project note fenced (%s)",
+                            approval_id, exc)
 
     # -- sandbox lifecycle (gh #39) -----------------------------------------------------
 

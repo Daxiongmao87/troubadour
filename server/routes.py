@@ -14,7 +14,7 @@ from agentcore import prompts, skills as skills_mod
 from . import config, feed_posts, research, security, uploads
 from .auth import user_from_request
 from .deps import engine, manager, store, vault
-from .db import StoreError
+from .db import StoreError, WriteFencedError
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger("troubadour.routes")
@@ -32,6 +32,18 @@ INLINE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 def _err(status: int, detail: str):
     return JSONResponse({"detail": detail}, status_code=status)
+
+
+def _err_or_raise(exc: Exception, status: int):
+    """Answer ``status`` for ``exc`` -- unless it is a fence refusal (#97).
+
+    A WriteFencedError must reach the app-level handler that answers
+    503 with Retry-After; the routes that catch bare Exception around
+    their Store write would otherwise swallow it into a 404/400.
+    """
+    if isinstance(exc, WriteFencedError):
+        raise exc
+    return _err(status, str(exc))
 
 
 @router.post("/greeting")
@@ -313,7 +325,7 @@ def chat_delete(chat_id: int, request: Request):
     try:
         store.chat_delete(user["id"], chat_id)
     except Exception as exc:
-        return _err(404, str(exc))
+        return _err_or_raise(exc, 404)
     return {"ok": True}
 
 
@@ -326,7 +338,7 @@ def chat_rename(chat_id: int, body: dict, request: Request):
     try:
         return store.chat_rename(user["id"], chat_id, title)
     except Exception as exc:
-        return _err(404, str(exc))
+        return _err_or_raise(exc, 404)
 
 
 @router.post("/chats/{chat_id}/stop")
@@ -394,7 +406,7 @@ def goal_patch(goal_id: int, body: dict, request: Request):
                           title=body.get("title") if "title" in body
                           else None)
     except Exception as exc:
-        return _err(404, str(exc))
+        return _err_or_raise(exc, 404)
     return {"ok": True}
 
 
@@ -404,7 +416,7 @@ def goal_delete(goal_id: int, request: Request):
     try:
         store.goal_delete(user["id"], goal_id)
     except Exception as exc:
-        return _err(404, str(exc))
+        return _err_or_raise(exc, 404)
     return {"ok": True}
 
 
@@ -590,7 +602,7 @@ def idea_delete(idea_id: int, request: Request):
     try:
         store.idea_delete(user["id"], idea_id)
     except Exception as exc:
-        return _err(404, str(exc))
+        return _err_or_raise(exc, 404)
     return {"ok": True}
 
 
@@ -612,10 +624,7 @@ def idea_patch(idea_id: int, body: dict, request: Request):
             return _err(404, msg)
         return _err(400, msg)
     except Exception as exc:
-        msg = str(exc)
-        if "not found" in msg:
-            return _err(404, msg)
-        return _err(400, msg)
+        return _err_or_raise(exc, 404 if "not found" in str(exc) else 400)
     return {"ok": True}
 
 
@@ -635,7 +644,7 @@ def cron_add(body: dict, request: Request):
                                      active=body.get("active", True),
                                      once=bool(body.get("once")))}
     except Exception as exc:
-        return _err(400, str(exc))
+        return _err_or_raise(exc, 400)
 
 
 @router.delete("/crons/{cron_id}")
@@ -644,7 +653,7 @@ def cron_delete(cron_id: int, request: Request):
     try:
         store.cron_delete(user["id"], cron_id)
     except Exception as exc:
-        return _err(404, str(exc))
+        return _err_or_raise(exc, 404)
     return {"ok": True}
 
 
@@ -664,10 +673,7 @@ def _cron_patch(cron_id: int, body: dict, request: Request):
                           cron=body.get("cron") if "cron" in body else None,
                           active=body.get("active") if "active" in body else None)
     except Exception as exc:
-        msg = str(exc)
-        if "not found" in msg:
-            return _err(404, msg)
-        return _err(400, msg)
+        return _err_or_raise(exc, 404 if "not found" in str(exc) else 400)
     # gh #74: answer with the stored row so the settings list patches
     # in place (next_run is server truth) instead of refetching.
     return next((c for c in store.cron_list(user["id"])
@@ -778,7 +784,7 @@ def memory_put(name: str, body: dict, request: Request):
     try:
         store.memory_write(user["id"], name.upper(), body.get("text", ""))
     except Exception as exc:
-        return _err(400, str(exc))
+        return _err_or_raise(exc, 400)
     return {"ok": True}
 
 
@@ -831,7 +837,7 @@ def skill_delete(skill_id: str, request: Request):
     try:
         store.skills_delete(user["id"], skill_id)
     except Exception as exc:
-        return _err(404, str(exc))
+        return _err_or_raise(exc, 404)
     # gh #46: the filesystem is the truth -- without the unlink the
     # very next sync resurrects the deleted skill.
     safe = re.sub(r"[^A-Za-z0-9._-]", "", skill_id or "")
@@ -870,7 +876,7 @@ def approval_resolve(approval_id: int, body: dict, request: Request):
     except LookupError:
         return _err(404, "approval not found")
     except Exception as exc:
-        return _err(400, str(exc))
+        return _err_or_raise(exc, 400)
     return {"ok": True}
 
 

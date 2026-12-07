@@ -34,6 +34,7 @@ import re
 import threading
 import time
 
+from agentcore import llm_gate
 from . import acceptance, account_jobs, config, project_attention, project_brief, quiet, work_cycle_engine
 from .feed import feed_post
 
@@ -268,6 +269,7 @@ class ProjectSupervisor:
         accepted or reviewed ledger.
         """
         pid, uid, chat_id = row["id"], row["user_id"], row["chat_id"]
+        preempted = False
         try:
             p = self.store.project_get(pid)
             if p is None or p["status"] in ("cancelled", "done",
@@ -279,7 +281,12 @@ class ProjectSupervisor:
                     pid, {"status": "review", "review_reason": "cap",
                           "next_check_at": 0, "notified_at": 0})
                 return
-            cfg = self._cfg(uid)
+            # gh #99 (overlaps #80 cause 1): a worker turn runs on the
+            # subagent endpoint and never silently falls back to the
+            # interactive slot; a down subagent endpoint defers the
+            # check instead of spending main-chat capacity.
+            from agentcore.loop import subagent_cfg
+            cfg = subagent_cfg(self._cfg(uid), allow_main_fallback=False)
             if not cfg["base_url"] or not cfg["model"]:
                 self._project_fail(p, "set the LLM base URL and model "
                                       "in Settings")
@@ -330,13 +337,23 @@ class ProjectSupervisor:
                     over.set()
                     stop_ev.set()
 
-            run_turn(uid, chat_id, prompt, store=self.store,
-                     sandbox=self.manager, cfg=cfg, emit=emit,
-                     gate=lambda tool, cls, args, purpose:
-                     "allow_once" if tool in ("project.brief.write", "project.todo_report") else
-                     self._project_gate(uid, chat_id, tool, cls, args,
-                                        purpose, blocked))
-            if over.is_set() and (self.store.project_get(pid) or {}).get(
+            try:
+                run_turn(uid, chat_id, prompt, store=self.store,
+                         sandbox=self.manager, cfg=cfg, emit=emit,
+                         gate=lambda tool, cls, args, purpose:
+                         "allow_once" if tool in ("project.brief.write", "project.todo_report") else
+                         self._project_gate(uid, chat_id, tool, cls, args,
+                                            purpose, blocked))
+            except llm_gate.Preempted:
+                # gh #99: a live user request took the slot. Not a
+                # failure and not a Stop: no error event, and the
+                # turn is requeued at the front of the queue below.
+                # Completed tool results stay stored; the re-run
+                # resumes from them.
+                preempted = True
+                log.info("project %s turn preempted for a live user "
+                         "request", pid)
+            if not preempted and over.is_set() and (self.store.project_get(pid) or {}).get(
                     "status") not in ("cancelled", "done",
                                     "stakeholder_review"):
                 # the harness's own words, not the worker's: marked so the
@@ -357,6 +374,8 @@ class ProjectSupervisor:
         finally:
             try:
                 self._finish_project(row, seq0, blocked)
+                if preempted:
+                    self._requeue_preempted(row)
             finally:
                 broker = getattr(self.manager, "desktop_broker", None)
                 if broker is not None:
@@ -371,6 +390,26 @@ class ProjectSupervisor:
                 self._project_notify(pid)
             except Exception:  # noqa: BLE001 - the loop retries
                 log.exception("project review notice failed")
+
+    def _requeue_preempted(self, row: dict) -> None:
+        """gh #99: a preempted turn goes back to the front of the queue.
+
+        The turn produced no verdict, so it does not consume one of the
+        stint's checks; its next check is due now, not on the backoff
+        ladder. Completed tool results stay stored, so the re-run
+        resumes from them. The settle is conditional on the project
+        still running: a stop, accept or review that landed meanwhile
+        wins, and a late requeue never revives it.
+        """
+        pid = row["id"]
+        cur = self.store.project_get(pid)
+        if cur is None or cur["status"] not in ("queued", "running"):
+            return
+        self.store.project_settle(pid, {
+            "checks": max(0, (cur["checks"] or 0) - 1),
+            "stint_checks": max(0, (cur["stint_checks"] or 0) - 1),
+            "next_check_at": 0,
+        })
 
     def _project_fail(self, p: dict, error: str) -> None:
         """The infrastructure could not run the project (gh #72).
@@ -763,8 +802,10 @@ class ProjectSupervisor:
         from agentcore import client
         from agentcore.loop import subagent_cfg
         detail = acceptance.evidence_detail(matched)
-        objection = acceptance.read(client.chat, subagent_cfg(self._cfg(uid)),
-                                    row, detail)
+        objection = acceptance.read(
+            client.chat, subagent_cfg(self._cfg(uid),
+                                      allow_main_fallback=False),
+            row, detail)
         prior = row.get("audit_objection") or ""
         cyc_open = self.store.cycle_latest(pid)
         if objection and cyc_open is not None:

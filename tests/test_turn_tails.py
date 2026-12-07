@@ -193,11 +193,21 @@ def _broad(handler) -> bool:
 
 
 def _writes_error(handler) -> bool:
+    # A literal "error" emit, or the fence-aware reporter
+    # ``_emit_error_or_fenced`` (server/engine_events.py): a stored
+    # ``error`` row when writes are allowed, a transient ``write_fenced``
+    # frame when the fence refuses the store write. Either way the
+    # failed turn is reported, never silently swallowed.
     for node in ast.walk(handler):
-        if isinstance(node, ast.Call) and any(
-                isinstance(a, ast.Constant) and a.value == "error"
-                for a in node.args):
-            return True
+        if isinstance(node, ast.Call):
+            f = node.func
+            called = (f.id if isinstance(f, ast.Name)
+                      else f.attr if isinstance(f, ast.Attribute) else None)
+            if called == "_emit_error_or_fenced":
+                return True
+            if any(isinstance(a, ast.Constant) and a.value == "error"
+                   for a in node.args):
+                return True
     return False
 
 
@@ -245,11 +255,16 @@ def part_c() -> None:
         "    try:\n"
         "        run_turn(3)\n"
         "    except ValueError:\n"
-        "        emit('error', {})\n")
+        "        emit('error', {})\n"
+        "def fenced():\n"
+        "    try:\n"
+        "        run_turn(4)\n"
+        "    except Exception as exc:\n"
+        "        self._emit_error_or_fenced(1, 'boom')\n")
     got = scan_call_sites(planted)
     check("C0 control: the call-site scan tells guarded from unguarded",
           got == [("guarded", 3, True), ("bare", 7, False),
-                  ("narrow", 10, False)], str(got))
+                  ("narrow", 10, False), ("fenced", 15, True)], str(got))
 
     sites = []
     for top in ("server", "agentcore"):

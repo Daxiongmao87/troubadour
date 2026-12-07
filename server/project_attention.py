@@ -2,7 +2,7 @@
 
 import json
 
-from agentcore import client
+from agentcore import client, llm_gate
 from agentcore.loop import subagent_cfg
 from . import config
 
@@ -15,7 +15,10 @@ def decide(cfg, project):
     # here — reasoning models exhaust small output caps before emitting JSON.
     # Inherit the configured LLM timeout and let the endpoint apply its own
     # supported output capacity; strict schema validation below bounds output.
-    settings = dict(subagent_cfg(cfg), _single_attempt=True)
+    # gh #99: autonomous attention runs on the subagent endpoint and never
+    # silently falls back to the interactive slot.
+    settings = dict(subagent_cfg(cfg, allow_main_fallback=False),
+                    _single_attempt=True)
     if not settings.get("timeout"):
         settings["timeout"] = config.LLM_TIMEOUT_S
     context = {key: project[key] for key in
@@ -32,7 +35,11 @@ def decide(cfg, project):
             {"role": "user", "content": json.dumps(context)},
         ])
         result = json.loads(response.get("content") or "")
-    except (client.LLMError, KeyError, TypeError, ValueError):
+    except (client.LLMError, llm_gate.Preempted, KeyError, TypeError,
+            ValueError):
+        # gh #99: preemption is not a failure and not a verdict -- the
+        # check simply did not happen; staying silent this time leaves
+        # the next stint end to decide again.
         return None
     if not isinstance(result, dict) or result.get("notify") is not True:
         return None

@@ -208,7 +208,13 @@ class InvitesMixin:
             )
             if not ok:
                 raise StoreError(why)
-            uid = self.create_user(email, password)
+            # #110 review, round 5 (Codex P2): one transaction for the
+            # whole composition -- user, anchor chat and invite use.
+            # create_user commits on its own by default, so a fence
+            # set after that commit used to make the nested
+            # _insert_chat refuse on an already-durable account; with
+            # _commit=False the single commit below settles all three.
+            uid = self.create_user(email, password, _commit=False)
             self._conn.execute(
                 "UPDATE invites SET uses = uses + 1, used_by = ?, used_at = ? "
                 "WHERE id = ?",

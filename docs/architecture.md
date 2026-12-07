@@ -52,6 +52,28 @@ container per account.
 5. Approved calls run in the account's sandbox through `docker exec`; the result
    is appended as a `tool_result` event and the loop continues until the model
    stops calling tools.
+6. Two kinds of frame never enter the log at all (`engine._TRANSIENT`): stream
+   deltas and queue frames, which are pure paint, and the two "something
+   changed" notices -- `identity_updated` and `chat_renamed`. Because they are
+   never stored, a reload or a reconnect replays no copy of them, so each needs
+   its own fan-out and its own recovery. `server/fanout.py` decides WHO a frame
+   is addressed to: a frame that describes the account (what the agent is
+   called, what it looks like) goes to every chat of that chat's owner that has
+   a live socket, not to the chat where the agent happened to change it
+   (`#65`); the owner is read from the stored chat row, never asserted by the
+   caller, so a frame cannot cross tenants. Fan-out alone is still one-shot --
+   a surface that was offline at that instant misses it for good -- so the
+   shell's 8-second poll re-reads `/api/me` and repaints only on a difference,
+   which makes the header self-healing rather than lucky. The poll skips an
+   answer the service worker served from the device's saved copy
+   (`X-TB-Offline`): that copy is the identity as of the last reachable
+   moment, so painting it would move a correct header backward.
+   **Operator note:** the hub is in-process, so user-wide fan-out reaches only
+   the sockets registered in the process that emitted the frame. Under several
+   uvicorn workers, or several instances behind separate hubs, a tab attached
+   to another worker is not reached by the broadcast and heals on the next
+   poll instead (within 8 s) -- that is the per-process limit, not a
+   regression. A user-wide bus would be the fix and is not implemented.
 
 ## The sandbox
 
@@ -227,6 +249,69 @@ service restart, `/healthz` verification, and automatic git + database rollback
 on failure with redacted state/logs. Unsupported installations receive safe
 manual update instructions instead of attempting an in-place mutation.
 
+Write fence (#97): before the backup, the updater sets a fence
+(`<update_dir>/write-fence.json`: job id, start, bound, child pid) and drains
+in-flight writers with a bounded `BEGIN IMMEDIATE`, so no write acknowledged
+before the snapshot can be reverted by a rollback. While the fence is active
+every `Store` write method (all 110, via the `_rolls_back` choke point)
+refuses with `WriteFencedError` -- never applied, never spooled -- and the
+HTTP edge answers 503 with `Retry-After`. Admission and draining share one
+synchronization, the SQLite write lock itself (the drain runs in a separate
+process, so no in-process lock can reach it): each write takes the store
+lock, opens its write transaction with `BEGIN IMMEDIATE`, and re-checks the
+fence once that transaction is held. A fence set after the first check but
+before the `BEGIN` is caught by the re-check; a fence set after the `BEGIN`
+leaves the drain waiting on the write until it commits, so the snapshot
+includes it. Either a write commits before the snapshot or it refuses --
+never after it. Known limitation (#110 review, round 5): the unconditional
+`BEGIN IMMEDIATE` means a decorated method that ends up only reading (a
+guard-clause early return) now takes the RESERVED lock and can die
+`database is locked` where it previously succeeded as a read. In practice
+the window does not exist outside an update: the migration subprocess
+holds the write lock only while the fence is active, when every Store
+write is refused at the pre-check and never reaches the `BEGIN`, and the
+drain is 60 s bounded and also runs fenced. Deferring the `BEGIN` to the
+first write would reopen the admission race above, so the lock profile is
+accepted as a documented trade-off, pinned by
+`test_decorated_early_return_under_contention`. A chat message refused by the fence is reported back over
+the WebSocket as a transient `write_fenced` frame (never stored: a stored
+error event would call the same fenced append and die silently), and
+read-only authentication keeps working while fenced: `session_user`
+skips the incidental `last_seen` refresh (and the expired-session reap)
+instead of failing the request, retrying the touch once the fence lifts.
+A message that arrives while the fence is active is refused at once, not
+queued: a queued message would vanish on a service restart with no
+refusal, or run once the fence lifts despite being submitted during the
+refusal window. A message admitted just before the fence was set is
+refused when its turn starts -- the queue drain re-checks the fence at
+dequeue, and the turn start re-checks it before the echo row -- but if
+the fence has already lifted by then the turn runs: that message was
+submitted before the fence existed, so it was never in the refusal
+window, and the update is complete or rolled back. A durable spool-and-replay queue across a server restart
+(ordering, conflicts, expiry) was judged a larger build than the
+guarantee needs.
+The bound is 20 minutes (dependencies 300 s + migrations 120 s + Android
+build 600 s + restart 60 s + health 30 s + margin), one constant
+(`WRITE_FENCE_MAX_MINUTES`) shared by the enforcer and the Settings screen,
+which states the pause before the owner clicks Update. The fence releases
+after the health check passes, or after rollback completes on failure;
+a SIGKILLed child leaves a fence that goes stale as soon as its pid is gone,
+and the TTL bounds it even if the pid were reused. An unreadable fence
+file fails closed: it is treated as active until its mtime plus the TTL,
+so a corrupt file can never silently re-admit writes. The health wait is
+capped to the fence's remaining lifetime (less a reserve for the rollback),
+and a rollback whose fence has already expired does not restore the
+snapshot: writes acknowledged after expiry stay live for manual recovery
+instead of being reverted. Each refused write is
+counted, and the job state records the window and the count, so the failure
+path can say what was fenced, for how long, and that nothing was spooled.
+Boot-time schema/heal writes are exempt from the fence: a server restarting
+mid-update must be able to heal its own interrupted turns or it can never
+pass its health check, and the heals are idempotent, so a rollback that
+reverts them loses nothing. The pre-rollback archive + warning stays as the
+backstop for anything the fence cannot cover (a write that slipped through
+before the fence was set, a crashed fence, a writer outside the Store).
+
 ## Front end
 
 `web/` is a set of classic scripts loaded in order from `index.html` (shell,
@@ -235,3 +320,9 @@ chat, feed, `project-cycle.js`, `project-review.js`, `updates.js`, views,
 selector) over a design-token stylesheet set in `web/css/`. There is no bundler
 and no framework; the page is served with `Cache-Control: no-cache` and a
 strict Content-Security-Policy.
+
+The shell keeps its own state honest on a timer rather than trusting frames it
+may not have received: approvals, the feed badge, the chat list and the agent's
+name and avatar all ride `APPROVAL_POLL_MS` in `startShellPollers`
+(`web/sandbox.js`), each comparing before it paints (`refreshAgentIdentity` in
+`web/core.js`, `#65`).
