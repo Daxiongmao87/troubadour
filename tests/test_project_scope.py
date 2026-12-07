@@ -334,7 +334,7 @@ check("13. project.add: none yet -> fine; another exists -> refused with the lis
       and forced_ok and after_ok, second_out[:200])
 done_p = new_project(title="the whole game")
 store.project_set(done_p["id"], {"status": "done", "finished_at": time.time()})
-ok, out = eng.project_note(store.project_get(done_p["id"]), "the owner wants multiplayer", None, None,
+ok, out = eng.project_note(store.project_get(done_p["id"]), "the owner wants multiplayer",
                            ask_more="Also add multiplayer",
                            criteria=[{"text": "two players can join", "origin": "owner"}])
 row = store.project_get(done_p["id"])

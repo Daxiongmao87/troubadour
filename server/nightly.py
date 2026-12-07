@@ -264,7 +264,7 @@ def _harvest_digest(store, engine, user_id, chat_id, seq0):
         store.settings_set_nightly_last(user_id, time.time())
         return
     from .feed import feed_post
-    feed_post(user_id, "digest", "Nightly digest", text[:200],
+    feed_post(user_id, "digest", "Nightly digest", text,
               chat_id=chat_id, important=True)
     store.settings_set_nightly_last(user_id, time.time())
 

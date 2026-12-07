@@ -691,7 +691,7 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
             important = True
             if not body:
                 body = ((err.get("payload") or {}).get("text") or "")
-        feed_post(user_id, "work_done", "Work done", body[:200],
+        feed_post(user_id, "work_done", "Work done", body,
                   chat_id=chat_id, important=important)
 
     def _is_internal_chat(self, user_id: int, chat_id: int) -> bool:

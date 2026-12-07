@@ -26,7 +26,7 @@ fix bumps the patch.
   memory/CPU/pids/shares ceilings, the host-RAM and disk admission checks, the upload size
   cap, the image-turn window, the interactive LLM timeout, the warm-start limits and the
   Feed research caps now default to "no limit" and apply only when an operator sets them
-  (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Minor.
+  (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
 
 ### Added
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request

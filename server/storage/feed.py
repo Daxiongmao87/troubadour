@@ -62,11 +62,11 @@ class FeedMixin:
             raise StoreError("invalid feed kind")
         now = time.time()
         cited = json.dumps([
-            {"title": str(s.get("title") or "")[:200],
-             "url": str(s["url"])[:600],
-             "published": str(s.get("published") or "")[:40],
+            {"title": str(s.get("title") or ""),
+             "url": str(s["url"]),
+             "published": str(s.get("published") or ""),
              "image": int(s["image"]) if str(s.get("image") or "").isdigit() else None}
-            for s in (sources or [])[:5]
+            for s in (sources or [])
             if isinstance(s, dict) and re.match(r"https?://", str(s.get("url") or ""))
         ]) if sources else None
         with self._lock:

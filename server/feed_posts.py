@@ -310,7 +310,7 @@ def generate(store, user_id, settings, deliver_at=None):
         title, body = card.get("title"), card.get("body")
         if not isinstance(title, str) or not isinstance(body, str):
             continue
-        title, body = title.strip()[:120], body.strip()[:2000]
+        title, body = title.strip(), body.strip()
         if not title or not body or title.casefold() in titles:
             continue
         if suppression.hits(title, never) or suppression.hits(body, never):

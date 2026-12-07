@@ -110,7 +110,7 @@ def main():
           not hasattr(config, "NIGHTLY_WAIT_S")
           and not hasattr(config, "CRON_WAIT_S"))
 
-    # 2. fresh turn: digest == fresh reply capped to 200; no stale text.
+    # 2. fresh turn: digest == the whole fresh reply; no stale text.
     uid2, chat2 = make_user(store, "b")
     store.events_append(chat2, "assistant_message", {"text": "OLD DIGEST"})
     deps.engine = FakeEngine(store, reply="F" * 500)
@@ -120,7 +120,7 @@ def main():
           f"n={len(rows2)}")
     body2 = rows2[0]["body"] if rows2 else ""
     check("digest body is the fresh reply only",
-          body2 == "F" * 200, f"head={body2[:40]!r} len={len(body2)}")
+          body2 == "F" * 500, f"head={body2[:40]!r} len={len(body2)}")
     st2 = store.settings_get(uid2)
     check("fresh turn advances cadence",
           float(st2.get("nightly_last") or 0) > 0)

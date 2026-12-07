@@ -81,10 +81,10 @@ def _norm_criteria(raw) -> list[dict]:
         if not text:
             continue
         out.append({
-            "text": text[:400],
+            "text": text,
             "origin": origin if origin in ("owner", "manager") else "manager",
         })
-    return out[:24]
+    return out
 
 
 def _validate_plan_entries(raw_plan) -> list[dict]:
@@ -130,7 +130,7 @@ def _validate_plan_entries(raw_plan) -> list[dict]:
                 "threshold_text": "",
                 "journey_refs": [],
                 "status": "not_applicable",
-                "na_reason": reason[:500],
+                "na_reason": reason,
             })
         else:
             cond = str(entry.get("condition") or entry.get("condition_text") or "").strip()
@@ -142,13 +142,13 @@ def _validate_plan_entries(raw_plan) -> list[dict]:
                     f"applicable category {cat!r} requires condition, method, "
                     "required_evidence, and threshold before delegation"
                 )
-            jrefs = [str(x).strip() for x in (entry.get("journey_refs") or []) if str(x).strip()][:32]
+            jrefs = [str(x).strip() for x in (entry.get("journey_refs") or []) if str(x).strip()]
             out.append({
                 "category": cat,
-                "condition_text": cond[:500],
-                "method_text": meth[:500],
-                "required_evidence": ev[:500],
-                "threshold_text": thr[:300],
+                "condition_text": cond,
+                "method_text": meth,
+                "required_evidence": ev,
+                "threshold_text": thr,
                 "journey_refs": jrefs,
                 "status": "pending",
                 "na_reason": "",
@@ -188,12 +188,12 @@ class WorkCyclesMixin:
         for idx, t in enumerate(todos, 1):
             if not isinstance(t, dict):
                 raise StoreError(f"todo #{idx} must be an object")
-            key = str(t.get("key") or f"T{idx}").strip()[:32]
+            key = str(t.get("key") or f"T{idx}").strip()
             if not key or key in keys:
                 raise StoreError(f"duplicate or empty todo key {key!r}")
             keys.append(key)
-            title = str(t.get("title") or "").strip()[:160]
-            assignment = str(t.get("assignment") or "").strip()[:4000]
+            title = str(t.get("title") or "").strip()
+            assignment = str(t.get("assignment") or "").strip()
             if not title or not assignment:
                 raise StoreError(f"todo {key!r} requires title and assignment")
             crit = _norm_criteria(t.get("acceptance_criteria"))
@@ -227,10 +227,10 @@ class WorkCyclesMixin:
                 "scope, constraints_json, deliverables_json, plan_summary, final_criteria_json, "
                 "status, revision, created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?)",
-                (pid, cycle_num, req_text[:6000], scope_text[:4000],
-                 json.dumps([str(c)[:300] for c in (constraints or [])][:24]),
-                 json.dumps([str(d)[:300] for d in (deliverables or [])][:24]),
-                 str(plan_summary or "")[:4000],
+                (pid, cycle_num, req_text, scope_text,
+                 json.dumps([str(c) for c in (constraints or [])]),
+                 json.dumps([str(d) for d in (deliverables or [])]),
+                 str(plan_summary or ""),
                  json.dumps(_norm_criteria(final_criteria or [])),
                  now, now),
             )
@@ -263,7 +263,7 @@ class WorkCyclesMixin:
                 "INSERT INTO project_plan_revisions (project_id, cycle_id, revision, actor, "
                 "rationale, diff_json, stakeholder_authorized, created_at) "
                 "VALUES (?, ?, 1, ?, ?, ?, 0, ?)",
-                (pid, cycle_id, actor[:64], str(rationale)[:1000],
+                (pid, cycle_id, actor, str(rationale),
                  json.dumps({"event": "cycle_created", "todos": keys}), now),
             )
             self._conn.commit()
@@ -438,9 +438,9 @@ class WorkCyclesMixin:
                 "deliverable_ref = COALESCE(?, deliverable_ref), evidence_json = ?, "
                 "review_history_json = ?, accepted_at = ?, updated_at = ? WHERE id = ?",
                 (new_state, attempts,
-                 str(blocked_reason or "")[:500] if new_state == "blocked" else None,
-                 deliverable_ref, json.dumps(ev_list[-60:]),
-                 json.dumps(hist[-60:]), accepted_at, now, int(todo_id)),
+                 str(blocked_reason or "") if new_state == "blocked" else None,
+                 deliverable_ref, json.dumps(ev_list),
+                 json.dumps(hist), accepted_at, now, int(todo_id)),
             )
             if new_state == "accepted":
                 self._promote_ready_todos(cur_td["cycle_id"], now)
@@ -508,10 +508,10 @@ class WorkCyclesMixin:
                 "UPDATE project_validations SET status = ?, na_reason = ?, "
                 "evidence_refs_json = ?, deliverable_state = ?, checked_at = ?, "
                 "checked_by = ? WHERE id = ?",
-                (st, str(na_reason or row["na_reason"] or "")[:500],
-                 json.dumps(list(evidence_refs or _jload(row["evidence_refs_json"], []))[-32:]),
-                 str(deliverable_state or row["deliverable_state"] or "")[:300],
-                 now, str(checked_by)[:64], row["id"]),
+                (st, str(na_reason or row["na_reason"] or ""),
+                 json.dumps(list(evidence_refs or _jload(row["evidence_refs_json"], []))),
+                 str(deliverable_state or row["deliverable_state"] or ""),
+                 now, str(checked_by), row["id"]),
             )
             self._conn.commit()
         return self.todo_get(todo_id)
@@ -625,7 +625,7 @@ class WorkCyclesMixin:
                          "stakeholder_authorized": bool(stakeholder_authorized), "at": now})
             self._conn.execute(
                 "UPDATE project_todos SET review_history_json = ?, updated_at = ? WHERE id = ?",
-                (json.dumps(hist[-60:]), now, int(todo_id)),
+                (json.dumps(hist), now, int(todo_id)),
             )
             self._conn.execute(
                 "UPDATE project_cycles SET revision = ?, updated_at = ? WHERE id = ?",
@@ -635,7 +635,7 @@ class WorkCyclesMixin:
                 "INSERT INTO project_plan_revisions (project_id, cycle_id, revision, actor, "
                 "rationale, diff_json, stakeholder_authorized, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (td["project_id"], td["cycle_id"], new_rev, actor[:64], rat[:1000],
+                (td["project_id"], td["cycle_id"], new_rev, actor, rat,
                  json.dumps(diff), 1 if stakeholder_authorized else 0, now),
             )
             self._conn.commit()
@@ -675,7 +675,7 @@ class WorkCyclesMixin:
                 self._conn.execute(
                     "UPDATE project_todos SET state = ?, accepted_at = NULL, stale_reason = ?, "
                     "review_history_json = ?, updated_at = ? WHERE id = ?",
-                    (next_state, rat[:300], json.dumps(hist[-60:]), now, t["id"]),
+                    (next_state, rat, json.dumps(hist), now, t["id"]),
                 )
                 self._conn.execute(
                     "UPDATE project_validations SET status = 'stale' "
@@ -746,7 +746,7 @@ class WorkCyclesMixin:
                     "actor, rationale, diff_json, stakeholder_authorized, created_at) "
                     "VALUES (?, ?, ?, 'stakeholder', ?, ?, 1, ?)",
                     (int(project_id), cyc["id"], int(cyc["revision"]),
-                     str(note or "stakeholder requested changes")[:1000],
+                     str(note or "stakeholder requested changes"),
                      json.dumps({"event": "stakeholder_changes_requested"}), now),
                 )
             self._conn.commit()

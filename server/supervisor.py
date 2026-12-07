@@ -440,14 +440,14 @@ class ProjectSupervisor:
             settings = self.store.settings_get(user_id)
             deliver_at = (quiet.window_end(settings, now)
                           if quiet.within(settings, now) else None)
-        row = feed_post(user_id, kind, title, str(body)[:2000],
+        row = feed_post(user_id, kind, title, str(body),
                         chat_id=chat_id, important=important,
                         ref_id=ref_id, deliver_at=deliver_at)
         if row:
             target = chat_id or self.store.assistant_chat(user_id)
             self.emit(target, "notice", {"feed_id": row["id"], "kind": kind,
                                          "title": title,
-                                         "text": str(body)[:2000],
+                                         "text": str(body),
                                          "important": bool(important)})
         return row
 

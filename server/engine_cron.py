@@ -138,7 +138,7 @@ class EngineCronMixin:
         # via self.feed_post (the Engine pass-through): it resolves the
         # module-level feed_post in server.engine, which tests patch;
         # a direct import here would bypass that seam.
-        self.feed_post(uid, "digest", "Cron summary", text[:200],
+        self.feed_post(uid, "digest", "Cron summary", text,
                        chat_id=chat_id, important=verdict == "urgent")
 
     def cron_loop(self, stop: threading.Event) -> None:

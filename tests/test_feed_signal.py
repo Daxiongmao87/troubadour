@@ -300,8 +300,8 @@ def main() -> int:
         wd = [x for x in rows if x["title"] == "Work done"]
         check("absent tool turn surfaces", len(rows) == before + 1,
               f"{before}->{len(rows)}")
-        check("work_done body truncated to 200",
-              len(wd[-1]["body"]) == 200 if wd else False,
+        check("work_done body is the whole reply",
+              len(wd[-1]["body"]) == 250 if wd else False,
               str(len(wd[-1]["body"])) if wd else "no row")
         check("work_done not important when clean",
               bool(wd) and not wd[-1]["important"])
