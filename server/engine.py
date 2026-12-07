@@ -376,6 +376,13 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
                   label: str | None = None) -> None:
         from agentcore.loop import run_turn
         cfg = self._cfg(user_id)
+        if source != "user":
+            # gh #99: a turn the engine starts on its own (a scheduled
+            # task, a check-in, a nightly review) runs on the subagent
+            # endpoint and never silently falls back to the interactive
+            # slot; a down subagent endpoint defers the job instead.
+            from agentcore.loop import subagent_cfg
+            cfg = subagent_cfg(cfg, allow_main_fallback=False)
         cfg["_stop"] = self._stops.get(chat_id)
         # A turn the person started has the model first; everything the
         # engine starts on its own (a scheduled task, a check-in, a project
@@ -418,6 +425,12 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
             self._surface_done(user_id, chat_id, source, seq0)
             if source == "engine":
                 self._after_engine_turn(user_id, chat_id, label, seq0)
+        except llm_gate.Preempted:
+            # gh #99: a live user request took the slot; the turn ends
+            # silently and its job retries on its own schedule. Not an
+            # error, not a Stop: no error event, no notification.
+            log.info("background turn preempted for a live user request "
+                     "(chat=%s)", chat_id)
         except Exception as exc:  # noqa: BLE001 - report every failure
             from agentcore import errtext
             from agentcore.client import LLMError

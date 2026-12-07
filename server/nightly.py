@@ -121,7 +121,11 @@ def feed_refresh(store, engine, user_id, now=None, wait=False):
     """
     if not research.enabled():
         return False
-    settings = store.settings_get(user_id)
+    # gh #99: feed research is autonomous work: it runs on the subagent
+    # endpoint and never silently falls back to the interactive slot.
+    from agentcore.loop import subagent_cfg
+    settings = subagent_cfg(store.settings_get(user_id),
+                            allow_main_fallback=False)
     if settings.get("paused") or not settings.get("base_url") or not settings.get("model"):
         return False
     now = time.time() if now is None else now
@@ -180,7 +184,13 @@ def feed_refresh(store, engine, user_id, now=None, wait=False):
 def _fire(user_id):
     store = deps.store
     engine = deps.engine
-    settings = store.settings_get(user_id)
+    # gh #99: the nightly pass is autonomous work: it runs on the
+    # subagent endpoint and never silently falls back to the interactive
+    # slot. (The nightly turn itself is routed again inside _run_turn;
+    # the swap is idempotent.)
+    from agentcore.loop import subagent_cfg
+    settings = subagent_cfg(store.settings_get(user_id),
+                            allow_main_fallback=False)
     # paused check (defensive)
     if settings.get("paused"):
         return
