@@ -81,11 +81,8 @@ TOOL_SCHEMAS = [
     _fn("fs.list", "List files at path (default workspace root).",
         {"path": _P}),
     _fn("fs.read", "Read a text file.", {"path": _P}, ["path"]),
-    _fn("fs.read_image", "Read an image file so the model can see it: "
-        "the image is attached to this tool round (downscaled to "
-        "<=1024px JPEG q85, the same as uploads) instead of being "
-        "pasted as text. Use for renders, charts, screenshots and "
-        "photos already in the sandbox. gh #64.",
+    _fn("fs.read_image", "Read an image file so the model can see it "
+        "(attached, <=1024px JPEG q85). gh #64.",
         {"path": _P}, ["path"]),
     _fn("fs.write", "Write content to a file (creates dirs).",
         {"path": _P, "content": _P}, ["path", "content"]),
