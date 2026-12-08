@@ -35,6 +35,16 @@ fix bumps the patch.
   artifact. The tag release and the dry run share one build-and-verify action
   (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
   it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
+- **A release cannot publish a commit that did not pass CI (`#76`):** the *Release* workflow now
+  refuses a `v*` tag whose commit has no successful `CI` and `Security` workflow run, read for
+  that exact commit, so a green branch head or a later commit cannot stand in for it. A run that
+  is missing, still queued or running, cancelled or skipped blocks as surely as a failed one, the
+  log names every blocker down to the job, and a tag pushed mid-CI waits for CI to finish before
+  it decides. The single exception is a committed list (`.github/release-known-failures.json`)
+  that accepts a failing check by name, reason and linked issue and never an unknown result; it is
+  empty in this repository, and using an entry is printed in the release job's summary
+  (`scripts/release_ci_gate.py`, `tests/test_release_ci_gate.py`). No version change on its own
+  (`ci`).
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
   cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
   behaviour or verified technical dependency, defaults to no limit and never drops completed work.

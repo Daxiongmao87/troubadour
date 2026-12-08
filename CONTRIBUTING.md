@@ -109,6 +109,29 @@ stops early cannot hide failures. A pull request that fixes a failure removes it
 job prints what to remove. Once the file is empty, require `CI ok` and `static analysis` in
 `.github/rulesets/main.json` and drop this job.
 
+**What must be green to publish.** A `v*` tag is published only after `scripts/release_ci_gate.py`
+says the tagged commit may be released. It reads the workflow runs of that exact SHA - never a
+branch head, never a later commit, and it refuses a tag whose commit id it was not given whole -
+and requires each workflow named in `REQUIRED_WORKFLOWS` in `.github/workflows/release.yml`
+(`CI` and `Security`: lint, docs, the suites, the merge gate, the secret scan, pip-audit and
+Bandit) to have concluded `success` there. A run that is missing, queued, in progress, cancelled
+or skipped blocks as surely as a failed one, and the log names every blocker down to the job
+inside the run. A tag pushed while CI is still going waits for it to finish, bounded by
+`--wait-minutes` (measured against CI's 5-7 minutes on main), then refuses with the wait said out
+loud; a read the token is not allowed to make refuses at once instead of waiting an hour.
+
+The only way past the gate is `.github/release-known-failures.json`: one entry per accepted
+failing check, naming the check exactly, the workflow it belongs to, why it is accepted, and the
+issue that carries that decision. It lifts a job that reported `failure` and nothing else - an
+unfinished, cancelled, skipped or unreported run always blocks - a wildcard is never accepted,
+and every use of an entry is printed in the release job's summary. The file is read from the
+tagged commit, so a tag cannot borrow an allowance added after it, and the release dry run
+(`python3 scripts/release_ci_gate.py --lint-known-failures`) refuses a malformed list on the pull
+request that would have needed it. Keep it empty: an entry is a decision to ship something known
+to be broken, and it must be removed as soon as the check goes green. Nothing in the release path
+uses `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all
+of this.
+
 The `Android emulator journey (J13)` check (`.github/workflows/android.yml`) reports on every
 pull request and push to `main`, and walks the journey only when one touches `android/`, `web/`,
 `docs/journeys/J13-android-app.json`, `scripts/build_android.sh`, `scripts/android_stamp.py` or
@@ -141,12 +164,16 @@ Maintainers:
   version and date (and start a fresh *Unreleased*), merge, then push an annotated tag:
   `git tag -a vX.Y.Z -m "Troubadour vX.Y.Z" && git push origin vX.Y.Z`. The *Release* workflow
   refuses a tag that disagrees with the manifest, has no changelog section, is not on main, or
-  whose commit did not pass CI (it waits while CI runs). Otherwise it builds the source archive,
-  SBOM, provenance and `SHA256SUMS` (`scripts/release_artifacts.py`), verifies them, and
-  publishes the GitHub release with that section as its notes and those files attached.
+  whose commit did not pass `CI` and `Security` (above; it waits while they run). Otherwise it
+  builds the source archive, SBOM, provenance and `SHA256SUMS` (`scripts/release_artifacts.py`),
+  verifies them, and publishes the GitHub release with that section as its notes and those files
+  attached.
   Its dry run does the same build and verification on any pull request that changes the release
-  path (`.github/actions/release-build/action.yml`), or when run by hand from the Actions tab,
-  and keeps the files as a workflow artifact; it publishes nothing and can write nothing.
+  path (`.github/actions/release-build/action.yml`, the gate or the accepted-failures list), or
+  when run by hand from the Actions tab, and keeps the files as a workflow artifact; it also
+  checks the gate's inputs - that every `REQUIRED_WORKFLOWS` name is a real workflow and that
+  `.github/release-known-failures.json` is well-formed - and it publishes nothing and can write
+  nothing.
 
 ## Security
 
