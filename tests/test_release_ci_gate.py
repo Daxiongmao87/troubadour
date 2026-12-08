@@ -218,7 +218,7 @@ def main() -> int:
         api = green_api()
         api.runs[0].update(conclusion=conclusion)
         code, out = verdict(api)
-        check(f"a {conclusion} CI run blocks rather than publishes",
+        check(f"a CI run concluded {conclusion} blocks rather than publishes",
               code == 1 and f"CI: run 11 concluded {conclusion}" in out, out.strip())
 
     # Unfinished or missing results block; they never read as a pass.
