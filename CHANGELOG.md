@@ -6,6 +6,8 @@ fix bumps the patch.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-08
+
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
