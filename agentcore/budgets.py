@@ -10,12 +10,10 @@ Owns the #42 policy for both interactive and background execution paths:
 - Plan condition-changing recovery (lift restrictive output cap, compact tight
   context, continue partial output, steer concise completion, or reject
   incomplete tool calls without executing them or replaying prior side effects).
-- Prevent runaway non-progressing failure loops via meaningful progress
-  detection rather than arbitrary task-length ceilings.
+- Impose no turn, round or retry ceiling: only the user's stop ends a turn.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -27,15 +25,6 @@ log = logging.getLogger("troubadour.agent")
 #: Minimum remaining context tokens considered tight enough to warrant
 #: compaction when a response terminates with finish_reason="length".
 _TIGHT_REMAINING_TOKENS = 1024
-
-#: Maximum partial-output continuation hops within a single turn when each
-#: continuation makes genuine forward progress; prevents infinite loops on a
-#: server that streams degenerate repetitions under finish_reason="length".
-_DEFAULT_CONTINUATION_LIMIT = 8
-
-#: Default consecutive identical non-progressing failure rounds before halting.
-#: Bounds broken failure loops without capping productive multi-step tasks.
-DEFAULT_STALL_LIMIT = 4
 
 STEER_CONCISE = (
     "[harness recovery] Your previous response hit the output length limit "
@@ -271,46 +260,3 @@ def incomplete_tool_feedback(name: str, finish_reason: str | None) -> str:
             "emit smaller valid JSON arguments."
         )
     return "Tool arguments must be a JSON object. Correct them and try again."
-
-
-def stall_limit(cfg: dict | None = None) -> int:
-    """Configured consecutive non-progressing failure limit."""
-    if cfg:
-        v = _pos_int(cfg.get("loop_stall_limit"))
-        if v:
-            return v
-    try:
-        from server import config as _cfg
-        v = _pos_int(getattr(_cfg, "LOOP_STALL_LIMIT", None))
-        if v:
-            return v
-    except Exception:  # noqa: BLE001
-        pass
-    return DEFAULT_STALL_LIMIT
-
-
-class LoopProgressTracker:
-    """Detect repeated non-progressing failure loops without capping long tasks."""
-
-    def __init__(self, limit: int = DEFAULT_STALL_LIMIT):
-        self.limit = max(2, int(limit))
-        self._last_sig: str | None = None
-        self._streak = 0
-        self.continuations = 0
-        self.max_continuations = _DEFAULT_CONTINUATION_LIMIT
-
-    def record_progress(self) -> None:
-        """Reset failure streak whenever meaningful forward work occurs."""
-        self._last_sig = None
-        self._streak = 0
-
-    def record_failure_round(self, signature_parts: list[str]) -> bool:
-        """Record a non-progressing failure round; True when stalled."""
-        raw = "|".join(signature_parts)
-        sig = hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:16]
-        if sig == self._last_sig:
-            self._streak += 1
-        else:
-            self._last_sig = sig
-            self._streak = 1
-        return self._streak >= self.limit

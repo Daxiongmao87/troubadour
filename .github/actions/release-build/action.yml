@@ -1,0 +1,38 @@
+name: Build and verify the release files
+description: >
+  Builds the source archive, SBOM, provenance and SHA256SUMS for one commit into
+  dist/ and verifies them. Shared by the tag release and its dry run
+  (.github/workflows/release.yml), so the dry run exercises the same steps.
+inputs:
+  version:
+    description: The release version, X.Y.Z.
+    required: true
+  commit:
+    description: The full commit id to build from.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12"
+    - name: Build the archive, SBOM, provenance and checksums
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        # A fresh environment with only what a server installs, so the SBOM lists exactly that.
+        python -m venv "$RUNNER_TEMP/venv"
+        "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements.txt
+        "$RUNNER_TEMP/venv/bin/python" scripts/release_artifacts.py dist "$VERSION" "$COMMIT"
+    - name: Verify the files
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        (cd dist && sha256sum -c SHA256SUMS)
+        # The archive is the commit, byte for byte: rebuild it and compare.
+        rebuilt="$(git archive --format=tar.gz --prefix="troubadour-$VERSION/" "$COMMIT" | sha256sum | cut -d' ' -f1)"
+        grep -qx "$rebuilt  troubadour-$VERSION.tar.gz" dist/SHA256SUMS || { echo "the archive does not match $COMMIT"; exit 1; }

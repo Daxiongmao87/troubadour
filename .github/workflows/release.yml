@@ -3,23 +3,77 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # The dry run: the same build and verification on a pull request that changes
+  # the release path, or by hand from any branch. It publishes nothing.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/release-build/**
+      - .github/workflows/ci.yml
+      - scripts/release_artifacts.py
+      - requirements.txt
+      - pyproject.toml
+  workflow_dispatch:
 
-permissions:
-  contents: write
-  checks: read  # the tagged commit's CI result
+# Each job asks for what it needs; the dry run can write nothing.
+permissions: {}
+
+env:
+  # The check that must have succeeded on the tagged commit: CI's
+  # no-new-failures gate (issue #83), which rolls up lint, docs, the tests and
+  # Bandit. Once main is green its baseline is empty and it fails on any
+  # failure. Both jobs refuse a name that ci.yml no longer defines.
+  REQUIRED_CHECK: CI no new failures
 
 jobs:
+  dry-run:
+    name: Release dry run
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What a release from here would be
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)"
+          echo "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "pyproject.toml version '$version' is not X.Y.Z"; exit 1; }
+          grep -q '^## \[Unreleased\]' CHANGELOG.md || { echo "CHANGELOG.md has no [Unreleased] section"; exit 1; }
+          awk 'index($0, "## [Unreleased]") == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
+          git show HEAD:.github/workflows/ci.yml | grep -qF "name: $REQUIRED_CHECK" \
+            || { echo "::error::ci.yml defines no job named '$REQUIRED_CHECK'; update REQUIRED_CHECK in release.yml"; exit 1; }
+          commit="$(git rev-parse HEAD)"
+          {
+            echo "VERSION=$version"
+            echo "COMMIT=$commit"
+          } >> "$GITHUB_ENV"
+          # A tag release also checks the tag, the changelog section, that the
+          # commit is on main and that CI passed on it; none of those apply here.
+          echo "Dry run of $version from $commit: nothing is tagged or published." >> "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/release-build
+        with:
+          version: ${{ env.VERSION }}
+          commit: ${{ env.COMMIT }}
+      - name: What would be published
+        run: |
+          { echo '```'; cat dist/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cp notes.md dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dry-run
+          path: dist/
+          retention-days: 7
+
   github-release:
     name: GitHub release
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     # Most of this is waiting for CI on the tagged commit (below).
-    timeout-minutes: 60
-    env:
-      # The check that must have succeeded on the tagged commit: CI's
-      # no-new-failures gate (issue #83), which rolls up lint, docs, the tests and
-      # Bandit. Once main is green its baseline is empty and it fails on any
-      # failure. The step below refuses a name that ci.yml no longer defines.
-      REQUIRED_CHECK: CI no new failures
+    permissions:
+      contents: write
+      checks: read  # the tagged commit's CI result
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,21 +118,10 @@ jobs:
           done
           echo "::error::$REQUIRED_CHECK has no result on $COMMIT; re-run this workflow once CI has finished"
           exit 1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: ./.github/actions/release-build
         with:
-          python-version: "3.12"
-      - name: Build the archive, SBOM, provenance and checksums
-        run: |
-          # A fresh environment with only what a server installs, so the SBOM lists exactly that.
-          python -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements.txt
-          "$RUNNER_TEMP/venv/bin/python" scripts/release_artifacts.py dist "$VERSION" "$COMMIT"
-      - name: Verify the files before publishing
-        run: |
-          (cd dist && sha256sum -c SHA256SUMS)
-          # The archive is the tagged commit, byte for byte: rebuild it and compare.
-          rebuilt="$(git archive --format=tar.gz --prefix="troubadour-$VERSION/" "$COMMIT" | sha256sum | cut -d' ' -f1)"
-          grep -qx "$rebuilt  troubadour-$VERSION.tar.gz" dist/SHA256SUMS || { echo "the archive does not match the tagged commit"; exit 1; }
+          version: ${{ env.VERSION }}
+          commit: ${{ env.COMMIT }}
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -207,7 +207,7 @@ def test_fenced_call_real_method_shapes() -> None:
         # Write without commit: _acceptance_insert does a single INSERT
         # and leaves it for the caller, exactly the live shape the
         # docstring audits.
-        row = store.project_add(uid, "Shapes", "spec", time.time(), 5, 1000)
+        row = store.project_add(uid, "Shapes", "spec", time.time())
         store._acceptance_insert(row["id"], uid, time.time())
         check("single INSERT without commit stays in the open transaction",
               store._conn.in_transaction)

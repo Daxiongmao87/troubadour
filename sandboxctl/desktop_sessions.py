@@ -12,9 +12,9 @@ Guarantees:
 * Priority lease broker per session (user_takeover > manager > worker > subagent)
   with fair priority queuing, coherent multi-action leases, and stale-frame
   invalidation after any ownership handoff until a fresh screenshot is taken.
-* Bounded per-account project desktop cap (``max_project_desktops``) with fair
-  waiting queue, deadlock avoidance (parent-child yield), idle/orphan cleanup,
-  and zero new host-exposed ports (proxied over the container bridge).
+* One project desktop per project, with no cap on how many exist at once;
+  idle/orphan cleanup and zero new host-exposed ports (proxied over the
+  container bridge).
 """
 from __future__ import annotations
 
@@ -157,9 +157,8 @@ class _Waiter:
 class DesktopSessionBroker:
     """Per-account desktop session registry, provisioner, and priority lease broker."""
 
-    def __init__(self, *, max_project_desktops: int = 2, idle_s: float = 900.0,
+    def __init__(self, *, idle_s: float = 0.0,
                  lease_s: float = 120.0):
-        self.max_project_desktops = max(1, int(max_project_desktops))
         self.idle_s = float(idle_s)
         self.lease_s = float(lease_s)
         self._lock = threading.RLock()
@@ -206,27 +205,6 @@ class DesktopSessionBroker:
             if u == user_id and s.kind == "project"
         ]
 
-    def _yield_parent_slot_if_deadlocked_locked(self, user_id: int, parent_holder: str | None,
-                                                sandbox) -> bool:
-        """Prevent deadlock when a parent holding a scarce project slot waits on a child."""
-        if not parent_holder:
-            return False
-        for s in self._active_project_sessions_locked(user_id):
-            if s.holder_id == parent_holder:
-                # Release parent's lease and, if cap is full, yield its slot cleanly.
-                s.holder_id = None
-                s.holder_role = None
-                s.holder_priority = -1
-                s.holder_parent = None
-                s.lease_expires_at = 0.0
-                s.generation += 1
-                s.handoffs += 1
-                if len(self._active_project_sessions_locked(user_id)) >= self.max_project_desktops:
-                    self._teardown_session_locked(s, sandbox)
-                    self._sessions.pop((user_id, s.session_id), None)
-                return True
-        return False
-
     def acquire(self, user_id: int, sandbox, *, session_id: str = PRIMARY_SESSION_ID,
                 project_id: int | None = None, title: str = "",
                 holder_id: str, role: str = "worker",
@@ -245,54 +223,24 @@ class DesktopSessionBroker:
                 self._expire_leases_locked(uid, t_now)
                 sess = self._primary(uid) if sid == PRIMARY_SESSION_ID else self._sessions.get((uid, sid))
 
-                # Lazy project session provisioning with per-account slot cap
+                # Lazy project session provisioning: one display per project.
                 if sess is None:
-                    active = self._active_project_sessions_locked(uid)
-                    if len(active) >= self.max_project_desktops:
-                        # Reap any idle unheld session first
-                        reclaimed = False
-                        for cand in list(active):
-                            if not cand.holder_id and (t_now - cand.last_used_at) >= self.idle_s:
-                                self._teardown_session_locked(cand, sandbox)
-                                self._sessions.pop((uid, cand.session_id), None)
-                                reclaimed = True
-                                break
-                        if not reclaimed:
-                            reclaimed = self._yield_parent_slot_if_deadlocked_locked(
-                                uid, parent_holder_id, sandbox,
-                            )
-                    if len(self._active_project_sessions_locked(uid)) >= self.max_project_desktops:
-                        if time.monotonic() >= deadline:
-                            if waiter is not None:
-                                self._remove_waiter_locked(uid, waiter)
-                            raise DesktopSessionError(
-                                f"waiting for desktop slot ({self.max_project_desktops}/{self.max_project_desktops} project desktops in use)",
-                                code="slot_cap",
-                            )
-                        if waiter is None:
-                            waiter = _Waiter(
-                                holder_id=holder_id, role=role, priority=prio,
-                                session_id=sid, project_id=project_id,
-                                enqueued_at=t_now, reason="waiting for desktop slot",
-                            )
-                            self._waiters.setdefault(uid, []).append(waiter)
-                    else:
-                        dnum = self._alloc_display_num(uid)
-                        sess = DesktopSession(
-                            user_id=uid, session_id=sid, display_num=dnum,
-                            kind="project", project_id=project_id,
-                            title=title or f"#Project_{project_id} (:{dnum})",
-                            xauth=f"/tmp/tb-xauth-{dnum}",  # nosec B108 - in-container path inside isolated sandbox, not host /tmp
-                            runtime_dir=f"/tmp/tb-run-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
-                            home_dir=f"/tmp/tb-home-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
-                            chrome_dir=f"/tmp/tb-chrome-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
-                            firefox_dir=f"/tmp/tb-ff-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
-                            tmp_dir=f"/tmp/tb-tmp-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
-                            vnc_port=_VNC_BASE_PORT + dnum,
-                            novnc_port=_NOVNC_BASE_PORT + dnum,
-                        )
-                        self._provision_session_locked(sess, sandbox)
-                        self._sessions[(uid, sid)] = sess
+                    dnum = self._alloc_display_num(uid)
+                    sess = DesktopSession(
+                        user_id=uid, session_id=sid, display_num=dnum,
+                        kind="project", project_id=project_id,
+                        title=title or f"#Project_{project_id} (:{dnum})",
+                        xauth=f"/tmp/tb-xauth-{dnum}",  # nosec B108 - in-container path inside isolated sandbox, not host /tmp
+                        runtime_dir=f"/tmp/tb-run-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
+                        home_dir=f"/tmp/tb-home-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
+                        chrome_dir=f"/tmp/tb-chrome-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
+                        firefox_dir=f"/tmp/tb-ff-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
+                        tmp_dir=f"/tmp/tb-tmp-{dnum}",  # nosec B108 - in-container path inside isolated sandbox
+                        vnc_port=_VNC_BASE_PORT + dnum,
+                        novnc_port=_NOVNC_BASE_PORT + dnum,
+                    )
+                    self._provision_session_locked(sess, sandbox)
+                    self._sessions[(uid, sid)] = sess
 
                 if sess is not None:
                     can_take = (
@@ -437,7 +385,8 @@ class DesktopSessionBroker:
             for key, sess in list(self._sessions.items()):
                 if sess.kind != "project":
                     continue
-                if sess.holder_id is None and (t_now - sess.last_used_at) >= self.idle_s:
+                if (self.idle_s > 0 and sess.holder_id is None
+                        and (t_now - sess.last_used_at) >= self.idle_s):
                     self._teardown_session_locked(sess, sandbox)
                     self._sessions.pop(key, None)
                     reaped.append(sess.session_id)
@@ -472,7 +421,6 @@ class DesktopSessionBroker:
             ]
             active_proj = sum(1 for s in sessions if s["kind"] == "project")
             return {
-                "max_project_desktops": self.max_project_desktops,
                 "active_project_desktops": active_proj,
                 "sessions": sessions,
                 "waiting": waiters,

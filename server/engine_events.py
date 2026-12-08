@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import time
 
+from . import fanout
 from . import write_fence as _fence
 from .db import TERMINAL_EVENT_TYPES, WriteFencedError
 from .storage.base import _refuse_if_fenced
@@ -35,10 +36,20 @@ class EngineEventsMixin:
             # the snapshot endpoint; stored rows stay the transcript.
             if type in BLOCK_TYPES:
                 payload = self.streams.frame(chat_id, type, payload)
-            self.hub.publish(chat_id, {"id": None, "chat_id": chat_id,
-                                       "seq": None, "type": type,
-                                       "payload": payload,
-                                       "created_at": time.time()})
+            frame = {"id": None, "chat_id": chat_id, "seq": None,
+                     "type": type, "payload": payload,
+                     "created_at": time.time()}
+            if type in fanout.USER_WIDE:
+                # gh #65: this frame describes the ACCOUNT (what the agent
+                # is called, what it looks like), not the chat it fired in.
+                # Per-chat fan-out repainted exactly one tab and left every
+                # other surface on the old avatar until it was reloaded;
+                # fanout.py owns that routing rule.
+                fanout.publish_user(self.store, self.hub,
+                                    fanout.user_of(self.store, chat_id),
+                                    frame)
+            else:
+                self.hub.publish(chat_id, frame)
             return {}
         self.streams.settled(chat_id, payload,
                              terminal=type in TERMINAL_EVENT_TYPES)
@@ -179,7 +190,4 @@ class EngineEventsMixin:
             "payload": {"chat_id": int(chat_id), "title": str(title)},
             "created_at": time.time(),
         }
-        for c in self.store.chats_list(user_id, include_internal=True):
-            cid = c["id"]
-            if self.hub.count(cid) > 0:
-                self.hub.publish(cid, {**frame, "chat_id": cid})
+        fanout.publish_user(self.store, self.hub, user_id, frame)

@@ -151,6 +151,18 @@ class ChatsMixin:
             return int(row["id"])
         return int(self._insert_chat(user_id, title, "agent", internal=True)["id"])
 
+    def chat_owner(self, chat_id):
+        """The user a chat belongs to, or None if there is no such chat.
+
+        gh #65: a user-wide frame needs the audience, and the audience
+        must come from the stored row, never from whatever the caller
+        asserts -- a fan-out keyed on a caller-supplied user id is how a
+        private name change would leak into someone else's open tab.
+        """
+        row = self._conn.execute(
+            "SELECT user_id FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return None if row is None else int(row["user_id"])
+
     def chat_get(self, user_id, chat_id):
         row = self._conn.execute(
             "SELECT id, user_id, title, kind, COALESCE(internal, 0) AS internal, "
@@ -222,7 +234,7 @@ class ChatsMixin:
                 (title, self._now(), chat_id, user_id))
             self._conn.commit()
 
-    def chats_pending_auto_title(self, user_id, now, *, max_failures=4,
+    def chats_pending_auto_title(self, user_id, now, *, max_failures=0,
                                  limit=5, offset=0):
         """Visible side chats eligible for one contextual auto-title (#41)."""
         rows = self._conn.execute(
@@ -232,9 +244,9 @@ class ChatsMixin:
             "AND COALESCE(internal, 0) = 0 "
             "AND title_source IN ('default', 'first_message') "
             "AND auto_titled_at = 0 "
-            "AND title_failures < ? AND title_retry_after <= ? "
+            "AND (? <= 0 OR title_failures < ?) AND title_retry_after <= ? "
             "ORDER BY updated_at DESC LIMIT ? OFFSET ?",
-            (user_id, int(max_failures), float(now), int(limit),
+            (user_id, int(max_failures), int(max_failures), float(now), int(limit),
              max(0, int(offset)))).fetchall()
         return [dict(r) for r in rows]
 
@@ -349,7 +361,7 @@ class ChatsMixin:
             return cur.rowcount == 1
 
     @_rolls_back
-    def events_append(self, chat_id, type, payload):
+    def events_append(self, chat_id, type, payload, *, _commit=True):
         with self._lock:
             seq = self._conn.execute(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM events "
@@ -362,7 +374,8 @@ class ChatsMixin:
             self._conn.execute(
                 "UPDATE chats SET updated_at = ? WHERE id = ?",
                 (now, chat_id))
-            self._conn.commit()
+            if _commit:
+                self._conn.commit()
         return {"id": cur.lastrowid, "chat_id": chat_id, "seq": seq,
                 "type": type, "payload": payload, "created_at": now}
 

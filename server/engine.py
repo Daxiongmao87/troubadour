@@ -15,6 +15,7 @@ from agentcore import llm_gate
 from .storage.base import MAX_SETTING
 
 from . import config
+from .reply_surface import surface_reply
 from . import research
 from . import uploads
 from .db import StoreError, WriteFencedError
@@ -47,10 +48,9 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         self._queue: dict[int, list[dict]] = {}
         self._qid = 0
         self._lock = threading.Lock()
-        # gh #72: project supervision state. The semaphore is the
-        # concurrency ceiling (projects and subagents share the one
-        # subagent_max); the live set guards against double-launch.
-        self._project_sem = threading.Semaphore(int(config.SUBAGENT_MAX))
+        # gh #72: project supervision state. The live set guards against
+        # double-launch; how many requests run at once is the account's own
+        # LLM-concurrency setting (agentcore/llm_gate.py), not a fixed count.
         self._project_live: set[int] = set()
         self._project_lock = threading.Lock()
 
@@ -282,7 +282,6 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
                                 or config.COMPACT_CHARS)
         cfg["timeout"] = config.LLM_TIMEOUT_S
         cfg["sandbox_root"] = config.SANDBOX_ROOT
-        cfg["subagent_max"] = config.SUBAGENT_MAX
         # Requests allowed at once, per endpoint address (0 = no limit).
         # When the subagent runs on the same address as the main model the
         # stricter positive limit applies to both.
@@ -298,8 +297,6 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         cfg["_llm_limits"] = limits
         # gh #72: the project ceilings travel on the same cfg rail;
         # config owns the numbers, the tools read them from here.
-        cfg["project_max_turns"] = config.PROJECT_MAX_TURNS
-        cfg["project_budget_chars"] = config.PROJECT_BUDGET_CHARS
         # gh #58: token-based compaction inputs. The window resolves
         # account -> host env -> endpoint discovery -> default, and
         # the source travels so the loop can say out loud when the
@@ -307,7 +304,6 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         cfg["compact_enabled"] = config.COMPACT_ENABLED
         cfg["max_output_tokens"] = config.MAX_OUTPUT_TOKENS
         cfg["compact_margin_tokens"] = config.COMPACT_MARGIN_TOKENS
-        cfg["loop_stall_limit"] = config.LOOP_STALL_LIMIT
         cfg["token_ratio"] = self.store.settings_token_ratio(
             user_id).get(cfg.get("model") or "")
         cfg["context_window"], cfg["context_window_source"] = \
@@ -376,6 +372,13 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
                   label: str | None = None) -> None:
         from agentcore.loop import run_turn
         cfg = self._cfg(user_id)
+        if source != "user":
+            # gh #99: a turn the engine starts on its own (a scheduled
+            # task, a check-in, a nightly review) runs on the subagent
+            # endpoint and never silently falls back to the interactive
+            # slot; a down subagent endpoint defers the job instead.
+            from agentcore.loop import subagent_cfg
+            cfg = subagent_cfg(cfg, allow_main_fallback=False)
         cfg["_stop"] = self._stops.get(chat_id)
         # A turn the person started has the model first; everything the
         # engine starts on its own (a scheduled task, a check-in, a project
@@ -418,6 +421,12 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
             self._surface_done(user_id, chat_id, source, seq0)
             if source == "engine":
                 self._after_engine_turn(user_id, chat_id, label, seq0)
+        except llm_gate.Preempted:
+            # gh #99: a live user request took the slot; the turn ends
+            # silently and its job retries on its own schedule. Not an
+            # error, not a Stop: no error event, no notification.
+            log.info("background turn preempted for a live user request "
+                     "(chat=%s)", chat_id)
         except Exception as exc:  # noqa: BLE001 - report every failure
             from agentcore import errtext
             from agentcore.client import LLMError
@@ -665,12 +674,25 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         this turn's tail with zero live viewers; whether the row then
         arrives is owned by the proactive dial inside feed_post, never
         re-implemented here.
+
+        gh #70 put the ordinary case in front of it. A completed direct
+        reply is not proactive -- the person asked for it, so the dial must
+        not be able to suppress it, and a connected socket is not "already
+        read". That notice is written first, by a path that never consults
+        the dial. When it is written, this turn has said its one thing and
+        returns, so a tool-assisted reply never arrives as both "Reply
+        ready" and "Work done". Everything the notice does not claim -- a
+        stopped or failed turn, an internal channel, a machine-authored
+        turn -- falls through to the gh #43 behaviour unchanged, including
+        its hub-count gate, which is the right test for a row the dial owns.
         """
         if source != "user":
             return
+        tail = self.store.events_after(chat_id, seq0)
+        if surface_reply(self.store, user_id, chat_id, tail=tail) is not None:
+            return
         if self.hub.count(chat_id) > 0:
             return
-        tail = self.store.events_after(chat_id, seq0)
         has_tool = any(ev.get("type") == "tool_call" for ev in tail)
         err = next((ev for ev in reversed(tail)
                     if ev.get("type") == "error"), None)
@@ -683,7 +705,7 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
             important = True
             if not body:
                 body = ((err.get("payload") or {}).get("text") or "")
-        feed_post(user_id, "work_done", "Work done", body[:200],
+        feed_post(user_id, "work_done", "Work done", body,
                   chat_id=chat_id, important=important)
 
     def _is_internal_chat(self, user_id: int, chat_id: int) -> bool:

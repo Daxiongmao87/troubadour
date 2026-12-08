@@ -1,20 +1,19 @@
-"""The manager runs a project that outlives every worker cap.
+"""The manager runs a project through two stints, with no caps anywhere.
 
 The shape this pins, end to end through the real engine, tools and loop:
 
-  * the worker is capped per STINT (here one check), and a cap hands the
-    project back to its manager -- it neither fails nor finishes it;
+  * a worker stint that ends in a request for input hands the project back
+    to its manager -- it neither fails nor finishes it;
   * the manager is the chat that created the project, it SEES the report
-    (the Project report is in its model request), and it is never capped:
-    it sends the worker out again with ``project.note`` and ends the
-    project with ``project.submit`` after the worker claims it is finished;
+    (the Project report is in its model request): it sends the worker out
+    again with ``project.note`` and ends the project with
+    ``project.submit`` after the worker claims it is finished;
   * the note it sends is part of the worker's next request;
-  * the project's lifetime checks exceed the per-stint cap and the project
-    still ends ``done`` -- only its state ended it.
+  * only state ended the project: the stakeholder's accept.
 
 Expected values, written before running: the worker is asked 2 times
-(stint 1: continue -> cap; stint 2: done claim), the manager decides twice,
-the project ends ``done`` with checks=2 against max_turns=1, the manager chat
+(stint 1: needs-input; stint 2: done claim), the manager decides twice,
+the project ends ``done`` with checks=2, the manager chat
 holds exactly two Project reports, the main chat none, and one digest Feed row
 is posted (by the accept, not the claim).
 
@@ -67,7 +66,6 @@ class Sandbox:
 
 tmp = Path(tempfile.mkdtemp(prefix="tbmgr-"))
 config.UPLOAD_ROOT = str(tmp / "uploads")
-config.SUBAGENT_MAX = 2
 store = Store(str(tmp / "d.db"))
 _deps.store = store
 uid = store.create_user("mgr@e.dev", "pass-123")
@@ -77,15 +75,14 @@ store.settings_put(uid, {"base_url": "http://f/v1", "api_key": "k",
 eng = Engine(store, Sandbox(), Hub())
 tools.SUBAGENT_ENABLED = True
 
-WORKER_SAYS = ["step one is written. [project: continue]",
+WORKER_SAYS = ["step one is written; I need the outline for part two. [project: needs-input]",
                "report.md is written at /work/report.md. [project: done]"]
 #: What the manager does in each of its two turns, as (tool, args) steps. In
 #: the second it runs a check of its own first: project.submit refuses evidence
 #: that is not among its own tool calls in the turn.
 MANAGER_DOES = [[("project.note", lambda pid: {
                     "project_id": pid,
-                    "note": "Good start. Now finish part two.",
-                    "max_turns": 1})],
+                    "note": "Good start. Now finish part two."})],
                 [("shell", lambda pid: {"cmd": "cat /work/report.md"}),
                  ("project.submit", lambda pid: {
                     "project_id": pid,
@@ -159,23 +156,22 @@ main_chat = store.assistant_chat(uid)
 cfg = eng._cfg(uid)
 ok, out = tools.execute(uid, "project.add",
                         {"title": "write the report",
-                         "spec": "report.md covering parts one and two",
-                         "max_turns": 1}, store, Sandbox(), cfg,
+                         "spec": "report.md covering parts one and two"}, store, Sandbox(), cfg,
                         manager_chat)
 row = store.project_list(uid)[0]
 PID.append(row["id"])
 check("project.add from a chat makes that chat the manager",
-      ok and row["manager_chat_id"] == manager_chat and row["max_turns"] == 1,
+      ok and row["manager_chat_id"] == manager_chat,
       str(out)[:120])
 
-# 2. stint 1: the worker takes its one check, hits the cap, the manager wakes
+# 2. stint 1: the worker asks for input, the manager wakes
 eng._project_tick(store.project_get(PID[0]))
-check("stint 1 ends at the worker's cap and the manager is woken for it",
+check("stint 1 ends in a request for input and the manager is woken for it",
       wait_for(lambda: len(MANAGER_REQ) >= 1)
       and store.project_get(PID[0])["status"] not in ("failed", "done", "stakeholder_review"),
       str(store.project_get(PID[0])["status"]))
 
-# 3. the manager decides (note + more room); a fresh stint begins
+# 3. the manager decides (a note); a fresh stint begins
 check("the manager's turn ran and sent the worker out again",
       wait_for(lambda: store.project_get(PID[0])["stint"] == 2
                and store.project_get(PID[0])["status"] == "queued"),
@@ -183,7 +179,7 @@ check("the manager's turn ran and sent the worker out again",
 check("the manager SAW the worker's report and the reason in its request",
       len(MANAGER_REQ) >= 1
       and "step one is written" in user_text(MANAGER_REQ[0])
-      and "stint cap" in user_text(MANAGER_REQ[0]),
+      and "cannot go further" in user_text(MANAGER_REQ[0]),
       user_text(MANAGER_REQ[0])[-160:] if MANAGER_REQ else "no request")
 wait_for(lambda: not eng.is_busy(manager_chat))
 
@@ -207,10 +203,10 @@ wait_for(lambda: not eng.is_busy(manager_chat))
 check("the stakeholder's accept makes it done",
       (eng.project_decide(uid, PID[0], "accept") or {}).get("status") == "done")
 final = store.project_get(PID[0])
-check("only state ended it: 2 lifetime checks against a cap of 1 per stint",
-      final["checks"] == 2 and final["max_turns"] == 1
+check("only state ended it: 2 checks over 2 stints, nothing capped",
+      final["checks"] == 2 and final["stint"] == 2
       and final["error"] is None and final["finished_at"],
-      json.dumps({k: final[k] for k in ("checks", "max_turns", "stint")}))
+      json.dumps({k: final[k] for k in ("checks", "stint")}))
 check("the submission's summary is the project's final report",
       "checked" in (final["last_report"] or ""), final["last_report"])
 check("the manager chat holds two Project reports, the main chat none",

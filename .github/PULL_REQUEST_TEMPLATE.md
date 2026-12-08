@@ -9,6 +9,15 @@
 - [ ] A UI change was looked at at 1280 px and 375 px, light and dark (no screenshots committed)
 - [ ] `CHANGELOG.md` has an entry under *Unreleased* (or this is docs/tests only)
 
+## Limits
+
+<!-- Does this add or tighten any cap, timeout, retry ceiling, backoff, truncation,
+page size, concurrency bound or auto-disable? If not, write "none". If so, for each:
+what requires it (issue requirement, documented behaviour, or a named technical /
+security bound), the evidence it fits the real workload, that it defaults to no limit
+unless the evidence says otherwise, and its row in docs/generation-caps.md. "To be
+safe" is not evidence. -->
+
 ## Risk
 
 <!-- What could this break? Does it touch auth, the sandbox, uploads, or the database schema? -->

@@ -80,8 +80,9 @@ network except the calls you configure.
   wait in an outbox and go out by themselves.
 - **Its own Android app.** Your server builds, signs and serves an Android app
   (`scripts/build_android.sh`): the same interface, opening at once even
-  offline, with notifications from your Feed. No app store, no push service,
-  no GitHub involved. See [`android/README.md`](android/README.md).
+  offline, and notifying you when the app is closed -- Feed posts, and the
+  replies you asked for (gh #70). No app store, no push service, no GitHub
+  involved. See [`android/README.md`](android/README.md).
 - **No build step.** The front end is vanilla HTML, CSS and JavaScript served
   from `web/`.
 
@@ -139,7 +140,6 @@ win). Copy `.env.example` to `.env` and edit. Every variable is documented in
 | `TROUBADOUR_DB_PATH` | `./data/troubadour.db` | The SQLite database (kept `0600`). |
 | `TROUBADOUR_SANDBOX_ROOT` | `./data/sandboxes` | Where each account's desktop files live. |
 | `TROUBADOUR_SANDBOX_MODE` | `always-on` | `elastic` starts sandboxes lazily and stops idle ones. |
-| `TROUBADOUR_MAX_PROJECT_DESKTOPS` | `2` | Max simultaneous isolated project desktop sessions (`:2..:N`) per account container. |
 | `TROUBADOUR_SEARCH` | `ddgs` | Built-in web search for the Feed and the assistant; `off` turns it off. Queries go to public search engines from this server. |
 | `TROUBADOUR_SEARCH_URL` | none | Search your own SearXNG-compatible endpoint instead of the built-in search. |
 

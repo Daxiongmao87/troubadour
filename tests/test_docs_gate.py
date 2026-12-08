@@ -503,6 +503,24 @@ def test_config():
           result == {}, result)
 
 
+def test_limits():
+    code = BASE["server/config.py"] + "NEW = _env(\"TROUBADOUR_NEW_MAX_ITEMS\", \"3\")\n"
+    example = BASE[".env.example"] + "TROUBADOUR_NEW_MAX_ITEMS=3\n"
+    result = failures({"server/config.py": code, ".env.example": example,
+                       "docs/generation-caps.md": "# Caps\n"})
+    check("limits: a limit-like setting with no ledger row fails",
+          only(result, "limits", "TROUBADOUR_NEW_MAX_ITEMS reads as a limit"), result)
+    ledger = "| `TROUBADOUR_NEW_MAX_ITEMS` | 3 | opt-in | the issue asks for it |\n"
+    result = failures({"server/config.py": code, ".env.example": example,
+                       "docs/generation-caps.md": ledger})
+    check("limits: a ledger row clears it", result == {}, result)
+    code = BASE["server/config.py"] + "NEW = _env(\"TROUBADOUR_GREETING\", \"hi\")\n"
+    example = BASE[".env.example"] + "TROUBADOUR_GREETING=hi\n"
+    result = failures({"server/config.py": code, ".env.example": example})
+    check("limits: a setting that does not read as a limit needs no row",
+          result == {}, result)
+
+
 def test_journeys():
     def graph(mutate):
         data = json.loads(json.dumps(JOURNEY))
@@ -544,7 +562,7 @@ def test_main_and_repo():
 
 if __name__ == "__main__":
     for fn in (test_clean_fixture, test_links, test_paths, test_canonical, test_config,
-               test_journeys, test_main_and_repo):
+               test_limits, test_journeys, test_main_and_repo):
         fn()
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

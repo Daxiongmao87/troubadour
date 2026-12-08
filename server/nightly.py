@@ -121,7 +121,11 @@ def feed_refresh(store, engine, user_id, now=None, wait=False):
     """
     if not research.enabled():
         return False
-    settings = store.settings_get(user_id)
+    # gh #99: feed research is autonomous work: it runs on the subagent
+    # endpoint and never silently falls back to the interactive slot.
+    from agentcore.loop import subagent_cfg
+    settings = subagent_cfg(store.settings_get(user_id),
+                            allow_main_fallback=False)
     if settings.get("paused") or not settings.get("base_url") or not settings.get("model"):
         return False
     now = time.time() if now is None else now
@@ -180,7 +184,13 @@ def feed_refresh(store, engine, user_id, now=None, wait=False):
 def _fire(user_id):
     store = deps.store
     engine = deps.engine
-    settings = store.settings_get(user_id)
+    # gh #99: the nightly pass is autonomous work: it runs on the
+    # subagent endpoint and never silently falls back to the interactive
+    # slot. (The nightly turn itself is routed again inside _run_turn;
+    # the swap is idempotent.)
+    from agentcore.loop import subagent_cfg
+    settings = subagent_cfg(store.settings_get(user_id),
+                            allow_main_fallback=False)
     # paused check (defensive)
     if settings.get("paused"):
         return
@@ -241,17 +251,11 @@ def _fire(user_id):
 
 def _harvest_digest(store, engine, user_id, chat_id, seq0):
     """Wait for the nightly turn to finish, then post its digest (gh #43/#53)."""
-    # wait for completion
-    deadline = time.time() + config.NIGHTLY_WAIT_S
-    while engine.is_busy(chat_id) and time.time() < deadline:
+    # gh #53: wait for the turn however long it takes - harvesting a
+    # half-finished turn would post some older turn's text as this
+    # turn's summary.
+    while engine.is_busy(chat_id):
         time.sleep(0.5)
-    # gh #53: a turn still running at the deadline earns no digest row
-    # - harvesting now would post some older turn's text as this
-    # turn's summary. Cadence still advances so the loop does not
-    # retry all day.
-    if engine.is_busy(chat_id):
-        store.settings_set_nightly_last(user_id, time.time())
-        return
     # gh #43: blank assistant text posts nothing - an empty digest is
     # noise; cadence still advances so the loop does not retry all day.
     from .notify_verdict import parse
@@ -260,7 +264,7 @@ def _harvest_digest(store, engine, user_id, chat_id, seq0):
         store.settings_set_nightly_last(user_id, time.time())
         return
     from .feed import feed_post
-    feed_post(user_id, "digest", "Nightly digest", text[:200],
+    feed_post(user_id, "digest", "Nightly digest", text,
               chat_id=chat_id, important=True)
     store.settings_set_nightly_last(user_id, time.time())
 

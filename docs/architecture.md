@@ -52,6 +52,28 @@ container per account.
 5. Approved calls run in the account's sandbox through `docker exec`; the result
    is appended as a `tool_result` event and the loop continues until the model
    stops calling tools.
+6. Two kinds of frame never enter the log at all (`engine._TRANSIENT`): stream
+   deltas and queue frames, which are pure paint, and the two "something
+   changed" notices -- `identity_updated` and `chat_renamed`. Because they are
+   never stored, a reload or a reconnect replays no copy of them, so each needs
+   its own fan-out and its own recovery. `server/fanout.py` decides WHO a frame
+   is addressed to: a frame that describes the account (what the agent is
+   called, what it looks like) goes to every chat of that chat's owner that has
+   a live socket, not to the chat where the agent happened to change it
+   (`#65`); the owner is read from the stored chat row, never asserted by the
+   caller, so a frame cannot cross tenants. Fan-out alone is still one-shot --
+   a surface that was offline at that instant misses it for good -- so the
+   shell's 8-second poll re-reads `/api/me` and repaints only on a difference,
+   which makes the header self-healing rather than lucky. The poll skips an
+   answer the service worker served from the device's saved copy
+   (`X-TB-Offline`): that copy is the identity as of the last reachable
+   moment, so painting it would move a correct header backward.
+   **Operator note:** the hub is in-process, so user-wide fan-out reaches only
+   the sockets registered in the process that emitted the frame. Under several
+   uvicorn workers, or several instances behind separate hubs, a tab attached
+   to another worker is not reached by the broadcast and heals on the next
+   poll instead (within 8 s) -- that is the per-process limit, not a
+   regression. A user-wide bus would be the fix and is not implemented.
 
 ## The sandbox
 
@@ -70,12 +92,12 @@ disrupting the user's primary desktop `:1`, each project lazily provisions its
 own temporary desktop session (`DISPLAY=:2..:N`) inside the *same* account
 container on first `desktop.*` tool use, with separate `Xvfb`, `Xauthority`,
 D-Bus session, `XDG_RUNTIME_DIR`, `HOME`, `TMPDIR`, and isolated browser
-profiles (`--user-data-dir` / `-profile`). Non-GUI projects never consume a
-desktop slot. A per-account priority lease broker
+profiles (`--user-data-dir` / `-profile`). Non-GUI projects never start a
+desktop. A per-account priority lease broker
 (`user_takeover > manager > worker > subagent`) enforces exclusive control per
 session, stale-frame invalidation after any ownership handoff until a fresh
-screenshot is taken, bounded slot queuing (`TROUBADOUR_MAX_PROJECT_DESKTOPS`),
-parent-child deadlock avoidance, and idle/completion teardown without touching
+screenshot is taken, no cap on concurrent project desktops,
+and completion teardown (idle reaping only if `TROUBADOUR_DESKTOP_IDLE_S` > 0) without touching
 `/config/workspace`. Authenticated owner-scoped routes (`GET /api/desktop/sessions`,
 `POST /api/desktop/sessions/{session_id}/takeover|release`,
 `DELETE /api/desktop/sessions/{session_id}`, and
@@ -122,14 +144,24 @@ account.
 
 - **Scheduled tasks** (crons) fire a turn in their own chat.
 - **Projects** are long-running tasks with two roles (`server/supervisor.py`).
-  A *worker* runs in the project's own hidden chat, one supervision check at a
-  time, capped per *stint* (checks and output characters). The *manager* is the
-  chat that created the project and is never capped. When a stint ends - the
-  worker claims it is done, asks for input, or reaches its cap - the project
+  Routine alignment reviews are separate from acceptance. The worker records
+  each completed model round, and every three rounds by default it makes one
+  review pending; subsequent due rounds replace only that pending cursor.
+  A hidden background reviewer reads redacted worker evidence when cross-chat
+  reads are enabled. It uses the model’s existing context window and identifies
+  any earlier event omitted from the request; the stored evidence stays whole.
+  Its verdict and reviewed
+  cursor persist; it can adjust the next interval or leave ordered guidance in
+  the same worker transcript at the next inference boundary. Periodic review
+  cannot accept TODOs, submit a project, or replace independent verification.
+
+  A *worker* runs in the project's own hidden chat, without a routine
+  check or character cap. The originating *manager* is the chat that created
+  the project. When the worker hands back a stint for review, the project
   moves to `review` and the manager is woken with a Project report. It checks
   the work and decides: `project.submit` (hands it to *you*, the stakeholder:
-  the manager never declares a project done), `project.note` (a fresh stint,
-  with more room if it wants), or `project.stop`. A submission waits in
+  the manager never declares a project done), `project.note` (a fresh stint),
+  or `project.stop`. A submission waits in
   `stakeholder_review` until you accept it (`done`) or send it back with your
   own words, which wakes the manager again; you can send a done project back
   too. Only the project's state ends a project; `failed` is kept for what nobody inside it
@@ -178,7 +210,45 @@ account.
   user-facing alerts surface only on explicit escalation (`[notify: feed]` /
   `[notify: urgent]`) or actionable failures/approvals.
 - A **proactive** dial and quiet hours decide whether and when the agent may
-  start a conversation.
+  start a conversation -- and never decide whether a reply you asked for can
+  reach you. That is gh #70, below.
+
+## What a finished turn tells you
+
+Two rows can follow a turn, from one call (`Engine._surface_done`), and a turn
+earns **at most one of them**.
+
+- **The reply notice** (`server/replies.py` for the rule,
+  `server/reply_surface.py` for the write, `server/storage/replies.py` for the
+  row). A completed direct conversation turn -- main or side chat, text-only,
+  tool-assisted or attachment-only -- writes one `feed_items` row titled
+  `Reply ready`, which `GET /api/notifications` delivers on the `chat_reply`
+  category and Android posts on `tb_chat_reply`. It is written **without**
+  `server/feed.py:feed_post`, because that helper is the proactive dial and a
+  reply you asked for is not a proactive message: `proactive = off` suppresses
+  digests, never your answers.
+- **The absence digest** (gh #43): a user-source turn that stored a `tool_call`
+  or an error while nobody was watching earns one important-or-not `Work done`
+  row, gated by the dial and by `hub.count`. It keeps that hub gate because a
+  watcher really does make a digest redundant; the reply notice does not,
+  because a hidden tab, a second device and a chat left open in the background
+  all hold sockets and none of them means you read the reply. Suppression is
+  `chats.last_read_seq`, the same cursor the unread dot subtracts, so the alert
+  and the dot agree by construction. Read on any device, no alert on any other.
+
+Two numbers, deliberately different: a notice is keyed by the closing row's
+**global** `events.id` (unique across chats, so two chats can never dedup each
+other away) while the read test uses the **per-chat** `events.seq` (the only
+thing comparable with `last_read_seq`). A wall clock was tried first and is
+wrong: `Store._now` truncates to whole seconds while `last_read_at` is
+fractional, so a reply in its chat's own second reads as already-seen.
+
+Stopped and failed turns never raise a reply notice -- a cancellation earns
+silence and an error earns the important `Work done` row -- and internal
+channels and project transcripts never do either (gh #38). The deep link is
+`chat/<chat id>/<event id>`: `parseDeepLink` (`web/android.js`) opens exactly
+that chat, and the trailing id keeps two replies in one chat apart, since
+Android dedups a poll batch on `(category, title, target)` (`Notify.java`).
 
 ## Phones and the Android app
 
@@ -298,3 +368,9 @@ chat, feed, `project-cycle.js`, `project-review.js`, `updates.js`, views,
 selector) over a design-token stylesheet set in `web/css/`. There is no bundler
 and no framework; the page is served with `Cache-Control: no-cache` and a
 strict Content-Security-Policy.
+
+The shell keeps its own state honest on a timer rather than trusting frames it
+may not have received: approvals, the feed badge, the chat list and the agent's
+name and avatar all ride `APPROVAL_POLL_MS` in `startShellPollers`
+(`web/sandbox.js`), each comparing before it paints (`refreshAgentIdentity` in
+`web/core.js`, `#65`).

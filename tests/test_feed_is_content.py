@@ -113,7 +113,7 @@ check("11. /api/feed says what it researches and that search is on",
       page["research"] is True and isinstance(page["topics"], list))
 
 # 4: a project notification
-proj = store.project_add(uid, "zeal.city", "x", now, 5, 1000, manager_chat_id=main)
+proj = store.project_add(uid, "zeal.city", "x", now, manager_chat_id=main)
 eng.notify_human(uid, "Project stalled: zeal.city", "3 stints with the same words", chat_id=main)
 notes = [e for e in store.events_after(main, 0) if e["type"] == "notice"]
 msgs, _r, _s = fold._replay(store, main)

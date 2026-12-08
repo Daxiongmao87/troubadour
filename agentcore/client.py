@@ -2,6 +2,7 @@
 import json
 import logging
 import re
+import socket
 import threading
 import time
 
@@ -181,18 +182,32 @@ def _guard_url(cfg, url):
             raise LLMError(str(exc)) from exc
 
 
-def _post(cfg, messages, tools, stream, want_usage=True, max_tokens=None):
+def _post(cfg, messages, tools, stream, want_usage=True, max_tokens=None,
+          http_stream=True):
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     _guard_url(cfg, url)
-    timeout = cfg.get("timeout", 300)
+    # 0 / unset: wait for the model as long as it takes (the Stop button ends
+    # the call); background callers pass their own idle bound.
+    timeout = cfg.get("timeout") or None
     last = None
     for _ in range(1 if cfg.get("_single_attempt") else 2):
         try:
+            # gh #99: a call that can be preempted is always streamed at
+            # the HTTP level, whatever the caller asked the server for,
+            # so the response object exists before the body arrives and a
+            # preemption can end the connection mid-body -- and so is a
+            # call whose caller asked for a stream, so its deltas arrive
+            # live (gh #119 r1). The payload's own "stream" flag is
+            # untouched: a non-streaming caller still gets one JSON body,
+            # read below. A non-streaming call nobody can preempt keeps
+            # the old buffered read, so a mid-body failure still raises
+            # inside requests.post and this retry loop still covers it
+            # (gh #119 r1).
             return requests.post(
                 url,
                 json=_payload(cfg, messages, tools, stream, want_usage,
                               max_tokens),
-                headers=_headers(cfg), timeout=timeout, stream=stream,
+                headers=_headers(cfg), timeout=timeout, stream=http_stream,
                 allow_redirects=False)
         except requests.RequestException as exc:
             last = exc
@@ -374,9 +389,17 @@ def chat(cfg, messages, tools=None, on_delta=None, max_tokens=None):
     background work is held to a different rule
     (:func:`_chat_background`): no wall-clock cap, and a transient failure is
     retried with exponential backoff instead of ending the job.
+
+    A background call can be preempted (gh #99): when a live user request
+    needs its slot, the gate ends this call's connection and the call raises
+    :class:`llm_gate.Preempted` -- not a Stop, not a failure -- so the job
+    requeues instead of failing. The slot's call id rides on the cfg so the
+    transport can register its cancel handle without changing the call shape
+    monkeypatched fakes rely on.
     """
     if cfg.get("_priority") == "user" or cfg.get("_single_attempt"):
-        with llm_gate.slot(cfg):
+        with llm_gate.slot(cfg) as call_id:
+            cfg["_gate_call_id"] = call_id
             return _chat_request(cfg, messages, tools, on_delta, max_tokens)
     return _chat_background(cfg, messages, tools, on_delta, max_tokens)
 
@@ -468,7 +491,8 @@ def _chat_background(cfg, messages, tools, on_delta, max_tokens):
     stop = cfg.get("_stop")
     for attempt in range(retries + 1):
         try:
-            with llm_gate.slot(cfg):
+            with llm_gate.slot(cfg) as call_id:
+                c["_gate_call_id"] = call_id
                 out = _chat_request(c, messages, tools, sink, max_tokens)
             _mark_up(cfg)
             return out
@@ -494,6 +518,68 @@ def _chat_background(cfg, messages, tools, on_delta, max_tokens):
     raise LLMError("unreachable")  # the loop returns or raises
 
 
+def _socket_of(resp):
+    """The live socket under a streamed response, or None.
+
+    Transport-specific by nature: this reaches through requests ->
+    urllib3 -> http.client private attributes. urllib3 >= 1.26 exposes
+    the underlying response as ``_original_response`` (on 2.x it is the
+    same object ``_fp`` used to be); the ``_fp`` chain is kept as a
+    fallback for older transports. Anything else (proxied adapters,
+    mocked transports, a future urllib3) simply has no socket here --
+    that is an expected miss, not a bug, so only AttributeError is
+    caught and anything stranger still surfaces.
+    """
+    raw = getattr(resp, "raw", None)
+    if raw is None:
+        return None
+    for holder in (getattr(raw, "_original_response", None),
+                   getattr(raw, "_fp", None)):
+        if holder is None:
+            continue
+        try:
+            sock = holder.fp.raw._sock
+        except AttributeError:
+            continue
+        if isinstance(sock, socket.socket):
+            return sock
+    return None
+
+
+def _abort_response(resp) -> bool:
+    """End a response's connection now, so the provider frees the slot.
+
+    Returns True when the socket was actually shut down, False when no
+    socket handle could be found and the close ran off-thread instead:
+    the caller (the gate) must know the difference, because a degraded
+    close does not unblock a thread parked in a socket read and a slot
+    still held afterwards proves nothing about the provider.
+
+    ``resp.close()`` alone does not unblock a thread parked in a socket
+    read (measured: it waited out the server's 30 s silence); shutting
+    the socket down does. The reader thread still owns the close, so no
+    close races with its read. When no socket handle can be found (other
+    transports), the close runs off-thread so a blocking close can never
+    stall the request that preempted.
+    """
+    sock = _socket_of(resp)
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:  # already closed: nothing to end
+            pass
+        return True
+    threading.Thread(target=_close_quietly, args=(resp,), daemon=True).start()
+    return False
+
+
+def _close_quietly(resp) -> None:
+    try:
+        resp.close()
+    except Exception:  # noqa: BLE001 - best effort only
+        pass
+
+
 def _chat_request(cfg, messages, tools=None, on_delta=None, max_tokens=None):
     """One chat completion. Returns {content, reasoning, tool_calls:
     [{id,name,arguments}]}: reasoning is the model's thinking channel,
@@ -502,11 +588,33 @@ def _chat_request(cfg, messages, tools=None, on_delta=None, max_tokens=None):
     {"content", "reasoning"}. ``max_tokens`` (gh #62) bounds the
     completion: the compaction summariser uses it, because a summary
     with no ceiling can come back bigger than the history it replaced
-    and the fold stops being a fold."""
+    and the fold stops being a fold.
+
+    Gh #99: a background call can be preempted while its body is still
+    arriving -- the gate ends the connection (see :func:`_abort_response`)
+    and the call raises :class:`llm_gate.Preempted`, never a partial
+    answer. A Stop set in the same instant wins over the preemption: the
+    user stopped the job, so it must not requeue.
+    """
     stream = on_delta is not None
     asked_usage = _usage_wanted(cfg, stream)
+    call_id = cfg.get("_gate_call_id")
+    # gh #119 r1: HTTP streaming serves two different needs; either
+    # one suffices. A caller that asked for a stream (on_delta set) needs
+    # it for live deltas: buffering the body first would deliver every
+    # delta at one instant, killing the live turn and the thinking
+    # window (test_thinking caught the preemptible-only version). A
+    # non-streaming call needs it only when the call can be preempted --
+    # a background call with a registered cancel handle -- so the
+    # response object exists before the body arrives and a preemption
+    # can end the connection mid-body. A non-streaming call nobody can
+    # preempt (the person's own one-shot request) keeps the buffered
+    # read, so a mid-body failure still raises inside requests.post
+    # and _post's retry loop still covers it.
+    http_stream = stream or (call_id is not None
+                             and cfg.get("_priority") != "user")
     resp = _post(cfg, messages, tools, stream=stream,
-                 max_tokens=max_tokens)
+                 max_tokens=max_tokens, http_stream=http_stream)
     # gh #58: an older server that 400/422s on stream_options gets the
     # request resent once WITHOUT the field, and the rejection is
     # cached per base_url so the endpoint never pays for the probe
@@ -516,19 +624,76 @@ def _chat_request(cfg, messages, tools=None, on_delta=None, max_tokens=None):
         with _USAGE_LOCK:
             _usage_rejected.add(_bkey(cfg))
         resp = _post(cfg, messages, tools, stream=stream,
-                     want_usage=False, max_tokens=max_tokens)
+                     want_usage=False, max_tokens=max_tokens,
+                     http_stream=http_stream)
     if resp.status_code != 200:
         raise LLMError(f"LLM HTTP {resp.status_code}: {_excerpt(resp)}")
-    if on_delta is not None and \
-            "event-stream" in (resp.headers.get("content-type") or ""):
+    cancelled = threading.Event()
+    resp_box: list = [resp]
+
+    def _cancel():
+        cancelled.set()
+        # gh #119 r1: a cancel that could not reach the socket is a
+        # degraded cancel -- tell the gate, so a slot still held
+        # afterwards does not mark the endpoint non-preemptible.
+        if not _abort_response(resp_box[0]):
+            llm_gate.note_cancel_degraded(call_id)
+
+    def _preempted() -> bool:
+        if not cancelled.is_set():
+            return False
+        stop = cfg.get("_stop")
+        return not (stop is not None and stop.is_set())
+
+    def _raise_preempted():
+        raise llm_gate.Preempted(
+            "background inference preempted for a live user request")
+
+    def _raise_stopped():
+        # A Stop landed in the same instant as the preemption (or the
+        # transport failed while the job was stopping): the user stopped
+        # the job, so it ends as Stopped and must not requeue.
+        stop = cfg.get("_stop")
+        if stop is not None and stop.is_set():
+            raise llm_gate.Stopped()
+        return False
+
+    if call_id is not None:
+        llm_gate.register_cancel(call_id, _cancel)
+    try:
+        if on_delta is not None and \
+                "event-stream" in (resp.headers.get("content-type") or ""):
+            try:
+                out = _collect_stream(resp, on_delta)
+            except Exception:
+                if _preempted():
+                    _raise_preempted()
+                _raise_stopped()
+                raise
+            finally:
+                resp.close()  # gh #23: Stop aborts mid-stream; free the conn
+            if _preempted():
+                _raise_preempted()
+            return out
+        # Endpoint ignored stream=true and answered plain JSON (or gave no
+        # callback): parse normally. SSE-parsing a JSON body truncates the
+        # turn to empty content and zero tool_calls.
         try:
-            return _collect_stream(resp, on_delta)
+            body = resp.json()
+        except Exception as exc:  # noqa: BLE001 - a mid-body failure used to surface inside _post
+            if _preempted():
+                _raise_preempted()
+            _raise_stopped()
+            if isinstance(exc, requests.RequestException):
+                raise LLMError(f"network error: {exc}") from exc
+            raise
         finally:
-            resp.close()  # gh #23: Stop aborts mid-stream; free the conn
-    # Endpoint ignored stream=true and answered plain JSON (or gave no
-    # callback): parse normally. SSE-parsing a JSON body truncates the
-    # turn to empty content and zero tool_calls.
-    body = resp.json()
+            resp.close()
+        if _preempted():
+            _raise_preempted()
+    finally:
+        if call_id is not None:
+            llm_gate.clear_cancel(call_id)
     choice = body["choices"][0]
     msg = choice["message"]
     calls = []

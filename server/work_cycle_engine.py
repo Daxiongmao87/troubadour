@@ -106,11 +106,11 @@ def worker_report_todo(store, engine, row: dict, todo_key: str, *,
             expected_attempt=expected_attempt,
             blocked_reason=blocked_reason if st == "blocked" else None,
             deliverable_ref=deliverable_ref or None,
-            evidence=[{"kind": "worker_report", "summary": str(summary)[:1200],
-                       "deliverable_ref": str(deliverable_ref)[:300],
+            evidence=[{"kind": "worker_report", "summary": str(summary),
+                       "deliverable_ref": str(deliverable_ref),
                        "at": time.time()}] if summary else None,
             review_entry={"event": f"worker_{st}", "actor": "worker",
-                          "summary": str(summary)[:1200]},
+                          "summary": str(summary)},
         )
     except StoreError as exc:
         return False, str(exc)
@@ -206,7 +206,7 @@ def manager_review_todo(store, engine, row: dict, chat_id: int, todo_key: str,
         td = store.todo_transition(
             td["id"], "accepted",
             review_entry={"event": "manager_accepted", "actor": "manager",
-                          "feedback": str(feedback or "verified and accepted")[:1000]},
+                          "feedback": str(feedback or "verified and accepted")},
         )
         updated_cyc = store.cycle_get(cyc["id"])
         return True, json.dumps({
@@ -221,14 +221,14 @@ def manager_review_todo(store, engine, row: dict, chat_id: int, todo_key: str,
     try:
         td = store.todo_transition(
             td["id"], "remediation",
-            review_entry={"event": "manager_rejected", "actor": "manager", "feedback": fb[:1500]},
+            review_entry={"event": "manager_rejected", "actor": "manager", "feedback": fb},
         )
     except StoreError as exc:
         return False, str(exc)
     if engine is not None:
         engine.project_note(row, f"Remediation required for TODO {td['key']} ({td['title']}): {fb}")
     return True, json.dumps({
-        "todo_key": td["key"], "state": td["state"], "feedback": fb[:300],
+        "todo_key": td["key"], "state": td["state"], "feedback": fb,
     })
 
 
@@ -296,7 +296,8 @@ def manager_final_review(store, engine, row: dict, chat_id: int, *,
         from agentcore import client
         from agentcore.loop import subagent_cfg
         objection = acceptance.read(
-            client.chat, subagent_cfg(engine._cfg(row["user_id"])), row, detail,
+            client.chat, subagent_cfg(engine._cfg(row["user_id"]),
+                                      allow_main_fallback=False), row, detail,
         ) or ""
 
     res_text = str(objection_resolution or "").strip()
@@ -305,8 +306,8 @@ def manager_final_review(store, engine, row: dict, chat_id: int, *,
         if len(res_text) < 16:
             payload = {
                 "status": "failed",
-                "summary": str(summary or "")[:1500],
-                "deliverable_state": str(deliverable_state)[:300],
+                "summary": str(summary or ""),
+                "deliverable_state": str(deliverable_state),
                 "checks": detail,
                 "objection": objection,
                 "objection_resolved": False,
@@ -322,8 +323,8 @@ def manager_final_review(store, engine, row: dict, chat_id: int, *,
 
     payload = {
         "status": "passed",
-        "summary": str(summary or "")[:1500],
-        "deliverable_state": str(deliverable_state)[:300],
+        "summary": str(summary or ""),
+        "deliverable_state": str(deliverable_state),
         "checks": detail,
         "objection": objection or None,
         "objection_resolution": res_text or None,
@@ -384,7 +385,7 @@ def worker_cycle_context(store, row: dict) -> str:
         "verified, call project.todo_report with concrete evidence_refs and deliverable_state "
         "(you report manager_review; only the manager can accept).",
     ]
-    for t in actionable[:6]:
+    for t in actionable:
         crit = "; ".join(f"[{c['origin']}] {c['text']}" for c in t["acceptance_criteria"])
         vals = ", ".join(
             f"{v['category']}={'N/A' if v['status'] == 'not_applicable' else v['status']}"

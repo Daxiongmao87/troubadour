@@ -6,7 +6,6 @@ Messages are rebuilt from stored events every turn; the loop is
 unbounded — a turn ends only when the model stops calling tools.
 """
 import base64
-import hashlib
 import json
 import logging
 import os
@@ -19,10 +18,11 @@ from . import account_settings, budgets, cards, client, llm_gate, prompts, skill
 from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _ratio, _request_chars, _RECALIBRATE, _RETRY_SLACK,
                       _window)
-from .streaming import StreamRound
-from .summary import _summary_head
 from .fit import _fit, _FIT_STATUS
 from .fold import _is_image, _maybe_compact, _replay
+from .loop_subagent import _fallback_eligible, subagent_cfg  # noqa: F401 - re-exported: server code imports subagent_cfg from agentcore.loop
+from .streaming import StreamRound
+from .summary import _summary_head
 from server.storage.base import StoreError
 
 log = logging.getLogger("troubadour.agent")
@@ -55,33 +55,32 @@ class _StopStream(Exception):
     """Raised from the delta callback when Stop fires mid-stream."""
 
 
-def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
-                 emit=None, user_sees: bool = False):
-    """Append the screenshot at ``path`` as a vision part, text first;
-    replace the previously attached shot so only the newest survives.
-    The text part carries harness provenance (gh #19): the frame is
-    auto-attached by the harness, never user input — without this the
-    model credits the user with "their screenshot". Whether the user
-    sees this exact frame in their UI is the caller's ``user_sees``
-    (gh #5): only a published explicit screenshot is visible to them,
-    an auto-frame reaches the model only, and the caption must say so.
+def _attach_image(messages, sandbox, user_id, path, label, idx=None,
+                  emit=None, user_sees: bool = False, kind="desktop frame",
+                  caption=None, status_text=None):
+    """Append the image at ``path`` as a vision part, text first;
+    replace the previously attached image so only the newest survives.
+    The text part carries harness provenance (gh #19): the image is
+    auto-attached by the harness, never user input; ``user_sees``
+    (gh #5) says whether the user sees this exact frame in their UI.
 
-    gh #77: the bytes go through :func:`agentcore.vision.data_url`, the
-    gh #45 <=1024px JPEG q85 contract uploads already obey, so a frame
-    costs what the context estimator already charges for an image instead
-    of a raw 1600x900 PNG re-read and re-encoded on every call.
+    gh #77: the bytes go through :func:`agentcore.vision.data_url`
+    (gh #45 <=1024px JPEG q85). gh #64: one slot for every
+    harness-attached image -- a desktop frame and a sandbox file read
+    share ``idx``, so three reads leave a single ``image_url`` part.
+    ``kind`` is the noun the status lines use; ``caption`` and
+    ``status_text`` override the frame wordings, which stay the defaults.
 
-    A capture whose file is gone degrades LOUDLY through ``emit``. The
-    old silent ``return idx`` was indistinguishable from "the desktop did
-    not change", so a lost frame read to the agent as a stable screen."""
+    A file that is gone degrades LOUDLY through ``emit``: a silent
+    ``return idx`` read to the agent as an unchanged screen."""
     name = path.rsplit("/", 1)[-1]
+    lost = kind.rsplit(" ", 1)[-1]
     res = sandbox.run(user_id, f"base64 -w0 {shlex.quote(path)}")
     b64 = (res.get("out") or "").strip()
     if res.get("rc") != 0 or not b64:
         if emit is not None:
-            emit("status", {"text": f"desktop frame {name} could not be "
-                                    "read — the model got no frame this "
-                                    "round"})
+            emit("status", {"text": f"{kind} {name} could not be read — "
+                                    f"the model got no {lost} this round"})
         return idx
     tmp = None
     try:
@@ -91,7 +90,7 @@ def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
         url = vision.data_url(tmp.name)
     except Exception:                               # noqa: BLE001
         if emit is not None:
-            emit("status", {"text": f"desktop frame {name} could not be "
+            emit("status", {"text": f"{kind} {name} could not be "
                                     "encoded — sent without it"})
         return idx
     finally:
@@ -99,18 +98,18 @@ def _attach_shot(messages, sandbox, user_id, path, label, idx=None,
             os.unlink(tmp.name)
     if idx is not None:
         messages[idx] = {"role": "user",
-                         "content": "[prior harness-attached frame]"}
-    seen = ("the user sees this same frame in their UI" if user_sees
-            else "the user does not see this frame in their UI; it is "
-                 "attached for the model only")
-    messages.append({"role": "user", "content": [
-        {"type": "text",
-         "text": f"[harness auto-attached sandbox desktop frame: "
-                 f"{label}] — not user input; {seen}"},
+                         "content": f"[prior harness-attached {lost}]"}
+    if caption is None:
+        seen = ("the user sees this same frame in their UI" if user_sees else
+                "the user does not see this frame in their UI; it is "
+                "attached for the model only")
+        caption = (f"[harness auto-attached sandbox desktop frame: {label}]"
+                   f" — not user input; {seen}")
+    messages.append({"role": "user", "content": [{"type": "text", "text": caption},
         {"type": "image_url", "image_url": {"url": url}}]})
     if emit is not None:
-        emit("status", {"text": f"desktop frame attached to this request "
-                                f"({label}: {name})"})
+        emit("status", {"text": status_text or f"desktop frame attached to "
+                        f"this request ({label}: {name})"})
     return len(messages) - 1
 
 
@@ -306,50 +305,6 @@ _PSEUDO_NOTE = (
 _PSEUDO_KEEP = 4000
 
 
-def subagent_cfg(main_cfg):
-    """gh #75: the subagent's own endpoint, or exactly today's cfg.
-
-    Blank subagent settings are the common case: the returned dict is
-    the parent cfg unchanged, so the feature stays invisible until it
-    is used. A partial fill inherits the missing parts from the main
-    model. Any override keeps the main triple as ``_fallback`` --
-    run_turn spends it on exactly one retry if the subagent endpoint
-    fails before the turn's first tool result.
-    """
-    cfg = dict(main_cfg)
-    if not (main_cfg.get("subagent_base_url")
-            or main_cfg.get("subagent_api_key")
-            or main_cfg.get("subagent_model")):
-        return cfg
-    cfg["base_url"] = (main_cfg.get("subagent_base_url")
-                       or main_cfg.get("base_url", ""))
-    cfg["api_key"] = (main_cfg.get("subagent_api_key")
-                      or main_cfg.get("api_key", ""))
-    cfg["model"] = (main_cfg.get("subagent_model")
-                    or main_cfg.get("model", ""))
-    cfg["_fallback"] = {"base_url": main_cfg.get("base_url", ""),
-                        "api_key": main_cfg.get("api_key", ""),
-                        "model": main_cfg.get("model", "")}
-    return cfg
-
-
-def _fallback_eligible(exc):
-    """gh #75: retry on the main model only for failures a different
-    client may answer differently -- a connection error or a 4xx
-    refusal. A 429 is the host throttling the endpoint, so a second
-    client inherits the same refusal; a 5xx is a host already down,
-    and retrying there only adds load to it.
-    """
-    s = str(exc)
-    if s.startswith("network error"):
-        return True
-    m = re.search(r"LLM HTTP (\d{3})", s)
-    if not m:
-        return False
-    code = int(m.group(1))
-    return 400 <= code < 500 and code != 429
-
-
 def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
              gate, depth=0):
     cfg = dict(cfg)
@@ -402,7 +357,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # gh #55: a non-length contentless completion retries once; gh #42:
     # finish_reason=length uses cause-specific recovery (lift cap, compact,
     # continue partial output, or steer concise completion) instead of blind
-    # identical retries, and progress detection halts runaway failure loops.
+    # identical retries. Nothing halts a turn but the user's stop.
     blank_retried = False
     # gh #21: a tool call written as plain text gets one corrected resend,
     # then ends on a terminal error row -- never on a bare status row.
@@ -412,7 +367,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     compacted_for_length = False
     steered_length = False
     partial_parts: list[str] = []
-    progress = budgets.LoopProgressTracker(budgets.stall_limit(cfg))
     # gh #45: rows attached during tool rounds ride the final emit.
     turn_atts: list = []
     # gh #58: the tool schemas ride every real request while
@@ -431,18 +385,37 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # round -- a long tool loop trims again and again and must not say so
     # again and again.
     fit_told: set = set()
+    pending_round = None
+    round_finished = cfg.get("_completed_round") if not depth else None
+    write_event = emit
+
+    def finish_round():
+        # The round's durable cursor includes the tool batch or final reply.
+        nonlocal pending_round
+        if pending_round:
+            pending_round = None
+            round_finished()
+
+    def emit(kind, payload):
+        write_event(kind, payload)
+        if kind in ("assistant_message", "error"):
+            finish_round()
+
     def check_stream_stop():
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
             raise _StopStream()
 
     while True:
+        finish_round()
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
             if partial_parts:
                 emit("assistant_partial", {"text": "".join(partial_parts)})
             emit("assistant_message", {"text": "Stopped.", "harness": True})
             return
+        if not depth and (guidance := cfg.get("_project_guidance")):
+            messages.extend({"role": "user", "content": note} for note in guidance())
         if not depth and cfg.get("compact_enabled", True):
             # gh #58: the gate #49 never had. Every tool round appends
             # to this array and re-sends it, so the size check lives
@@ -601,6 +574,22 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if partial_parts:
                 emit("assistant_partial", {"text": "".join(partial_parts)})
             raise
+        except llm_gate.Preempted:
+            # gh #99: preemption is not a Stop or a failure. The
+            # partial stream is discarded (never stored as an answer),
+            # completed tool results stay in the store, and the caller
+            # requeues the job at its last safe checkpoint. Nothing is
+            # said in the transcript: ordinary yield/requeue chatter
+            # stays out of it. A Stop that landed in the same instant
+            # wins over the preemption: the user stopped the job, so it
+            # ends as Stopped and must not requeue.
+            blocks.end(discard=True)
+            stop = cfg.get("_stop")
+            if stop is not None and stop.is_set():
+                emit("assistant_message", {"text": "Stopped.",
+                                           "harness": True})
+                return
+            raise
         except (_StopStream, llm_gate.Stopped):
             blocks.end()
             if blocks.text("thinking"):
@@ -628,8 +617,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if rtext:
             emit("thinking", {"text": rtext, "block_id": blocks.id("thinking"),
                               "ms": 0, "words": len(rtext.split()), **blocks.stats("thinking")})
-        if not depth and (complete_round := cfg.get("_completed_round")):
-            complete_round()
+        pending_round = round_finished
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
         diag = budgets.inspect_completion(resp, cfg, messages, schema_chars,
@@ -693,27 +681,18 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                              {"text": "".join(partial_parts), "block_id": blocks.id("text")})
                     emit("assistant_message", {"text": "Stopped.", "harness": True})
                     return
-                if progress.continuations < progress.max_continuations:
-                    progress.record_progress()
-                    progress.continuations += 1
-                    if req_max_tokens is not None and not budget_lifted:
-                        lift = budgets.plan_empty_length_recovery(
-                            diag, cfg, can_compact=False,
-                            compacted_for_length=True,
-                            budget_lifted=budget_lifted, steered=True)
-                        if lift["action"] == "raise_budget":
-                            req_max_tokens = lift["next_max_tokens"]
-                            budget_lifted = True
-                    messages.append({"role": "assistant", "content": content})
-                    messages.append({"role": "user",
-                                     "content": budgets.continuation_prompt()})
-                    continue
-                payload = {"text": "".join(partial_parts),
-                           "block_id": blocks.id("text")}
-                if turn_atts:
-                    payload["attachments"] = turn_atts
-                emit("assistant_message", payload)
-                return
+                if req_max_tokens is not None and not budget_lifted:
+                    lift = budgets.plan_empty_length_recovery(
+                        diag, cfg, can_compact=False,
+                        compacted_for_length=True,
+                        budget_lifted=budget_lifted, steered=True)
+                    if lift["action"] == "raise_budget":
+                        req_max_tokens = lift["next_max_tokens"]
+                        budget_lifted = True
+                messages.append({"role": "assistant", "content": content})
+                messages.append({"role": "user",
+                                 "content": budgets.continuation_prompt()})
+                continue
             if not text:
                 if diag.finish_reason == "length":
                     can_compact = (not depth
@@ -805,8 +784,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                                          if c["name"] == cards.NAME
                                                          else c["arguments"])}}
                              for c in calls]})
-        round_progressed = False
-        round_failures: list[str] = []
         for index, c in enumerate(calls):
             name = c["name"]
             block_id = blocks.id(index)
@@ -818,14 +795,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if not isinstance(args, dict):
                 result = budgets.incomplete_tool_feedback(
                     name, resp.get("finish_reason"))
-                # PR#50/review: include raw args so distinct malformed calls
-                # aren't hashed identically, but bound size + add a stable
-                # digest so a huge truncated payload can't collide or blow up.
-                sig_raw = raw if len(raw) <= 4000 else (
-                    raw[:4000] + "…" + hashlib.sha256(
-                        raw.encode("utf-8", "replace")).hexdigest()[:16])
-                round_failures.append(
-                    f"invalid:{name}:{resp.get('finish_reason') or ''}:{sig_raw}")
                 emit("tool_call", {"call_id": c["id"], "name": name,
                                    "args": {}, "invalid_arguments": (
                                        "[invalid card schema]" if name == cards.NAME else raw[:4000]),
@@ -901,10 +870,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 ok, out = False, f"no result: {exc!r}"
             raw_out = str(out)
             result_pl = {"call_id": c["id"], "ok": bool(ok),
-                         "output": raw_out[:4000]}
-            if len(raw_out) > 4000:
-                result_pl["truncated"] = True
-                result_pl["output_chars"] = len(raw_out)
+                         "output": raw_out}
             emit("tool_result", result_pl)
             if pending_cards:
                 # Emit cards after tool_result (matching message.attach) so
@@ -914,11 +880,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     emit(card_type, card_payload)
                 pending_cards.clear()
             tools_ran = True
-            if ok:
-                round_progressed = True
-            else:
-                round_failures.append(
-                    f"err:{name}:{json.dumps(args, sort_keys=True)}:{raw_out}")
             if ok and name in ("identity.set", "persona.write"):
                 try:
                     s_now = store.settings_get(user_id)
@@ -943,7 +904,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                          "context",
                     "kind": "activity"})
             messages.append({"role": "tool", "tool_call_id": c["id"],
-                             "content": f"ok={ok} {out}"[:6000]})
+                             "content": f"ok={ok} {out}"})
             if ok and name == "message.attach":
                 try:
                     row = json.loads(str(out))
@@ -963,7 +924,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # An explicit screenshot is published for the owner; an
                 # auto-frame is not stored (every desktop action would
                 # store hundreds). Publish first so the caption
-                # _attach_shot writes states what is actually true.
+                # _attach_image writes states what is actually true.
                 shown, frame = tools.publish_file(
                     user_id, sandbox, store, cfg, chat_id, shot,
                     shot.rsplit("/", 1)[-1])
@@ -971,9 +932,35 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     emit("attachment", {"attachments": [frame],
                                         "kind": "frame"})
             if shot and _vision_mode(cfg) != "off":
-                shot_idx = _attach_shot(messages, sandbox, user_id, shot,
-                                        name, shot_idx, emit,
-                                        user_sees=shown)
+                shot_idx = _attach_image(messages, sandbox, user_id, shot,
+                                         name, shot_idx, emit,
+                                         user_sees=shown)
+            if ok and name == "fs.read_image":
+                # gh #64: the image rides this tool round, in the single slot
+                # the desktop frame maintains; the tool output IS the path.
+                path = (out or "").strip()
+                iname = path.rsplit("/", 1)[-1]
+                reason = None
+                if _vision_mode(cfg) == "off":
+                    reason = f"vision is off ({_vision_why(cfg)})"
+                else:
+                    before = len(messages)
+                    shot_idx = _attach_image(
+                        messages, sandbox, user_id, path, iname,
+                        shot_idx, emit, kind="image",
+                        caption=f"[harness auto-attached sandbox image file: {iname}] "
+                                "— not user input; model only, the user does not see it.",
+                        status_text=f"image attached to this request ({iname})")
+                    if len(messages) == before:
+                        reason = "the file could not be read or decoded"
+                if reason is not None:
+                    # The failure is already a status row; the model needs
+                    # the same news in-array, or it proceeds as if it saw
+                    # the image.
+                    messages.append({"role": "user", "content": (
+                        "[harness note] fs.read_image attached no image: "
+                        f"{reason}. Do not claim to see it.")})
+                    emit("status", {"text": f"image not attached — {reason}"})
         if diag.finish_reason == "length" and diag.incomplete_tool_count > 0:
             if req_max_tokens is not None and not budget_lifted:
                 lift = budgets.plan_empty_length_recovery(
@@ -982,19 +969,3 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 if lift["action"] == "raise_budget":
                     req_max_tokens = lift["next_max_tokens"]
                     budget_lifted = True
-        if round_progressed:
-            progress.record_progress()
-        elif round_failures and progress.record_failure_round(round_failures):
-            # gh #42/PR#50: preserve accumulated length-truncated output before
-            # halting a stalled loop -- cancellation/transport-error paths
-            # flush partial_parts; this one must not silently drop them.
-            if partial_parts:
-                payload = {"text": "".join(partial_parts),
-                           "block_id": blocks.id("text")}
-                if turn_atts:
-                    payload["attachments"] = turn_atts
-                emit("assistant_message", payload)
-            emit("error", {
-                "text": "Stopped repeating a non-progressing tool failure "
-                        "loop after multiple identical attempts."})
-            return

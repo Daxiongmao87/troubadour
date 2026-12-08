@@ -142,7 +142,7 @@ def main():
     # 1. Legacy project without a cycle remains submittable
     legacy = store.project_add(
         u1["id"], "Legacy task", "Simple spec", time.time(),
-        4, 20000, manager_chat_id=mgr_chat,
+        manager_chat_id=mgr_chat,
     )
     ok_leg, why_leg = wce.verify_ready_for_submit(store, legacy)
     check("legacy project without cycle passes verify_ready_for_submit", ok_leg, why_leg)
@@ -166,7 +166,7 @@ def main():
     # 3. Validation-plan enforcement: missing baseline category & unjustified N/A rejected
     proj = store.project_add(
         u1["id"], "Work Cycle Project", "Build feature with validation", time.time(),
-        4, 20000, manager_chat_id=mgr_chat, ask="Ship reliable work cycles",
+        manager_chat_id=mgr_chat, ask="Ship reliable work cycles",
     )
     ok, msg = wce.plan_cycle(
         store, proj, scope="v1", stakeholder_request="Ship it", plan_summary="Bad plan",
@@ -257,7 +257,7 @@ def main():
     # 6. Distinct non-software research/document cycle with custom category & justified N/A
     doc_proj = store.project_add(
         u1["id"], "Market Memo", "Write executive research memo", time.time(),
-        4, 20000, manager_chat_id=mgr_chat, ask="Summarize competitor pricing",
+        manager_chat_id=mgr_chat, ask="Summarize competitor pricing",
     )
     ok_doc, res_doc = wce.plan_cycle(
         store, doc_proj, scope="Research memo", stakeholder_request="Competitor pricing memo",
@@ -470,7 +470,7 @@ def main():
     # 20. Restart reconciliation returns interrupted in_progress TODOs to ready safely
     r_proj = store.project_add(
         u1["id"], "Crash Recovery", "Recover cleanly", time.time(),
-        4, 20000, manager_chat_id=mgr_chat,
+        manager_chat_id=mgr_chat,
     )
     wce.plan_cycle(
         store, r_proj, scope="Recovery", stakeholder_request="Survive restart",

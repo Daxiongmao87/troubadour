@@ -37,8 +37,8 @@ def main(root):
     for user_id in (original, other):
         store.memory_write(user_id, "HEARTBEAT",
                            "## Checks\nDid anything begin waiting on me?\n")
-    first = store.project_add(original, "Alpha", "scope", 60, 4, 500)
-    second = store.project_add(original, "Beta", "scope", 60, 4, 500)
+    first = store.project_add(original, "Alpha", "scope", 60)
+    second = store.project_add(original, "Beta", "scope", 60)
     for project in (first, second):
         store.project_set(project["id"], {"status": "review", "review_reason": "cap"})
 

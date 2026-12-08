@@ -4,15 +4,17 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agentcore import client  # noqa: E402
+from agentcore import client, tools  # noqa: E402
 from server import config  # noqa: E402
 from server.db import Store  # noqa: E402
 from server.engine import Engine  # noqa: E402
+from server.project_periodic import PeriodicReviewer  # noqa: E402
 
 
 class Hub:
@@ -37,32 +39,63 @@ def main():
         store.settings_put(uid, {"base_url": "http://example.test/v1",
                                  "api_key": "test", "model": "stub",
                                  "context_window": 16384, "vision": "off"})
-        row = store.project_add(uid, "test rounds", "test project", 1, 10, 100000)
+        row = store.project_add(uid, "test rounds", "test project", 1)
         pid = row["id"]
         engine = Engine(store, Sandbox(), Hub())
         requests = []
         original = client.chat
+        original_execute = tools.execute
+        third_tool_started = threading.Event()
+        release_third_tool = threading.Event()
+        fourth_request = threading.Event()
+        release_fourth_request = threading.Event()
+        review_prompts = []
 
-        def fake_chat(cfg, messages, schemas, **kw):
+        def execute(uid, name, args, store, sandbox, cfg, chat_id):
+            if args.get("limit") == 7:
+                third_tool_started.set()
+                release_third_tool.wait(5)
+                return True, "third-round-tool-marker"
+            return original_execute(uid, name, args, store, sandbox, cfg, chat_id)
+
+        def fake_chat(cfg, messages, schemas=None, **kw):
+            if schemas is None:
+                review_prompts.append(messages[-1]["content"])
+                return {"content": '{"verdict":"Checked worker evidence."}'}
             requests.append(messages)
             n = len(requests)
-            if n <= 6 and n != 3 and n != 6:
+            if n == 4:
+                fourth_request.set()
+                release_fourth_request.wait(5)
+            if n <= 6 and n != 4 and n != 6:
                 return {"tool_calls": [
                     {"id": f"call-{n}-{i}", "name": "chat.list", "arguments": f'{{"limit":{n*2+i}}}'}
                     for i in (1, 2)]}
             return {"content": "[project: continue]"}
 
         client.chat = fake_chat
+        tools.execute = execute
         try:
             engine._project_tick(row)
+            assert third_tool_started.wait(5), "worker did not reach third tool round"
+            reviewer = PeriodicReviewer(engine)
+            reviewer.tick(threading.Event())
+            assert reviewer.thread is None, "review started before threshold tool output persisted"
+            release_third_tool.set()
+            assert fourth_request.wait(5), "worker did not advance to the next request"
+            reviewer.tick(threading.Event())
+            assert reviewer.thread is not None, "review was not ready at the next inference"
+            reviewer.thread.join(5)
+            assert len(review_prompts) == 1 and "third-round-tool-marker" in review_prompts[0]
+            release_fourth_request.set()
             end = time.monotonic() + 5
             while pid in engine._project_live and time.monotonic() < end:
                 time.sleep(.01)
-            assert len(requests) == 3, len(requests)
+            assert len(requests) == 4, len(requests)
             got = store.project_supervision_state(uid, pid)
-            assert got["worker_rounds"] == 3, got
-            assert got["pending_round"] == 3, got
-            assert got["pending_after_seq"] > 0, got
+            assert got["worker_rounds"] == 4, got
+            assert got["pending_round"] is None and got["reviewed_round"] == 3, got
+            assert got["reviewed_after_seq"] > 0, got
             engine._project_tick(store.project_get(pid))
             end = time.monotonic() + 5
             while pid in engine._project_live and time.monotonic() < end:
@@ -72,11 +105,14 @@ def main():
             got2 = reopened.project_supervision_state(uid, pid)
             assert got2["worker_rounds"] == 6, got2
             assert got2["pending_round"] == 6, got2
-            assert got2["pending_after_seq"] > got["pending_after_seq"], got2
+            assert got2["pending_after_seq"] > got["reviewed_after_seq"], got2
             other = reopened.create_user("other@example.test", "test passphrase")
             assert reopened.project_supervision_state(other, pid) is None
             print("PASS completed rounds coalesce a durable, account-scoped review cursor")
         finally:
+            release_third_tool.set()
+            release_fourth_request.set()
+            tools.execute = original_execute
             client.chat = original
     print("TOTAL 1 FAIL 0")
 

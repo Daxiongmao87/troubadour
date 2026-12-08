@@ -51,7 +51,7 @@ eng = Engine(store=store, manager=None, hub=Hub())
 
 def parked_project(title):
     """A project whose turn hit the unattended gate and parked waiting."""
-    p = store.project_add(uid, title, "spec", time.time(), 10, 10000)
+    p = store.project_add(uid, title, "spec", time.time())
     store.project_set(p["id"], {"status": "waiting", "next_check_at": 0})
     blocked = threading.Event()
     eng._project_gate(uid, p["chat_id"], "shell", "write", {"cmd": "x"},

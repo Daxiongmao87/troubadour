@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 
 def seed(store, uid, chat_id):
     store.claim_greeting(uid)
-    row = store.project_add(uid, "Upgrade runner", "Test and report", time.time() + 300, 5, 2000)
+    row = store.project_add(uid, "Upgrade runner", "Test and report", time.time() + 300)
     store.project_set(row["id"], {"status": "done", "last_report": "Verified the build."})
     from server import config, project_brief
     sandbox = Path(os.environ["TROUBADOUR_SANDBOX_ROOT"])

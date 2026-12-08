@@ -6,7 +6,74 @@ fix bumps the patch.
 
 ## [Unreleased]
 
+### Removed
+- **Arbitrary caps and timers on the agent and its background work.** Only the
+  user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
+  the partial-output continuation limit are gone (`agentcore/loop.py`,
+  `agentcore/budgets.py`). A scheduled task that fails keeps its own schedule: no
+  doubling backoff, no auto-off after five failures (`CRON_FAIL_LIMIT`,
+  `CRON_BACKOFF_MAX_S`); the owner is still told on the first failure. The nightly
+  review and cron digests wait for their turn however long it takes
+  (`NIGHTLY_WAIT_S`, `CRON_WAIT_S` removed), so a long turn is no longer reported as a
+  timeout and its digest is no longer dropped; orphaned run rows are closed
+  `interrupted` once at startup instead of by an age threshold. Interest watches are
+  all checked each pass (the first three used to starve the rest). Minor.
+- **Arbitrary caps on projects, tool output and the sandbox.** A project worker's stint no
+  longer ends on a turn or character budget, project checks no longer back off, and there is
+  no concurrency semaphore or report cap. Tool results, subagent answers, `web.read` pages and
+  project briefs are stored and shown whole. There is no limit on concurrent project
+  desktops, and idle project desktops are no longer reaped by default. Sandbox
+  memory/CPU/pids/shares ceilings, the host-RAM and disk admission checks, the upload size
+  cap, the image-turn window, the interactive LLM timeout, the warm-start limits and the
+  Feed research caps now default to "no limit" and apply only when an operator sets them
+  (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
+
 ### Added
+- **Turn-based project alignment review (`#24`):** a hidden background reviewer
+  uses the worker's completed inference rounds, coalesces pending checks, and
+  records verdicts and optional guidance without changing acceptance. Minor.
+- **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
+  that changes the release path, and by hand, building and verifying the release files from that
+  commit without tagging or publishing, with read-only access, and keeping them as a workflow
+  artifact. The tag release and the dry run share one build-and-verify action
+  (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
+  it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
+- **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
+  cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
+  behaviour or verified technical dependency, defaults to no limit and never drops completed work.
+  The PR template asks for it in a `Limits` section, `docs/generation-caps.md` carries a limit
+  ledger, and `scripts/check_docs.py` fails a limit-like setting with no ledger row
+  (`tests/test_docs_gate.py`). Auto-title retries and manual watches no longer give up by default
+  (`TROUBADOUR_AUTO_TITLE_MAX_FAILURES`, `TROUBADOUR_WATCH_TTL_S`). Minor.
+- **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
+  image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
+  instead of the agent having to paint the file onto the user's desktop and screenshot it.
+  The image shares the single slot the desktop frame already maintains, so three reads leave
+  one `image_url` part; unreadable bytes and vision-off degrade loudly in-array and as a
+  status row (`agentcore/loop.py`, `agentcore/tools.py`, `tests/test_fs_image_read.py`). Minor.
+- **A completed reply can finally notify you (gh #70).** A finished direct
+  conversation turn -- main or side chat, text-only, tool-assisted or
+  attachment-only -- now writes one durable notification, `Reply ready`, on the
+  existing `chat_reply` category and Android `tb_chat_reply` channel. It is
+  written beside the proactive dial, never through it, so `proactive = off`
+  silences digests and not your answers. Intrusion is suppressed only when that
+  specific reply has been read: the test is the chat's own read cursor, which
+  any device advances, so a hidden tab, a second device, or a chat left open in
+  the background no longer swallows an alert the way a connected socket did.
+  Polling notifications marks nothing read. A stopped or failed turn never poses
+  as a completed reply (a cancellation stays silent; an error keeps its
+  important `Work done` row), internal channels and project transcripts never
+  raise reply alerts, and a turn is announced at most once: identity is the
+  closing row's global event id, so a reconnect, an offline catch-up or a retried
+  write cannot double it, while two replies in one chat stay two notices. The
+  deep link names the exact chat (`chat/<id>/<event id>`), and a turn never
+  arrives as both `Reply ready` and `Work done`. Rule in `server/replies.py`,
+  write in `server/reply_surface.py` and `server/storage/replies.py`, dispatch
+  filter in `server/android.py`, pinned by `tests/test_reply_notifications.py`
+  and Android journey edges `J13-E28`/`J13-E29`; the two assertions in
+  `tests/test_feed_signal.py` that a text-only reply and a watched chat earn
+  nothing are replaced -- they were the defect. Minor: `GET /api/notifications`
+  items now carry `ref_id`, and a new notification path exists.
 - **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
   now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
   every code the signing directory has used (a clock set back, or two builds in one minute,
@@ -106,6 +173,54 @@ fix bumps the patch.
 
 ### Fixed
 - **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
+- **An agent-driven name or avatar change now reaches every open surface
+  (`#65`):** `identity_updated` was published only to the socket subscribed to
+  the chat where the agent happened to call `identity.set` / `persona.write`,
+  and being transient it is never stored, so no reconnect or reload could
+  recover it either. One tab repainted and everything else -- a second window,
+  the Android app -- kept the old face until it was restarted. The frame is now
+  addressed to the account instead of the chat: `server/fanout.py` resolves the
+  chat's owner from the stored row (`Store.chat_owner`) and publishes to every
+  one of that user's chats with a live subscriber, the shape `chat_renamed`
+  already used, still transient (no stored row, no unread, no Feed row, and a
+  different user's socket gets nothing). Because a broadcast is still one-shot,
+  the shell's existing 8-second poll also re-reads `/api/me` and repaints only
+  on a difference (`refreshAgentIdentity`, `web/core.js`), which heals a surface
+  that was offline at the instant of the change; an answer the service worker
+  served from the device's saved copy is skipped, because painting it would
+  move a correct header backward. A healed header is now also announced
+  through a polite live region (WCAG 4.1.3) -- `paintAgentIdentity` rewrites
+  the avatar control's accessible name, so on a screen reader the change was
+  otherwise as silent as it was on a second tab. If the audience cannot be
+  read, the frame still goes to the chat that emitted it, so a store read that
+  fails degrades to the old one-tab repaint rather than to no repaint.
+  `docs/architecture.md` states the per-process limit of the hub for
+  multi-worker deployments. Tests: `tests/test_identity_broadcast.py` (two
+  clients on two chats, a cross-tenant control, the `chat_renamed` audience
+  that now shares this path, and the failed-audience fallback) and
+  `tests/test_identity_propagation_ui.py` (the issue's acceptance steps:
+  repaint without reload, a fresh `/api/me` agreeing with the DB, the avatar
+  still matching the DB after a socket reconnect, the announcement, and a
+  saved `/api/me` never repainting the header back to the old identity, the
+  announcement on the tab that heals only through the poll, one `/api/me` per
+  focus event, and the vanished-chat fallback. The announcement says only what
+  the header actually shows -- an unnamed agent renders as `Assistant`, so
+  there is no separate "no name" state to announce and the branch that claimed
+  otherwise is gone. The heal-on-visible now rides the shell's single
+  `visibilitychange` handler instead of registering a second one.
+  `docs/architecture.md` also prices the poll (one settings-row read per
+  visible surface per tick) so an operator can weigh an `ETag`/304 or a
+  cross-tab debounce instead of rediscovering the cost. Two defects the review
+  rounds turned up are fixed in the same entry: the identity poll used to raise
+  the app-wide "showing what was saved" banner on a request the user never made
+  (a background self-heal now reads the offline flag off its own response
+  without touching the banner), and `publish_user` returned CHATS with a
+  subscriber while documented as sockets -- it now sums subscribers, which is
+  what `hub.publish` actually reaches. The visibility gate also gained a
+  bounded escape hatch: a hidden tab whose heal attempt failed keeps retrying
+  (3 tries) instead of sitting stale until the next focus, and stops the moment
+  a read lands, so a background tab cannot wake every tick during a long
+  outage. Patch.
 - **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
   the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
   its hello, so after a version bump Settings -> Nodes would still show v1.0.0.

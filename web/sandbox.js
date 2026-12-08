@@ -66,7 +66,7 @@ async function refreshDesktopSessions() {
 
     const meta = $('.pane__session-meta');
     if (meta) {
-      const cap = `${data?.active_project_desktops || 0}/${data?.max_project_desktops || 2} project desktops`;
+      const cap = `${data?.active_project_desktops || 0} project desktops`;
       const ctl = active?.user_takeover ? 'you have control'
         : (active?.holder_role ? `controlled by ${active.holder_role}` : 'idle');
       const waitTxt = waiting.length
@@ -294,7 +294,22 @@ function startShellPollers() {
     refreshApprovalBadge();
     syncTakeover();
     loadChats().catch(() => {});
+    /* gh #65: identity rides this poll rather than a third timer: the
+       frame that announces a change is transient, so the poll is what
+       makes the header self-healing instead of one-shot. It reads the
+       network, so it runs only on a tab the user can see -- a tab kept in
+       the background for hours costs one request per tick for a header
+       nobody is looking at. The approval badge and takeover deliberately
+       KEEP polling while hidden: a background tab that stopped would miss a
+       live blocker, which is the one thing that poll exists to catch. */
+    /* gh #65: the visibility gate has one escape hatch -- a hidden tab whose
+       heal has NOT landed keeps retrying (bounded) so a transient failure at
+       the moment of focus cannot leave it stale until the NEXT focus. */
+    if (identityShouldHeal()) refreshAgentIdentity();
   }, APPROVAL_POLL_MS);
+  /* gh #65: the heal on becoming visible lives in core.js's single
+     visibilitychange handler, not here -- a second listener would fire one
+     extra /api/me on every focus. */
   setInterval(() => {
     if (!state.user) return;
     refreshFeedBadge();

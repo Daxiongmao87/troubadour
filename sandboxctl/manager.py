@@ -12,11 +12,11 @@ Container identity and flags follow the binding contract:
 * container name ``troubadour-<user_id>``
 * host volume ``SANDBOX_ROOT/<user_id>/config`` -> ``/config``
 * published only on loopback: ``-p 127.0.0.1:0:6080``
-* configurable limits (defaults ``--shm-size=1g --memory=4g --cpus=4
-  --pids-limit=1024 --cpu-shares=512``); memory, cpus, pids-limit, and
-  cpu-shares are reconciled live via ``docker update`` on ``ensure()`` when a
-  container's ``HostConfig`` differs from configured values (``shm_size``
-  requires container reset/recreate)
+* ``--shm-size=1g`` (Chromium needs a large /dev/shm); memory, cpus,
+  pids-limit and cpu-shares are opt-in (unset = no flag, no limit) and are
+  reconciled live via ``docker update`` on ``ensure()`` when a container's
+  ``HostConfig`` differs from the configured values (``shm_size`` requires
+  container reset/recreate)
 * ``--restart unless-stopped`` on the custom ``troubadour`` bridge
 
 The default bridge network is intentionally *not* used: ``docker0`` may be
@@ -53,13 +53,14 @@ _VNCPATH = "/vnc.html?autoconnect=true"
 _DEFAULT_IMAGE = "troubadour-sandbox:latest"
 _DEFAULT_ROOT = "./data/sandboxes"
 _DEFAULT_IDLE_S = 1800
-_DEFAULT_DISK_FLOOR_GB = 30
-_DEFAULT_MEMORY = "4g"
-_DEFAULT_CPUS = "4"
-_DEFAULT_PIDS = 1024
+# Resource ceilings are opt-in: an unset (empty / 0) value means "no limit".
+_DEFAULT_DISK_FLOOR_GB = 0
+_DEFAULT_MEMORY = ""
+_DEFAULT_CPUS = ""
+_DEFAULT_PIDS = 0
 _DEFAULT_SHM = "1g"
-_DEFAULT_CPU_SHARES = 512
-_DEFAULT_RAM_RESERVE_GB = 2.0
+_DEFAULT_CPU_SHARES = 0
+_DEFAULT_RAM_RESERVE_GB = 0.0
 _REAPER_MIN_S = 5.0
 _REAPER_MAX_S = 30.0
 _ACTIVITY_FILE = "activity.json"
@@ -84,6 +85,17 @@ def parse_memory_bytes(spec: str) -> int:
     if val <= 0:
         raise ValueError(f"memory limit must be positive, got {spec!r}")
     return val
+
+
+def host_mem_total_bytes() -> Optional[int]:
+    """Read Linux ``MemTotal`` from ``/proc/meminfo`` in bytes, or None."""
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
 
 
 def host_mem_available_bytes() -> Optional[int]:
@@ -165,7 +177,8 @@ class SandboxManager:
         self.idle_s = int(idle_s if idle_s is not None
                           else os.getenv("SANDBOX_IDLE_S", _DEFAULT_IDLE_S))
         self.disk_floor_gb = int(
-            disk_floor_gb or os.getenv("DISK_FLOOR_GB", _DEFAULT_DISK_FLOOR_GB)
+            disk_floor_gb if disk_floor_gb is not None
+            else os.getenv("DISK_FLOOR_GB", _DEFAULT_DISK_FLOOR_GB)
         )
         self.runtime = (runtime if runtime is not None
                         else os.getenv("TROUBADOUR_SANDBOX_RUNTIME", "")).strip()
@@ -179,11 +192,11 @@ class SandboxManager:
         self.icc = (bool(icc) if icc is not None
                     else os.getenv("TROUBADOUR_SANDBOX_ICC", "false").lower() in ("1", "true", "yes"))
         self.memory = str(memory if memory is not None
-                          else os.getenv("TROUBADOUR_SANDBOX_MEMORY", _DEFAULT_MEMORY)).strip() or _DEFAULT_MEMORY
-        self.memory_bytes = parse_memory_bytes(self.memory)
+                          else os.getenv("TROUBADOUR_SANDBOX_MEMORY", _DEFAULT_MEMORY)).strip()
+        self.memory_bytes = parse_memory_bytes(self.memory) if self.memory else 0
         self.cpus = str(cpus if cpus is not None
-                        else os.getenv("TROUBADOUR_SANDBOX_CPUS", _DEFAULT_CPUS)).strip() or _DEFAULT_CPUS
-        self.nano_cpus = int(round(float(self.cpus) * 1_000_000_000))
+                        else os.getenv("TROUBADOUR_SANDBOX_CPUS", _DEFAULT_CPUS)).strip()
+        self.nano_cpus = int(round(float(self.cpus) * 1_000_000_000)) if self.cpus else 0
         self.pids_limit = int(pids_limit if pids_limit is not None
                               else os.getenv("TROUBADOUR_SANDBOX_PIDS", _DEFAULT_PIDS))
         self.shm_size = str(shm_size if shm_size is not None
@@ -240,7 +253,8 @@ class SandboxManager:
         started and reconciled; if already running its idle timer is reset
         and limits are reconciled via ``docker update`` if HostConfig differs.
         """
-        self._check_disk()
+        if self.disk_floor_gb > 0:
+            self._check_disk()
         with self._user_lock(user_id):
             state = self.status(user_id)
             if state == "missing":
@@ -345,8 +359,9 @@ class SandboxManager:
         oom = False
         if proc.returncode == 137 and self._was_oom(user_id):
             oom = True
-            note = (f"sandbox ran out of memory (limit {self.memory}); "
-                    "the process was killed by the memory ceiling")
+            note = ("sandbox ran out of memory"
+                    + (f" (limit {self.memory})" if self.memory else "")
+                    + "; the process was killed by the memory ceiling")
             err = (err.rstrip() + "\n" + note).strip() if err else note
         return {
             "rc": proc.returncode,
@@ -543,7 +558,7 @@ class SandboxManager:
 
     def _check_memory(self) -> None:
         """Refuse to start a new sandbox when host available RAM is insufficient."""
-        if self.ram_reserve_gb <= 0:
+        if self.ram_reserve_gb <= 0 or self.memory_bytes <= 0:
             return
         avail = host_mem_available_bytes()
         if avail is None:
@@ -586,20 +601,33 @@ class SandboxManager:
         cur_ncpu = int(hc.get("NanoCpus") or 0)
         cur_pids = int(hc.get("PidsLimit") or 0)
         cur_shares = int(hc.get("CpuShares") or 0)
-        if (cur_mem == self.memory_bytes
-                and cur_ncpu == self.nano_cpus
-                and cur_pids == self.pids_limit
-                and cur_shares == self.cpu_shares):
+        # docker update cannot clear a memory/cpu ceiling, so an unset one is
+        # lifted to what the host physically has.
+        host_mem = host_mem_total_bytes() or 0
+        host_nano = (os.cpu_count() or 1) * 1_000_000_000
+        want_mem = self.memory_bytes or host_mem
+        want_nano = self.nano_cpus or host_nano
+        mem_ok = (cur_mem == self.memory_bytes if self.memory_bytes
+                  else cur_mem == 0 or cur_mem >= host_mem)
+        cpu_ok = (cur_ncpu == self.nano_cpus if self.nano_cpus
+                  else cur_ncpu == 0 or cur_ncpu >= host_nano)
+        pids_ok = (cur_pids == self.pids_limit if self.pids_limit
+                   else cur_pids <= 0)
+        shares_ok = (cur_shares == self.cpu_shares if self.cpu_shares
+                     else cur_shares in (0, 1024))
+        if mem_ok and cpu_ok and pids_ok and shares_ok:
             return False
-        cmd = [
-            "docker", "update",
-            "--memory", self.memory,
-            "--memory-swap", self.memory,
-            "--cpus", self.cpus,
-            "--pids-limit", str(self.pids_limit),
-            "--cpu-shares", str(self.cpu_shares),
-            self._container(user_id),
-        ]
+        cmd = ["docker", "update"]
+        if not mem_ok and want_mem:
+            mem_arg = self.memory or str(want_mem)
+            cmd += ["--memory", mem_arg, "--memory-swap", mem_arg]
+        if not cpu_ok:
+            cmd += ["--cpus", f"{want_nano / 1_000_000_000:g}"]
+        if not pids_ok:
+            cmd += ["--pids-limit", str(self.pids_limit or -1)]
+        if not shares_ok:
+            cmd += ["--cpu-shares", str(self.cpu_shares or 1024)]
+        cmd.append(self._container(user_id))
         try:
             self._run(cmd)
         except SandboxError:
@@ -667,21 +695,20 @@ class SandboxManager:
             _NETWORK,
             "--shm-size",
             self.shm_size,
-            "--memory",
-            self.memory,
-            "--memory-swap",
-            self.memory,
-            "--cpus",
-            self.cpus,
-            "--cpu-shares",
-            str(self.cpu_shares),
-            "--pids-limit",
-            str(self.pids_limit),
             "-p",
             "127.0.0.1:0:6080",
             "-v",
             f"{self._volume(user_id)}:/config",
         ]
+        # Resource ceilings are opt-in: a flag is passed only when configured.
+        if self.memory:
+            cmd += ["--memory", self.memory, "--memory-swap", self.memory]
+        if self.cpus:
+            cmd += ["--cpus", self.cpus]
+        if self.cpu_shares:
+            cmd += ["--cpu-shares", str(self.cpu_shares)]
+        if self.pids_limit:
+            cmd += ["--pids-limit", str(self.pids_limit)]
         if self.runtime:
             cmd += ["--runtime", self.runtime]
         for resolver in self.dns:

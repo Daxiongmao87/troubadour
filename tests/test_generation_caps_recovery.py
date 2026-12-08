@@ -577,15 +577,16 @@ def test_long_task_and_runaway_loop():
           steps[0] == 26 and msgs == ["Finished all 25 productive steps."],
           f"steps={steps[0]} msgs={msgs}")
 
-    # Runaway identical failing tool loop halts cleanly instead of spinning forever
-    cid2 = store.chat_create(uid, "Runaway")["id"]
+    # No ceiling on failures either: a model that fails the same way many
+    # times and then gets it right finishes the turn. Only the user's stop
+    # ends a turn early (section 11).
+    cid2 = store.chat_create(uid, "Persistent")["id"]
     bad_steps = [0]
 
-    def fake_runaway(cfg, messages, tools=None, on_delta=None, max_tokens=None):
+    def fake_persistent(cfg, messages, tools=None, on_delta=None, max_tokens=None):
         bad_steps[0] += 1
-        if bad_steps[0] > 12:
-            # Safety guard for pre-fix RED run so the test itself terminates
-            return {"content": "UNBOUNDED_SPIN_DETECTED", "reasoning": None,
+        if bad_steps[0] > 40:
+            return {"content": "Got it right on attempt 41.", "reasoning": None,
                     "tool_calls": [], "finish_reason": "stop", "usage": {}}
         return {
             "content": None, "reasoning": None,
@@ -595,11 +596,11 @@ def test_long_task_and_runaway_loop():
             "usage": {"prompt_tokens": 100, "completion_tokens": 20},
         }
 
-    evs2 = run_chat_turn(store, uid, cid2, "Spin", fake_runaway, sandbox=sb)
+    evs2 = run_chat_turn(store, uid, cid2, "Keep trying", fake_persistent, sandbox=sb)
     errs2 = [p["text"] for t, p in evs2 if t == "error"]
     msgs2 = [p["text"] for t, p in evs2 if t == "assistant_message"]
-    check("10b runaway non-progressing failure loop halts via progress detection",
-          bad_steps[0] <= 6 and bool(errs2) and "UNBOUNDED_SPIN_DETECTED" not in str(msgs2),
+    check("10b 40 identical failing rounds do not halt the turn",
+          bad_steps[0] == 41 and not errs2 and msgs2 == ["Got it right on attempt 41."],
           f"bad_steps={bad_steps[0]} errs={errs2} msgs={msgs2}")
 
 
@@ -686,15 +687,6 @@ def test_review_regressions():
           len(msgs) == 1 and "Section 1: Important preserved content." in msgs[0],
           f"msgs={msgs}")
 
-    tracker = budgets.LoopProgressTracker(limit=3)
-    prefix = "x" * 240
-    stalled = False
-    for i in range(5):
-        if tracker.record_failure_round([f"err:shell:{prefix}-attempt-{i}:traceback-prefix-same-{i}"]):
-            stalled = True
-    check("13b complete failure signature distinguishes distinct attempts sharing >200-char prefix",
-          not stalled)
-
     # 13c: Budget lift clamps to remaining_context even when rem < req -> falls through to compaction
     diag_tight = budgets.CompletionDiagnosis(
         finish_reason="length", cause="length_context_tight",
@@ -756,32 +748,6 @@ def test_review_regressions():
     check("13e lifted budget reserves compact_margin_tokens so _fit() keeps prompt and tools",
           plan_margin["action"] == "raise_budget" and lifted == 32768 - 500 - 1024 and not fit_kinds,
           f"plan={plan_margin} fit_kinds={fit_kinds}")
-
-    # 13f PR#50: invalid-call stall signature must include raw arguments --
-    # successive DIFFERENT malformed calls are not a non-progressing loop;
-    # identical malformed calls still halt.
-    sb13f = StubSandbox()
-    cid13f = store.chat_create(uid, "invalid-raw-args")["id"]
-    raw_rounds = [0]
-
-    def fake_invalid_varying(cfg, messages, tools=None, on_delta=None, max_tokens=None):
-        raw_rounds[0] += 1
-        if raw_rounds[0] > 12:
-            return {"content": "SPIN_GUARD", "reasoning": None, "tool_calls": [],
-                    "finish_reason": "stop", "usage": {}}
-        return {
-            "content": None, "reasoning": None,
-            "tool_calls": [{"id": f"inv-{raw_rounds[0]}", "name": "fs.write",
-                            "arguments": '{"path": "x", "content": "trunc' + str(raw_rounds[0])}],
-            "finish_reason": "length",
-            "usage": {"prompt_tokens": 100, "completion_tokens": 20},
-        }
-
-    evs13f = run_chat_turn(store, uid, cid13f, "Spin invalid", fake_invalid_varying, sandbox=sb13f)
-    errs13f = [p["text"] for t, p in evs13f if t == "error"]
-    check("13f distinct malformed tool calls are not a stall; raw args in signature",
-          not any("non-progressing tool failure loop" in e for e in errs13f) and "SPIN_GUARD" not in str(errs13f),
-          f"rounds={raw_rounds[0]} errs={errs13f}")
 
 
 def main() -> int:

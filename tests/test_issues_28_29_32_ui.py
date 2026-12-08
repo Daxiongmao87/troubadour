@@ -72,6 +72,20 @@ def test_unit_sandbox_limits_29() -> None:
          patch("sandboxctl.manager.host_mem_available_bytes", return_value=16 * 1024 ** 3), \
          patch.object(mgr, "_wait_ports", return_value={"novnc": 41234}):
         mgr.ensure(42)
+    # 0. Defaults are unlimited: no ceiling flag is passed unless configured
+    cmds0: list[list[str]] = []
+    cmds_save = cmds
+    cmds = cmds0
+    mgr0 = SandboxManager(root=tempfile.mkdtemp(prefix="tb29u-"))
+    with patch("sandboxctl.manager.subprocess.run", side_effect=_fake_run), \
+         patch.object(mgr0, "_wait_ports", return_value={"novnc": 41234}):
+        mgr0.ensure(43)
+    cmds = cmds_save
+    run0 = next((c for c in cmds0 if c[:2] == ["docker", "run"]), [])
+    check("#29 default create passes no memory/cpus/pids/cpu-shares ceiling",
+          run0 and not any(f in run0 for f in
+                           ("--memory", "--memory-swap", "--cpus", "--pids-limit", "--cpu-shares"))
+          and "--shm-size" in run0, str(run0))
     run_cmd = next((c for c in cmds if c[:2] == ["docker", "run"]), [])
     check("#29 create argv carries configurable memory/cpus/pids/shm/cpu-shares",
           "--memory" in run_cmd and "2g" in run_cmd
@@ -199,6 +213,12 @@ def test_unit_cards_templates_32() -> None:
 
 def seed(store, uid, main_chat):
     store.claim_greeting(uid)
+    # The 16K Env default leaves no headroom for the tool schemas: the
+    # #28 turn's second request already sits ~60 tokens over its fold
+    # budget, so a mid-turn fold eats a scripted step and the reply lands
+    # as a hidden summary. Sibling journey seeds (27/30/31/33, wave-1)
+    # already set their own window; 32K is the product default.
+    store.settings_put(uid, {"context_window": 32768})
     # Match child server's UPLOAD_ROOT: honor TROUBADOUR_UPLOAD_ROOT when set (e.g. run_all.py),
     # otherwise tmp/uploads beside TROUBADOUR_SANDBOX_ROOT (tmp/sand).
     import os
@@ -271,7 +291,7 @@ def main() -> int:
                   raw_doc.status_code == 200 and "sandbox" in csp and "default-src 'none'" in csp, csp)
             sb = sess.get(f"{env.base}/api/sandbox", timeout=10).json()
             check("#29 GET /api/sandbox exposes effective limits",
-                  isinstance(sb.get("limits"), dict) and sb["limits"].get("memory") == "4g", str(sb))
+                  isinstance(sb.get("limits"), dict) and sb["limits"].get("memory") == "" and sb["limits"].get("pids_limit") == 0, str(sb))
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
