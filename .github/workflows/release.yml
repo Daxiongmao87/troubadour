@@ -10,6 +10,8 @@ on:
       - .github/workflows/release.yml
       - .github/actions/release-build/**
       - .github/workflows/ci.yml
+      - .github/release-known-failures.json
+      - scripts/release_ci_gate.py
       - scripts/release_artifacts.py
       - requirements.txt
       - pyproject.toml
@@ -19,11 +21,14 @@ on:
 permissions: {}
 
 env:
-  # The check that must have succeeded on the tagged commit: CI's
-  # no-new-failures gate (issue #83), which rolls up lint, docs, the tests and
-  # Bandit. Once main is green its baseline is empty and it fails on any
-  # failure. Both jobs refuse a name that ci.yml no longer defines.
-  REQUIRED_CHECK: CI no new failures
+  # The workflows that must have succeeded on the tagged commit before anything
+  # is published (#76). CI is lint, docs, the suites and the no-new-failures
+  # gate; Security is the secret scan, pip-audit and Bandit. Between them they
+  # are what gates a merge to main, and a release that skipped them would be
+  # handed to every instance by the updater (#43). A tag release refuses a name
+  # no workflow in this repository defines, so a rename cannot silently stop
+  # gating.
+  REQUIRED_WORKFLOWS: CI,Security
 
 jobs:
   dry-run:
@@ -36,14 +41,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: What a release from here would be
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)"
           echo "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "pyproject.toml version '$version' is not X.Y.Z"; exit 1; }
           grep -q '^## \[Unreleased\]' CHANGELOG.md || { echo "CHANGELOG.md has no [Unreleased] section"; exit 1; }
           awk 'index($0, "## [Unreleased]") == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
-          git show HEAD:.github/workflows/ci.yml | grep -qF "name: $REQUIRED_CHECK" \
-            || { echo "::error::ci.yml defines no job named '$REQUIRED_CHECK'; update REQUIRED_CHECK in release.yml"; exit 1; }
+          # A required workflow nothing reports would hold a real release until
+          # the gate's wait ran out; say so here instead.
+          for wf in $(printf '%s' "$REQUIRED_WORKFLOWS" | tr ',' ' '); do
+            grep -q "^name: $wf$" .github/workflows/*.yml \
+              || { echo "::error::no workflow in .github/workflows is named '$wf'; update REQUIRED_WORKFLOWS in release.yml"; exit 1; }
+          done
+          # The escape hatch a tag release would honour, checked here where a
+          # pull request can still fix it.
+          python3 scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json
           commit="$(git rev-parse HEAD)"
           {
             echo "VERSION=$version"
@@ -51,7 +66,7 @@ jobs:
           } >> "$GITHUB_ENV"
           # A tag release also checks the tag, the changelog section, that the
           # commit is on main and that CI passed on it; none of those apply here.
-          echo "Dry run of $version from $commit: nothing is tagged or published." >> "$GITHUB_STEP_SUMMARY"
+          echo "Dry run of $version from $commit: nothing is tagged or published; a tag also needs $REQUIRED_WORKFLOWS green on that commit." >> "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/release-build
         with:
           version: ${{ env.VERSION }}
@@ -70,10 +85,13 @@ jobs:
     name: GitHub release
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    # Most of this is waiting for CI on the tagged commit (below).
+    # Most of this is waiting for CI on the tagged commit (below). The token
+    # gets the two reads that gate needs and nothing else: workflow runs are
+    # `actions: read`, the jobs inside them are `checks: read`.
     permissions:
       contents: write
-      checks: read  # the tagged commit's CI result
+      actions: read   # the workflow runs of the tagged commit
+      checks: read    # the jobs inside them, to name what failed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,32 +110,28 @@ jobs:
           commit="$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
           git merge-base --is-ancestor "$commit" origin/main || { echo "$commit is not on main"; exit 1; }
           echo "COMMIT=$commit" >> "$GITHUB_ENV"
-      - name: CI passed on the tagged commit
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: CI and Security passed on the tagged commit
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # The accepted failures as the tagged commit itself defines them: the
+          # checkout is the tag, so a tag cannot borrow an allowance added later.
+          KNOWN_FAILURES: ${{ github.workspace }}/.github/release-known-failures.json
         run: |
-          # A check ci.yml no longer defines would never report: say so now
-          # rather than wait out the loop.
-          git show "$COMMIT:.github/workflows/ci.yml" | grep -qF "name: $REQUIRED_CHECK" \
-            || { echo "::error::ci.yml at $COMMIT defines no job named '$REQUIRED_CHECK'; update REQUIRED_CHECK"; exit 1; }
-          # Waits while CI is still running (the tag can follow its merge closely),
-          # and refuses anything but success: failed, cancelled or never run.
-          for _ in $(seq 1 100); do
-            if ! run="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$COMMIT/check-runs" \
-              -f check_name="$REQUIRED_CHECK" -f filter=latest --jq '.check_runs[0] // {} | "\(.status // "none") \(.conclusion // "")"')"; then
-              echo "could not read the check runs; trying again"
-              sleep 30
-              continue
-            fi
-            echo "$REQUIRED_CHECK: $run"
-            case "$run" in
-              "completed success") exit 0 ;;
-              completed*) echo "::error::$REQUIRED_CHECK did not succeed on $COMMIT"; exit 1 ;;
-            esac
-            sleep 30
-          done
-          echo "::error::$REQUIRED_CHECK has no result on $COMMIT; re-run this workflow once CI has finished"
-          exit 1
+          set -euo pipefail
+          # Refuses unless the required workflows succeeded for $COMMIT alone -
+          # not for main's head or a later commit - and refuses a run that is
+          # missing, queued, in progress, cancelled or skipped too. It waits
+          # while a run is still going, because a tag can follow its merge by
+          # minutes, then refuses with the wait said out loud. Every blocker is
+          # printed with the workflow and the job it names, and put in the job
+          # summary by the gate itself. scripts/release_ci_gate.py is the whole
+          # rule, and tests/test_release_ci_gate.py says so.
+          python3 scripts/release_ci_gate.py \
+            --repo "$GITHUB_REPOSITORY" --sha "$COMMIT" \
+            --workflows "$REQUIRED_WORKFLOWS" --known-failures "$KNOWN_FAILURES"
       - uses: ./.github/actions/release-build
         with:
           version: ${{ env.VERSION }}

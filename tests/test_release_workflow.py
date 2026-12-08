@@ -1,7 +1,12 @@
-"""The release workflow's dry run builds what a tag would and can publish nothing (troubadour-ops#7).
+"""The release workflow's dry run builds what a tag would, and a tag publishes
+only after CI and Security passed on the commit it points at (troubadour-ops#7, #76).
 
 Reads .github/workflows/release.yml as text (CI has no YAML parser installed),
-so it checks the few properties that matter, not the whole file.
+so it checks the few properties that matter, not the whole file: what the tag
+release is allowed to touch, that it asks the gate script about the tagged
+commit before it builds anything, that the gate's escape hatch is checked on the
+pull request that would change it, and that nothing anywhere continues after an
+error. The gate's own behaviour is tests/test_release_ci_gate.py.
 Standard library only.
 """
 from __future__ import annotations
@@ -73,6 +78,8 @@ def main() -> int:
           re.search(r"^permissions: \{\}$", text, re.MULTILINE) is not None)
     check("the dry run only reads: its one permission is contents: read",
           permissions(dry) == [["contents: read"]], repr(permissions(dry)))
+    check("no job in either step sets a permission the workflow does not name",
+          permissions(release)[0] and all(":" in entry for entry in permissions(release)[0]))
     check("the dry run never runs on a tag push and the release only does",
           "if: github.event_name != 'push'" in dry
           and "if: github.event_name == 'push'" in release)
@@ -88,8 +95,34 @@ def main() -> int:
                                   "      - scripts/release_artifacts.py\n",
                                   "  workflow_dispatch:\n")))
     check("the tag release still checks main, CI and the checksums GitHub holds",
-          "git merge-base --is-ancestor" in release and "check-runs" in release
+          "git merge-base --is-ancestor" in release and "scripts/release_ci_gate.py" in release
           and "gh release download" in release and "--draft --verify-tag" in release)
+
+    # The gate (#76): what it may read, when it runs, and what it must not do.
+    check("the token gets exactly the two reads the gate needs, plus what publishing needs",
+          sorted(permissions(release)[0]) == sorted(["contents: write", "actions: read",
+                                                    "checks: read"]), repr(permissions(release)))
+    check("the workflows that must be green are named once, in the environment",
+          re.search(r"^  REQUIRED_WORKFLOWS: CI,Security$", text, re.MULTILINE) is not None)
+    gate_steps = [i for i, line in enumerate(release.splitlines())
+                  if line.strip().startswith("python3 scripts/release_ci_gate.py")]
+    build_steps = [i for i, line in enumerate(release.splitlines())
+                   if "uses: ./.github/actions/release-build" in line]
+    check("the gate runs before anything is built or published",
+          len(gate_steps) == 1 and len(build_steps) == 1 and gate_steps[0] < build_steps[0],
+          (gate_steps, build_steps))
+    check("the gate is asked about the tagged commit, not about the branch head",
+          '--sha "$COMMIT"' in release and "--sha HEAD" not in release
+          and "$GITHUB_SHA" not in release, "--sha" in release)
+    check("the known-failures file it honours is the tagged commit's own copy",
+          "github.workspace }}/.github/release-known-failures.json" in release)
+    check("nothing in the workflow continues after a failed step",
+          "continue-on-error" not in text)
+    check("the dry run checks the required workflow names and the known-failures file",
+          "REQUIRED_WORKFLOWS" in dry and "--lint-known-failures" in dry)
+    check("a change to the gate or the accepted-failures list runs the dry run",
+          all(p in text for p in ("      - scripts/release_ci_gate.py\n",
+                                  "      - .github/release-known-failures.json\n")))
 
     action = ACTION.read_text()
     check("the shared action builds with release_artifacts.py and verifies the sums and archive",
