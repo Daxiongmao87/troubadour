@@ -287,6 +287,25 @@ class SchemaMixin:
                 review_rounds INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS project_supervision (
+                project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+                interval_turns INTEGER NOT NULL DEFAULT 3 CHECK (interval_turns > 0),
+                worker_rounds INTEGER NOT NULL DEFAULT 0,
+                pending_round INTEGER,
+                pending_after_seq INTEGER,
+                reviewed_round INTEGER NOT NULL DEFAULT 0,
+                reviewed_after_seq INTEGER NOT NULL DEFAULT 0,
+                interval_anchor INTEGER NOT NULL DEFAULT 0,
+                retry_after REAL NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS project_periodic_reviews (
+                project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                reviewed_round INTEGER NOT NULL,
+                verdict TEXT NOT NULL,
+                guidance TEXT NOT NULL,
+                delivered INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (project_id, reviewed_round)
+            );
             /* gh #93: one row per acceptance, snapshotting the evidence
                claimed at submit time so a later submission cannot rewrite
                what the owner accepted; the owner's mark lives here too. */
@@ -642,6 +661,10 @@ class SchemaMixin:
             # done claim, a request for input or its cap parks the
             # project in review until the manager decides.
             "ALTER TABLE projects ADD COLUMN manager_chat_id INTEGER",
+            "ALTER TABLE project_supervision ADD COLUMN reviewed_round INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE project_supervision ADD COLUMN reviewed_after_seq INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE project_supervision ADD COLUMN interval_anchor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE project_supervision ADD COLUMN retry_after REAL NOT NULL DEFAULT 0",
             "ALTER TABLE projects ADD COLUMN stint INTEGER NOT NULL "
             "DEFAULT 1",
             "ALTER TABLE projects ADD COLUMN stint_checks INTEGER NOT "

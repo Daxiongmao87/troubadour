@@ -361,7 +361,7 @@ class ChatsMixin:
             return cur.rowcount == 1
 
     @_rolls_back
-    def events_append(self, chat_id, type, payload):
+    def events_append(self, chat_id, type, payload, *, _commit=True):
         with self._lock:
             seq = self._conn.execute(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM events "
@@ -374,7 +374,8 @@ class ChatsMixin:
             self._conn.execute(
                 "UPDATE chats SET updated_at = ? WHERE id = ?",
                 (now, chat_id))
-            self._conn.commit()
+            if _commit:
+                self._conn.commit()
         return {"id": cur.lastrowid, "chat_id": chat_id, "seq": seq,
                 "type": type, "payload": payload, "created_at": now}
 

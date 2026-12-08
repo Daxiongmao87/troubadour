@@ -35,6 +35,7 @@ import time
 from agentcore import llm_gate
 from . import acceptance, account_jobs, config, project_attention, project_brief, quiet, work_cycle_engine
 from .feed import feed_post
+from .project_periodic import PeriodicReviewer
 
 log = logging.getLogger("troubadour.engine")
 
@@ -122,6 +123,7 @@ class ProjectSupervisor:
         projects). It also retries any manager notice that could not
         be delivered when the stint ended (the account was paused).
         """
+        reviewer = PeriodicReviewer(self)
         while not stop.wait(config.PROJECT_TICK_S):
             if not config.PROJECT_ENABLED:
                 continue
@@ -129,6 +131,7 @@ class ProjectSupervisor:
                 broker = getattr(self.manager, "desktop_broker", None)
                 if broker is not None:
                     broker.reclaim_idle(self.manager)
+                reviewer.tick(stop)
                 for row in self.store.project_due(time.time()):
                     self._project_tick(row)
             except Exception:  # noqa: BLE001 - loop must not die
@@ -265,6 +268,11 @@ class ProjectSupervisor:
             stop_ev = self._stops.get(chat_id)
             cfg["_stop"] = stop_ev
             cfg["_project"] = pid
+            cfg["_completed_round"] = lambda: self.store.project_supervision_finish_round(
+                uid, pid, chat_id)
+            cfg["_project_guidance"] = lambda: self.store.project_supervision_guidance(
+                uid, pid, chat_id)
+            cfg["_priority"] = "background"
             cfg["_desktop_role"] = "worker"
             cfg["_desktop_holder"] = f"project:{pid}:worker"
 

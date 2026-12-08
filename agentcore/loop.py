@@ -385,6 +385,21 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # round -- a long tool loop trims again and again and must not say so
     # again and again.
     fit_told: set = set()
+    pending_round = None
+    round_finished = cfg.get("_completed_round") if not depth else None
+    write_event = emit
+
+    def finish_round():
+        # The round's durable cursor includes the tool batch or final reply.
+        nonlocal pending_round
+        if pending_round:
+            pending_round = None
+            round_finished()
+
+    def emit(kind, payload):
+        write_event(kind, payload)
+        if kind in ("assistant_message", "error"):
+            finish_round()
 
     def check_stream_stop():
         stop = cfg.get("_stop")
@@ -392,12 +407,15 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             raise _StopStream()
 
     while True:
+        finish_round()
         stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
             if partial_parts:
                 emit("assistant_partial", {"text": "".join(partial_parts)})
             emit("assistant_message", {"text": "Stopped.", "harness": True})
             return
+        if not depth and (guidance := cfg.get("_project_guidance")):
+            messages.extend({"role": "user", "content": note} for note in guidance())
         if not depth and cfg.get("compact_enabled", True):
             # gh #58: the gate #49 never had. Every tool round appends
             # to this array and re-sends it, so the size check lives
@@ -599,6 +617,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if rtext:
             emit("thinking", {"text": rtext, "block_id": blocks.id("thinking"),
                               "ms": 0, "words": len(rtext.split()), **blocks.stats("thinking")})
+        pending_round = round_finished
         calls = resp.get("tool_calls") or []
         content = resp.get("content")
         diag = budgets.inspect_completion(resp, cfg, messages, schema_chars,

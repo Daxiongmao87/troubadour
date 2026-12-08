@@ -121,6 +121,7 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 | `TROUBADOUR_SESSION_TTL_S` | 604800 | security | Session cookie lifetime; a day signed users out mid-use. |
 | `TROUBADOUR_WATCH_TTL_S` | 0 | opt-in | A page watch the owner made lasts until retired. |
 | `TROUBADOUR_UPDATE_CHECK_TTL_S` | 3600 | cadence | How often the release check hits GitHub (rate limits). |
+| Project supervision review cadence | 3 completed worker rounds | cadence | #24 requires a project-scoped, manager-adjustable positive interval counted in completed model rounds. Pending periodic checks coalesce; the worker is not stopped. |
 | `TROUBADOUR_COMPACT_CHARS` | 0 | opt-in | Extra history bound; the token trigger alone decides by default. |
 | `TROUBADOUR_COMPACT_IMAGE_TOKENS` | 1024 | technical | What an attached 1024 px frame costs against the context window; about a thousand tokens on the vision encoders this app talks to (`server/config.py`); overridable per deployment. |
 | `TROUBADOUR_MEMORY_TIDY_FLOOR`, `TROUBADOUR_MEMORY_TIDY_MIN_RATIO`, `TROUBADOUR_MEMORY_TIDY_MAX_RATIO` | 2000 / 0.25 / 1.2 | integrity | A model rewrite of MEMORY.md outside this band is discarded unwritten, so a bad tidy can never gut or inflate the file; the old file stays. |

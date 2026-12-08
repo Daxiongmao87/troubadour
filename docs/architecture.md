@@ -144,14 +144,24 @@ account.
 
 - **Scheduled tasks** (crons) fire a turn in their own chat.
 - **Projects** are long-running tasks with two roles (`server/supervisor.py`).
-  A *worker* runs in the project's own hidden chat, one supervision check at a
-  time, capped per *stint* (checks and output characters). The *manager* is the
-  chat that created the project and is never capped. When a stint ends - the
-  worker claims it is done, asks for input, or reaches its cap - the project
+  Routine alignment reviews are separate from acceptance. The worker records
+  each completed model round, and every three rounds by default it makes one
+  review pending; subsequent due rounds replace only that pending cursor.
+  A hidden background reviewer reads redacted worker evidence when cross-chat
+  reads are enabled. It uses the model’s existing context window and identifies
+  any earlier event omitted from the request; the stored evidence stays whole.
+  Its verdict and reviewed
+  cursor persist; it can adjust the next interval or leave ordered guidance in
+  the same worker transcript at the next inference boundary. Periodic review
+  cannot accept TODOs, submit a project, or replace independent verification.
+
+  A *worker* runs in the project's own hidden chat, without a routine
+  check or character cap. The originating *manager* is the chat that created
+  the project. When the worker hands back a stint for review, the project
   moves to `review` and the manager is woken with a Project report. It checks
   the work and decides: `project.submit` (hands it to *you*, the stakeholder:
-  the manager never declares a project done), `project.note` (a fresh stint,
-  with more room if it wants), or `project.stop`. A submission waits in
+  the manager never declares a project done), `project.note` (a fresh stint),
+  or `project.stop`. A submission waits in
   `stakeholder_review` until you accept it (`done`) or send it back with your
   own words, which wakes the manager again; you can send a done project back
   too. Only the project's state ends a project; `failed` is kept for what nobody inside it
