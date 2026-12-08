@@ -1,0 +1,8 @@
+$ python3 tests/run_all.py --fast /tmp/relfinal2 test_release_ci_gate test_release_workflow test_ci_gate test_docs_gate test_release_artifacts
+base server on 21000 logs in /tmp/relfinal2
+test_ci_gate.py                            rc=0 pass=14 fail=0 skip=0 0s
+test_docs_gate.py                          rc=0 pass=102 fail=0 skip=0 5s
+test_release_artifacts.py                  rc=0 pass=18 fail=0 skip=0 1s
+test_release_ci_gate.py                    rc=0 pass=62 fail=0 skip=0 4s
+test_release_workflow.py                   rc=0 pass=19 fail=0 skip=0 0s
+DONE suites=5 pass=215 fail=0 skip=0 nonzero_rc=0

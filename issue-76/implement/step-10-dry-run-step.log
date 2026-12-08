@@ -1,0 +1,10 @@
+$ bash <the dry run step of .github/workflows/release.yml>   # REQUIRED_WORKFLOWS=CI,Security
+.github/release-known-failures.json: 0 accepted failure(s); nothing is accepted, which is the default
+exit code: 0
+
+step summary:
+Dry run of 1.0.0 from f3f2be372d810a82abf6950d6289bde7c4977f44: nothing is tagged or published; a tag also needs CI,Security green on that commit.
+
+$ same step with REQUIRED_WORKFLOWS=CI,Nope (a renamed workflow)
+::error::no workflow in .github/workflows is named 'Nope'; update REQUIRED_WORKFLOWS in release.yml
+exit code: 1 (the dry run catches a name nothing reports)

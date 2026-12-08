@@ -1,0 +1,5 @@
+Release gate for Daxiongmao87/troubadour f3f2be372d810a82abf6950d6289bde7c4977f44
+required: CI, Security; waiting up to 60 minutes for unfinished runs, re-reading every 20s
+  ok       CI: success (run 47949232045, https://github.com/Daxiongmao87/troubadour/actions/runs/47949232045)
+  ok       Security: success (run 47949231914, https://github.com/Daxiongmao87/troubadour/actions/runs/47949231914)
+OK: Daxiongmao87/troubadour f3f2be372d81 passed CI, Security; publishing may proceed

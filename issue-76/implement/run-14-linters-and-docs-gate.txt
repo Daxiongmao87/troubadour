@@ -1,0 +1,31 @@
+$ ruff check --select E9,F server agentcore sandboxctl scripts tests
+All checks passed!
+exit=0
+
+$ python -m compileall -q server agentcore sandboxctl scripts tests
+exit=0
+
+$ bandit -q -r server agentcore sandboxctl scripts -ll   (Security's static analysis job)
+exit=0
+medium+ findings: 0
+
+$ bandit -q -r scripts/release_ci_gate.py -ll --json | jq '[.results[].test_id]'
+[]
+
+$ python3 scripts/check_docs.py
+PASS docs/links: relative links and #anchors in docs resolve
+PASS docs/paths: repository paths named in docs exist
+PASS docs/canonical: every file the built-in docs skill serves exists
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+exit=0
+
+$ python3 scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json
+.github/release-known-failures.json: 0 accepted failure(s); nothing is accepted, which is the default
+exit=0
+
+$ python3 -c 'import yaml; yaml.safe_load(open(".github/workflows/release.yml"))' && echo 'release.yml parses as YAML'
+release.yml parses as YAML; github-release permissions = {'contents': 'write', 'actions': 'read', 'checks': 'read'}
+steps: ['actions/checkout', 'The tag, the manifest and the changelog agree', 'The tagged commit is on main', 'actions/setup-python', 'CI and Security passed on the tagged commit', './.github/actions/release-build', 'Publish the release']

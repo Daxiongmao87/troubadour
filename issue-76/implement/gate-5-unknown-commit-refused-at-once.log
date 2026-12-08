@@ -1,0 +1,4 @@
+Release gate for Daxiongmao87/troubadour deadd0d0deadd0d0deadd0d0deadd0d0deadd0d0
+required: CI, Security; waiting up to 60 minutes for unfinished runs, re-reading every 4s
+REFUSED: deadd0d0dead is not publishable. Each blocking check:
+  - GitHub API: the results for deadd0d0dead could not be read (HTTP 422 from /repos/Daxiongmao87/troubadour/commits/deadd0d0deadd0d0deadd0d0deadd0d0deadd0d0/check-runs: {"message":"No commit found for SHA: deadd0d0deadd0d0deadd0d0deadd0d0deadd0d0","documentation_url":"https://docs.github.com/rest/checks/runs#list-check-runs-for-a-git-reference","status":"422"}); the gate cannot tell success from failure without them - waiting will not help; check the token's actions:read and checks:read permissions

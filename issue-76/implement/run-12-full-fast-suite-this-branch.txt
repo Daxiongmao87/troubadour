@@ -1,0 +1,20 @@
+$ # full fast suite on this branch (J=4 RETRIES=1, as CI runs it)
+$ python3 tests/run_all.py --fast /tmp/relfull
+test_write_fence_review110_r9.py           rc=0 pass=15 fail=0 skip=0 1s
+DONE suites=117 pass=2330 fail=76 skip=3 nonzero_rc=12
+
+# suites that did not pass here (12), all of them failing for want of a real
+# sandbox container / host tools in this VM, none of them touched by this change:
+e2e.py rc=1 pass=7 fail=6 skip=0 164s (still failing after retry)
+test_attach_tool_server.py rc=1 pass=4 fail=10 skip=0 3s (still failing after retry)
+test_blank_completion.py rc=1 pass=5 fail=20 skip=0 64s (still failing after retry)
+test_feed_signal.py rc=1 pass=31 fail=2 skip=0 38s (still failing after retry)
+test_lifecycle.py rc=1 pass=40 fail=7 skip=0 76s (still failing after retry)
+test_persona.py rc=1 pass=35 fail=1 skip=0 33s (still failing after retry)
+test_proactive.py rc=1 pass=38 fail=3 skip=0 54s (still failing after retry)
+test_signed_tag_verification.py rc=1 pass=0 fail=0 skip=0 0s (still failing after retry)
+test_thinking.py rc=1 pass=5 fail=11 skip=0 132s (still failing after retry)
+test_uploads_server.py rc=1 pass=10 fail=2 skip=0 17s (still failing after retry)
+test_vault.py rc=1 pass=30 fail=6 skip=0 89s (still failing after retry)
+test_vision_payload_server.py rc=1 pass=5 fail=8 skip=0 4s (still failing after retry)
+DONE suites=117 pass=2330 fail=76 skip=3 nonzero_rc=12

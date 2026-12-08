@@ -1,0 +1,24 @@
+# the two API answers the gate reads, for the red commit
+# 9d1207be387b86b1d1f8a35448d9906b617a4d61 - the fields it relies on are head_sha,
+# status, conclusion, check_suite_id (runs) and check_suite.id, name (check runs).
+
+$ curl -s https://api.github.com/repos/Daxiongmao87/troubadour/actions/runs?head_sha=<sha>
+  id=47579258204 name='Security' event=push status=completed conclusion=failure head_sha=9d1207be387b check_suite_id=128653190478
+  id=47579258121 name='CodeQL' event=push status=completed conclusion=success head_sha=9d1207be387b check_suite_id=128653190221
+  id=47579258136 name='CI' event=push status=completed conclusion=failure head_sha=9d1207be387b check_suite_id=128653190261
+  id=47579258123 name='Android' event=push status=completed conclusion=success head_sha=9d1207be387b check_suite_id=128653190237
+
+$ curl -s https://api.github.com/repos/Daxiongmao87/troubadour/commits/<sha>/check-runs?filter=latest
+  name='CI no new failures' status=completed conclusion=success head_sha=9d1207be387b check_suite.id=128653190261
+  name='CI ok' status=completed conclusion=failure head_sha=9d1207be387b check_suite.id=128653190261
+  name='dependency review' status=completed conclusion=skipped head_sha=9d1207be387b check_suite.id=128653190478
+  name='secrets' status=completed conclusion=success head_sha=9d1207be387b check_suite.id=128653190478
+  name='dependencies' status=completed conclusion=success head_sha=9d1207be387b check_suite.id=128653190478
+  name='tests (browser)' status=completed conclusion=failure head_sha=9d1207be387b check_suite.id=128653190261
+  name='Analyze (javascript-typescript)' status=completed conclusion=success head_sha=9d1207be387b check_suite.id=128653190221
+  name='docs' status=completed conclusion=success head_sha=9d1207be387b check_suite.id=128653190261
+  name='lint' status=completed conclusion=success head_sha=9d1207be387b check_suite.id=128653190261
+  name='static analysis' status=completed conclusion=failure head_sha=9d1207be387b check_suite.id=128653190478
+  name='Analyze (python)' status=completed conclusion=success head_sha=9d1207be387b check_suite.id=128653190221
+  name='tests (no browser)' status=completed conclusion=failure head_sha=9d1207be387b check_suite.id=128653190261
+  name='Android emulator journey (J13)' status=completed conclusion=success head_sha=9d1207be387b check_suite.id=128653190237

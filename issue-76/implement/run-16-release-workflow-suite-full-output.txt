@@ -1,0 +1,20 @@
+PASS the workflow has a dry run and a tag release job ['dry-run', 'github-release']
+PASS no permission is granted to the workflow as a whole
+PASS the dry run only reads: its one permission is contents: read [['contents: read']]
+PASS no job in either step sets a permission the workflow does not name
+PASS the dry run never runs on a tag push and the release only does
+PASS the dry run publishes nothing
+PASS both jobs build and verify through the same action
+PASS the dry run runs on pull requests that change the release path, and by hand
+PASS the tag release still checks main, CI and the checksums GitHub holds
+PASS the token gets exactly the two reads the gate needs, plus what publishing needs [['contents: write', 'actions: read', 'checks: read']]
+PASS the workflows that must be green are named once, in the environment
+PASS the gate runs before anything is built or published ([47], [50])
+PASS the gate is asked about the tagged commit, not about the branch head True
+PASS the known-failures file it honours is the tagged commit's own copy
+PASS nothing in the workflow continues after a failed step
+PASS the dry run checks the required workflow names and the known-failures file
+PASS a change to the gate or the accepted-failures list runs the dry run
+PASS the shared action builds with release_artifacts.py and verifies the sums and archive
+PASS no run script interpolates an expression; values arrive through the environment 8 scripts
+TOTAL 19 FAIL 0

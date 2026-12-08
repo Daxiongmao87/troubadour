@@ -1,0 +1,9 @@
+{
+ "_about": "Temporary demo of the escape hatch while main is red, as issue #76 describes. Not committed.",
+ "failures": [
+  {"check": "tests (no browser)", "workflow": "CI", "reason": "main fails these suites today", "issue": "https://github.com/Daxiongmao87/troubadour/issues/77"},
+  {"check": "tests (browser)", "workflow": "CI", "reason": "test_proactive_ui fails on main", "issue": "https://github.com/Daxiongmao87/troubadour/issues/77"},
+  {"check": "CI ok", "workflow": "CI", "reason": "CI ok is red while the suites above fail", "issue": "https://github.com/Daxiongmao87/troubadour/issues/77"},
+  {"check": "static analysis", "workflow": "Security", "reason": "Bandit B108 and B608 on main", "issue": "https://github.com/Daxiongmao87/troubadour/issues/77"}
+ ]
+}

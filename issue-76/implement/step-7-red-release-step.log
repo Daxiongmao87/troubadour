@@ -1,0 +1,12 @@
+Release gate for Daxiongmao87/troubadour 9d1207be387b86b1d1f8a35448d9906b617a4d61
+required: CI, Security; waiting up to 60 minutes for unfinished runs, re-reading every 20s
+REFUSED: 9d1207be387b is not publishable. Each blocking check:
+  - CI: job "CI ok" concluded failure (run 47579258136, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258136)
+::error::CI: job "CI ok" concluded failure (run 47579258136, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258136)
+  - CI: job "tests (browser)" concluded failure (run 47579258136, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258136)
+::error::CI: job "tests (browser)" concluded failure (run 47579258136, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258136)
+  - CI: job "tests (no browser)" concluded failure (run 47579258136, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258136)
+::error::CI: job "tests (no browser)" concluded failure (run 47579258136, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258136)
+  - Security: job "static analysis" concluded failure (run 47579258204, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258204)
+::error::Security: job "static analysis" concluded failure (run 47579258204, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258204)
+exit code: 1

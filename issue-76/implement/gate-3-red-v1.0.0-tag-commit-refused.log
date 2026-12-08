@@ -1,0 +1,9 @@
+Release gate for Daxiongmao87/troubadour 3ee92b7979714b87c6de39ab202fa241785328ff
+required: CI, Security; waiting up to 60 minutes for unfinished runs, re-reading every 20s
+REFUSED: 3ee92b797971 is not publishable. Each blocking check:
+  - CI: job "CI ok" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - CI: job "lint" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - CI: job "tests (browser)" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - CI: job "tests (no browser)" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - Security: job "secrets" concluded failure (run 46982957052, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957052)
+  - Security: job "static analysis" concluded failure (run 46982957052, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957052)
