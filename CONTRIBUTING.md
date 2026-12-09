@@ -116,21 +116,57 @@ and requires each workflow named in `REQUIRED_WORKFLOWS` in `.github/workflows/r
 (`CI` and `Security`: lint, docs, the suites, the merge gate, the secret scan, pip-audit and
 Bandit) to have concluded `success` there. A run that is missing, queued, in progress, cancelled
 or skipped blocks as surely as a failed one, and the log names every blocker down to the job
-inside the run. A tag pushed while CI is still going waits for it to finish, bounded by
-`--wait-minutes` (measured against CI's 5-7 minutes on main), then refuses with the wait said out
-loud; a read the token is not allowed to make refuses at once instead of waiting an hour.
+inside the run.
+
+That list is deliberately **not** read from `.github/rulesets/main.json`, and the two are meant to
+stay different. The ruleset names *status checks* - `lint`, `docs`, `CI no new failures`,
+`conventional title`, `Analyze (python)`, `Android emulator journey (J13)`, - which are jobs, and
+most of them are reported only on a pull request: a tag commit has no pull request, so requiring
+them of a tag would hold every release forever. What a tag can be judged by is what runs when the
+commit lands on `main`, and that is the whole workflow conclusion of `CI` and `Security` (both
+trigger on `push` to `main`, and GitHub creates the run 3-4 seconds after the push). The ruleset
+gates the merge; these two workflows gate the publish; each workflow runs on `push` to `main` with
+the same code the pull request ran. Changing one list is a decision about the other: a new
+workflow that must be green before a release goes into `REQUIRED_WORKFLOWS` in
+`.github/workflows/release.yml`, and the release dry run then refuses a name no workflow in
+`.github/workflows` defines.
+
+Two things are waited for, and each has its own bound, because they are different waits. A run
+that is going may take as long as CI takes, so it is waited for up to `--wait-minutes` (measured
+against CI's measured 3-8 minutes on main, median 3.0 over the 50 most recent completed runs); a workflow that has reported *nothing* for the commit is a
+matter of seconds or nothing, so it is waited for up to `--missing-run-minutes` and then refused
+as never having run. Both print every read - what is still unfinished, what is left of the wait,
+and the flag and environment variable that move the bound - so a release job that waits shows
+progress instead of looking hung, and both refuse with the bound that fired named in the message
+and in the job summary. A read GitHub turns away because the token is being rate limited is
+waited out too: GitHub answers a rate limit with `403 or 429` plus `retry-after` or
+`x-ratelimit-remaining: 0`, so the header decides what is transient and the gate holds off for as
+long as GitHub asked. Only what cannot fix itself - `401`, `404`, `422`, and a `403` carrying no
+rate-limit header - refuses at once, and only those say "check the token's permissions"; a busy
+API is never reported to whoever is releasing as a token bug.
+
+The knobs are `RELEASE_REQUIRED_WORKFLOWS`, `RELEASE_KNOWN_FAILURES`, `RELEASE_GATE_WAIT_MINUTES`,
+`RELEASE_GATE_INTERVAL_SECONDS` and `RELEASE_GATE_MISSING_RUN_MINUTES`, each the default of the
+flag of the same name; a value that is not a number, a negative bound or a zero interval while a
+wait is configured is bad input (exit 2) rather than a quiet change of behaviour. The bounds and
+their evidence are in [`docs/generation-caps.md`](docs/generation-caps.md).
 
 The only way past the gate is `.github/release-known-failures.json`: one entry per accepted
-failing check, naming the check exactly, the workflow it belongs to, why it is accepted, and the
-issue that carries that decision. It lifts a job that reported `failure` and nothing else - an
+failing check, and every entry carries all four keys - `check` (the job name exactly as its
+workflow reports it), `workflow` (the workflow that job belongs to), `reason` (why the failure is
+accepted) and `issue` (the issue or pull request that carries that decision, as a link or `#123`).
+All four are required, because an entry without `workflow` would waive that job name in *every*
+required workflow at once: a wildcard smuggled in through a missing key, in the one mechanism the
+rule demands be explicit. It lifts a job that reported `failure` and nothing else - an
 unfinished, cancelled, skipped or unreported run always blocks - a wildcard is never accepted,
 and every use of an entry is printed in the release job's summary. The file is read from the
 tagged commit, so a tag cannot borrow an allowance added after it, and the release dry run
 (`python3 scripts/release_ci_gate.py --lint-known-failures`) refuses a malformed list on the pull
 request that would have needed it. Keep it empty: an entry is a decision to ship something known
-to be broken, and it must be removed as soon as the check goes green. Nothing in the release path
-uses `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all
-of this.
+to be broken, and it must be removed as soon as the check goes green; an entry that matches
+nothing is reported at every release until it is deleted. Nothing in the release path uses
+`continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
+this.
 
 The `Android emulator journey (J13)` check (`.github/workflows/android.yml`) reports on every
 pull request and push to `main`, and walks the journey only when one touches `android/`, `web/`,
