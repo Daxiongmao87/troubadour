@@ -78,8 +78,15 @@ def main() -> int:
           re.search(r"^permissions: \{\}$", text, re.MULTILINE) is not None)
     check("the dry run only reads: its one permission is contents: read",
           permissions(dry) == [["contents: read"]], repr(permissions(dry)))
-    check("no job in either step sets a permission the workflow does not name",
-          permissions(release)[0] and all(":" in entry for entry in permissions(release)[0]))
+    # A grant list is only a cap if an unexpected key is noticed: `id-token: write` would
+    # be as well-formed as the rest and would let a job mint an attestation identity.
+    granted = {entry.split(":")[0].strip()
+               for job in (dry, release) for entry in sum(permissions(job), [])}
+    check("no job asks for a permission key outside the three this workflow needs",
+          granted <= {"contents", "actions", "checks"}, repr(sorted(granted)))
+    check("nothing is granted write access except publishing",
+          all(entry != "contents: write" for entry in sum(permissions(dry), [])),
+          repr(sum(permissions(dry), [])))
     check("the dry run never runs on a tag push and the release only does",
           "if: github.event_name != 'push'" in dry
           and "if: github.event_name == 'push'" in release)
@@ -120,6 +127,12 @@ def main() -> int:
           "continue-on-error" not in text)
     check("the dry run checks the required workflow names and the known-failures file",
           "REQUIRED_WORKFLOWS" in dry and "--lint-known-failures" in dry)
+    check("the dry run reads the required names from the gate rather than splitting them itself",
+          "--list-required" in dry and "tr ',' ' '" not in dry,
+          "one parser for a name, in scripts/release_ci_gate.py")
+    check("the gate is asked about exactly the workflows the workflow names, by flag",
+          '--workflows "$REQUIRED_WORKFLOWS"' in release
+          and '--known-failures "$KNOWN_FAILURES"' in release, "the env value is authoritative")
     check("a change to the gate or the accepted-failures list runs the dry run",
           all(p in text for p in ("      - scripts/release_ci_gate.py\n",
                                   "      - .github/release-known-failures.json\n")))
