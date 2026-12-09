@@ -51,11 +51,16 @@ jobs:
           grep -q '^## \[Unreleased\]' CHANGELOG.md || { echo "CHANGELOG.md has no [Unreleased] section"; exit 1; }
           awk 'index($0, "## [Unreleased]") == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           # A required workflow nothing reports would hold a real release until
-          # the gate's wait ran out; say so here instead.
-          for wf in $(printf '%s' "$REQUIRED_WORKFLOWS" | tr ',' ' '); do
+          # the gate's wait ran out; say so here instead. The names come from the
+          # gate itself (`--list-required`) rather than from a split done here, so
+          # the two never disagree about where a name ends - a workflow name may
+          # hold spaces, and a comma is the only separator.
+          python3 scripts/release_ci_gate.py --workflows "$REQUIRED_WORKFLOWS" \
+            --list-required > "$RUNNER_TEMP/required.txt"
+          while IFS= read -r wf; do
             grep -q "^name: $wf$" .github/workflows/*.yml \
               || { echo "::error::no workflow in .github/workflows is named '$wf'; update REQUIRED_WORKFLOWS in release.yml"; exit 1; }
-          done
+          done < "$RUNNER_TEMP/required.txt"
           # The escape hatch a tag release would honour, checked here where a
           # pull request can still fix it.
           python3 scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json
@@ -123,12 +128,17 @@ jobs:
           set -euo pipefail
           # Refuses unless the required workflows succeeded for $COMMIT alone -
           # not for main's head or a later commit - and refuses a run that is
-          # missing, queued, in progress, cancelled or skipped too. It waits
-          # while a run is still going, because a tag can follow its merge by
-          # minutes, then refuses with the wait said out loud. Every blocker is
-          # printed with the workflow and the job it names, and put in the job
-          # summary by the gate itself. scripts/release_ci_gate.py is the whole
-          # rule, and tests/test_release_ci_gate.py says so.
+          # missing, queued, in progress, cancelled or skipped too. It waits on
+          # two bounds, because the two waits are different: a run that is going
+          # may take as long as CI takes (--wait-minutes, and a tag can follow
+          # its merge by minutes), while a workflow that has reported nothing at
+          # all is a matter of seconds or nothing (--missing-run-minutes), so it
+          # is not worth an hour of a release job. Both print what they are
+          # waiting for on every read, and both refuse with the bound that fired
+          # named. Every blocker is printed with the workflow and the job it
+          # names, and put in the job summary by the gate itself.
+          # scripts/release_ci_gate.py is the whole rule, and
+          # tests/test_release_ci_gate.py says so.
           python3 scripts/release_ci_gate.py \
             --repo "$GITHUB_REPOSITORY" --sha "$COMMIT" \
             --workflows "$REQUIRED_WORKFLOWS" --known-failures "$KNOWN_FAILURES"
