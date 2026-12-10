@@ -58,11 +58,27 @@ fix bumps the patch.
   checked before the runner's token is attached to it and at every redirect. An accepted-failure
   entry that matches nothing now refuses the release like any other blocker, and every value the
   gate prints is collapsed to one line, so a committed `reason` cannot reflow the audit line a
-  human reads. `CONTRIBUTING.md` documents the gate, the recovery from a refusal, and what the
-  waiver cannot prove. The gate is two files along the seam between asking GitHub and deciding
-  (`scripts/release_gate_api.py`, `scripts/release_ci_gate.py`), and its test harness
-  (`tests/_releasegate_kit.py`) is no longer collected as a suite of its own. No version change on
-  its own (`ci`).
+  human reads. A run that concluded `success` is also asked whether its jobs reported *badly*: a
+  job under `continue-on-error: true` leaves the run green with its own check run saying it did
+  not pass, and that now blocks, lifted only by a committed known-failures entry like any other
+  reported failure. The question of which jobs a push must report is asked of every completed run
+  - including one whose failing jobs are about to be waived, where a `skipped` job behind an `if:`
+  would otherwise publish with Bandit never run - and a workflow file the local lookup cannot
+  resolve refuses the run it was asked about instead of becoming a note nobody acts on. The newest
+  run of the tagged commit decides and a pull-request run never stands in for the merge, so a run
+  started by the recovery (`gh workflow run`) supersedes the failed one it replaces, while an
+  older green push run no longer clears a newer failed one. A redirect the token may not be sent
+  to refuses at once, at the shipped wait, instead of polling the full `--wait-minutes` before
+  saying "could not be read". The job summary carries the verdict - a waived pass says
+  "accepted known failure(s)" instead of claiming the commit succeeded - the accepted rows'
+  labels, and the next step under a refusal; and a missing-run refusal names the workflow's own
+  file, so `gh workflow run` targets the workflow that is actually missing. `CONTRIBUTING.md`
+  documents the gate, the recovery from a refusal - including the route for a gate defect, which
+  no waiver and no re-run of a tag can fix - and what the waiver cannot prove, now that the
+  ruleset is documented as enforcing no review today. The gate is two files along the seam between
+  asking GitHub and deciding (`scripts/release_gate_api.py`, `scripts/release_ci_gate.py`), and
+  its test harness (`tests/_releasegate_kit.py`) is no longer collected as a suite of its own.
+  No version change on its own (`ci`).
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
   cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
   behaviour or verified technical dependency, defaults to no limit and never drops completed work.

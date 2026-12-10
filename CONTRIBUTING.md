@@ -123,23 +123,33 @@ without turning the run red: `if: github.event_name != 'push'` on `static analys
 `Security` concluding `success` with Bandit never executed, and no known-failures entry could
 record it. So inside a run that concluded `success` the gate also reads that workflow's own file
 in `.github/workflows/` and requires every job it runs on a push to have reported - a job whose
-own `if:` mentions a pull request is not expected, because a tag commit has none (Security's
-`dependency review` is exactly that, and GitHub reports it `skipped`). A job that was skipped or
-never reported blocks, naming the job and the run. The expectation comes from the workflow file
-itself, so there is no second list to drift from the workflows it describes.
+own `if:` keeps it off a push is not expected, because a tag commit has none (Security's
+`dependency review` is exactly that, and GitHub reports it `skipped`); the reading is of the
+comparison, not of the word, so `if: github.event_name != 'pull_request'` still counts as a job
+that runs on a push and stays expected. A job that was skipped or never reported blocks, naming
+the job and the run, and a workflow file the lookup cannot resolve - missing, or named with quotes
+the API does not echo - refuses the run it was asked about rather than passing it over: the check
+is the one place an unreadable input used to become a note nobody had to act on. The expectation
+comes from the workflow file itself, so there is no second list to drift from the workflows it
+describes.
 
 That list is deliberately **not** read from `.github/rulesets/main.json`, and the two are meant to
-stay different. The ruleset names *status checks* - `lint`, `docs`, `CI no new failures`,
-`conventional title`, `Analyze (python)`, `Android emulator journey (J13)`, - which are jobs, and
-most of them are reported only on a pull request: a tag commit has no pull request, so requiring
-them of a tag would hold every release forever. What a tag can be judged by is what runs when the
-commit lands on `main`, and that is the whole workflow conclusion of `CI` and `Security` (both
-trigger on `push` to `main`, and GitHub creates the run 3-4 seconds after the push). The ruleset
-gates the merge; these two workflows gate the publish; each workflow runs on `push` to `main` with
-the same code the pull request ran. Changing one list is a decision about the other: a new
-workflow that must be green before a release goes into `REQUIRED_WORKFLOWS` in
-`.github/workflows/release.yml`, and the release dry run then refuses a name no workflow in
-`.github/workflows` defines.
+stay different - but not because the ruleset is pull-request-only. Eight of the ten contexts the
+ruleset requires (`lint`, `docs`, `CI no new failures` from ci.yml, `Analyze (python)` and
+`Analyze (javascript-typescript)` from codeql.yml, `Android emulator journey (J13)` from
+android.yml, and `secrets` and `dependencies` from security.yml) also run on `push: branches:
+[main]`. The reason is what a required context is: a *job* status. The ruleset's set mixes
+pull-request-only contexts - `conventional title` (`.github/workflows/pr-title.yml` triggers on
+`pull_request` alone) and `dependency review` - that a tag commit can never satisfy, with
+push-reported ones, and `.github/rulesets/main.json` has no way to express "only when there is no
+pull request", so requiring the ruleset of a tag would hold every release forever on the two
+contexts a tag cannot report. What a tag can be judged by is what runs when the commit lands on
+`main`, and that is the whole workflow conclusion of `CI` and `Security` (both trigger on `push`
+to `main`, and GitHub creates the run 3-4 seconds after the push). The ruleset gates the merge;
+these two workflows gate the publish; each workflow runs on `push` to `main` with the same code
+the pull request ran. Changing one list is a decision about the other: a new workflow that must be
+green before a release goes into `REQUIRED_WORKFLOWS` in `.github/workflows/release.yml`, and the
+release dry run then refuses a name no workflow in `.github/workflows` defines.
 
 Two things are waited for, and each has its own bound, because they are different waits. A run
 that is going may take as long as CI takes, so it is waited for up to `--wait-minutes` (measured
@@ -163,13 +173,27 @@ attached to it and again at every redirect: https only, or plain http to a loopb
 because the next step is not inferable from the workflow: a tag push is the only event that runs
 the `GitHub release` job, so re-running the *Release* workflow from the Actions tab selects the
 dry run and publishes nothing. Get the named check to pass for that commit - `gh run rerun <run id>`
-re-runs the run that failed or was cancelled and keeps its run id, `gh workflow run
-.github/workflows/ci.yml --ref vX.Y.Z` starts one for a commit that has none - then re-run the
-release job itself with `gh run rerun <the tag push's run id>`. Note that `CI` and `Security` both
-run with `cancel-in-progress: true` on one group per branch, so a *later* push to `main` cancels
-the run of the commit you are releasing while it is still going; that concludes `cancelled`, which
-blocks, and no entry in the known-failures list can lift it. Re-run the cancelled run for the
-tagged commit (the gate takes the new conclusion of the same run) and re-run the release job.
+re-runs the run that failed or was cancelled and keeps its run id, and `gh workflow run
+<the workflow file that blocker names> --ref vX.Y.Z` starts one for a commit that has none (the
+blocker names the file, because `Security` is as likely as `CI` to be the workflow that never
+ran) - then re-run the release job itself with `gh run rerun <the tag push's run id>`. Note that
+`CI` and `Security` both run with `cancel-in-progress: true` on one group per branch, so a *later*
+push to `main` cancels the run of the commit you are releasing while it is still going; that
+concludes `cancelled`, which blocks, and no entry in the known-failures list can lift it. Re-run
+the cancelled run for the tagged commit (the gate takes the new conclusion of the same run) and
+re-run the release job.
+
+Not every refusal is a refusal of reality. Read the first line after `Refused:` in the job summary:
+a blocker naming a job or a run describes the commit, but a blocker naming the gate's own inputs -
+"holds no file naming it", "no job names could be read", "listed no workflows at all", or a rate
+limit or 5xx that outlasted `--wait-minutes` - is a gate defect, and the known-failures list
+cannot lift it, because it lifts only a reported `failure`. A re-run does not fix a gate defect
+either: a tag push runs the `release.yml` committed to the tag, so `gh run rerun` of the tag
+push's release job re-runs the *tag's own* copy of the workflow, the gate and every bound, and a
+fix merged to `main` changes nothing for a tag already pushed. The route for a gate defect, then,
+is revert and re-tag - merge a revert of the offending change to `main`, bump the version in
+`pyproject.toml` and `CHANGELOG.md`, cut a new tag - which is the emergency path for a
+fast-tracked security patch between the weekly releases #76 records.
 
 The knobs are `RELEASE_REQUIRED_WORKFLOWS`, `RELEASE_KNOWN_FAILURES`, `RELEASE_GATE_WAIT_MINUTES`,
 `RELEASE_GATE_INTERVAL_SECONDS` and `RELEASE_GATE_MISSING_RUN_MINUTES`, each the default of the
@@ -200,9 +224,12 @@ known to be broken, and it must be removed as soon as the check goes green. An e
 nothing now *refuses* the release like any other blocker, naming the entry to remove: a waiver
 whose check has gone green has expired, and the committed file has to describe the commit being
 published. What the gate cannot do is prove a human made the decision - it checks the shape of an
-entry, not who wrote it - so an entry is only as good as the review of the pull request that adds
-it; see the open governance question in the pull request for #76. A path that is named and is not
-there is bad input too, rather than an empty list: the documented opt-out is
+entry, not who wrote it - and today nothing else enforces it either: `.github/rulesets/main.json`
+sets `required_approving_review_count: 0` and `require_code_owner_review: false`, so an entry
+waiving `static analysis`, `secrets` or `dependencies` can reach `main` with no approving review,
+even though `.github/CODEOWNERS` claims `/.github/`. Treat the human-decision property as a
+convention until that enforcement is turned on, not as a control the repository has. A path that
+is named and is not there is bad input too, rather than an empty list: the documented opt-out is
 `--known-failures ""`, and the run prints which list it read. Nothing in the release path uses
 `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
 this.
