@@ -158,7 +158,10 @@ matter of seconds or nothing, so it is waited for up to `--missing-run-minutes` 
 as never having run. Both print every read - what is still unfinished, what is left of the wait,
 and the flag and environment variable that move the bound - so a release job that waits shows
 progress instead of looking hung, and both refuse with the bound that fired named in the message
-and in the job summary. A read GitHub turns away because the token is being rate limited is
+and in the job summary. A row the gate stopped reading before it had an answer for - unfinished
+runs beside a refusal the other rows already settled - is printed marked `(not waited on: ...)`,
+so the audit text never claims a verdict the gate had no time to establish: `never started` is a
+thing the gate observed, `not waited on` is the absence of that observation. A read GitHub turns away because the token is being rate limited is
 waited out too: GitHub answers a rate limit with `403 or 429` plus `retry-after` or
 `x-ratelimit-remaining: 0`, so the header decides what is transient and the gate holds off for as
 long as GitHub asked. Only what cannot fix itself - `401`, `404`, `422`, and a `403` carrying no
@@ -185,15 +188,22 @@ re-run the release job.
 
 Not every refusal is a refusal of reality. Read the first line after `Refused:` in the job summary:
 a blocker naming a job or a run describes the commit, but a blocker naming the gate's own inputs -
-"holds no file naming it", "no job names could be read", "listed no workflows at all", or a rate
-limit or 5xx that outlasted `--wait-minutes` - is a gate defect, and the known-failures list
-cannot lift it, because it lifts only a reported `failure`. A re-run does not fix a gate defect
+"holds no file naming it", "no job names could be read", "listed no workflows at all", an
+entry that matches nothing (a waiver whose check has gone green has expired, and the tag's own
+copy of the list still carries it, so re-running the job cannot remove it - remove the entry on
+`main` and cut a new tag), or a rate limit or 5xx that outlasted `--wait-minutes` - is a gate
+defect, and the known-failures list cannot lift it, because it lifts only a reported `failure`. A re-run does not fix a gate defect
 either: a tag push runs the `release.yml` committed to the tag, so `gh run rerun` of the tag
 push's release job re-runs the *tag's own* copy of the workflow, the gate and every bound, and a
 fix merged to `main` changes nothing for a tag already pushed. The route for a gate defect, then,
 is revert and re-tag - merge a revert of the offending change to `main`, bump the version in
 `pyproject.toml` and `CHANGELOG.md`, cut a new tag - which is the emergency path for a
-fast-tracked security patch between the weekly releases #76 records.
+fast-tracked security patch between the weekly releases #76 records. The same rule bites in the
+other direction, and it is the half an operator needs in a hurry: the gate is not retroactive,
+because the workflow file runs from the tagged commit. Never re-push a `v*` tag that points at a
+commit older than this gate - that tag's older *Release* job publishes ungated, straight into the
+updater's latest-stable (#43) - and cut fast-tracked security patches only from a `main` commit
+that already carries the gate.
 
 The knobs are `RELEASE_REQUIRED_WORKFLOWS`, `RELEASE_KNOWN_FAILURES`, `RELEASE_GATE_WAIT_MINUTES`,
 `RELEASE_GATE_INTERVAL_SECONDS` and `RELEASE_GATE_MISSING_RUN_MINUTES`, each the default of the
@@ -206,14 +216,19 @@ failing check, and every entry carries all four keys - `check` (the job name exa
 workflow reports it), `workflow` (the workflow that job belongs to), `reason` (why the failure is
 accepted) and `issue` (the issue or pull request that carries that decision, as `#123` or a
 `https://github.com/OWNER/REPO/issues|pull/N` link - not free text, and not plain http, which is
-printed into the release job's summary as though it were the decision). All four are required,
+printed into the release job's summary as though it were the decision; at release time the gate
+scopes the link to the repository it is releasing, so a link to some other repository is a
+well-formed entry and nothing more, and the `--lint-known-failures` dry run has no repository to
+scope to and says that links are shape-checked only there). All four are required,
 because an entry without `workflow` would waive that job name in *every* required workflow at
 once: a wildcard smuggled in through a missing key, in the one mechanism the rule demands be
 explicit. It lifts a job that reported `failure` and nothing else - an unfinished, cancelled,
 skipped or unreported run always blocks - a wildcard is never accepted, and every use of an entry
 is printed in the release job's summary as one line: the gate collapses the whitespace of a
 `reason` before it prints it, so one entry cannot reflow or truncate the audit line a human reads
-at release time.
+at release time, and the rows it writes to the job summary are markdown-escaped, so a `reason`
+carrying a link or a heading of its own cannot render in the audit row as a decision the gate
+never made (the log and the `::warning::` annotations stay verbatim).
 
 The file is read from the tagged commit, so a tag cannot borrow an allowance added after it, and
 the release dry run (`python3 scripts/release_ci_gate.py --lint-known-failures`) refuses a
@@ -234,10 +249,12 @@ is named and is not there is bad input too, rather than an empty list: the docum
 `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
 this.
 
-Two files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
+Three files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
 that talks to GitHub (paging, what a rate limit means, and the check that the runner's token is
-only ever sent to an https root it was allowed to be sent to), and `scripts/release_ci_gate.py`
-is the rule, the waits and the report. The test harness - the stand-in API and the two ways to run
+only ever sent to an https root it was allowed to be sent to), `scripts/release_ci_gate.py` is the
+rule, the waits and the report, and `scripts/release_gate_list.py` reads and validates the
+known-failures list - the one input the refusal can be lifted by - so its rules sit with the
+file, not inside the deciding half. The test harness - the stand-in API and the two ways to run
 the gate against it - is `tests/_releasegate_kit.py`, which `run_all.py` does not collect because
 of its leading underscore.
 
@@ -275,7 +292,9 @@ Maintainers:
   refuses a tag that disagrees with the manifest, has no changelog section, is not on main, or
   whose commit did not pass `CI` and `Security` (above; it waits while they run). If it refuses,
   make the named check pass for that commit (`gh run rerun <run id>`, or `gh workflow run
-  .github/workflows/ci.yml --ref vX.Y.Z` for a commit with no run) and then re-run the tag push's
+  ci.yml --ref vX.Y.Z` for a commit with no run - `gh workflow run` takes the workflow file's
+  bare name, not a path, and both `CI` and `Security` declare `workflow_dispatch`, so the
+  command works for either) and then re-run the tag push's
   release job - re-running the *Release* workflow from the Actions tab runs the dry run instead.
   Merge nothing to `main` while the tag's runs are still going if you can help it: both workflows
   cancel an in-progress run on the same branch, and a cancelled run blocks the release. Otherwise it
@@ -285,9 +304,10 @@ Maintainers:
   Its dry run does the same build and verification on any pull request that changes the release
   path (`.github/actions/release-build/action.yml`, the gate or the accepted-failures list), or
   when run by hand from the Actions tab, and keeps the files as a workflow artifact; it also
-  checks the gate's inputs - that every `REQUIRED_WORKFLOWS` name is a real workflow and that
-  `.github/release-known-failures.json` is well-formed - and it publishes nothing and can write
-  nothing.
+  checks the gate's inputs - that every `REQUIRED_WORKFLOWS` name is a real workflow, resolved
+  through the gate's own lookup (`--lint-required`) rather than a shell grep with its own quoting
+  and extension rules, and that `.github/release-known-failures.json` is well-formed - and it
+  publishes nothing and can write nothing.
 
 ## Security
 

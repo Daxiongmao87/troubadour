@@ -72,12 +72,34 @@ fix bumps the patch.
   saying "could not be read". The job summary carries the verdict - a waived pass says
   "accepted known failure(s)" instead of claiming the commit succeeded - the accepted rows'
   labels, and the next step under a refusal; and a missing-run refusal names the workflow's own
-  file, so `gh workflow run` targets the workflow that is actually missing. `CONTRIBUTING.md`
-  documents the gate, the recovery from a refusal - including the route for a gate defect, which
-  no waiver and no re-run of a tag can fix - and what the waiver cannot prove, now that the
-  ruleset is documented as enforcing no review today. The gate is two files along the seam between
-  asking GitHub and deciding (`scripts/release_gate_api.py`, `scripts/release_ci_gate.py`), and
-  its test harness (`tests/_releasegate_kit.py`) is no longer collected as a suite of its own.
+  file, so `gh workflow run` targets the workflow that is actually missing. An entry that no
+  longer matches anything says which route actually works: the tag's own copy of the list still
+  carries it, so the entry comes off `main` and the tag is cut anew - a re-run cannot remove it.
+  An unfinished row the gate stopped reading before an answer is marked `(not waited on: ...)`,
+  so the audit text never claims a verdict the gate had no time to establish, and a step that
+  dies on its own input (a bad knob, a known-failures path that is named and missing) writes the
+  `::error::` annotation and the job summary section, because CONTRIBUTING sends an operator to
+  the summary's first refusal line. The credentialed request ignores `HTTP(S)_PROXY`/`ALL_PROXY`
+  from the environment - a proxy would route the runner's token to a peer no destination check
+  saw - and every redirect stays on the host of the API root the token was checked for, with a
+  relative `Location:` joined before it is judged. Paging refuses a list that stops moving
+  instead of paging one answer forever, which would end at GitHub's job limit with no verdict;
+  `clean()` drops control and format characters (CWE-117), and the job summary rows are
+  markdown-escaped, so a committed `reason` carrying a link or a heading renders as the text it
+  is. An entry's `issue` link is scoped at release time to the repository being released, while
+  the `--lint-known-failures` dry run - which has no repository - checks shape only and says so.
+  The release dry run resolves the required workflow names through the gate's own lookup
+  (`--lint-required`) instead of a shell grep with its own quoting and extension rules, and the
+  push-job expectation refuses the shapes it cannot read (a templated `name:`, a job key that is
+  not one) instead of narrowing coverage silently; a job with no `name:` of its own is expected
+  under its key. `CONTRIBUTING.md` documents the gate, the recovery from a refusal - including
+  the route for a gate defect, which no waiver and no re-run of a tag can fix, and the fact that
+  the gate is not retroactive, so a `v*` tag older than the gate must never be re-pushed - and
+  what the waiver cannot prove, now that the ruleset is documented as enforcing no review today.
+  The gate is three files along the seam between asking GitHub, deciding, and the one input the
+  refusal can be lifted by (`scripts/release_gate_api.py`, `scripts/release_ci_gate.py`,
+  `scripts/release_gate_list.py`), and its test harness (`tests/_releasegate_kit.py`) is no
+  longer collected as a suite of its own.
   No version change on its own (`ci`).
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
   cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented

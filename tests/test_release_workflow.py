@@ -145,8 +145,10 @@ def main() -> int:
     check("the dry run reads the required names from the gate rather than splitting them itself",
           "--list-required" in dry and "tr ',' ' '" not in dry,
           "one parser for a name, in scripts/release_ci_gate.py")
-    check("and compares each name literally, so a name holding `.` or `[` cannot match",
-          "grep -qxF \"name: $wf\"" in dry, "the line this replaced used a BRE")
+    check("and resolves each name through the gate's own lookup, not a shell grep that "
+          "had its own quoting and extension rules (one parser in the repository)",
+          "--lint-required" in dry and "grep -qxF" not in dry,
+          "the grep this replaced matched only an unquoted `name:` in a `.yml` file")
     check("the gate is asked about exactly the workflows the workflow names, by flag",
           '--workflows "$REQUIRED_WORKFLOWS"' in release
           and '--known-failures "$KNOWN_FAILURES"' in release, "the env value is authoritative")

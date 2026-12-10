@@ -13,6 +13,7 @@ on:
       - .github/release-known-failures.json
       - scripts/release_ci_gate.py
       - scripts/release_gate_api.py
+      - scripts/release_gate_list.py
       - tests/_releasegate_kit.py
       - scripts/release_artifacts.py
       - requirements.txt
@@ -56,15 +57,15 @@ jobs:
           # the gate's wait ran out; say so here instead. The names come from the
           # gate itself (`--list-required`) rather than from a split done here, so
           # the two never disagree about where a name ends - a workflow name may
-          # hold spaces, and a comma is the only separator.
+          # hold spaces, and a comma is the only separator. Each name is resolved
+          # through the gate's own workflow lookup (`--lint-required`), not a shell
+          # grep: one parser of workflow names, so a quoted `name:` or a `.yaml`
+          # extension cannot make the dry run disagree with the gate it stands in
+          # for.
           python3 scripts/release_ci_gate.py --workflows "$REQUIRED_WORKFLOWS" \
             --list-required > "$RUNNER_TEMP/required.txt"
-          while IFS= read -r wf; do
-            # -F: the name is compared literally, so a name holding `.` or `[` cannot
-            # over- or under-match; -x: the whole line, so `name: CICD` is not `CI`.
-            grep -qxF "name: $wf" .github/workflows/*.yml \
-              || { echo "::error::no workflow in .github/workflows is named '$wf'; update REQUIRED_WORKFLOWS in release.yml"; exit 1; }
-          done < "$RUNNER_TEMP/required.txt"
+          python3 scripts/release_ci_gate.py --workflows "$REQUIRED_WORKFLOWS" \
+            --lint-required
           # The escape hatch a tag release would honour, checked here where a
           # pull request can still fix it.
           python3 scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json

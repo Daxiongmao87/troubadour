@@ -48,7 +48,8 @@ from _releasegate_kit import (  # noqa: F401
     ThreadingHTTPServer, check, fail_job, gate_command, green_api, job, suite_jobs,
     verdict, wf_run, write_list,
 )
-import release_ci_gate as gate_mod  # noqa: E402
+import release_ci_gate as gate_mod
+import release_gate_api as api_mod  # noqa: E402  # noqa: E402
 
 WORKFLOWS = gate_mod.WORKFLOWS_DIR
 ENTRY = {"check": "static analysis", "workflow": "Security",
@@ -169,21 +170,62 @@ def main() -> int:
     check("a redirect refused by policy ends the wait at once, not after 60 minutes",
           code == 1 and elapsed < 30 and "re-reading" not in out
           and "refusing to follow a redirect" in out
-          and "refuses to send the runner's token toward that host" in out,
+          and "not an https API root" in out,
           (code, round(elapsed, 1), out.strip()[-200:]))
     check("and the stand-in served exactly the one request, never the redirect target",
           RedirectHandler.served - before == 1, RedirectHandler.served - before)
 
     # The statement the redirect test's name makes, checked directly: the hop is
     # refused by the handler itself, without any request being sent.
+    def _req(url):
+        # Enough of a request for both the policy rules and urllib's own
+        # redirect_request, which reads these four attributes.
+        class _Req:
+            full_url = url
+            headers: dict = {}
+            origin_req_host = "127.0.0.1"
+            def get_method(self):
+                return "GET"
+        return _Req()
     try:
-        gate_mod.CheckedRedirects().redirect_request(
-            None, None, 302, "", None, "http://example.invalid/stolen")
+        gate_mod.CheckedRedirects("https://api.github.com").redirect_request(
+            _req("https://api.github.com/repos/octo/troubadour/actions/runs"),
+            None, 302, "", None, "http://example.invalid/stolen")
         refused = False
     except urllib.error.URLError:
         refused = True
     check("CheckedRedirects refuses a hop to a host the token may not be sent to",
           refused, "no URLError raised")
+    # The same root, the same hop, https instead of http: the scheme alone was
+    # never the whole rule - urllib rebuilds the request from the original
+    # headers on every hop, so a hop to another https host could carry the
+    # Bearer token out of the runner (review round 5).
+    try:
+        gate_mod.CheckedRedirects("https://api.github.com").redirect_request(
+            _req("https://api.github.com/repos/octo/troubadour/actions/runs"),
+            None, 302, "", None, "https://elsewhere.example/runs")
+        refused_https = False
+    except urllib.error.URLError as exc:
+        refused_https = "another host" in str(exc)
+    check("and a hop to another https host is refused too, not just a downgrade",
+          refused_https, "the https-to-https hop was followed")
+    # A relative Location on an Enterprise endpoint under a subpath joins onto
+    # the request URL before it is judged, so it is not refused as "not a root".
+    try:
+        gate_mod.CheckedRedirects("https://github.example.com/api/v3").redirect_request(
+            _req("https://github.example.com/api/v3/repos/octo/troubadour/actions/runs"),
+            None, 302, "", None, "/api/v3/repos/octo/troubadour/actions/runs")
+        followed = True
+    except api_mod.RefusedRedirect:
+        followed = False   # the gate's policy refused a legitimate hop
+    except ValueError:
+        # urllib's own redirect_request cannot build a Request from a raw
+        # relative Location in this synthetic call - the opener joins it onto
+        # the request URL before calling redirect_request in real use. What
+        # this check is about is that the policy let the hop through.
+        followed = True
+    check("and a relative hop on the same root under a subpath is followed, not refused",
+          followed, "a legitimate GHES redirect was refused")
     # A genuine transport failure stays on the retried path: a status-0 error
     # with no retry-after is a DNS blip, not a policy refusal.
     check("and a transport error without a policy marker is not permanent",
@@ -228,11 +270,53 @@ def main() -> int:
 
     empty = TMP / f"empty-workflows-{next(SUMMARY_IDS)}"
     empty.mkdir()
-    (empty / "ci.yml").write_text("name: CI\njobs:\n  lint:\n"
-                                  "    runs-on: ubuntu-24.04\n")
+    (empty / "ci.yml").write_text("name: CI\njobs:\n")
     gaps = gate_mod.job_gaps(str(empty), "CI", 1, "", [], SHA)
-    check("a workflow file with no readable job names refuses rather than noting",
+    check("a workflow file with no job blocks at all refuses rather than noting",
           any("no job names" in g for g in gaps), gaps)
+    # The hole this closes: a job declared without its own `name:` used to drop
+    # out of the expectation set entirely, so one named job elsewhere masked it
+    # and a job an `if:` took off a push left no trace. GitHub reports such a
+    # job under its key, so the expectation must follow.
+    keyless = TMP / f"keyless-workflows-{next(SUMMARY_IDS)}"
+    keyless.mkdir()
+    (keyless / "ci.yml").write_text("name: CI\njobs:\n  lint:\n    name: lint\n"
+                                    "  sneaky:\n    runs-on: ubuntu-24.04\n"
+                                    "    if: github.event_name == 'manual'\n")
+    check("a job with no `name:` of its own is expected under its key, not skipped",
+          gate_mod.push_jobs((keyless / "ci.yml").read_text().splitlines())
+          == ["lint", "sneaky"],
+          gate_mod.push_jobs((keyless / "ci.yml").read_text().splitlines()))
+    # A comment below `jobs:` is not a top-level key: it used to end the jobs
+    # block and silently drop every job beneath it from the expectation.
+    commented = TMP / f"commented-workflows-{next(SUMMARY_IDS)}"
+    commented.mkdir()
+    (commented / "ci.yml").write_text("name: CI\njobs:\n  lint:\n    name: lint\n"
+                                      "  # TODO: re-enable bandit\n"
+                                      "  security:\n    name: security\n")
+    check("a comment under `jobs:` does not end the jobs block",
+          gate_mod.push_jobs((commented / "ci.yml").read_text().splitlines())
+          == ["lint", "security"],
+          gate_mod.push_jobs((commented / "ci.yml").read_text().splitlines()))
+    # A shape this parser cannot read is a refusal, not narrower coverage.
+    weird = TMP / f"weird-workflows-{next(SUMMARY_IDS)}"
+    weird.mkdir()
+    (weird / "ci.yml").write_text("name: CI\njobs:\n  lint:\n    name: lint\n"
+                                  "  - not-a-key:\n")
+    check("an unreadable line under `jobs:` refuses instead of narrowing coverage",
+          any("could not all be read" in g for g in
+              gate_mod.job_gaps(str(weird), "CI", 1, "", [], SHA)),
+          gate_mod.job_gaps(str(weird), "CI", 1, "", [], SHA))
+    # A templated job name can never equal a reported check name, so a required
+    # workflow carrying one refuses rather than claiming coverage it cannot have.
+    templated = TMP / f"templated-workflows-{next(SUMMARY_IDS)}"
+    templated.mkdir()
+    (templated / "codeql.yml").write_text("name: CodeQL\njobs:\n"
+                                          "  analyze:\n    name: Analyze (${{ matrix.language }})\n")
+    check("a job whose name is a template expression refuses, not silently unmatched",
+          any("template expression" in g for g in
+              gate_mod.job_gaps(str(templated), "CodeQL", 1, "", [], SHA)),
+          gate_mod.job_gaps(str(templated), "CodeQL", 1, "", [], SHA))
 
     # --- the summary carries the next step under a refusal --------------------
     api = green_api()

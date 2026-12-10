@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""release_gate_list.py - read and validate the release gate's known-failures list.
+
+    python3 -c "from release_gate_list import load_allowances; print(load_allowances('.github/release-known-failures.json'))"
+
+The gate (scripts/release_ci_gate.py) is the deciding half of #76: it asks GitHub
+and it refuses. This module is the one untrusted input the refusal can be lifted
+by, so it lives apart and every entry is held to the same standard - a check
+named exactly, in one named workflow, with a reason and a linked issue.
+
+An entry's `issue` is the only free text the gate prints, and the link is the
+evidence that a human made the decision. `#123`, or an issue or pull request on
+the repository being released, over https - not any URL, and not plain http,
+which would be printed into the release job's summary as though it were the
+decision. `--lint-known-failures` runs without a repository, so it checks the
+shape and says so; the gate runs with `--repo` and scopes the link to it.
+"""
+import json
+import os
+import re
+
+from release_gate_api import clean
+
+# The four keys an entry may carry; anything else in a committed file that can
+# turn a failing job into a published release is a typo, not an extension.
+ENTRY_KEYS = {"check", "workflow", "reason", "issue"}
+ISSUE_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/(issues|pull)/\d+$")
+
+
+def load_allowances(path: str | None, repo: str = "") -> tuple[list[dict], list[str]]:
+    """The known-failures list, or the problems with it.
+
+    No path at all is the documented opt-out (`--known-failures ""`): nothing is
+    accepted. A path that was *named* and is not there is bad input instead - the
+    same as a file that does not parse - because a typo in the flag or a relative
+    default that does not resolve from this directory would otherwise read as "no
+    exceptions", silently disabling the one mechanism the rule says must be
+    explicit, and reporting nothing while an entry that matches nothing is
+    reported at every release. `repo`, when given, scopes every link to it.
+    """
+    if not path:
+        return [], []
+    if not os.path.exists(path):
+        return [], [f"{path}: no such file. The list arrives with the gate, so no flag can "
+                    f"redirect a tag push - cut the tag from a commit that carries the "
+                    f"list, or run the gate by hand with --known-failures \"\" to accept "
+                    f"nothing"]
+    try:
+        with open(path) as fh:
+            body = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        return [], [f"{path}: cannot be read ({exc}); a broken known-failures file is not a pass"]
+    return validate_allowances(body, path, repo)
+
+
+def validate_allowances(body: object, path: str, repo: str = "") -> tuple[list[dict], list[str]]:
+    """Each entry names one job in one workflow, with a reason and a linked issue."""
+    problems: list[str] = []
+    if not isinstance(body, dict):
+        return [], [f"{path}: expected an object with a `failures` list"]
+    for key in body:
+        if key not in ("_about", "failures"):
+            problems.append(f"{path}: unknown key `{key}`; the file holds `failures` only")
+    entries = body.get("failures", [])
+    if not isinstance(entries, list):
+        return [], [f"{path}: `failures` must be a list"]
+    seen: set[tuple[str, str]] = set()
+    out: list[dict] = []
+    for i, entry in enumerate(entries):
+        where = f"{path}: entry {i}"
+        if not isinstance(entry, dict):
+            problems.append(f"{where}: expected an object with check, workflow, reason and issue")
+            continue
+        for key in entry:
+            if key not in ENTRY_KEYS:
+                problems.append(f"{where}: unknown key `{key}`; allowed: {sorted(ENTRY_KEYS)}")
+        name = str(entry.get("check") or "").strip()
+        workflow = str(entry.get("workflow") or "").strip()
+        if not name:
+            problems.append(f"{where}: `check` must name the check run exactly")
+        if any(c in name for c in "*?"):
+            problems.append(f"{where}: `{name}` uses a wildcard; accept checks one by one, never a pattern")
+        # An entry without a workflow is a wildcard smuggled in through a missing key:
+        # it would lift this job name in every required workflow at once, and this is
+        # the one place where a missing key can turn into a published release.
+        if not workflow:
+            problems.append(f"{where}: `workflow` must name the workflow the check belongs to "
+                            f"(CI, Security); without it the entry would accept a same-named "
+                            f"job in every required workflow")
+        if any(c in workflow for c in "*?"):
+            problems.append(f"{where}: `{workflow}` uses a wildcard; name one workflow exactly")
+        if not str(entry.get("reason") or "").strip():
+            problems.append(f"{where}: `reason` must say why this failure is accepted")
+        issue = clean(entry.get("issue"))
+        if not issue:
+            problems.append(f"{where}: `issue` must link the issue that carries the decision "
+                            f"(#123 or a github.com issue/pull link), not be empty")
+        elif not (re.match(r"^#\d+$", issue) or issue_ok(issue, repo)):
+            scope = f"https://github.com/{repo}/(issues|pull)/123" if repo \
+                else "https://github.com/OWNER/REPO/(issues|pull)/123"
+            problems.append(f"{where}: `issue` must be #123 or {scope}"
+                            + ("" if repo else " (shape only here; the gate scopes links to "
+                                                "--repo at release time)")
+                            + f", got {issue!r}; free text, plain http"
+                            + ("" if repo else " and any other repository")
+                            + " are not a decision anyone can check")
+        if name and workflow:
+            if (workflow, name) in seen:
+                problems.append(f"{where}: `{workflow}` / `{name}` is listed twice")
+            seen.add((workflow, name))
+        out.append({**entry, "check": name, "workflow": workflow, "issue": issue,
+                    "reason": clean(entry.get("reason"))})
+    return out, problems
+
+
+def allowance_for(allowances: list[dict], workflow: str, check_name: str) -> dict | None:
+    """The entry for this one workflow and job, or None.
+
+    Both halves must match, so an entry written for a CI job can never lift a
+    same-named job in Security; an entry with no workflow matches nothing at all
+    and is refused by validate_allowances before it could ever be used.
+    """
+    for entry in allowances:
+        if entry["check"] == check_name and str(entry.get("workflow") or "") == workflow:
+            return entry
+    return None
+
+
+def issue_ok(issue: str, repo: str) -> bool:
+    """Whether `issue` is an issue or pull link the release this gate serves may cite.
+
+    With `repo`, the link must name that repository - a link to someone else's
+    repository proves the entry is well formed, not that a human reviewed this
+    release. Without it (the `--lint-known-failures` dry run, which has no
+    repository), any well-formed https github.com link passes.
+    """
+    if ISSUE_RE.match(issue):
+        if not repo:
+            return True
+        return re.fullmatch(r"https://github\.com/" + re.escape(repo)
+                            + r"/(?:issues|pull)/\d+", issue) is not None
+    return False

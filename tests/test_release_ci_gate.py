@@ -44,7 +44,7 @@ from contextlib import redirect_stdout
 from _releasegate_kit import (  # noqa: F401
     AppearsAfter, Clock, FakeAPI, GoingGreen, OTHER, QUIET, REPO, RESULTS, ROOT,
     RedirectHandler, RUNNER_BEFORE, RUNNER_OWNED, SHA, SUMMARY_IDS, TMP,
-    ThreadingHTTPServer, check, cli,
+    ThreadingHTTPServer, check, cli, private_summary,
     fail_job, gate_command, green_api, job, serve, suite_jobs, verdict, wf_run,
     write_list,
 )
@@ -299,9 +299,13 @@ def main() -> int:
     # commit, so it stops the release rather than printing a note nobody acts on.
     code, out, summary = cli(green_api(),
                              ["--known-failures", str(write_list({"failures": [entry]}))])
-    check("a known-failures entry that matches nothing refuses the release",
-          code == 1 and "remove it from .github/release-known-failures.json" in out
-          and "not publishable" in out, out.strip()[-300:])
+    check("a known-failures entry that matches nothing refuses the release, and names "
+          "the route that works: re-running cannot remove an entry the tag carries",
+          code == 1 and "not publishable" in out
+          and "remove the entry on main and cut a new tag" in out
+          and "re-running this job cannot remove it" in out
+          and "remove it from .github/release-known-failures.json" not in out,
+          out.strip()[-300:])
     check("and the stale entry is named in the job summary as a blocker",
           "**blocked** the known-failures file still accepts CI job" in summary, summary[-300:])
     blocked = gate_mod.run_gate(green_api(), REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET)
@@ -469,8 +473,10 @@ def main() -> int:
     check("and the refusal it logs names the short bound, not the wait",
           "--missing-run-minutes" in out and "0.05 minute" not in out
           and "3 seconds" in out, out.strip()[-400:])
-    check("with the same words in the job summary",
-          "Security: no run reported" in summary and "RELEASE_GATE_MISSING_RUN_MINUTES" in summary,
+    check("with the same words in the job summary, markdown-escaped so the knob reads "
+          "as itself rendered",
+          "Security: no run reported" in summary
+          and "RELEASE\\_GATE\\_MISSING\\_RUN\\_MINUTES" in summary,
           summary[-300:])
 
     # Pagination: the answer that matters may be on the last page.
@@ -588,30 +594,40 @@ def main() -> int:
           body.get("failures") == [], body)
 
     # The prose and the schema are one rule, so neither can drift from the other in
-    # the one mechanism that can turn a red job into a published release.
+    # the one mechanism that can turn a red job into a published release. Slice the
+    # release-gate block out of the document first: `check` and `workflow` are
+    # ordinary vocabulary in the rest of CONTRIBUTING.md, so a whole-document grep
+    # would silently turn this drift guard into a tautology the first time either
+    # word appears in another section (review round 5).
     about = str(body.get("_about", ""))
     contributing = (ROOT / "CONTRIBUTING.md").read_text()
+    start = contributing.index("**What must be green to publish")
+    section = contributing[start:contributing.index("\n## ", start)]
     for key in sorted(gate_mod.ENTRY_KEYS):
         check(f"the file's own `_about` names `{key}` as required", f"`{key}`" in about,
               about[:120])
-        check(f"and CONTRIBUTING names `{key}` as required", f"`{key}`" in contributing,
-              f"missing `{key}` in the release section")
+        check(f"and CONTRIBUTING's release-gate section names `{key}` as required",
+              f"`{key}`" in section, f"missing `{key}` in the release section")
 
     # The required-workflow list is parsed here and nowhere else, because a workflow
     # name may hold spaces and a comma is the only separator.
     check("a workflow name may hold spaces",
           gate_mod.parse_workflows("CI, PR title ,Android,") == ["CI", "PR title", "Android"],
           gate_mod.parse_workflows("CI, PR title ,Android,"))
-    out = io.StringIO()
-    with redirect_stdout(out):
+    out, own = io.StringIO(), TMP / f"summary-{next(SUMMARY_IDS)}"
+    with redirect_stdout(out), private_summary(own):
         code = gate_mod.main(["--workflows", "CI, Release dry run, Security", "--list-required"])
     check("--list-required prints the names the gate itself would use, one per line",
           code == 0 and out.getvalue().splitlines() == ["CI", "Release dry run", "Security"],
           out.getvalue())
-    out = io.StringIO()
-    with redirect_stdout(out):
+    out, own = io.StringIO(), TMP / f"summary-{next(SUMMARY_IDS)}"
+    with redirect_stdout(out), private_summary(own):
         code = gate_mod.main(["--workflows", " , ", "--list-required"])
     check("a required list that names nothing is bad input here too", code == 2, out.getvalue())
+    check("and bad input is legible where CONTRIBUTING sends an operator to look, not "
+          "just exit 2 in a scrolling log",
+          "Release gate input" in own.read_text() and "bad input" in own.read_text(),
+          own.read_text()[-200:] if own.is_file() else "(no summary)")
 
     # End to end: the same decisions through the command line and a real HTTP API.
     code, out, summary = cli(green_api())
@@ -691,7 +707,8 @@ def main() -> int:
 
     # --- this round: one line of text from anywhere --------------------------
     messy = {"check": "tests (no browser)", "workflow": "CI",
-             "reason": "flake\nsee **the tracker** for #77\n- not a new bullet",
+             "reason": "flake\nsee **the tracker** for #77\n::error::pwned\n"
+                       "- not a new bullet",
              "issue": "#77"}
     check("a reason that holds newlines is collapsed to one line",
           "\n" not in gate_mod.describe(messy, "CI", "tests (no browser)"),
@@ -706,21 +723,30 @@ def main() -> int:
     fail_job(failing_messy, 110, "tests (no browser)")
     code, out, summary = cli(failing_messy, ["--known-failures", str(entry_file)])
     accepted_rows = [ln for ln in summary.splitlines() if ln.startswith("- accepted CI: job")]
-    check("an accepted failure with free text is one bullet in the job summary",
-          code == 0 and len(accepted_rows) == 1 and "see **the tracker**" in summary,
+    check("an accepted failure with free text is one bullet in the job summary, "
+          "markdown-escaped so it cannot render as a mislabelled link",
+          code == 0 and len(accepted_rows) == 1
+          and "see \\*\\*the tracker\\*\\*" in summary
+          and "see **the tracker**" not in summary,
           summary[-300:])
-    check("and free text cannot forge an annotation in the log",
-          not any(ln.startswith("::error::see") or ln.startswith("::warning::see")
-                  for ln in out.splitlines()), out[-300:])
-    check("the gate's own labels all sit in one column",
+    # The property, not a spelling of it: a reason carrying an annotation of its
+    # own must not add a line to the log. Exactly one line starts with `::` and
+    # it is the gate's own waived-job row - the old check grepped for a prefix no
+    # log line could ever carry, so it could not fail (review round 5).
+    forged = [ln for ln in out.splitlines() if ln.startswith("::")]
+    check("a reason carrying an annotation forges no second annotation line",
+          code == 0 and len(forged) == 1 and forged[0].startswith("::warning::CI: job "),
+          out[-300:])
+    check("the gate's own labels all sit in one column, and every label it "
+          "advertises is one it can print (the note channel is gone)",
           all(ln.startswith("  ") and ln[2:12].strip() in
-              {"ok", "accepted", "note", "unfinished", "waiting"}
+              {"ok", "accepted", "unfinished", "waiting"}
               for ln in out.splitlines()
               if ln.startswith("  ") and ln[2:12].strip()), out[:200])
 
     # --- this round: the inputs that land in a request path ------------------
     for bad in ("troubadour", "owner/repo/extra", "owner/repo?x=1", "owner/repo#frag",
-                "owner/repo;rm", "owner/ repo"):
+                "owner/repo;rm", "owner/ repo", "owner/..", "../owner", "owner/."):
         code, out, _ = verdict(green_api(), ["--repo", bad])
         check(f"--repo {bad!r} is bad input, because it lands in the request path",
               code == 2 and "OWNER/REPO" in out, out.strip()[:160])
@@ -744,6 +770,8 @@ def main() -> int:
                        env={"GITHUB_TOKEN": "x"})
     check("the command refuses a non-https API root as bad input",
           code == 2 and "https API root" in out, out.strip()[:200])
+    before = RedirectHandler.served   # a delta, not an absolute: the next redirect
+    # check above must not turn this red for a reason unrelated to the rule
     server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -757,14 +785,14 @@ def main() -> int:
         server.server_close()
     check("a redirect to a host the token may not be sent to is refused, not followed",
           code == 1 and "refusing to follow a redirect" in out
-          and "refuses to send the runner's token toward that host" in out,
+          and "not an https API root" in out,
           out.strip()[-300:])
     # The count the name claims: the stand-in answered exactly the one request the
     # gate sent, so nothing went to the host the redirect names - the old check
     # asserted only that the message mentioned the hop, which it would have done
     # either way.
     check("and the stand-in served exactly the one request, never the redirect target",
-          RedirectHandler.served == 1, f"served {RedirectHandler.served}")
+          RedirectHandler.served - before == 1, f"served {RedirectHandler.served - before}")
 
     # The token is a credential, and the log of a release job is read by whoever
     # comes next: it must never carry it, whatever the read answered.

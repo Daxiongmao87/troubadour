@@ -264,6 +264,9 @@ class ApiHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler's name
+        # Recorded, not asserted here: a check that the gate really puts the
+        # runner's token on the wire reads `server.auth` (review round 5).
+        self.server.auth.append(self.headers.get("Authorization", ""))
         url = urlparse(self.path)
         params = {k: v[0] for k, v in parse_qs(url.query).items()}
         headers: dict[str, str] = {"Content-Type": "application/json"}
@@ -300,6 +303,11 @@ class RedirectHandler(BaseHTTPRequestHandler):
     """
 
     served = 0
+    # Where the one request is redirected. The default is the case the original
+    # check pinned - a downgrade to plain http on another host - and a test that
+    # needs a different hop (an https host the token was not checked for) sets
+    # this and restores it (review round 5).
+    location = "http://example.invalid/stolen"
 
     def log_message(self, fmt, *args):
         pass
@@ -307,7 +315,7 @@ class RedirectHandler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler's name
         RedirectHandler.served += 1
         self.send_response(302)
-        self.send_header("Location", "http://example.invalid/stolen")
+        self.send_header("Location", RedirectHandler.location)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -315,6 +323,7 @@ class RedirectHandler(BaseHTTPRequestHandler):
 def serve(api, throttle=0, throttle_status=403, throttle_after=1) -> tuple[ThreadingHTTPServer, str]:
     """Serve `api` on a loopback port and hand back the server and its API root."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), ApiHandler)
+    server.auth = []
     server.routes = lambda path, params: api(path, params)
     server.throttle, server.throttled = throttle, 0
     server.throttle_status, server.throttle_after = throttle_status, throttle_after

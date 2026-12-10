@@ -7,6 +7,7 @@
         [--api-base URL]
     python3 scripts/release_ci_gate.py --lint-known-failures [PATH]
     python3 scripts/release_ci_gate.py --workflows CI,Security --list-required
+    python3 scripts/release_ci_gate.py --workflows CI,Security --lint-required
 
 Why this exists (#76). The *Release* workflow publishes a GitHub release, and the
 updater (#43, PR #52) offers the newest GitHub release to every instance as the
@@ -93,7 +94,6 @@ Standard library only, like the rest of scripts/.
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import os
 import pathlib
@@ -108,21 +108,20 @@ from dataclasses import dataclass, field
 from release_gate_api import (  # noqa: F401
     ApiError, CheckedRedirects, ERROR_BODY_CHARS, LOOPBACK_HOSTS, PAGE_SIZE,
     PERMANENT_HINT, PERMANENT_STATUS, RATE_LIMIT_STATUS, REQUEST_TIMEOUT_S,
-    api_root_problem, clean, excerpt, http_fetch, paged, throttle_wait,
+    api_root_problem, clean, excerpt, http_fetch, md_escape, paged, throttle_wait,
+)
+from release_gate_list import (  # noqa: F401
+    ENTRY_KEYS, ISSUE_RE, allowance_for, load_allowances, validate_allowances,
 )
 
 DEFAULT_WORKFLOWS = "CI,Security"
 DEFAULT_KNOWN_FAILURES = ".github/release-known-failures.json"
 DEFAULT_API = "https://api.github.com"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-# An entry's `issue` is the only free text the gate prints, and the link is the
-# evidence that a human made the decision. `#123`, or an issue or pull request on
-# github.com over https - not any URL, and not plain http, which is printed into
-# the release job's summary as though it were the decision.
-ISSUE_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/(issues|pull)/\d+$")
 # --repo lands in the path of every request the token is sent on, so it is held to
 # the same standard as --sha: exactly two path segments, no query, fragment or
-# extra segments that would change what the request asks for.
+# extra segments that would change what the request asks for - and a `.` or `..`
+# segment, which an upstream normalizer would turn into a read of another path.
 REPO_RE = re.compile(r"^[-\w.]+/[-\w.]+$")
 # The one column the gate's verdict lines align to, so every label sits in it.
 LABEL_W = 10
@@ -177,7 +176,6 @@ RECOVERY_SUMMARY = (
     "Re-running the Release workflow from the Actions tab cannot do it: only a "
     "tag push runs the release job. See CONTRIBUTING.md.")
 
-ENTRY_KEYS = {"check", "workflow", "reason", "issue"}
 # Where the required workflows' own files are, resolved from this script rather
 # than from the working directory, so the job check reads the repository's own
 # workflows whatever directory the release job runs the gate from.
@@ -193,7 +191,6 @@ class Gate:
     pending: list[str] = field(default_factory=list)    # unfinished or unreadable
     absent: list[str] = field(default_factory=list)     # pending entries: no run at all
     stale: list[str] = field(default_factory=list)      # allowances that matched nothing
-    notes: list[str] = field(default_factory=list)      # said out loud, never deciding
     blocked: list[str] = field(default_factory=list)    # refuse, each naming a check
     wait_hint: float = 0.0                              # seconds GitHub asked for
 
@@ -230,85 +227,6 @@ def parse_workflows(spec: str) -> list[str]:
     supposed to catch a typo.
     """
     return [name.strip() for name in spec.split(",") if name.strip()]
-
-
-def load_allowances(path: str | None) -> tuple[list[dict], list[str]]:
-    """The known-failures list, or the problems with it.
-
-    No path at all is the documented opt-out (`--known-failures ""`): nothing is
-    accepted. A path that was *named* and is not there is bad input instead - the
-    same as a file that does not parse - because a typo in the flag or a relative
-    default that does not resolve from this directory would otherwise read as "no
-    exceptions", silently disabling the one mechanism the rule says must be
-    explicit, and reporting nothing while an entry that matches nothing is reported
-    at every release.
-    """
-    if not path:
-        return [], []
-    if not os.path.exists(path):
-        return [], [f"{path}: no such file; a known-failures list that was named and is not "
-                    f"there is not an empty one (pass --known-failures \"\" to accept nothing)"]
-    try:
-        with open(path) as fh:
-            body = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
-        return [], [f"{path}: cannot be read ({exc}); a broken known-failures file is not a pass"]
-    return validate_allowances(body, path)
-
-
-def validate_allowances(body: object, path: str) -> tuple[list[dict], list[str]]:
-    """Each entry names one job in one workflow, with a reason and a linked issue."""
-    problems: list[str] = []
-    if not isinstance(body, dict):
-        return [], [f"{path}: expected an object with a `failures` list"]
-    for key in body:
-        if key not in ("_about", "failures"):
-            problems.append(f"{path}: unknown key `{key}`; the file holds `failures` only")
-    entries = body.get("failures", [])
-    if not isinstance(entries, list):
-        return [], [f"{path}: `failures` must be a list"]
-    seen: set[tuple[str, str]] = set()
-    out: list[dict] = []
-    for i, entry in enumerate(entries):
-        where = f"{path}: entry {i}"
-        if not isinstance(entry, dict):
-            problems.append(f"{where}: expected an object with check, workflow, reason and issue")
-            continue
-        for key in entry:
-            if key not in ENTRY_KEYS:
-                problems.append(f"{where}: unknown key `{key}`; allowed: {sorted(ENTRY_KEYS)}")
-        name = str(entry.get("check") or "").strip()
-        workflow = str(entry.get("workflow") or "").strip()
-        if not name:
-            problems.append(f"{where}: `check` must name the check run exactly")
-        if any(c in name for c in "*?"):
-            problems.append(f"{where}: `{name}` uses a wildcard; accept checks one by one, never a pattern")
-        # An entry without a workflow is a wildcard smuggled in through a missing key:
-        # it would lift this job name in every required workflow at once, and this is
-        # the one place where a missing key can turn into a published release.
-        if not workflow:
-            problems.append(f"{where}: `workflow` must name the workflow the check belongs to "
-                            f"(CI, Security); without it the entry would accept a same-named "
-                            f"job in every required workflow")
-        if any(c in workflow for c in "*?"):
-            problems.append(f"{where}: `{workflow}` uses a wildcard; name one workflow exactly")
-        if not str(entry.get("reason") or "").strip():
-            problems.append(f"{where}: `reason` must say why this failure is accepted")
-        issue = clean(entry.get("issue"))
-        if not issue:
-            problems.append(f"{where}: `issue` must link the issue that carries the decision "
-                            f"(#123 or a github.com issue/pull link), not be empty")
-        elif not (re.match(r"^#\d+$", issue) or ISSUE_RE.match(issue)):
-            problems.append(f"{where}: `issue` must be #123 or "
-                            f"https://github.com/OWNER/REPO/(issues|pull)/123, got {issue!r}; "
-                            f"free text and plain http are not a decision anyone can check")
-        if name and workflow:
-            if (workflow, name) in seen:
-                problems.append(f"{where}: `{workflow}` / `{name}` is listed twice")
-            seen.add((workflow, name))
-        out.append({**entry, "check": name, "workflow": workflow, "issue": issue,
-                    "reason": clean(entry.get("reason"))})
-    return out, problems
 
 
 def _workflow_file(directory: str, workflow: str) -> tuple[str, list[str]] | None:
@@ -351,20 +269,26 @@ def push_jobs(lines: list[str]) -> list[str]:
 
     Deliberately small: job blocks are two-space indented under `jobs:`, and a job's
     own `name:` and `if:` are the four-space keys inside one. Step-level `if:` lines
-    are deeper and start with `- `, so they are not read as job conditions.
+    are deeper and start with `- `, so they are not read as job conditions. A job
+    with no `name:` of its own is expected under its key - GitHub reports a job
+    under the name the workflow gives it, and a job that declares none is reported
+    under its key, so a block without `name:` must not drop out of the expectation
+    silently. `defaults:` under `jobs:` is a settings block, not a job. Shapes this
+    parser cannot read at all are `push_job_problems`' business, and a refusal.
     """
     jobs: list[str] = []
     in_jobs = False
+    key: str | None = None
     name: str | None = None
     conditional = False
     def flush() -> None:
-        nonlocal name, conditional
-        if name and not conditional:
-            jobs.append(name)
-        name, conditional = None, False
+        nonlocal key, name, conditional
+        if not conditional:
+            jobs.append(name or key or "")
+        key, name, conditional = None, None, False
     for line in lines:
-        if not line.strip():
-            continue          # a blank line is not a top-level key
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue          # a blank line or a comment is never a top-level key
         if not line.startswith(" "):
             if in_jobs:
                 flush()
@@ -373,9 +297,14 @@ def push_jobs(lines: list[str]) -> list[str]:
         if not in_jobs:
             continue
         indent = len(line) - len(line.lstrip())
-        if indent == 2 and line.rstrip().endswith(":") and line[2] != " ":
-            flush()
+        if indent == 2:
+            match = re.match(r"^  ([A-Za-z0-9_-]+):", line.rstrip())
+            if match and match.group(1) != "defaults":
+                flush()
+                key = match.group(1)
         elif indent == 4 and line.startswith("    name: "):
+            if name is not None:
+                flush()       # a second `name:` closes the block it was in, not overwrites it
             name = line[len("    name: "):].strip()
         elif indent == 4 and line.startswith("    if: ") and "pull_request" in line:
             # A job that only runs on a pull request does not run on a push, and
@@ -385,7 +314,29 @@ def push_jobs(lines: list[str]) -> list[str]:
             # be the untraceable waiver this check exists to catch.
             conditional = _pull_request_only(line)
     flush()
-    return jobs
+    return [job for job in jobs if job]
+
+
+def push_job_problems(lines: list[str]) -> list[str]:
+    """The indent-2 lines under `jobs:` that are neither a comment nor a `key:` job key.
+
+    A shifted workflow shape - a quoted key, a stray list item - would otherwise
+    narrow the expectation silently: the jobs under it stop being asked about and
+    nothing in the log says so, which is the failure mode this whole check exists
+    to close. `job_gaps` turns one of these lines into a refusal.
+    """
+    problems: list[str] = []
+    in_jobs = False
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith(" "):
+            in_jobs = line.rstrip() == "jobs:"
+            continue
+        if in_jobs and len(line) - len(line.lstrip()) == 2:
+            if not re.match(r"^  ([A-Za-z0-9_-]+):", line.rstrip()):
+                problems.append(f"{line.strip()!r} is neither a comment nor a `key:` job key")
+    return problems
 
 
 def _pull_request_only(line: str) -> bool:
@@ -412,11 +363,12 @@ def job_gaps(directory: str | None, workflow: str, run_id: object, url: str,
 
     A blocker is a job the workflow's own file runs on a push that this run either
     skipped or never reported at all - and, because this is the one place an
-    unreadable input used to become a pass, a workflow file the local lookup
-    cannot resolve: `gate.notes` decides nothing, so the control that catches a
-    job an `if:` takes off a push must not switch itself off behind one quote
-    character or a moved `scripts/`. An unresolvable expectation is a refusal,
-    like every other missing source of truth here.
+    unreadable input used to become a pass, everything about the expectation that
+    cannot be read: a workflow file the local lookup cannot resolve, a job shape
+    under `jobs:` this parser cannot read, or a job name that is a template
+    expression no reported check name can ever equal. An unresolvable expectation
+    is a refusal, like every other missing source of truth here - a control that
+    quietly asks about fewer jobs is the waiver it exists to catch.
     """
     if not directory:
         return []
@@ -425,7 +377,19 @@ def job_gaps(directory: str | None, workflow: str, run_id: object, url: str,
         return [f"{clean(workflow)}: {directory} holds no file naming it, so which jobs had to "
                 f"report for run {run_id} is unknown; refusing a run this gate cannot ask about"]
     _, lines = found
+    unreadable_shape = push_job_problems(lines)
+    if unreadable_shape:
+        return [f"{clean(workflow)}: the jobs under `jobs:` in {os.path.basename(found[0])} "
+                f"could not all be read ({'; '.join(unreadable_shape)}), so which jobs had to "
+                f"report for run {run_id} is unknown; refusing a run this gate cannot ask about"]
     expected = push_jobs(lines)
+    templated = [name for name in expected if "${{" in name]
+    if templated:
+        return [f"{clean(workflow)}: {os.path.basename(found[0])} names a job with a template "
+                f"expression in its name ({'; '.join(repr(name) for name in templated)}), "
+                f"which no reported check name can equal, so job coverage for run {run_id} "
+                f"cannot be checked; give the job a literal name or leave it out of a "
+                f"required workflow"]
     if not expected:
         return [f"{clean(workflow)}: no job names could be read from {found[0]}, so nothing "
                 f"inside run {run_id} can be checked; refusing a run this gate cannot ask about"]
@@ -445,19 +409,6 @@ def job_gaps(directory: str | None, workflow: str, run_id: object, url: str,
                         f"an `if:` that skips it here is a waiver no known-failures entry can "
                         f"lift and no one would see")
     return gaps
-
-
-def allowance_for(allowances: list[dict], workflow: str, check_name: str) -> dict | None:
-    """The entry for this one workflow and job, or None.
-
-    Both halves must match, so an entry written for a CI job can never lift a
-    same-named job in Security; an entry with no workflow matches nothing at all and
-    is refused by validate_allowances before it could ever be used.
-    """
-    for entry in allowances:
-        if entry["check"] == check_name and str(entry.get("workflow") or "") == workflow:
-            return entry
-    return None
 
 
 def _classify_failing(bad: list[dict], workflow: str, run_id: object, url: str,
@@ -641,7 +592,9 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
         if pair not in used:
             gate.stale.append(f'the known-failures file still accepts {pair[0]} job "{pair[1]}", '
                               f'which is not failing on {sha[:12]}: the entry no longer describes '
-                              f'this commit, so remove it from .github/release-known-failures.json')
+                              f'this commit. The tag\'s own copy of the list still carries it, '
+                              f'so re-running this job cannot remove it - remove the entry on '
+                              f'main and cut a new tag (CONTRIBUTING.md, gate defects)')
     return gate
 
 
@@ -672,7 +625,7 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
     while True:
         gate = evaluate(fetch, repo, sha, workflows, allowances, workflow_dir)
         if gate.blocked or not gate.pending:
-            return gate
+            return qualify_unwaited(gate)
         now = clock()
         left = deadline - now
         absent_left = absent_deadline - now
@@ -692,8 +645,9 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
                 gate.pending.remove(p)
             # A release that is already refused needs nothing else: name what refused
             # it and stop, rather than hold the job open for runs whose verdict cannot
-            # change the answer. The remaining unfinished runs are still printed.
-            return gate
+            # change the answer. The remaining unfinished runs are still printed, and
+            # marked as not waited on - the gate never read them to an answer.
+            return qualify_unwaited(gate)
         if left <= 0:
             gate.blocked += [f"{p} - still not finished after waiting {format_wait(wait_minutes)}"
                              f" ({WAIT_KNOB}; see docs/generation-caps.md)" for p in gate.pending]
@@ -714,6 +668,21 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
         say(label("waiting", f"re-reading in {pause:g}s, {format_left(left)} of the "
                              f"{format_wait(wait_minutes)} wait left ({WAIT_KNOB})"))
         sleep(pause)
+
+
+# An unfinished row the gate stopped reading before it had an answer for. On the
+# first poll GitHub creates a push run seconds after the commit lands, so a
+# workflow with no run yet is "not waited on", not "never started" - the row must
+# not claim a verdict the gate had no time to establish.
+UNWAITED = ("(not waited on: this release was already refused by the rows above, so the gate "
+            "stopped reading; this row is not a verdict on the workflow)")
+
+
+def qualify_unwaited(gate: "Gate") -> "Gate":
+    """Mark unfinished rows the gate stopped reading before it had an answer for."""
+    if gate.blocked:
+        gate.pending = [f"{row} {UNWAITED}" for row in gate.pending]
+    return gate
 
 
 def format_wait(minutes: float) -> str:
@@ -742,10 +711,6 @@ def report(gate: Gate, repo: str, sha: str, workflows: list[str]) -> int:
         print(label("ok", line))
     for line in gate.accepted:
         print(label("accepted", line))
-        if in_actions:
-            print(annotate("warning", line))
-    for line in gate.notes:
-        print(label("note", line))
         if in_actions:
             print(annotate("warning", line))
     for line in gate.pending:
@@ -788,14 +753,17 @@ def report(gate: Gate, repo: str, sha: str, workflows: list[str]) -> int:
 
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if path:
-        rows = ([f"- ok {line}" for line in gate.lines]
+        # Every row is markdown-escaped: a job name off the API or a `reason` out
+        # of the committed list reaches a channel GitHub renders, and a link that
+        # mislabels its own target or a heading inside one audit row is a decision
+        # the gate never made. The log and the annotations stay verbatim.
+        rows = ([f"- ok {md_escape(line)}" for line in gate.lines]
                 # The waived row carries its label like every other category: a
                 # waiver is the one row that should not scan like an `ok` row in
                 # the rendered list, because it is an exception a human decided.
-                + [f"- accepted {line}" for line in gate.accepted]
-                + [f"- note {line}" for line in gate.notes]
-                + [f"- unfinished {line}" for line in gate.pending]
-                + [f"- **blocked** {line}" for line in blockers])
+                + [f"- accepted {md_escape(line)}" for line in gate.accepted]
+                + [f"- unfinished {md_escape(line)}" for line in gate.pending]
+                + [f"- **blocked** {md_escape(line)}" for line in blockers])
         # The next step reaches the summary too: it is where a refusal is actually
         # read, and the log's RECOVERY scrolls past while the operator is still
         # looking for what to do.
@@ -857,14 +825,45 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
     ap.add_argument("--list-required", action="store_true",
                     help="print the required workflow names, one per line, and exit; this is "
                          "the list the gate would use, so nothing else has to parse it")
+    ap.add_argument("--lint-required", action="store_true",
+                    help="resolve each --workflows name through this module's own workflow "
+                         "lookup and exit; the dry run resolves names through this instead of "
+                         "a shell grep, so there is one parser of workflow names here")
     args = ap.parse_args(argv)
 
-    if args.list_required:
+    def bad_input(problem: str) -> int:
+        """Refuse this gate's own input, in every channel report() writes to.
+
+        Exit 2 alone leaves the Actions run with no annotation and an empty job
+        summary, and CONTRIBUTING.md sends an operator to triage at the summary's
+        first refusal line - so a step that dies on its input has to be as legible
+        there as one that refuses a commit.
+        """
+        print(f"BAD INPUT: {problem}")
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(annotate("error", problem))
+        path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if path:
+            with open(path, "a") as fh:
+                fh.write(f"\n## Release gate input\n\n"
+                         f"- **bad input** {md_escape(problem)}; this is a defect of the gate, "
+                         f"not a verdict on the commit\n")
+        return 2
+
+    if args.list_required or args.lint_required:
         names = parse_workflows(args.workflows)
         if not names:
-            print(f"BAD INPUT: --workflows {args.workflows!r} names nothing; refusing without a "
-                  f"gate")
-            return 2
+            return bad_input(f"--workflows {args.workflows!r} names nothing; refusing without "
+                             f"a gate")
+        if args.lint_required:
+            # One parser of "which workflow is named X": the dry run resolves its
+            # names through this lookup instead of a shell grep, which had its own
+            # quoting and extension rules and could disagree with the gate.
+            unresolved = [n for n in names if _workflow_file(WORKFLOWS_DIR, n) is None]
+            if unresolved:
+                return bad_input("no workflow in .github/workflows is named "
+                                 + ", ".join(repr(n) for n in unresolved)
+                                 + "; update REQUIRED_WORKFLOWS in release.yml")
         for name in names:
             print(name)
         return 0
@@ -877,31 +876,33 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         path = args.lint_known_failures or args.known_failures
         entries, problems = load_allowances(path)
         if problems:
-            for problem in problems:
-                print(f"  - {problem}")
+            for one in problems:
+                print(f"  - {one}")
             print(f"BAD INPUT: {path} is not a valid known-failures list")
             return 2
         print(f"{path}: {len(entries)} accepted failure(s)"
-              + ("" if entries else "; nothing is accepted, which is the default"))
+              + ("" if entries else "; nothing is accepted, which is the default")
+              + "; issue links are shape-checked only here - this mode has no repository to "
+                "scope them to")
         return 0
 
     workflows = parse_workflows(args.workflows)
     if not workflows:
-        print("BAD INPUT: --workflows names nothing; refusing without a gate")
-        return 2
-    if not args.repo or not REPO_RE.match(args.repo):
-        print(f"BAD INPUT: --repo must be exactly OWNER/REPO, got {args.repo!r}. It is put in "
-              f"the path of every request the token is sent on, so extra segments, a query or "
-              f"a fragment are refused as the abbreviated SHA above is.")
-        return 2
+        return bad_input("--workflows names nothing; refusing without a gate")
+    if (not args.repo or not REPO_RE.match(args.repo)
+            or any(seg in (".", "..") for seg in args.repo.split("/"))):
+        return bad_input(f"--repo must be exactly OWNER/REPO, got {args.repo!r}. It is put in "
+                         f"the path of every request the token is sent on, so extra segments, "
+                         f"a query, a fragment - or a `.`/`..` segment, which an upstream "
+                         f"normalizer would resolve into another path - are refused as the "
+                         f"abbreviated SHA below is.")
     problem = api_root_problem(args.api_base)
     if problem:
-        print(f"BAD INPUT: {problem}")
-        return 2
+        return bad_input(problem)
     if not args.sha or not SHA_RE.match(args.sha):
-        print(f"BAD INPUT: --sha must be a full 40-character commit id, got {args.sha!r}. The gate "
-              f"reads results for that SHA only, so an abbreviated or branch name is refused.")
-        return 2
+        return bad_input(f"--sha must be a full 40-character commit id, got {args.sha!r}. The "
+                         f"gate reads results for that SHA only, so an abbreviated or branch "
+                         f"name is refused.")
     # A knob that is not a number of minutes or seconds would silently change what the
     # gate does instead of failing: a negative wait refuses at once while looking like a
     # wait, and a zero interval re-reads the API as fast as it can, which is the pattern
@@ -910,42 +911,37 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
     wait_minutes, problem = number(args.wait_minutes, "--wait-minutes",
                                    "RELEASE_GATE_WAIT_MINUTES", DEFAULT_WAIT_MINUTES)
     if problem:
-        print(f"BAD INPUT: {problem}")
-        return 2
+        return bad_input(problem)
     interval_s, problem = number(args.interval_seconds, "--interval-seconds",
                                  "RELEASE_GATE_INTERVAL_SECONDS", DEFAULT_INTERVAL_S)
     if problem:
-        print(f"BAD INPUT: {problem}")
-        return 2
+        return bad_input(problem)
     missing_minutes, problem = number(args.missing_run_minutes, "--missing-run-minutes",
                                       "RELEASE_GATE_MISSING_RUN_MINUTES",
                                       DEFAULT_MISSING_RUN_MINUTES)
     if problem:
-        print(f"BAD INPUT: {problem}")
-        return 2
+        return bad_input(problem)
     if missing_minutes < 0:
-        print(f"BAD INPUT: --missing-run-minutes {missing_minutes:g} is not a value the gate "
-              f"can act on: 0 refuses a workflow that has reported nothing at once, and a "
-              f"negative bound would refuse before the first read.")
-        return 2
+        return bad_input(f"--missing-run-minutes {missing_minutes:g} is not a value the gate "
+                         f"can act on: 0 refuses a workflow that has reported nothing at "
+                         f"once, and a negative bound would refuse before the first read.")
     if wait_minutes < 0:
-        print(f"BAD INPUT: --wait-minutes {wait_minutes:g} is not a value the gate can act on. "
-              f"0 refuses at once and a negative wait is not a wait; there is no wait-forever "
-              f"value, because a job that waits forever is one GitHub cancels at its 6-hour "
-              f"job limit and the release then says nothing at all.")
-        return 2
+        return bad_input(f"--wait-minutes {wait_minutes:g} is not a value the gate can act on. "
+                         f"0 refuses at once and a negative wait is not a wait; there is no "
+                         f"wait-forever value, because a job that waits forever is one GitHub "
+                         f"cancels at its 6-hour job limit and the release then says nothing "
+                         f"at all.")
     if wait_minutes > 0 and interval_s <= 0:
-        print(f"BAD INPUT: --interval-seconds {interval_s:g} while waiting "
-              f"{format_wait(wait_minutes)}: a pause of 0 re-reads the API as fast as it "
-              f"answers, which is the pattern GitHub's secondary rate limit exists to answer. "
-              f"Raise it ({INTERVAL_KNOB}), or pass --wait-minutes 0 to refuse at once.")
-        return 2
-    allowances, problems = load_allowances(args.known_failures or None)
+        return bad_input(f"--interval-seconds {interval_s:g} while waiting "
+                         f"{format_wait(wait_minutes)}: a pause of 0 re-reads the API as "
+                         f"fast as it answers, which is the pattern GitHub's secondary rate "
+                         f"limit exists to answer. Raise it ({INTERVAL_KNOB}), or pass "
+                         f"--wait-minutes 0 to refuse at once.")
+    allowances, problems = load_allowances(args.known_failures or None, repo=args.repo)
     if problems:
-        for problem in problems:
-            print(f"  - {problem}")
-        print("BAD INPUT: the known-failures file cannot be used; refusing to guess")
-        return 2
+        for one in problems:
+            print(f"  - {one}")
+        return bad_input("the known-failures file cannot be used; refusing to guess")
     if fetch is None:
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
         fetch = http_fetch(args.api_base.rstrip("/"), token)

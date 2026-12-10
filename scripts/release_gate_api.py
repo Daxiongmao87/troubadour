@@ -18,8 +18,11 @@ Two rules live here and nowhere else:
   (`--api-base`, `$GITHUB_API_URL`) and this is the only request the runner makes
   that carries a credential, so `api_root_problem` checks it before the token is
   attached and `CheckedRedirects` checks every hop again - https, or plain http to
-  a loopback host for a test stand-in. Same rule as `server/research.py` and
-  SECURITY.md apply to a base the app fetches.
+  a loopback host for a test stand-in, and never a hop to a different host than
+  the root the token was checked for. The opener also carries no `ProxyHandler`
+  from the environment, as `server/research.py` does: an `HTTP(S)_PROXY` in the
+  environment would route the credential to a peer no destination check ever saw.
+  Same rule as `server/research.py` and SECURITY.md apply to a base the app fetches.
 
 Everything that comes back is also collapsed to one line (`clean`, `excerpt`)
 before it can reach a log line, an Actions annotation or the job summary, none of
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import json
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -189,16 +193,33 @@ class RefusedRedirect(urllib.error.URLError):
 
 
 class CheckedRedirects(urllib.request.HTTPRedirectHandler):
-    """Follows a redirect only to another address `api_root_problem` allows.
+    """Follows a redirect only within the API root the token was checked for.
 
-    Without this the token could be handed to whatever host the first answer names,
-    which is how a credential leaves the runner.
+    Two rules, because this request carries a credential. Every hop must be an
+    address `api_root_problem` allows - https, or plain http to a loopback host -
+    and the hop must stay on the host of the root the token was checked for:
+    urllib rebuilds the request from the original headers on every hop, and the
+    stdlib does not document what a manually set `Authorization` does across a
+    host change, so the guarantee cannot rest on it. A relative `Location:` is
+    joined onto the request URL before either rule judges it, so an Enterprise
+    endpoint under a subpath redirects to itself rather than being refused.
     """
 
+    def __init__(self, base: str):
+        super().__init__()
+        self.root_host = urllib.parse.urlsplit(base).netloc
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: N802
-        problem = api_root_problem(newurl)
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        problem = api_root_problem(target)
         if problem:
-            raise RefusedRedirect(f"refusing to follow a redirect to {newurl!r}: {problem}")
+            raise RefusedRedirect(f"refusing to follow a redirect to {target!r}: {problem}")
+        host = urllib.parse.urlsplit(target).netloc
+        if host and host != self.root_host:
+            raise RefusedRedirect(
+                f"refusing to follow a redirect from {self.root_host!r} to {host!r}: the "
+                f"runner's token was checked for {self.root_host!r} only, and a hop to "
+                f"another host is how a credential leaves the runner")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -211,9 +232,27 @@ def clean(value: object) -> str:
     an Actions annotation is a single log line, and the job summary is markdown. A
     `reason` holding a newline therefore splits its own audit line there and opens a
     list or heading inside the summary. Collapsing the whitespace once, at the
-    source, means one entry can never do that.
+    source, means one entry can never do that. Control and format characters go
+    with them: `split()` folds whitespace only, so an ESC of an ANSI/OSC sequence,
+    a NUL or a zero-width/RLO character would otherwise survive into an Actions
+    annotation, the job log and the job summary - log injection (CWE-117) in the
+    one audit line a human is promised to read at release time.
     """
-    return " ".join(str(value).split())
+    flat = " ".join(str(value).split())
+    return "".join(c for c in flat if unicodedata.category(c) not in ("Cc", "Cf"))
+
+
+# The markdown metacharacters that would turn a value the gate does not control -
+# an API job name, a committed `reason` - into formatting inside the job summary,
+# which GitHub renders as markdown: a link that mislabels its own target, a
+# heading inside one audit row. The job log and the annotations are plain text, so
+# only the summary rows are escaped, and `report()` does it per row.
+_MD_ESCAPE = set("\\`*_[]<>|")
+
+
+def md_escape(text: str) -> str:
+    """Escape the markdown metacharacters in `text`, so it renders as the text it is."""
+    return "".join("\\" + c if c in _MD_ESCAPE else c for c in text)
 
 
 def excerpt(text: str) -> str:
@@ -236,7 +275,11 @@ def http_fetch(api: str, token: str):
     before the token is attached (`api_root_problem`), and so is every redirect
     (`CheckedRedirects`). The request itself is a fixed set of GETs to that root.
     """
-    opener = urllib.request.build_opener(CheckedRedirects())
+    # No environment proxy: HTTP(S)_PROXY would route this credentialed request to
+    # a peer no destination check saw, which is the one thing the checks above exist
+    # to prevent (server/research.py builds its opener the same way).
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         CheckedRedirects(api))
 
     def fetch(path: str, params: dict) -> object:
         url = f"{api}{path}"
@@ -272,12 +315,26 @@ def http_fetch(api: str, token: str):
 
 
 def paged(fetch, path: str, params: dict, key: str = "") -> list[dict]:
-    """Every item of a list endpoint, page by page, so a long history is not cut short."""
+    """Every item of a list endpoint, page by page, so a long history is not cut short.
+
+    A page that repeats the ids of the pages before it adds nothing - a caching
+    intermediary that ignores `page`, a stand-in replaying one fixture - and this
+    runs inside `evaluate()`, before any wait bound applies, so paging such a list
+    forever would end at GitHub's job limit with no verdict at all. The guard is
+    about progress, not a count: a full page that brings nothing new raises, and
+    the read then waits or refuses like every other failed read.
+    """
     items: list[dict] = []
+    seen: set = set()
     page = 1
     while True:
         body = fetch(path, {**params, "per_page": PAGE_SIZE, "page": page})
         batch = body.get(key, []) if key else body
+        ids = {item.get("id") for item in batch if isinstance(item, dict)}
+        if ids and ids <= seen:
+            raise ApiError(f"{path}: page {page} repeated ids already read, so the list is "
+                           f"not moving; refusing to page the same answer forever")
+        seen |= ids
         items += batch
         if len(batch) < PAGE_SIZE:
             return items
