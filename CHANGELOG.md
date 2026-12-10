@@ -36,71 +36,19 @@ fix bumps the patch.
   (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
   it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
 - **A release cannot publish a commit that did not pass CI (`#76`):** the *Release* workflow now
-  refuses a `v*` tag whose commit has no successful `CI` and `Security` workflow run, read for
-  that exact commit, so a green branch head or a later commit cannot stand in for it. A run that
-  is missing, still queued or running, cancelled or skipped blocks as surely as a failed one, and
-  the log names every blocker down to the job. Two bounded waits decide when a tag that arrived
-  mid-CI is refused - while a run is going, and while a required workflow has reported nothing at
-  all - and every read prints what is still unfinished and which bound is counting down. A read
-  GitHub turns away with a rate limit (`403` or `429`, `retry-after` or
-  `x-ratelimit-remaining: 0`) is waited out like the unfinished run it is, so a busy API no longer
-  reads as a token problem; only `401`, `404`, `422` and a bare `403` refuse at once. The single
-  exception is a committed list (`.github/release-known-failures.json`) whose every entry names one
-  job in one workflow with a reason and a linked issue, lifts only a job that reported `failure`,
-  and never a wildcard or an unfinished result; it is empty in this repository, and using an entry
-  is printed in the release job's summary (`scripts/release_ci_gate.py`,
-  `tests/test_release_ci_gate.py`). A run that concluded `success` is also asked which jobs it
-  ran: a job an `if:` takes off a push would otherwise publish a release without ever running it,
-  so every job the workflow's own file runs on a push must have reported. A refusal now says what
-  to do next (re-run the named run for that commit, then re-run the release job), because only a
-  tag push runs the release job; each permanent API answer names its own cause, so a `404` or a
-  `422` no longer sends the release operator to audit a token that was fine; and the API root is
-  checked before the runner's token is attached to it and at every redirect. An accepted-failure
-  entry that matches nothing now refuses the release like any other blocker, and every value the
-  gate prints is collapsed to one line, so a committed `reason` cannot reflow the audit line a
-  human reads. A run that concluded `success` is also asked whether its jobs reported *badly*: a
-  job under `continue-on-error: true` leaves the run green with its own check run saying it did
-  not pass, and that now blocks, lifted only by a committed known-failures entry like any other
-  reported failure. The question of which jobs a push must report is asked of every completed run
-  - including one whose failing jobs are about to be waived, where a `skipped` job behind an `if:`
-  would otherwise publish with Bandit never run - and a workflow file the local lookup cannot
-  resolve refuses the run it was asked about instead of becoming a note nobody acts on. The newest
-  run of the tagged commit decides and a pull-request run never stands in for the merge, so a run
-  started by the recovery (`gh workflow run`) supersedes the failed one it replaces, while an
-  older green push run no longer clears a newer failed one. A redirect the token may not be sent
-  to refuses at once, at the shipped wait, instead of polling the full `--wait-minutes` before
-  saying "could not be read". The job summary carries the verdict - a waived pass says
-  "accepted known failure(s)" instead of claiming the commit succeeded - the accepted rows'
-  labels, and the next step under a refusal; and a missing-run refusal names the workflow's own
-  file, so `gh workflow run` targets the workflow that is actually missing. An entry that no
-  longer matches anything says which route actually works: the tag's own copy of the list still
-  carries it, so the entry comes off `main` and the tag is cut anew - a re-run cannot remove it.
-  An unfinished row the gate stopped reading before an answer is marked `(not waited on: ...)`,
-  so the audit text never claims a verdict the gate had no time to establish, and a step that
-  dies on its own input (a bad knob, a known-failures path that is named and missing) writes the
-  `::error::` annotation and the job summary section, because CONTRIBUTING sends an operator to
-  the summary's first refusal line. The credentialed request ignores `HTTP(S)_PROXY`/`ALL_PROXY`
-  from the environment - a proxy would route the runner's token to a peer no destination check
-  saw - and every redirect stays on the host of the API root the token was checked for, with a
-  relative `Location:` joined before it is judged. Paging refuses a list that stops moving
-  instead of paging one answer forever, which would end at GitHub's job limit with no verdict;
-  `clean()` drops control and format characters (CWE-117), and the job summary rows are
-  markdown-escaped, so a committed `reason` carrying a link or a heading renders as the text it
-  is. An entry's `issue` link is scoped at release time to the repository being released, while
-  the `--lint-known-failures` dry run - which has no repository - checks shape only and says so.
-  The release dry run resolves the required workflow names through the gate's own lookup
-  (`--lint-required`) instead of a shell grep with its own quoting and extension rules, and the
-  push-job expectation refuses the shapes it cannot read (a templated `name:`, a job key that is
-  not one) instead of narrowing coverage silently; a job with no `name:` of its own is expected
-  under its key. `CONTRIBUTING.md` documents the gate, the recovery from a refusal - including
-  the route for a gate defect, which no waiver and no re-run of a tag can fix, and the fact that
-  the gate is not retroactive, so a `v*` tag older than the gate must never be re-pushed - and
-  what the waiver cannot prove, now that the ruleset is documented as enforcing no review today.
-  The gate is three files along the seam between asking GitHub, deciding, and the one input the
-  refusal can be lifted by (`scripts/release_gate_api.py`, `scripts/release_ci_gate.py`,
-  `scripts/release_gate_list.py`), and its test harness (`tests/_releasegate_kit.py`) is no
-  longer collected as a suite of its own.
-  No version change on its own (`ci`).
+  refuses a `v*` tag unless `CI` and `Security` each completed `success` on the exact commit the
+  tag points at (`scripts/release_ci_gate.py`, `tests/test_release_ci_gate.py`): a missing,
+  queued, running, cancelled, skipped or failed run blocks, every blocker is named down to the
+  job in the log and the job summary, and a run that concluded `success` is still asked which
+  jobs it reported inside it. Two bounded waits cover a tag that arrives mid-CI - while a run is
+  going (`--wait-minutes`, default 60) and while a required workflow has reported nothing at all
+  (`--missing-run-minutes`, default 2) - and a rate-limited read is waited out like the
+  unfinished run it is. The one escape hatch is `.github/release-known-failures.json`: one
+  committed entry per accepted failing job, each naming a reason and a linked issue, lifting
+  only a job that reported `failure`; it is empty in this repository, and an entry that matches
+  nothing refuses the release like any other blocker. `CONTRIBUTING.md` describes the rules and
+  the recovery from a refusal, including the route for a gate defect; the bounds and their
+  evidence are in `docs/generation-caps.md`. No version change on its own (`ci`).
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
   cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
   behaviour or verified technical dependency, defaults to no limit and never drops completed work.

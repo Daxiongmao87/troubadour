@@ -186,8 +186,20 @@ concludes `cancelled`, which blocks, and no entry in the known-failures list can
 the cancelled run for the tagged commit (the gate takes the new conclusion of the same run) and
 re-run the release job.
 
-Not every refusal is a refusal of reality. Read the first line after `Refused:` in the job summary:
-a blocker naming a job or a run describes the commit, but a blocker naming the gate's own inputs -
+One refusal no command clears, and it is the case that motivated the gate: the tagged commit is
+genuinely red - a suite fails on the code the tag points at. `gh run rerun` of that run re-runs
+the same code and fails again, and a commit cannot be repaired in place: the tag names a commit,
+not a branch. The release is abandoned, not recovered. Fix the code on `main`, then cut the next
+version by the normal recipe above - bump `pyproject.toml`, rename *Unreleased* in
+`CHANGELOG.md` to the new version, merge, push the new tag - which moves the version bump and the
+changelog section onto the tag that can actually publish. The refused tag stays unpublished;
+nothing about the abandoned release needs undoing beyond that.
+
+Not every refusal is a refusal of reality. In the job summary, read the `- **blocked**` rows
+after `Refused:` - the rows above them can read `- ok`, `- accepted` or `- waived`, and those
+are not refusals and triaging from the first row sends you to the one row that says the commit
+is fine. A `- **blocked**` row naming a job or a run describes the commit; a `- **blocked**` row
+naming the gate's own inputs -
 "holds no file naming it", "no job names could be read", "listed no workflows at all", an
 entry that matches nothing (a waiver whose check has gone green has expired, and the tag's own
 copy of the list still carries it, so re-running the job cannot remove it - remove the entry on
