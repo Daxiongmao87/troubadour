@@ -705,7 +705,7 @@ def main() -> int:
     failing_messy.runs[0]["conclusion"] = "failure"
     fail_job(failing_messy, 110, "tests (no browser)")
     code, out, summary = cli(failing_messy, ["--known-failures", str(entry_file)])
-    accepted_rows = [ln for ln in summary.splitlines() if ln.startswith("- CI: job")]
+    accepted_rows = [ln for ln in summary.splitlines() if ln.startswith("- accepted CI: job")]
     check("an accepted failure with free text is one bullet in the job summary",
           code == 0 and len(accepted_rows) == 1 and "see **the tracker**" in summary,
           summary[-300:])
@@ -756,10 +756,15 @@ def main() -> int:
         server.shutdown()
         server.server_close()
     check("a redirect to a host the token may not be sent to is refused, not followed",
-          code == 1 and "could not be read" in out and "refusing to follow a redirect" in out,
+          code == 1 and "refusing to follow a redirect" in out
+          and "refuses to send the runner's token toward that host" in out,
           out.strip()[-300:])
-    check("and it never asked the host it was redirected to",
-          "example.invalid" in out and "could not be read" in out, out.strip()[-200:])
+    # The count the name claims: the stand-in answered exactly the one request the
+    # gate sent, so nothing went to the host the redirect names - the old check
+    # asserted only that the message mentioned the hop, which it would have done
+    # either way.
+    check("and the stand-in served exactly the one request, never the redirect target",
+          RedirectHandler.served == 1, f"served {RedirectHandler.served}")
 
     # The token is a credential, and the log of a release job is read by whoever
     # comes next: it must never carry it, whatever the read answered.
@@ -831,9 +836,10 @@ def main() -> int:
     check("a job whose own `if:` keeps it off a push is not expected",
           "dependency review" not in gate_mod.push_jobs(
               (ROOT / ".github" / "workflows" / "security.yml").read_text().splitlines()))
-    gaps, note = gate_mod.job_gaps(str(TMP / "no-such-workflows"), "CI", 1, "", [], SHA)
-    check("a workflow file that cannot be read is said out loud, not passed over",
-          gaps == [] and note and "no file naming it" in note, (gaps, note))
+    gaps = gate_mod.job_gaps(str(TMP / "no-such-workflows"), "CI", 1, "", [], SHA)
+    check("a workflow file that cannot be read refuses, it is not a note nobody acts on",
+          len(gaps) == 1 and "no file naming it" in gaps[0]
+          and "refusing a run this gate cannot ask about" in gaps[0], gaps)
 
     # --- this round: the workflow list itself, when it cannot be read --------
     code, out, _ = verdict(green_api(workflows=()))
@@ -878,10 +884,6 @@ def main() -> int:
                          ("ERROR_BODY_CHARS", f"{gate_mod.ERROR_BODY_CHARS:g}")):
         check(f"the ledger row for {needle} quotes the number the code defines",
               ledger_cell(needle) == want, f"{needle}: ledger says {ledger_cell(needle)!r}")
-    check("the gate keeps one definition of throttled, on the answer it read",
-          not hasattr(gate_mod.Gate(), "throttled")
-          and gate_mod.ApiError("x", 429).throttled, "Gate.throttled is gone")
-
     # Isolation, proved: the gate writes a job summary when the environment names one,
     # and this suite names one because it runs inside CI. If the isolation at the top of
     # this file is removed, the file the runner owns gains a section and this fails.

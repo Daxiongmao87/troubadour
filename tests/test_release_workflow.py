@@ -127,6 +127,17 @@ def main() -> int:
           and "$GITHUB_SHA" not in release, "--sha" in release)
     check("the known-failures file it honours is the tagged commit's own copy",
           "github.workspace }}/.github/release-known-failures.json" in release)
+    # The gate reads GITHUB_TOKEN, then GH_TOKEN (scripts/release_ci_gate.py, main()).
+    # The step hands it `GITHUB_TOKEN`; a third name, or a dropped env block while
+    # someone tidies the step, leaves the gate reading unauthenticated - still 200
+    # for a public repo, against the 60/h per-IP budget instead of the 1000/h
+    # per-repository one, and a 404 refusal on a private one, pointing the release
+    # operator at the wrong thing.
+    gate_src = (ROOT / "scripts" / "release_ci_gate.py").read_text()
+    check("the gate step passes the runner token under the name the gate reads",
+          "GITHUB_TOKEN: ${{ github.token }}" in release
+          and 'os.environ.get("GITHUB_TOKEN")' in gate_src,
+          "the names on both sides must agree, or the gate reads unauthenticated")
     check("nothing in the workflow continues after a failed step",
           "continue-on-error" not in text)
     check("the dry run checks the required workflow names and the known-failures file",

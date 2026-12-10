@@ -9,8 +9,8 @@ collecting this as a suite of its own (it has no checks).
 Three things here that a check may be tempted to reinvent:
 
 * `FakeAPI` answers the three endpoints the gate reads like GitHub does, and can
-  be told to lie (`ignore_head_sha`), to break (`fail=`), or to go green later
-  (`green_after`).
+  be told to lie (`ignore_head_sha`) or to break (`fail=`); a run that goes
+  green later is `GoingGreen`, the only stand-in the suites drive.
 * `verdict()` runs `main()` in-process with a fake fetch; `cli()` runs the real
   script as a command against a real local HTTP server, which is the only way the
   reading of GitHub's rate-limit *headers* and the exit statuses are tested rather
@@ -108,21 +108,16 @@ class FakeAPI:
 
     def __init__(self, runs=(), checks=(), workflows=("CI", "Security", "CodeQL"),
                  ignore_head_sha=False, fail=None, fail_status=502, fail_retry_after=None,
-                 green_after=None, fail_limit=None):
+                 fail_limit=None):
         self.runs, self.checks, self.workflows = list(runs), list(checks), list(workflows)
         self.ignore_head_sha, self.fail = ignore_head_sha, fail
         self.fail_status, self.fail_retry_after = fail_status, fail_retry_after
-        self.green_after, self.fail_limit = green_after, fail_limit
-        self.quiet_reads = self.fail_count = 0
+        self.fail_limit = fail_limit
+        self.fail_count = 0
         self.calls: list[tuple[str, dict]] = []
 
     def __call__(self, path, params):
         self.calls.append((path, dict(params)))
-        if self.green_after is not None and path.endswith("/actions/runs"):
-            self.quiet_reads += 1
-            if self.quiet_reads > self.green_after:
-                for r in self.runs:
-                    r["status"], r["conclusion"] = "completed", "success"
         if (self.fail and path.startswith(self.fail)
                 and (self.fail_limit is None or self.fail_count < self.fail_limit)):
             self.fail_count += 1
@@ -297,12 +292,20 @@ class ApiHandler(BaseHTTPRequestHandler):
 
 
 class RedirectHandler(BaseHTTPRequestHandler):
-    """Answers one request with a redirect, to prove the gate re-checks the hop."""
+    """Answers one request with a redirect, to prove the gate re-checks the hop.
+
+    `served` counts the requests it answered, so a test can prove the gate asked
+    once and never went to the host the redirect names, instead of inferring it
+    from the refusal text.
+    """
+
+    served = 0
 
     def log_message(self, fmt, *args):
         pass
 
     def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler's name
+        RedirectHandler.served += 1
         self.send_response(302)
         self.send_header("Location", "http://example.invalid/stolen")
         self.send_header("Content-Length", "0")
