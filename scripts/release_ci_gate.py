@@ -162,9 +162,20 @@ MISSING_KNOB = "raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES"
 # commit before this job will pass.
 RECOVERY = ("  next: make the checks above pass for this commit - re-run the run that failed or "
             "was cancelled (gh run rerun <run id>), or start one for a commit that has none "
-            "(gh workflow run .github/workflows/ci.yml --ref <tag>) - then re-run this job "
-            "(gh run rerun <this run's id>). Re-running the Release workflow from the Actions "
-            "tab cannot do it: only a tag push runs the release job. See CONTRIBUTING.md.")
+            "(gh workflow run <the workflow file that blocker names> --ref <tag>) - then "
+            "re-run this job (gh run rerun <this run's id>). Re-running the Release workflow "
+            "from the Actions tab cannot do it: only a tag push runs the release job. See "
+            "CONTRIBUTING.md.")
+# The same next step in the summary's own words. The summary is where a refusal is
+# actually read - the log scrolls past - and its layout puts the blockers *below*
+# the verdict, so "the checks above" would point at the wrong end of the page.
+RECOVERY_SUMMARY = (
+    "**next:** make the blocked checks below pass for this commit - re-run the run "
+    "that failed or was cancelled (`gh run rerun <run id>`), or start one for a "
+    "commit that has none (`gh workflow run <the workflow file that blocker names> "
+    "--ref <tag>`) - then re-run this job (`gh run rerun <this run's id>`). "
+    "Re-running the Release workflow from the Actions tab cannot do it: only a "
+    "tag push runs the release job. See CONTRIBUTING.md.")
 
 ENTRY_KEYS = {"check", "workflow", "reason", "issue"}
 # Where the required workflows' own files are, resolved from this script rather
@@ -315,8 +326,14 @@ def _workflow_file(directory: str, workflow: str) -> tuple[str, list[str]] | Non
                 lines = fh.read().splitlines()
         except OSError:
             continue
-        if f"name: {workflow}" in lines:
-            return path, lines
+        for line in lines:
+            # The workflow's own `name:` is at column 0; a job's `name:` is
+            # indented, and YAML allows the quotes the API does not echo back.
+            # Comparing the raw line to `name: <workflow>` let one quote
+            # character (`name: "CI"`) make the API's name unresolvable locally,
+            # which used to switch the job-coverage check off behind one `"` .
+            if line.startswith("name:") and line[len("name:"):].strip().strip("\"'") == workflow:
+                return path, lines
     return None
 
 
@@ -361,33 +378,57 @@ def push_jobs(lines: list[str]) -> list[str]:
         elif indent == 4 and line.startswith("    name: "):
             name = line[len("    name: "):].strip()
         elif indent == 4 and line.startswith("    if: ") and "pull_request" in line:
-            # A job that only runs on a pull request: a tag commit has none.
-            conditional = True
+            # A job that only runs on a pull request does not run on a push, and
+            # a tag commit has no pull request. Read the comparison, not the
+            # word: `if: github.event_name != 'pull_request'` runs the job on
+            # every push to main, and dropping it from the expectation set would
+            # be the untraceable waiver this check exists to catch.
+            conditional = _pull_request_only(line)
     flush()
     return jobs
 
 
-def job_gaps(directory: str | None, workflow: str, run_id: object, url: str,
-             jobs: list[dict], sha: str) -> tuple[list[str], str | None]:
-    """What a run that concluded `success` never reported, and what could not be checked.
+def _pull_request_only(line: str) -> bool:
+    """Whether a job's `if:` admits an event other than a pull request.
 
-    Returns (blockers, note). A blocker is a job the workflow's own file runs on a
-    push that this run either skipped or never reported at all; the note says the
-    file could not be read, which is said out loud rather than passed over in
-    silence.
+    Small on purpose: it reads the comparisons against `github.event_name` in one
+    line of a workflow file, not the expression language. A job is read as
+    pull-request-only when every event comparison in the line is `==` against
+    `pull_request`; anything else - an `!=`, an `==` against another event, or a
+    line this cannot read at all - is treated as running on a push, because a job
+    asked about twice can only block a release and a job never asked about is the
+    waiver this check exists to find.
+    """
+    expr = line[len("    if: "):]
+    comparisons = re.findall(r"github\.event_name\s*(==|!=)\s*['\"]?([A-Za-z_]+)", expr)
+    if not comparisons:
+        return False
+    return all(op == "==" and event == "pull_request" for op, event in comparisons)
+
+
+def job_gaps(directory: str | None, workflow: str, run_id: object, url: str,
+             jobs: list[dict], sha: str) -> list[str]:
+    """What a completed run never reported, and what this gate could not ask at all.
+
+    A blocker is a job the workflow's own file runs on a push that this run either
+    skipped or never reported at all - and, because this is the one place an
+    unreadable input used to become a pass, a workflow file the local lookup
+    cannot resolve: `gate.notes` decides nothing, so the control that catches a
+    job an `if:` takes off a push must not switch itself off behind one quote
+    character or a moved `scripts/`. An unresolvable expectation is a refusal,
+    like every other missing source of truth here.
     """
     if not directory:
-        return [], None
+        return []
     found = _workflow_file(directory, workflow)
     if found is None:
-        return [], (f"{workflow}: {directory} holds no file naming it, so which jobs had to "
-                    f"report for run {run_id} is unknown")
+        return [f"{clean(workflow)}: {directory} holds no file naming it, so which jobs had to "
+                f"report for run {run_id} is unknown; refusing a run this gate cannot ask about"]
     _, lines = found
     expected = push_jobs(lines)
     if not expected:
-        return [], (f"{workflow}: no job names could be read from "
-                    f"{os.path.join(directory, workflow)}-like file, so nothing was checked "
-                    f"inside run {run_id}")
+        return [f"{clean(workflow)}: no job names could be read from {found[0]}, so nothing "
+                f"inside run {run_id} can be checked; refusing a run this gate cannot ask about"]
     reported = {}
     for job in jobs:
         reported.setdefault(clean(job.get("name") or ""), job)
@@ -403,7 +444,7 @@ def job_gaps(directory: str | None, workflow: str, run_id: object, url: str,
                         f"({url}) although {os.path.basename(found[0])} runs it on every push; "
                         f"an `if:` that skips it here is a waiver no known-failures entry can "
                         f"lift and no one would see")
-    return gaps, None
+    return gaps
 
 
 def allowance_for(allowances: list[dict], workflow: str, check_name: str) -> dict | None:
@@ -417,6 +458,32 @@ def allowance_for(allowances: list[dict], workflow: str, check_name: str) -> dic
         if entry["check"] == check_name and str(entry.get("workflow") or "") == workflow:
             return entry
     return None
+
+
+def _classify_failing(bad: list[dict], workflow: str, run_id: object, url: str,
+                      allowances: list[dict], used: set, gate: "Gate"
+                      ) -> list[tuple[str, list[dict]]]:
+    """Split a run's jobs that did not pass into waived and still blocking.
+
+    Only a reported failure can be accepted: a job that is unfinished, cancelled
+    or skipped says nothing about the commit, so only every check run of one job
+    that completed with `failure` is eligible for a known-failures entry, and
+    lifting it costs a committed entry with a reason and a linked issue like any
+    other failure. Returns the jobs still blocking, by name.
+    """
+    names = sorted({clean(c.get("name") or "(unnamed job)") for c in bad})
+    left: list[tuple[str, list[dict]]] = []
+    for check_name in names:
+        failing = [c for c in bad if clean(c.get("name") or "(unnamed job)") == check_name]
+        reported_failure = all(c.get("status") == "completed"
+                               and c.get("conclusion") == "failure" for c in failing)
+        entry = allowance_for(allowances, workflow, check_name) if reported_failure else None
+        if entry is None:
+            left.append((check_name, failing))
+        else:
+            used.add((workflow, check_name))
+            gate.accepted.append(describe(entry, workflow, check_name))
+    return left
 
 
 def describe(entry: dict, workflow: str, check_name: str) -> str:
@@ -450,12 +517,20 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             gate.wait_hint = max(gate.wait_hint, exc.retry_after)
         unreadable = (f"GitHub API: the results for {sha[:12]} could not be read ({exc}); the gate "
                       f"cannot tell success from failure without them")
+        if exc.policy:
+            # Refused by this gate, not by GitHub: the results are readable, the
+            # destination is not one the token may be sent to. Not "could not be
+            # read", and the wait ends at the first read instead of polling a
+            # request that will be refused the same way every time.
+            gate.blocked.append(f"GitHub API: the results for {sha[:12]} were refused at the "
+                                f"destination ({exc}); {exc.hint}, and waiting cannot change "
+                                f"the destination, so the wait ends here")
+            return gate
         if exc.permanent:
             # permanent is PERMANENT_STATUS or a 403 that carried no rate-limit
             # header, so the hint is chosen per status: a 422 for a commit GitHub
             # has never heard of must not send the operator to audit a token.
-            gate.blocked.append(unreadable + " - waiting will not help; "
-                                + PERMANENT_HINT.get(exc.status, "the request was refused"))
+            gate.blocked.append(unreadable + " - waiting will not help; " + exc.hint)
         elif exc.retry_after:
             gate.pending.append(unreadable + f" - GitHub is rate limiting this token; reading "
                                              f"again in {exc.retry_after:g}s")
@@ -481,19 +556,30 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
                                 f"{sha[:12]} - update the required list in "
                                 f".github/workflows/release.yml")
             continue
-        mine = [r for r in runs if r.get("name") == name]
+        # A pull request run reports a PR head before the merge, and a tag can
+        # only be on main, so it never stands in for the merge. Among the runs
+        # that are about this commit, the newest decides: the recovery tells the
+        # operator to start one with `gh workflow run` (a workflow_dispatch run),
+        # and a weekly schedule run can replace a push run it cancelled - an
+        # older push run preferred over a newer one would ignore the run they
+        # just started and name the stale one it replaced.
+        mine = [r for r in runs if r.get("name") == name and r.get("event") != "pull_request"]
         if not mine:
             # Not "unfinished and about to finish": nothing has been reported for this
             # commit at all. It is waited for briefly, because a tag can follow the
             # merge by seconds, but not for the whole wait - see DEFAULT_MISSING_RUN_MINUTES.
+            # The blocker names the file the next `gh workflow run` must target:
+            # hardcoding ci.yml sent whoever was releasing to start the wrong
+            # workflow when Security was the one that had never run.
+            found = _workflow_file(workflow_dir, name) if workflow_dir else None
+            start = (f"; start it with gh workflow run {os.path.basename(found[0])} --ref <tag>"
+                     if found else "; see CONTRIBUTING.md for starting a required workflow")
             missing = (f"{clean(name)}: no run reported for {sha[:12]} (never started, or "
-                       f"reported against another commit)")
+                       f"reported against another commit){start}")
             gate.pending.append(missing)
             gate.absent.append(missing)
             continue
-        # The tag must be on main, so the run a push to main made is the one that
-        # gates it; a run for the same commit from another event is a fallback.
-        run = max(mine, key=lambda r: (r.get("event") == "push", r.get("id") or 0))
+        run = max(mine, key=lambda r: r.get("id") or 0)
         run_id, url = run.get("id"), clean(run.get("html_url", ""))
         if run.get("status") != "completed":
             gate.pending.append(f"{clean(name)}: {clean(run.get('status') or 'unknown state')} "
@@ -501,19 +587,38 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             continue
         jobs = [c for c in checks
                 if (c.get("check_suite") or {}).get("id") == run.get("check_suite_id")]
-        if run.get("conclusion") == "success":
-            gate.lines.append(f"{clean(name)}: success (run {run_id}, {url})")
-            # The conclusion is the whole pass condition, so what the run did *not*
-            # run has to be asked separately: an `if:` on one job of a required
-            # workflow would otherwise publish a release without ever running it.
-            gaps, note = job_gaps(workflow_dir, name, run_id, url, jobs, sha)
-            gate.blocked += gaps
-            if note:
-                gate.notes.append(note)
-            continue
+        # Every completed run the gate is about to accept is asked which jobs the
+        # workflow's own file runs on a push - including a run whose failing jobs
+        # are about to be waived. A `skipped` job is not blocking by conclusion,
+        # so on the waiver path it would otherwise land in neither the failures
+        # nor a gap: Bandit never ran, and the gate said every failing job was
+        # accepted. The question is asked before that verdict, not only inside a
+        # run that concluded `success`.
+        gate.blocked += job_gaps(workflow_dir, name, run_id, url, jobs, sha)
         bad = [c for c in jobs if job_blocking(c)]
-        names = sorted({clean(c.get("name") or "(unnamed job)") for c in bad})
-        if not names:
+        if run.get("conclusion") == "success":
+            # The conclusion is the whole pass condition, so what the run did
+            # *not* run was asked above. What the run did report, and reported
+            # badly, is asked here: a job under `continue-on-error: true` leaves
+            # the run concluding `success` with its own check run saying it did
+            # not pass, and one line in a workflow would otherwise turn a red
+            # Bandit run into a green release with nothing recorded anywhere.
+            if not bad:
+                gate.lines.append(f"{clean(name)}: success (run {run_id}, {url})")
+                continue
+            left = _classify_failing(bad, name, run_id, url, allowances, used, gate)
+            for check_name, failing in left:
+                states = sorted({job_state(c) for c in failing})
+                gate.blocked.append(f'{clean(name)}: job "{check_name}" {", ".join(states)} '
+                                    f"inside a run that concluded success (run {run_id}, {url}) - "
+                                    f"the roll-up is not the job's answer; a `continue-on-error: "
+                                    f"true` job looks exactly like this, and only a committed "
+                                    f"known-failures entry lifts a reported failure")
+            if not left:
+                gate.lines.append(f"{clean(name)}: run {run_id} concluded success, every "
+                                  f"badly-reported job accepted by the known-failures file")
+            continue
+        if not bad:
             # A run can conclude badly with nothing inside it saying so - cancelled
             # by a later push, action_required, timed out before a job ran. Say what
             # the run said, and do not claim a failing job exists when none does.
@@ -522,19 +627,7 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             gate.blocked.append(f"{clean(name)}: run {run_id} concluded "
                                 f"{clean(run.get('conclusion'))} ({url}) {said}")
             continue
-        left: list[tuple[str, list[dict]]] = []
-        for check_name in names:
-            failing = [c for c in bad if clean(c.get("name") or "(unnamed job)") == check_name]
-            # Only a reported failure can be accepted: a job that is unfinished,
-            # cancelled or skipped says nothing about the commit.
-            reported_failure = all(c.get("status") == "completed"
-                                   and c.get("conclusion") == "failure" for c in failing)
-            entry = allowance_for(allowances, name, check_name) if reported_failure else None
-            if entry is None:
-                left.append((check_name, failing))
-            else:
-                used.add((name, check_name))
-                gate.accepted.append(describe(entry, name, check_name))
+        left = _classify_failing(bad, name, run_id, url, allowances, used, gate)
         for check_name, failing in left:
             states = sorted({job_state(c) for c in failing})
             gate.blocked.append(f'{clean(name)}: job "{check_name}" {", ".join(states)} '
@@ -671,22 +764,45 @@ def report(gate: Gate, repo: str, sha: str, workflows: list[str]) -> int:
         print(RECOVERY)
         verdict = "Refused: this commit may not be published"
     else:
-        print(f"OK: {repo} {sha[:12]} passed {', '.join(workflows)}; publishing may proceed")
-        # Not "published": this step runs before the build and before `gh release
-        # create`, and either can still fail. The word belongs to the publish step.
-        verdict = (f"Gate passed: {', '.join(workflows)} succeeded on this commit; "
-                   f"publishing may proceed")
+        waived = len(gate.accepted)
+        if waived:
+            # Not "succeeded on this commit": a job was accepted by a known-failures
+            # entry, and the verdict is the one line a person reads first, so it
+            # says a waiver was used. "succeeded on this commit" would state a
+            # success that did not happen.
+            print(f"OK: {repo} {sha[:12]} passed {', '.join(workflows)} with {waived} "
+                  f"accepted known failure(s); publishing may proceed")
+            # Not "published": this step runs before the build and before `gh
+            # release create`, and either can still fail. The word belongs to the
+            # publish step.
+            verdict = (f"Gate passed with {waived} accepted known failure(s): "
+                       f"{', '.join(workflows)} passed on this commit except the waived "
+                       f"jobs; publishing may proceed")
+        else:
+            print(f"OK: {repo} {sha[:12]} passed {', '.join(workflows)}; publishing may proceed")
+            # Not "published": this step runs before the build and before `gh
+            # release create`, and either can still fail. The word belongs to the
+            # publish step.
+            verdict = (f"Gate passed: {', '.join(workflows)} succeeded on this commit; "
+                       f"publishing may proceed")
 
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if path:
         rows = ([f"- ok {line}" for line in gate.lines]
-                + [f"- {line}" for line in gate.accepted]
+                # The waived row carries its label like every other category: a
+                # waiver is the one row that should not scan like an `ok` row in
+                # the rendered list, because it is an exception a human decided.
+                + [f"- accepted {line}" for line in gate.accepted]
                 + [f"- note {line}" for line in gate.notes]
                 + [f"- unfinished {line}" for line in gate.pending]
                 + [f"- **blocked** {line}" for line in blockers])
+        # The next step reaches the summary too: it is where a refusal is actually
+        # read, and the log's RECOVERY scrolls past while the operator is still
+        # looking for what to do.
+        tail = f"\n\n{RECOVERY_SUMMARY}" if refused else ""
         with open(path, "a") as fh:
             fh.write(f"\n## Release gate for {sha}\n\n{verdict}.\n\n"
-                     + "\n".join(rows) + "\n")
+                     + "\n".join(rows) + tail + "\n")
     return 1 if refused else 0
 
 

@@ -83,10 +83,15 @@ class ApiError(Exception):
     rate limit; None means the response carried no rate-limit header at all.
     """
 
-    def __init__(self, message: str, status: int = 0, retry_after: float | None = None):
+    def __init__(self, message: str, status: int = 0, retry_after: float | None = None,
+                 policy: bool = False):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+        # A refusal the gate made itself - a redirect hop it will not send the
+        # token to - which no re-read can ever change. It is not a status GitHub
+        # answered with, so it gets its own marker rather than a status number.
+        self.policy = policy
 
     @property
     def throttled(self) -> bool:
@@ -101,9 +106,20 @@ class ApiError(Exception):
     @property
     def permanent(self) -> bool:
         """Whether re-reading can never change the answer, so the wait is pointless."""
+        if self.policy:
+            return True
         if self.throttled:
             return False
         return self.status in PERMANENT_STATUS or self.status in RATE_LIMIT_STATUS
+
+    @property
+    def hint(self) -> str:
+        """What the refusal actually means, so it does not send the operator to the
+        wrong thing: a policy refusal is about the destination, not the token."""
+        if self.policy:
+            return ("the gate refuses to send the runner's token toward that host; "
+                    "this is the destination rule, not a token or rate-limit problem")
+        return PERMANENT_HINT.get(self.status, "the request was refused")
 
 
 def throttle_wait(status: int, headers, now: float, body: str = "") -> float | None:
@@ -161,6 +177,17 @@ def api_root_problem(base: str) -> str | None:
             f"it; only https, or plain http to a loopback host, is allowed")
 
 
+class RefusedRedirect(urllib.error.URLError):
+    """A redirect hop `api_root_problem` refuses, which no re-read can make acceptable.
+
+    A subclass of `URLError` so existing handlers still catch it, and raised
+    where a plain `URLError` would be wrong: a DNS blip or a dropped connection
+    may succeed on the next read, but a hop the root check has already refused
+    will be refused the same way every time, and waiting the full `--wait-minutes`
+    for that is an hour of polling a request the gate will not send.
+    """
+
+
 class CheckedRedirects(urllib.request.HTTPRedirectHandler):
     """Follows a redirect only to another address `api_root_problem` allows.
 
@@ -171,7 +198,7 @@ class CheckedRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: N802
         problem = api_root_problem(newurl)
         if problem:
-            raise urllib.error.URLError(f"refusing to follow a redirect to {newurl!r}: {problem}")
+            raise RefusedRedirect(f"refusing to follow a redirect to {newurl!r}: {problem}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -231,7 +258,15 @@ def http_fetch(api: str, token: str):
             raw = exc.read().decode("utf-8", "replace")
             raise ApiError(f"HTTP {exc.code} from {path}: {excerpt(raw)}", exc.code,
                            throttle_wait(exc.code, exc.headers, time.time(), raw)) from exc
+        except RefusedRedirect as exc:
+            # The destination rule, refused by this gate and not by GitHub: no
+            # status, no retry, and permanent so the wait ends at the first read.
+            raise ApiError(f"{path}: {exc.reason}", policy=True) from exc
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            # A status-0 error is a transport failure - a DNS blip, a dropped
+            # connection, an HTML error page - and those can fix themselves, so
+            # they stay on the retried path. The one status-0 failure that
+            # cannot is the refused redirect above, and it is marked permanent.
             raise ApiError(f"{path}: {exc}") from exc
     return fetch
 
