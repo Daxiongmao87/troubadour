@@ -100,10 +100,16 @@ import pathlib
 import re
 import sys
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
+
+# The reading half lives in its own module (paging, rate limits, and the API root
+# the runner's token may be sent to); these names are re-exported so that the
+# workflow, the tests and the ledger all name one module, `release_ci_gate.py`.
+from release_gate_api import (  # noqa: F401
+    ApiError, CheckedRedirects, ERROR_BODY_CHARS, LOOPBACK_HOSTS, PAGE_SIZE,
+    PERMANENT_HINT, PERMANENT_STATUS, RATE_LIMIT_STATUS, REQUEST_TIMEOUT_S,
+    api_root_problem, clean, excerpt, http_fetch, paged, throttle_wait,
+)
 
 DEFAULT_WORKFLOWS = "CI,Security"
 DEFAULT_KNOWN_FAILURES = ".github/release-known-failures.json"
@@ -118,23 +124,9 @@ ISSUE_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/(issues|pull)/\d+$"
 # the same standard as --sha: exactly two path segments, no query, fragment or
 # extra segments that would change what the request asks for.
 REPO_RE = re.compile(r"^[-\w.]+/[-\w.]+$")
-# Hosts that may be reached over plain http: the tests' stand-in API and a local
-# proxy. Everywhere else the API root must speak https before a token goes to it.
-LOOPBACK_HOSTS = {"127.0.0.1", "::1", "[::1]", "localhost"}
 # The one column the gate's verdict lines align to, so every label sits in it.
 LABEL_W = 10
 
-# Transport bounds, not work bounds: one hung HTTPS request must not hold the
-# release job open, and every failed read is retried until the deadline below.
-# The limit ledger (docs/generation-caps.md) carries this constant, the page size
-# of paged() and the API error excerpt, each with the evidence behind it.
-REQUEST_TIMEOUT_S = 30
-# The largest page GitHub's list endpoints answer with; paged() keeps asking for
-# pages until one comes back short, so the whole history is still reached.
-PAGE_SIZE = 100
-# An API error body quoted into one log line: GitHub's error JSON leads with
-# `{"message": ...}`, and the excerpt also lands in the job summary.
-ERROR_BODY_CHARS = 200
 # #76's acceptance criterion: "a tag on a commit whose CI is still running is
 # refused (or waits with a bounded timeout, then refuses)". The wait exists
 # because a tag can be pushed minutes after its merge, while CI is still going;
@@ -180,88 +172,6 @@ ENTRY_KEYS = {"check", "workflow", "reason", "issue"}
 # workflows whatever directory the release job runs the gate from.
 WORKFLOWS_DIR = str(pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows")
 
-# A status GitHub only ever answers when it is turning the request away because of
-# how often it is being asked. GitHub says a primary rate limit is answered with
-# `403 or 429` (and `x-ratelimit-remaining: 0`) and a secondary one with `403 or
-# 429` (and usually `retry-after`), so 403 belongs here and not in PERMANENT_STATUS:
-# treating every 403 as a permissions bug turns a busy API into a refused release
-# that sends the operator to fix a token that was fine.
-RATE_LIMIT_STATUS = (403, 429)
-# A read that waiting cannot fix: a token without the permission, a repository or
-# commit that is not there, a request GitHub refuses outright. These refuse at once
-# instead of holding the release job until the wait runs out.
-PERMANENT_STATUS = (401, 404, 422)
-# What each permanent answer actually says, so a refusal sends whoever is releasing
-# to fix the thing that is wrong. Every one of PERMANENT_STATUS reaches the
-# permissions hint if it is shared, and a 422 for a commit GitHub has never heard
-# of would send them to audit a token that was fine.
-PERMANENT_HINT = {
-    401: "the token was rejected; check GITHUB_TOKEN and its actions:read / checks:read "
-         "permissions",
-    403: "GitHub refused the request; check the token's actions:read and checks:read "
-         "permissions",
-    404: "GitHub has no such repository, workflow or commit; check --repo and --sha",
-    422: "GitHub refused the request as malformed; check --repo and --sha",
-}
-
-
-class ApiError(Exception):
-    """A read of the GitHub API that did not answer; never read as "no failures".
-
-    `retry_after` is what GitHub asked us to wait, in seconds, when it answered a
-    rate limit; None means the response carried no rate-limit header at all.
-    """
-
-    def __init__(self, message: str, status: int = 0, retry_after: float | None = None):
-        super().__init__(message)
-        self.status = status
-        self.retry_after = retry_after
-
-    @property
-    def throttled(self) -> bool:
-        """Whether the response said "ask again later" rather than "you may not".
-
-        A 429 always did: GitHub's own guidance for a secondary limit with no
-        `retry-after` is to wait at least a minute before retrying, so it is a
-        waiting problem even when it names no clock.
-        """
-        return self.status == 429 or self.retry_after is not None
-
-    @property
-    def permanent(self) -> bool:
-        """Whether re-reading can never change the answer, so the wait is pointless."""
-        if self.throttled:
-            return False
-        return self.status in PERMANENT_STATUS or self.status in RATE_LIMIT_STATUS
-
-
-def throttle_wait(status: int, headers, now: float, body: str = "") -> float | None:
-    """How long GitHub asked us to wait before reading again, or None if it did not.
-
-    The header, not the status, is what says "throttled", because GitHub answers a
-    rate limit with 403 as often as with 429: `retry-after` (seconds) for a secondary
-    limit, `x-ratelimit-remaining: 0` plus `x-ratelimit-reset` (UTC epoch seconds)
-    for a primary one, and a one-minute floor when GitHub says it is a rate limit but
-    names no clock - a 429 always, and a 403 whose body says "rate limit", because
-    GitHub's own guidance for a secondary limit answered with 403 and no headers is
-    to wait at least a minute and retry. `headers` is the response's headers, or
-    None; `body` is the response text, which is where such a 403 says what it is.
-    """
-    if status not in RATE_LIMIT_STATUS:
-        return None
-    retry_after = (headers.get("retry-after") or "").strip() if headers else ""
-    if retry_after.isdigit():
-        return max(1.0, float(retry_after))
-    remaining = (headers.get("x-ratelimit-remaining") or "").strip() if headers else ""
-    if remaining == "0":
-        reset = (headers.get("x-ratelimit-reset") or "").strip()
-        if reset.isdigit():
-            return max(1.0, float(reset) - now)
-        return 60.0
-    if status == 429 or "rate limit" in body.lower():
-        return 60.0
-    return None
-
 
 @dataclass
 class Gate:
@@ -277,73 +187,6 @@ class Gate:
     wait_hint: float = 0.0                              # seconds GitHub asked for
 
 
-def api_root_problem(base: str) -> str | None:
-    """Why this API root may not be sent the runner's token, or None if it may.
-
-    `base` is an input - `--api-base` or `$GITHUB_API_URL` - and this is the one
-    request in the gate that carries a credential, so the destination is checked
-    before the token is put on it: https only, except for a loopback host, which is
-    what the tests' stand-in API and a local proxy are. The repository treats a
-    fetched base the same way (`server/research.py:369-376`, SECURITY.md): a base
-    that does not speak http(s) is refused, and every redirect is re-checked - see
-    `CheckedRedirects` below, which applies this to each hop.
-    """
-    try:
-        parts = urllib.parse.urlsplit(base)
-    except ValueError as exc:
-        return f"{base!r} is not a URL ({exc})"
-    if parts.username or parts.password:
-        return (f"{base!r} carries credentials in its own URL; the token is attached "
-                f"separately, and a root like this would send both to a host nobody "
-                f"reviewed")
-    if parts.scheme == "https" and parts.hostname:
-        return None
-    if parts.scheme == "http" and (parts.hostname or "").lower() in LOOPBACK_HOSTS:
-        return None
-    return (f"{base!r} is not an https API root, and the runner's token would be sent to "
-            f"it; only https, or plain http to a loopback host, is allowed")
-
-
-class CheckedRedirects(urllib.request.HTTPRedirectHandler):
-    """Follows a redirect only to another address `api_root_problem` allows.
-
-    Without this the token could be handed to whatever host the first answer names,
-    which is how a credential leaves the runner.
-    """
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: N802
-        problem = api_root_problem(newurl)
-        if problem:
-            raise urllib.error.URLError(f"refusing to follow a redirect to {newurl!r}: {problem}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-def clean(value: object) -> str:
-    """One line of text from anywhere: whitespace collapsed, nothing reflowed.
-
-    Everything the gate prints is assembled from strings it does not control - a
-    run's `html_url`, a job name off the API, an API error body, a `reason` in the
-    committed known-failures file - and both channels it writes to read their input:
-    an Actions annotation is a single log line, and the job summary is markdown. A
-    `reason` holding a newline therefore splits its own audit line there and opens a
-    list or heading inside the summary. Collapsing the whitespace once, at the
-    source, means one entry can never do that.
-    """
-    return " ".join(str(value).split())
-
-
-def excerpt(text: str) -> str:
-    """The first ERROR_BODY_CHARS of a response body, marked when it was cut.
-
-    An excerpt that stops mid-sentence with no marker reads as GitHub's whole
-    answer, and this text goes into a log line and into the job summary.
-    """
-    flat = clean(text)
-    if len(flat) <= ERROR_BODY_CHARS:
-        return flat
-    return flat[:ERROR_BODY_CHARS - 1] + " \u2026 [cut at " + str(ERROR_BODY_CHARS) + " chars]"
-
-
 def annotate(kind: str, line: str) -> str:
     """An Actions workflow command: one line, with `%` escaped as GitHub asks."""
     return f"::{kind}::{clean(line).replace('%', '%25')}"
@@ -352,54 +195,6 @@ def annotate(kind: str, line: str) -> str:
 def label(kind: str, text: str) -> str:
     """A verdict line: the label padded to the column every other label sits in."""
     return f"  {clean(kind):<{LABEL_W}} {clean(text)}"
-
-
-def http_fetch(api: str, token: str):
-    """A fetch(path, params) that GETs from the GitHub API and returns the JSON body.
-
-    `api` is the runner's own API root ($GITHUB_API_URL, default api.github.com) or a
-    value the operator passes to --api-base, so it is an input and it is checked
-    before the token is attached (`api_root_problem`), and so is every redirect
-    (`CheckedRedirects`). The request itself is a fixed set of GETs to that root.
-    """
-    opener = urllib.request.build_opener(CheckedRedirects())
-
-    def fetch(path: str, params: dict) -> object:
-        url = f"{api}{path}"
-        if params:
-            url += "?" + urllib.parse.urlencode(params)
-        headers = {"Accept": "application/vnd.github+json",
-                   "X-GitHub-Api-Version": "2022-11-28",
-                   "User-Agent": "troubadour-release-ci-gate"}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        req = urllib.request.Request(url, headers=headers)
-        try:
-            # The root was checked by api_root_problem() before the token was attached,
-            # and CheckedRedirects re-checks every hop, so this is a fixed set of GETs
-            # to an address that was verified above.
-            with opener.open(req, timeout=REQUEST_TIMEOUT_S) as resp:
-                return json.load(resp)
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", "replace")
-            raise ApiError(f"HTTP {exc.code} from {path}: {excerpt(raw)}", exc.code,
-                           throttle_wait(exc.code, exc.headers, time.time(), raw)) from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            raise ApiError(f"{path}: {exc}") from exc
-    return fetch
-
-
-def paged(fetch, path: str, params: dict, key: str = "") -> list[dict]:
-    """Every item of a list endpoint, page by page, so a long history is not cut short."""
-    items: list[dict] = []
-    page = 1
-    while True:
-        body = fetch(path, {**params, "per_page": PAGE_SIZE, "page": page})
-        batch = body.get(key, []) if key else body
-        items += batch
-        if len(batch) < PAGE_SIZE:
-            return items
-        page += 1
 
 
 def job_state(run: dict) -> str:

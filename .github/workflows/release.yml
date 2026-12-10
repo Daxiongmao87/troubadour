@@ -12,6 +12,8 @@ on:
       - .github/workflows/ci.yml
       - .github/release-known-failures.json
       - scripts/release_ci_gate.py
+      - scripts/release_gate_api.py
+      - tests/_releasegate_kit.py
       - scripts/release_artifacts.py
       - requirements.txt
       - pyproject.toml

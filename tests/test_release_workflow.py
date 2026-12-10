@@ -142,6 +142,11 @@ def main() -> int:
     check("a change to the gate or the accepted-failures list runs the dry run",
           all(p in text for p in ("      - scripts/release_ci_gate.py\n",
                                   "      - .github/release-known-failures.json\n")))
+    # The gate is two modules and one test harness; a third file added to any of
+    # them that the dry run does not watch would be edited without it ever running.
+    gate_files = sorted(str(f.relative_to(ROOT)) for f in ROOT.glob("scripts/release_*.py"))
+    check("every module of the gate is on the dry run's path list, not just one of them",
+          gate_files and all(f"      - {f}\n" in text for f in gate_files), str(gate_files))
 
     # The names REQUIRED_WORKFLOWS asks for must be workflows this repository
     # defines. The dry run checks that, but only on the pull-request path filter,

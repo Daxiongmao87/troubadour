@@ -1,0 +1,348 @@
+"""The harness for the release CI gate suites: a stand-in GitHub API and the two
+ways to run the gate against it.
+
+Split out of `tests/test_release_ci_gate.py` because CONTRIBUTING keeps a file
+under 1000 lines and the checks about the rule have outgrown a file that also has
+to build the world the rule runs in. The `_` prefix keeps `run_all.py` from
+collecting this as a suite of its own (it has no checks).
+
+Three things here that a check may be tempted to reinvent:
+
+* `FakeAPI` answers the three endpoints the gate reads like GitHub does, and can
+  be told to lie (`ignore_head_sha`), to break (`fail=`), or to go green later
+  (`green_after`).
+* `verdict()` runs `main()` in-process with a fake fetch; `cli()` runs the real
+  script as a command against a real local HTTP server, which is the only way the
+  reading of GitHub's rate-limit *headers* and the exit statuses are tested rather
+  than asserted about.
+* Both write the job summary to a file of their own, because inside CI
+  `$GITHUB_STEP_SUMMARY` is the summary of the run that is running these checks
+  and a fabricated refusal must not be appended to it.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import release_ci_gate as gate_mod  # noqa: E402
+
+RESULTS: list[tuple[str, bool]] = []
+# A directory of this run's own. The gate appends to $GITHUB_STEP_SUMMARY, so a
+# file named the same in an earlier run of this suite would be read back with the
+# previous run's verdicts still in it - a refusal from last hour sitting in front of
+# today's green section, which is how a check about the happy path reads a refusal.
+TMP = Path(os.environ.get("TMPDIR", "/tmp")) / f"release-ci-gate-tests-{os.getpid()}"
+TMP.mkdir(parents=True, exist_ok=True)
+
+# Hermetic against the Actions environment. This suite runs inside CI, where
+# $GITHUB_STEP_SUMMARY is the real job summary of the run that runs it and
+# $GITHUB_ACTIONS is true - and the gate writes a summary section and `::error::`
+# annotations whenever it sees either. Without this, every refusing verdict below
+# appends a fabricated "Release gate for 0123..." section to the CI job summary, so
+# the gate writes to a file of the check's own instead (see `verdict`), and the file
+# standing in for the runner's own summary is checked at the end to prove nothing was
+# written to it. The CLI cases set both variables explicitly; they are testing them.
+RUNNER_SUMMARY = TMP / "runner-owned-job-summary.md"
+RUNNER_SUMMARY.write_text("## CI job summary as the runner wrote it\n")
+RUNNER_OWNED = Path(os.environ.get("GITHUB_STEP_SUMMARY") or RUNNER_SUMMARY)
+RUNNER_BEFORE = RUNNER_OWNED.read_text() if RUNNER_OWNED.is_file() else ""
+os.environ["GITHUB_STEP_SUMMARY"] = str(RUNNER_SUMMARY)
+os.environ.pop("GITHUB_ACTIONS", None)
+
+
+@contextlib.contextmanager
+def private_summary(path: Path):
+    """Point $GITHUB_STEP_SUMMARY at `path` for the duration of one in-process call."""
+    saved = os.environ.get("GITHUB_STEP_SUMMARY")
+    os.environ["GITHUB_STEP_SUMMARY"] = str(path)
+    try:
+        yield path
+    finally:
+        if saved is None:
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+        else:
+            os.environ["GITHUB_STEP_SUMMARY"] = saved
+SUMMARY_IDS = iter(range(1, 1000))
+SHA = "0123456789abcdef0123456789abcdef01234567"
+OTHER = "9999999999999999999999999999999999999999"
+REPO = "octo/troubadour"
+
+
+def check(name: str, ok: bool, detail: object = "") -> None:
+    RESULTS.append((name, bool(ok)))
+    print(f"{'PASS' if ok else 'FAIL'} {name} {str(detail).replace(chr(10), ' | ')[:220]}")
+
+
+def wf_run(name, sha=SHA, status="completed", conclusion="success", event="push",
+           run_id=1, suite=None):
+    return {"id": run_id, "name": name, "head_sha": sha, "status": status,
+            "conclusion": conclusion, "event": event, "run_number": run_id,
+            "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
+            "check_suite_id": suite if suite is not None else run_id * 10}
+
+
+def job(name, suite, status="completed", conclusion="success", sha=SHA):
+    return {"name": name, "head_sha": sha, "status": status, "conclusion": conclusion,
+            "check_suite": {"id": suite}}
+
+
+class FakeAPI:
+    """The three endpoints the gate reads, answering like GitHub does.
+
+    ignore_head_sha stands in for a proxy or a stale cache that hands back the
+    branch head's runs when asked for one commit: the gate must not believe it.
+    """
+
+    def __init__(self, runs=(), checks=(), workflows=("CI", "Security", "CodeQL"),
+                 ignore_head_sha=False, fail=None, fail_status=502, fail_retry_after=None,
+                 green_after=None, fail_limit=None):
+        self.runs, self.checks, self.workflows = list(runs), list(checks), list(workflows)
+        self.ignore_head_sha, self.fail = ignore_head_sha, fail
+        self.fail_status, self.fail_retry_after = fail_status, fail_retry_after
+        self.green_after, self.fail_limit = green_after, fail_limit
+        self.quiet_reads = self.fail_count = 0
+        self.calls: list[tuple[str, dict]] = []
+
+    def __call__(self, path, params):
+        self.calls.append((path, dict(params)))
+        if self.green_after is not None and path.endswith("/actions/runs"):
+            self.quiet_reads += 1
+            if self.quiet_reads > self.green_after:
+                for r in self.runs:
+                    r["status"], r["conclusion"] = "completed", "success"
+        if (self.fail and path.startswith(self.fail)
+                and (self.fail_limit is None or self.fail_count < self.fail_limit)):
+            self.fail_count += 1
+            raise gate_mod.ApiError(f"HTTP {self.fail_status} from {path}: try again",
+                                    self.fail_status, self.fail_retry_after)
+        page, per = int(params.get("page", 1)), int(params.get("per_page", 30))
+        if path.endswith("/actions/runs"):
+            want = params.get("head_sha")
+            body = self.runs if self.ignore_head_sha else [r for r in self.runs if r["head_sha"] == want]
+            return {"workflow_runs": page_of(body, page, per)}
+        if path.endswith("/check-runs"):
+            want = path.split("/commits/")[1].split("/")[0]
+            body = [c for c in self.checks
+                    if self.ignore_head_sha or c["head_sha"] == want]
+            return {"check_runs": page_of(body, page, per)}
+        if path.endswith("/actions/workflows"):
+            return {"total_count": len(self.workflows),
+                    "workflows": page_of([{"name": w} for w in self.workflows], page, per)}
+        raise AssertionError(f"unexpected path {path}")
+
+
+def write_list(body) -> Path:
+    """A known-failures file on disk, for the checks that read one from a path."""
+    path = TMP / f"known-failures-{next(SUMMARY_IDS)}.json"
+    path.write_text(json.dumps(body))
+    return path
+
+
+def page_of(body, page, per):
+    return body[(page - 1) * per:page * per]
+
+class GoingGreen(FakeAPI):
+    """CI is still running for the first `polls` reads of the runs, then succeeds."""
+
+    def __init__(self, polls, **kw):
+        super().__init__(**kw)
+        self.polls, self.seen = polls, 0
+
+    def __call__(self, path, params):
+        if path.endswith("/actions/runs"):
+            self.seen += 1
+            if self.seen > self.polls:
+                for r in self.runs:
+                    r["status"], r["conclusion"] = "completed", "success"
+        return super().__call__(path, params)
+
+
+def QUIET(line: str) -> None:
+    """A progress sink that drops the line: for checks about the verdict, not the log."""
+    return None
+
+
+class Clock:
+    """A clock the gate advances by sleeping, so a bounded wait is measured, not waited."""
+
+    def __init__(self):
+        self.t, self.slept = 0.0, []
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.t += seconds
+
+    def now(self):
+        return self.t
+
+
+class AppearsAfter(FakeAPI):
+    """A required workflow whose run is created `polls` reads into the wait.
+
+    GitHub answers a push by creating the run seconds later, and a tag can follow its
+    merge by less than that: this is the race the short `--missing-run-minutes` bound
+    has to survive without waiting an hour for a run that was never coming.
+    """
+
+    def __init__(self, polls, late, **kw):
+        super().__init__(**kw)
+        self.polls, self.late, self.seen = polls, late, 0
+
+    def __call__(self, path, params):
+        if path.endswith("/actions/runs"):
+            self.seen += 1
+            if self.seen == self.polls + 1:
+                self.runs.append(self.late)
+        return super().__call__(path, params)
+
+
+# The jobs each required workflow runs on a push, as this repository's own
+# `.github/workflows/ci.yml` and `security.yml` define them. The gate reads those
+# files and requires every one of them to have reported inside a run that concluded
+# success - a job an `if:` takes off a push would otherwise publish a release
+# without ever running it - so the stand-in API answers the way the real workflows
+# do, including Security's `dependency review`, whose own `if:` keeps it off a push
+# and which GitHub reports as `skipped` rather than not at all.
+CI_JOBS = ["lint", "docs", "tests (no browser)", "tests (browser)", "CI ok",
+           "CI no new failures"]
+SECURITY_JOBS = ["secrets", "dependencies", "static analysis", "dependency review"]
+
+
+def suite_jobs(suite, workflow="CI"):
+    """The check runs one workflow's run reports, job names and all."""
+    names = CI_JOBS if workflow == "CI" else SECURITY_JOBS
+    return [job(name, suite, **({"conclusion": "skipped"} if name == "dependency review"
+                                else {})) for name in names]
+
+
+def fail_job(api, suite, name):
+    """Make one job of one run fail, the way a red job reports itself."""
+    for entry in api.checks:
+        if entry["check_suite"]["id"] == suite and entry["name"] == name:
+            entry.update(conclusion="failure")
+            return
+    raise AssertionError(f"no job {name!r} in suite {suite}")
+
+
+def green_api(**kw):
+    return FakeAPI(runs=[wf_run("CI", run_id=11, suite=110), wf_run("Security", run_id=12, suite=120)],
+                   checks=suite_jobs(110) + suite_jobs(120, "Security"), **kw)
+
+
+def verdict(api, extra=()) -> tuple[int, str, str]:
+    """main() with the API handed in: the contract the workflow step relies on.
+
+    Returns the exit status, what the log saw and what the gate wrote to the job
+    summary, which is written to a file of the check's own so that nothing this suite
+    invents can reach the summary of the CI run that runs it.
+    """
+    out = io.StringIO()
+    summary = TMP / f"summary-{next(SUMMARY_IDS)}"
+    argv = ["--repo", REPO, "--sha", SHA, "--known-failures", "", "--wait-minutes", "0", *extra]
+    with redirect_stdout(out), private_summary(summary):
+        code = gate_mod.main(argv, fetch=api)
+    return code, out.getvalue(), summary.read_text() if summary.exists() else ""
+
+
+class ApiHandler(BaseHTTPRequestHandler):
+    """The three endpoints over real HTTP.
+
+    `throttle` makes the first that-many reads answer the way GitHub answers a rate
+    limit - a 403 with `Retry-After` and `x-ratelimit-remaining: 0` - because the
+    gate's whole reading of a 403 turns on headers it cannot invent.
+    """
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler's name
+        url = urlparse(self.path)
+        params = {k: v[0] for k, v in parse_qs(url.query).items()}
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        status = 200
+        if self.server.throttle and self.server.throttled < self.server.throttle:
+            self.server.throttled += 1
+            status = self.server.throttle_status
+            headers.update({"Retry-After": str(self.server.throttle_after),
+                            "x-ratelimit-remaining": "0",
+                            "x-ratelimit-reset": str(int(time.time())
+                                                     + self.server.throttle_after)})
+            payload = json.dumps({"message": "You have exceeded a secondary rate limit"})
+        else:
+            try:
+                body = self.server.routes(url.path, params)
+                payload = json.dumps(body)
+            except gate_mod.ApiError as exc:  # a broken read answers like GitHub
+                status, payload = 502, json.dumps({"message": str(exc)})
+        raw = payload.encode()
+        self.send_response(status)
+        for key, value in headers.items():
+            self.send_header(key, value)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+class RedirectHandler(BaseHTTPRequestHandler):
+    """Answers one request with a redirect, to prove the gate re-checks the hop."""
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler's name
+        self.send_response(302)
+        self.send_header("Location", "http://example.invalid/stolen")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def serve(api, throttle=0, throttle_status=403, throttle_after=1) -> tuple[ThreadingHTTPServer, str]:
+    """Serve `api` on a loopback port and hand back the server and its API root."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ApiHandler)
+    server.routes = lambda path, params: api(path, params)
+    server.throttle, server.throttled = throttle, 0
+    server.throttle_status, server.throttle_after = throttle_status, throttle_after
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def gate_command(api_base, extra=()) -> list[str]:
+    return [sys.executable, str(ROOT / "scripts" / "release_ci_gate.py"),
+            "--repo", REPO, "--sha", SHA, "--api-base", api_base,
+            "--known-failures", "", "--wait-minutes", "0", "--interval-seconds", "0", *extra]
+
+
+def cli(api, extra=(), env=None, bare=False) -> tuple[int, str, str]:
+    """Run the real script as a command against a local stand-in for the GitHub API.
+
+    Returns the exit status, what the job log saw, and what the run wrote to the
+    job summary file the Actions runner would have set. `bare` leaves out the
+    wait and interval flags, so a test can see what the environment alone decides.
+    """
+    server, api_base = serve(api)
+    summary = TMP / f"summary-{next(SUMMARY_IDS)}"
+    cmd = ([sys.executable, str(ROOT / "scripts" / "release_ci_gate.py"),
+            "--repo", REPO, "--sha", SHA, "--api-base", api_base,
+            "--known-failures", "", *extra] if bare else gate_command(api_base, extra))
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              env={**os.environ, "GITHUB_ACTIONS": "true",
+                                   "GITHUB_STEP_SUMMARY": str(summary), **(env or {})})
+    finally:
+        server.shutdown()
+        server.server_close()
+    text = summary.read_text() if summary.exists() else ""
+    return proc.returncode, proc.stdout + proc.stderr, text

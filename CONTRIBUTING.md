@@ -207,6 +207,13 @@ there is bad input too, rather than an empty list: the documented opt-out is
 `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
 this.
 
+Two files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
+that talks to GitHub (paging, what a rate limit means, and the check that the runner's token is
+only ever sent to an https root it was allowed to be sent to), and `scripts/release_ci_gate.py`
+is the rule, the waits and the report. The test harness - the stand-in API and the two ways to run
+the gate against it - is `tests/_releasegate_kit.py`, which `run_all.py` does not collect because
+of its leading underscore.
+
 The `Android emulator journey (J13)` check (`.github/workflows/android.yml`) reports on every
 pull request and push to `main`, and walks the journey only when one touches `android/`, `web/`,
 `docs/journeys/J13-android-app.json`, `scripts/build_android.sh`, `scripts/android_stamp.py` or

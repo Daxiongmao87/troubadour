@@ -59,7 +59,10 @@ fix bumps the patch.
   entry that matches nothing now refuses the release like any other blocker, and every value the
   gate prints is collapsed to one line, so a committed `reason` cannot reflow the audit line a
   human reads. `CONTRIBUTING.md` documents the gate, the recovery from a refusal, and what the
-  waiver cannot prove. No version change on its own (`ci`).
+  waiver cannot prove. The gate is two files along the seam between asking GitHub and deciding
+  (`scripts/release_gate_api.py`, `scripts/release_ci_gate.py`), and its test harness
+  (`tests/_releasegate_kit.py`) is no longer collected as a suite of its own. No version change on
+  its own (`ci`).
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
   cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
   behaviour or verified technical dependency, defaults to no limit and never drops completed work.
