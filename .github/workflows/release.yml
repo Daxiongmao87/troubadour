@@ -58,7 +58,9 @@ jobs:
           python3 scripts/release_ci_gate.py --workflows "$REQUIRED_WORKFLOWS" \
             --list-required > "$RUNNER_TEMP/required.txt"
           while IFS= read -r wf; do
-            grep -q "^name: $wf$" .github/workflows/*.yml \
+            # -F: the name is compared literally, so a name holding `.` or `[` cannot
+            # over- or under-match; -x: the whole line, so `name: CICD` is not `CI`.
+            grep -qxF "name: $wf" .github/workflows/*.yml \
               || { echo "::error::no workflow in .github/workflows is named '$wf'; update REQUIRED_WORKFLOWS in release.yml"; exit 1; }
           done < "$RUNNER_TEMP/required.txt"
           # The escape hatch a tag release would honour, checked here where a
