@@ -157,8 +157,8 @@ def main() -> int:
     result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
                               sleep=clock.sleep, clock=clock.now, say=QUIET)
     check("a required workflow the repository does not define refuses at once",
-          result.blocked and any("no workflow named `Security`" in b for b in result.blocked)
-          and not clock.slept, result.blocked or clock.slept)
+          result.defects and any("no workflow named `Security`" in b for b in result.defects)
+          and not result.blocked and not clock.slept, result.defects or clock.slept)
 
     # A workflow that never ran is not a workflow that is still going. Waiting the
     # full --wait-minutes for it would spend an hour re-reading an empty answer, so
@@ -695,8 +695,8 @@ def main() -> int:
         server.shutdown()
         server.server_close()
     check("the refusal says what to do next, not just what is wrong",
-          "next: make the checks above pass for this commit" in proc.stdout
-          and "gh run rerun" in proc.stdout and "CONTRIBUTING.md" in proc.stdout,
+          "next: no re-run fixes this refusal" in proc.stdout
+          and "gh run rerun" not in proc.stdout and "CONTRIBUTING.md" in proc.stdout,
           proc.stdout.strip()[-300:])
 
     # The excerpt is a cut, and a cut with no marker reads as GitHub's whole answer.
@@ -735,14 +735,31 @@ def main() -> int:
     # log line could ever carry, so it could not fail (review round 5).
     forged = [ln for ln in out.splitlines() if ln.startswith("::")]
     check("a reason carrying an annotation forges no second annotation line",
-          code == 0 and len(forged) == 1 and forged[0].startswith("::warning::CI: job "),
+          code == 0 and len(forged) == 2
+          and all(ln.startswith("::warning::CI: ") for ln in forged)
+          and not any(ln.startswith("::error::") for ln in forged),
           out[-300:])
+    def one_column(ln: str) -> bool:
+        # The label column, plus the two refusal shapes that are not labels:
+        # blockers print as `  - <text>` and the recovery tail as `  next:`.
+        if ln.startswith(("  - ", "  next:", "  note:")):
+            return True
+        return ln[2:12].strip() in {"ok", "accepted", "waived", "unfinished", "waiting"}
+
     check("the gate's own labels all sit in one column, and every label it "
           "advertises is one it can print (the note channel is gone)",
-          all(ln.startswith("  ") and ln[2:12].strip() in
-              {"ok", "accepted", "unfinished", "waiting"}
-              for ln in out.splitlines()
+          all(one_column(ln) for ln in out.splitlines()
               if ln.startswith("  ") and ln[2:12].strip()), out[:200])
+    # The same rule over a refusal log, where the aligned column matters most:
+    # the blocker rows and the recovery tail are not label rows and must not
+    # pretend to be (review round 8).
+    ref_api = green_api()
+    ref_api.runs[0].update(conclusion="failure")
+    fail_job(ref_api, 110, "tests (no browser)")
+    rcode, rout, _ = verdict(ref_api)
+    check("and the column rule holds over a refusal log too",
+          rcode == 1 and all(one_column(ln) for ln in rout.splitlines()
+                             if ln.startswith("  ") and ln[2:12].strip()), rout[:200])
 
     # --- this round: the inputs that land in a request path ------------------
     for bad in ("troubadour", "owner/repo/extra", "owner/repo?x=1", "owner/repo#frag",
@@ -864,7 +881,7 @@ def main() -> int:
     check("a job whose own `if:` keeps it off a push is not expected",
           "dependency review" not in gate_mod.push_jobs(
               (ROOT / ".github" / "workflows" / "security.yml").read_text().splitlines()))
-    gaps = gate_mod.job_gaps(str(TMP / "no-such-workflows"), "CI", 1, "", [], SHA)
+    gaps = gate_mod.job_expectation_problems(str(TMP / "no-such-workflows"), "CI", 1)
     check("a workflow file that cannot be read refuses, it is not a note nobody acts on",
           len(gaps) == 1 and "no file naming it" in gaps[0]
           and "refusing a run this gate cannot ask about" in gaps[0], gaps)

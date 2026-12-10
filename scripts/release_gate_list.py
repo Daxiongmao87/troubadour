@@ -60,7 +60,10 @@ def validate_allowances(body: object, path: str, repo: str = "") -> tuple[list[d
         return [], [f"{path}: expected an object with a `failures` list"]
     for key in body:
         if key not in ("_about", "failures"):
-            problems.append(f"{path}: unknown key `{key}`; the file holds `failures` only")
+            # The key comes from the committed file and lands in a problem line the
+            # gate prints, so it is collapsed like every other value from there
+            # (review round 8: an unknown key was the one input that skipped clean).
+            problems.append(f"{path}: unknown key `{clean(key)}`; the file holds `failures` only")
     entries = body.get("failures", [])
     if not isinstance(entries, list):
         return [], [f"{path}: `failures` must be a list"]
@@ -73,9 +76,15 @@ def validate_allowances(body: object, path: str, repo: str = "") -> tuple[list[d
             continue
         for key in entry:
             if key not in ENTRY_KEYS:
-                problems.append(f"{where}: unknown key `{key}`; allowed: {sorted(ENTRY_KEYS)}")
-        name = str(entry.get("check") or "").strip()
-        workflow = str(entry.get("workflow") or "").strip()
+                problems.append(f"{where}: unknown key `{clean(key)}`; "
+                                f"allowed: {sorted(ENTRY_KEYS)}")
+        # `check` and `workflow` are as untrusted as `reason` and `issue`: they are
+        # printed back verbatim - in the problem lines below, in the stale-waiver
+        # blocker, and in the job summary - and a newline or control character in
+        # one of them would split or reflow that audit line, exactly the CWE-117
+        # shape `clean()` exists for (review round 8).
+        name = clean(entry.get("check") or "")
+        workflow = clean(entry.get("workflow") or "")
         if not name:
             problems.append(f"{where}: `check` must name the check run exactly")
         if any(c in name for c in "*?"):

@@ -138,13 +138,20 @@ def main() -> int:
           "GITHUB_TOKEN: ${{ github.token }}" in release
           and 'os.environ.get("GITHUB_TOKEN")' in gate_src,
           "the names on both sides must agree, or the gate reads unauthenticated")
-    check("nothing in the workflow continues after a failed step",
-          "continue-on-error" not in text)
+    # The rule is over the release *path*, and the tag job's build and
+    # verification happen inside the composite action five lines below: a
+    # `continue-on-error: true` on one of its steps would publish a broken
+    # artifact while this check stayed green (review round 8).
+    check("nothing in the release path continues after a failed step",
+          "continue-on-error" not in text and "continue-on-error" not in ACTION.read_text())
     check("the dry run checks the required workflow names and the known-failures file",
           "REQUIRED_WORKFLOWS" in dry and "--lint-known-failures" in dry)
     check("the dry run reads the required names from the gate rather than splitting them itself",
-          "--list-required" in dry and "tr ',' ' '" not in dry,
-          "one parser for a name, in scripts/release_ci_gate.py")
+          "--lint-required" in dry and "tr ',' ' '" not in dry
+          and "required.txt" not in dry,
+          "one parser for a name, in scripts/release_ci_gate.py; the call it "
+          "used to duplicate (--list-required > required.txt) wrote a file "
+          "nothing read and is gone")
     check("and resolves each name through the gate's own lookup, not a shell grep that "
           "had its own quoting and extension rules (one parser in the repository)",
           "--lint-required" in dry and "grep -qxF" not in dry,
@@ -168,18 +175,17 @@ def main() -> int:
     sys.path.insert(0, str(ROOT / "scripts"))
     import release_ci_gate  # noqa: E402
     required = re.search(r"^  REQUIRED_WORKFLOWS: (.+)$", text, re.MULTILINE).group(1)
-    defined = {}
-    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-        for line in path.read_text().splitlines():
-            if line.startswith("name: "):
-                defined.setdefault(line[len("name: "):].strip(), path.name)
+    # The gate's own lookup, not a second workflow-name parser: it strips the
+    # quotes the API does not echo and accepts `.yaml`, so a rename test cannot
+    # fail a name the gate accepts (review round 8).
+    workflows_dir = str(ROOT / ".github" / "workflows")
     for name in release_ci_gate.parse_workflows(required):
+        found = release_ci_gate._workflow_file(workflows_dir, name)
         check(f"the required workflow `{name}` is one this repository defines",
-              name in defined, f"{sorted(defined)}")
-    check("and both of them run on a push to main, which is what a tag commit gets",
-          all("  push:\n" in (ROOT / ".github" / "workflows" / defined[name]).read_text()
-              for name in release_ci_gate.parse_workflows(required) if name in defined),
-          "a tag commit has no pull request")
+              found is not None, name)
+        check(f"and `{name}` runs on a push to main, which is what a tag commit gets",
+              found is not None and "  push:\n" in Path(found[0]).read_text(),
+              "a tag commit has no pull request")
 
     action = ACTION.read_text()
     check("the shared action builds with release_artifacts.py and verifies the sums and archive",

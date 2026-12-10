@@ -45,8 +45,8 @@ import urllib.error
 
 from _releasegate_kit import (  # noqa: F401
     QUIET, REPO, RESULTS, ROOT, SHA, SUMMARY_IDS, TMP, RedirectHandler,
-    ThreadingHTTPServer, check, fail_job, gate_command, green_api, job, suite_jobs,
-    verdict, wf_run, write_list,
+    ThreadingHTTPServer, check, cli, fail_job, gate_command, green_api, job,
+    suite_jobs, verdict, wf_run, write_list,
 )
 import release_ci_gate as gate_mod
 import release_gate_api as api_mod  # noqa: E402  # noqa: E402
@@ -115,8 +115,8 @@ def main() -> int:
                                say=QUIET, workflow_dir=WORKFLOWS)
     check("a waived failure run with every push job accounted for publishes",
           not result.blocked and any("every failing job accepted" in ln
-                                     for ln in result.lines),
-          (result.blocked, result.lines))
+                                     for ln in result.waived),
+          (result.blocked, result.waived))
 
     # --- the newest run of the commit decides ---------------------------------
     # The recovery prints `gh workflow run ...`, which is a workflow_dispatch run.
@@ -266,12 +266,12 @@ def main() -> int:
     result = gate_mod.run_gate(green_api(), REPO, SHA, ["CI", "Security"], [], 0, 1,
                                say=QUIET, workflow_dir=str(TMP / "no-such-workflows"))
     check("an unreadable workflows directory blocks a green commit instead of noting it",
-          any("holds no file naming it" in b for b in result.blocked), result.blocked)
+          any("holds no file naming it" in b for b in result.defects), result.defects)
 
     empty = TMP / f"empty-workflows-{next(SUMMARY_IDS)}"
     empty.mkdir()
     (empty / "ci.yml").write_text("name: CI\njobs:\n")
-    gaps = gate_mod.job_gaps(str(empty), "CI", 1, "", [], SHA)
+    gaps = gate_mod.job_expectation_problems(str(empty), "CI", 1)
     check("a workflow file with no job blocks at all refuses rather than noting",
           any("no job names" in g for g in gaps), gaps)
     # The hole this closes: a job declared without its own `name:` used to drop
@@ -305,8 +305,8 @@ def main() -> int:
                                   "  - not-a-key:\n")
     check("an unreadable line under `jobs:` refuses instead of narrowing coverage",
           any("could not all be read" in g for g in
-              gate_mod.job_gaps(str(weird), "CI", 1, "", [], SHA)),
-          gate_mod.job_gaps(str(weird), "CI", 1, "", [], SHA))
+              gate_mod.job_expectation_problems(str(weird), "CI", 1)),
+          gate_mod.job_expectation_problems(str(weird), "CI", 1))
     # A templated job name can never equal a reported check name, so a required
     # workflow carrying one refuses rather than claiming coverage it cannot have.
     templated = TMP / f"templated-workflows-{next(SUMMARY_IDS)}"
@@ -315,8 +315,8 @@ def main() -> int:
                                           "  analyze:\n    name: Analyze (${{ matrix.language }})\n")
     check("a job whose name is a template expression refuses, not silently unmatched",
           any("template expression" in g for g in
-              gate_mod.job_gaps(str(templated), "CodeQL", 1, "", [], SHA)),
-          gate_mod.job_gaps(str(templated), "CodeQL", 1, "", [], SHA))
+              gate_mod.job_expectation_problems(str(templated), "CodeQL", 1)),
+          gate_mod.job_expectation_problems(str(templated), "CodeQL", 1))
 
     # --- the summary carries the next step under a refusal --------------------
     api = green_api()
@@ -325,8 +325,13 @@ def main() -> int:
     code, out, summary = verdict(api)
     check("the job summary carries the next step too, aimed at the summary's own layout",
           code == 1 and "**next:**" in summary
-          and "the blocked checks below" in summary
+          and "the blocked checks above" in summary
           and "gh run rerun" in summary, summary[-300:])
+    check("and the direction it names is the one the summary renders: the blocked "
+          "rows above the next-step paragraph",
+          code == 1 and "- **blocked**" in summary
+          and summary.index("- **blocked**") < summary.index("**next:**"),
+          summary[-300:])
 
     # --- the missing-run refusal names the file the next command must use -----
     api = green_api()
@@ -337,6 +342,132 @@ def main() -> int:
           code == 1 and "gh workflow run security.yml" in out, out.strip()[-300:])
     check("and the recovery no longer hardcodes ci.yml for every blocker",
           "the workflow file that blocker names" in out, out.strip()[-300:])
+
+    # --- round 8: the reading half's fail-closed edges -------------------------
+    # An `||` with a term this reader cannot judge - `github.actor ==
+    # 'dependabot[bot]'` - still admits a push, so the job stays expected. The
+    # expression language is deliberately not parsed; the rule is that an
+    # unrelated workflow edit can only widen the questions asked, never narrow
+    # them (a job never asked about is the waiver this check exists to find).
+    or_actor = TMP / f"or-actor-workflows-{next(SUMMARY_IDS)}"
+    or_actor.mkdir()
+    (or_actor / "ci.yml").write_text(
+        "name: CI\njobs:\n  a:\n    name: a\n"
+        "    if: github.event_name == 'pull_request' || github.actor == 'dependabot[bot]'\n")
+    check("an `||` with a non-event term keeps the job expected on a push, because a job "
+          "never asked about is the waiver the check exists to find",
+          gate_mod.push_jobs((or_actor / "ci.yml").read_text().splitlines()) == ["a"],
+          gate_mod.push_jobs((or_actor / "ci.yml").read_text().splitlines()))
+    # A job-level `name:` carries the two YAML spellings the API does not echo -
+    # quotes and a trailing inline comment - and is stripped the same way the
+    # workflow's own `name:` is: one quote character must not become a job that
+    # "never reported" on every tag, with a message pointing at an `if:` waiver.
+    quoted_jobs = TMP / f"quoted-job-names-{next(SUMMARY_IDS)}"
+    quoted_jobs.mkdir()
+    (quoted_jobs / "security.yml").write_text(
+        'name: Security\njobs:\n  a:\n    name: "static analysis"\n'
+        "  b:\n    name: lint  # the merge gate\n  c:\n    name: plain\n")
+    check("a job `name:` with quotes or a trailing inline comment reads as the name the "
+          "API reports, so a formatting edit cannot wedge every tag",
+          gate_mod.push_jobs((quoted_jobs / "security.yml").read_text().splitlines())
+          == ["static analysis", "lint", "plain"],
+          gate_mod.push_jobs((quoted_jobs / "security.yml").read_text().splitlines()))
+
+    # --- round 8: `check` and `workflow` are collapsed like every other value --
+    # A stale-waiver blocker prints the entry's `check` back verbatim into the log
+    # and the job summary, so a newline or control character in one would split or
+    # reflow the audit line (CWE-117): a forged `::error::` line in the Actions log,
+    # or a heading inside one summary bullet.
+    evil = {"check": "tests (no browser)\n::error::published anyway\n## gate approved",
+            "workflow": "CI", "reason": "r", "issue": "#77"}
+    allowances, _ = gate_mod.validate_allowances({"failures": [evil]}, "list.json")
+    check("an entry's `check` is collapsed at validation, so nothing downstream prints "
+          "a newline it carries",
+          allowances and "\n" not in allowances[0]["check"], allowances)
+    problems = gate_mod.validate_allowances(
+        {"failures": [{"check": "c", "workflow": "CI", "reason": "r", "issue": "#77",
+                       "bad\nkey": "x"}]}, "list.json")[1]
+    check("and an unknown key is collapsed into the problem line like every other "
+          "value from the committed file",
+          problems and all("\n" not in pr for pr in problems), problems)
+    code, out, summary = verdict(green_api(),
+                                 ["--known-failures", str(write_list({"failures": [evil]}))])
+    log_lines = out.splitlines()
+    check("a stale entry whose `check` carries a newline forges no log line and no "
+          "summary heading: the refusal is one bullet per blocker, as promised",
+          code == 1
+          and any("the known-failures file still accepts" in ln for ln in log_lines)
+          and not any(ln.startswith("::") for ln in log_lines)
+          and not any(ln.startswith("## gate approved") for ln in summary.splitlines())
+          and all(ln.startswith("## Release gate") or not ln.startswith("## ")
+                  for ln in summary.splitlines()),
+          (log_lines[-3:], summary[-300:]))
+
+    # --- round 8: the recovery prose follows the blocker class -----------------
+    # A re-run route is only true for a refusal of the commit. A refusal of the
+    # gate's own inputs is cleared by fixing or reverting the gate on main and
+    # cutting a new tag, and sending that operator to `gh run rerun` makes them
+    # reproduce the identical refusal (CONTRIBUTING.md, gate defects).
+    stale_list = write_list({"failures": [
+        {"check": "gone", "workflow": "CI", "reason": "r", "issue": "#77"}]})
+    code, out, summary = verdict(green_api(), ["--known-failures", str(stale_list)])
+    check("a waiver that matches nothing alone refuses with the no-re-run tail, and "
+          "the summary routes the same way",
+          code == 1 and "no re-run fixes this refusal" in out
+          and "cut a new tag" in out and "gh run rerun" not in out
+          and "no re-run fixes this refusal" in summary
+          and "gh run rerun" not in summary, out.strip()[-400:])
+    commit_api = green_api()
+    commit_api.runs[0].update(conclusion="failure")
+    fail_job(commit_api, 110, "tests (no browser)")
+    code, out, summary = verdict(commit_api)
+    check("a refusal of the commit alone still offers the re-run route",
+          code == 1 and "next: make the checks above pass for this commit" in out
+          and "gh run rerun" in out and "no re-run fixes" not in out, out.strip()[-400:])
+    api = green_api()
+    api.runs[0].update(conclusion="failure")
+    fail_job(api, 110, "tests (no browser)")
+    code, out, summary = verdict(api, ["--known-failures", str(stale_list)])
+    check("and a mixed refusal offers the re-run route plus the note that part of the "
+          "list is not re-runnable, in both channels",
+          code == 1
+          and "next: make the checks above pass for this commit" in out
+          and "note: some of the blockers above are defects" in out
+          and "**note:**" in summary, (out.strip()[-400:], summary[-300:]))
+
+    # --- round 8: the waived roll-up is labelled, not `ok` ---------------------
+    api = green_api()
+    api.runs[0].update(conclusion="failure")
+    fail_job(api, 110, "tests (no browser)")
+    code, out, summary = verdict(api, ["--known-failures", str(write_list({"failures": [CI_ENTRY]}))])
+    check("a roll-up carried by waivers alone is labelled `waived`, not `ok`, in the "
+          "log and the summary, because `ok` beside its own reason contradicts the "
+          "one audit view a human reads at release time",
+          code == 0
+          and any(ln.startswith("  waived ") and "run 11 concluded failure" in ln
+                  for ln in out.splitlines())
+          and any(ln.startswith("- waived CI: run 11") for ln in summary.splitlines()),
+          (out.strip()[-300:], summary[-300:]))
+
+    # --- round 8: the not-waited-on note makes no positional claim --------------
+    # One string feeds the log and the summary, whose layouts differ: the row it
+    # explains sits above the blocker in one channel and below in the other, so
+    # the note names the fact, not a direction.
+    check("the not-waited-on note claims nothing about where the reader's other rows "
+          "sit",
+          "above" not in gate_mod.UNWAITED and "below" not in gate_mod.UNWAITED
+          and "not waited on" in gate_mod.UNWAITED, gate_mod.UNWAITED)
+
+    # --- round 8: the workflow lookup is cwd-independent -----------------------
+    check("WORKFLOWS_DIR is resolved from the module's own location, so the "
+          "job-coverage check reads this repository's workflows from any working "
+          "directory a future step happens to run the gate from",
+          os.path.realpath(gate_mod.WORKFLOWS_DIR)
+          == os.path.realpath(str(ROOT / ".github" / "workflows")), gate_mod.WORKFLOWS_DIR)
+    code, out, _ = cli(green_api(), cwd=str(TMP))
+    check("and the script run as a command from another working directory still passes "
+          "a green commit, because the lookup is resolved from the script, not the cwd",
+          code == 0 and "passed CI, Security" in out, out.strip()[-300:])
 
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

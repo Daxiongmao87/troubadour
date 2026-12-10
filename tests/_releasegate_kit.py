@@ -204,23 +204,25 @@ class AppearsAfter(FakeAPI):
         return super().__call__(path, params)
 
 
-# The jobs each required workflow runs on a push, as this repository's own
-# `.github/workflows/ci.yml` and `security.yml` define them. The gate reads those
-# files and requires every one of them to have reported inside a run that concluded
-# success - a job an `if:` takes off a push would otherwise publish a release
-# without ever running it - so the stand-in API answers the way the real workflows
-# do, including Security's `dependency review`, whose own `if:` keeps it off a push
-# and which GitHub reports as `skipped` rather than not at all.
-CI_JOBS = ["lint", "docs", "tests (no browser)", "tests (browser)", "CI ok",
-           "CI no new failures"]
-SECURITY_JOBS = ["secrets", "dependencies", "static analysis", "dependency review"]
+# The jobs each required workflow runs on a push, read from this repository's own
+# `.github/workflows/ci.yml` and `security.yml` by the gate's own parser rather
+# than hand-mirrored here: a second list is the drift the parser exists to prevent
+# (review round 8), and adding a job to `ci.yml` would otherwise fail every
+# `verdict()` happy path on job coverage because of a fixture, not the product.
+# Security's `dependency review` is pull-request-only (`if: github.event_name ==
+# 'pull_request' ...`), so `push_jobs` does not expect it and the stand-in does
+# not report it; the gap checks stay honest because deleting a reported job from
+# the stand-in remains an independent act.
+CI_JOBS = gate_mod.push_jobs((ROOT / ".github" / "workflows" / "ci.yml")
+                             .read_text().splitlines())
+SECURITY_JOBS = gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.yml")
+                                   .read_text().splitlines())
 
 
 def suite_jobs(suite, workflow="CI"):
     """The check runs one workflow's run reports, job names and all."""
     names = CI_JOBS if workflow == "CI" else SECURITY_JOBS
-    return [job(name, suite, **({"conclusion": "skipped"} if name == "dependency review"
-                                else {})) for name in names]
+    return [job(name, suite) for name in names]
 
 
 def fail_job(api, suite, name):
@@ -337,12 +339,15 @@ def gate_command(api_base, extra=()) -> list[str]:
             "--known-failures", "", "--wait-minutes", "0", "--interval-seconds", "0", *extra]
 
 
-def cli(api, extra=(), env=None, bare=False) -> tuple[int, str, str]:
+def cli(api, extra=(), env=None, bare=False, cwd=None) -> tuple[int, str, str]:
     """Run the real script as a command against a local stand-in for the GitHub API.
 
     Returns the exit status, what the job log saw, and what the run wrote to the
     job summary file the Actions runner would have set. `bare` leaves out the
     wait and interval flags, so a test can see what the environment alone decides.
+    `cwd` runs the command from another working directory, so a test can pin that
+    the gate's own workflow lookup is resolved from the script, not the cwd
+    (review round 8).
     """
     server, api_base = serve(api)
     summary = TMP / f"summary-{next(SUMMARY_IDS)}"
@@ -350,7 +355,7 @@ def cli(api, extra=(), env=None, bare=False) -> tuple[int, str, str]:
             "--repo", REPO, "--sha", SHA, "--api-base", api_base,
             "--known-failures", "", *extra] if bare else gate_command(api_base, extra))
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd,
                               env={**os.environ, "GITHUB_ACTIONS": "true",
                                    "GITHUB_STEP_SUMMARY": str(summary), **(env or {})})
     finally:
