@@ -49,7 +49,17 @@ fix bumps the patch.
   job in one workflow with a reason and a linked issue, lifts only a job that reported `failure`,
   and never a wildcard or an unfinished result; it is empty in this repository, and using an entry
   is printed in the release job's summary (`scripts/release_ci_gate.py`,
-  `tests/test_release_ci_gate.py`). No version change on its own (`ci`).
+  `tests/test_release_ci_gate.py`). A run that concluded `success` is also asked which jobs it
+  ran: a job an `if:` takes off a push would otherwise publish a release without ever running it,
+  so every job the workflow's own file runs on a push must have reported. A refusal now says what
+  to do next (re-run the named run for that commit, then re-run the release job), because only a
+  tag push runs the release job; each permanent API answer names its own cause, so a `404` or a
+  `422` no longer sends the release operator to audit a token that was fine; and the API root is
+  checked before the runner's token is attached to it and at every redirect. An accepted-failure
+  entry that matches nothing now refuses the release like any other blocker, and every value the
+  gate prints is collapsed to one line, so a committed `reason` cannot reflow the audit line a
+  human reads. `CONTRIBUTING.md` documents the gate, the recovery from a refusal, and what the
+  waiver cannot prove. No version change on its own (`ci`).
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
   cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
   behaviour or verified technical dependency, defaults to no limit and never drops completed work.
