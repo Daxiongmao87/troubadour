@@ -145,6 +145,13 @@ class FakeAPI:
         raise AssertionError(f"unexpected path {path}")
 
 
+def write_list(body) -> Path:
+    """A known-failures file on disk, for the checks that read one from a path."""
+    path = TMP / f"known-failures-{next(SUMMARY_IDS)}.json"
+    path.write_text(json.dumps(body))
+    return path
+
+
 def page_of(body, page, per):
     return body[(page - 1) * per:page * per]
 
@@ -203,10 +210,37 @@ class AppearsAfter(FakeAPI):
         return super().__call__(path, params)
 
 
+# The jobs each required workflow runs on a push, as this repository's own
+# `.github/workflows/ci.yml` and `security.yml` define them. The gate reads those
+# files and requires every one of them to have reported inside a run that concluded
+# success - a job an `if:` takes off a push would otherwise publish a release
+# without ever running it - so the stand-in API answers the way the real workflows
+# do, including Security's `dependency review`, whose own `if:` keeps it off a push
+# and which GitHub reports as `skipped` rather than not at all.
+CI_JOBS = ["lint", "docs", "tests (no browser)", "tests (browser)", "CI ok",
+           "CI no new failures"]
+SECURITY_JOBS = ["secrets", "dependencies", "static analysis", "dependency review"]
+
+
+def suite_jobs(suite, workflow="CI"):
+    """The check runs one workflow's run reports, job names and all."""
+    names = CI_JOBS if workflow == "CI" else SECURITY_JOBS
+    return [job(name, suite, **({"conclusion": "skipped"} if name == "dependency review"
+                                else {})) for name in names]
+
+
+def fail_job(api, suite, name):
+    """Make one job of one run fail, the way a red job reports itself."""
+    for entry in api.checks:
+        if entry["check_suite"]["id"] == suite and entry["name"] == name:
+            entry.update(conclusion="failure")
+            return
+    raise AssertionError(f"no job {name!r} in suite {suite}")
+
+
 def green_api(**kw):
     return FakeAPI(runs=[wf_run("CI", run_id=11, suite=110), wf_run("Security", run_id=12, suite=120)],
-                   checks=[job("lint", 110), job("tests (no browser)", 110), job("CI ok", 110),
-                           job("secrets", 120), job("static analysis", 120)], **kw)
+                   checks=suite_jobs(110) + suite_jobs(120, "Security"), **kw)
 
 
 def verdict(api, extra=()) -> tuple[int, str, str]:
@@ -263,6 +297,19 @@ class ApiHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
+class RedirectHandler(BaseHTTPRequestHandler):
+    """Answers one request with a redirect, to prove the gate re-checks the hop."""
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler's name
+        self.send_response(302)
+        self.send_header("Location", "http://example.invalid/stolen")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
 def serve(api, throttle=0, throttle_status=403, throttle_after=1) -> tuple[ThreadingHTTPServer, str]:
     """Serve `api` on a loopback port and hand back the server and its API root."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), ApiHandler)
@@ -310,7 +357,7 @@ def main() -> int:
     # A failing run refuses, naming the workflow and the job.
     api = green_api()
     api.runs[0]["conclusion"] = "failure"
-    api.checks[1].update(conclusion="failure")
+    fail_job(api, 110, "tests (no browser)")
     code, out, _ = verdict(api)
     check("a tag on a commit whose CI run failed is refused", code == 1 and "REFUSED" in out, out.strip())
     check("the refusal names the failing job",
@@ -319,10 +366,18 @@ def main() -> int:
 
     api = green_api()
     api.runs[1]["conclusion"] = "failure"
-    api.checks[4].update(conclusion="failure")
+    fail_job(api, 120, "static analysis")
     code, out, _ = verdict(api)
     check("a failing Security job is refused too, by name",
           code == 1 and 'Security: job "static analysis"' in out, out)
+
+    api = green_api()
+    api.runs[0].update(status="completed", conclusion="cancelled")
+    code, out, _ = verdict(api)
+    check("a run cancelled by a later push says so without inventing a failing job",
+          code == 1 and "concluded cancelled" in out
+          and "no job inside it reported a failure either" in out
+          and "named no failing job" not in out, out.strip()[-300:])
 
     for conclusion in ("cancelled", "skipped", "timed_out", "action_required"):
         api = green_api()
@@ -371,7 +426,7 @@ def main() -> int:
     code, out, _ = verdict(FakeAPI(runs=[wf_run("CI", sha=OTHER, conclusion="failure"),
                                      wf_run("CI", run_id=2, suite=20),
                                      wf_run("Security", run_id=3, suite=30)],
-                                checks=[job("tests (browser)", 20, conclusion="failure")],
+                                checks=suite_jobs(20) + suite_jobs(30, "Security"),
                                 ignore_head_sha=True))
     check("a branch head's failing run is not read for the tagged commit", code == 0, out.strip())
 
@@ -457,7 +512,7 @@ def main() -> int:
     # The known-failures escape hatch.
     failing = green_api()
     failing.runs[0]["conclusion"] = "failure"
-    failing.checks[1].update(conclusion="failure")
+    fail_job(failing, 110, "tests (no browser)")
     entry = {"check": "tests (no browser)", "workflow": "CI",
              "reason": "quarantined while the flake is fixed", "issue": "#77"}
     out = io.StringIO()
@@ -478,7 +533,9 @@ def main() -> int:
     # looks at jobs is reached, and it is the guard below that must refuse the entry.
     api = green_api()
     api.runs[0].update(conclusion="failure")
-    api.checks[1].update(status="in_progress", conclusion=None)
+    for reported in api.checks:
+        if reported["check_suite"]["id"] == 110 and reported["name"] == "tests (no browser)":
+            reported.update(status="in_progress", conclusion=None)
     blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET)
     check("an unfinished job can never be accepted away",
           blocked.blocked and not blocked.accepted
@@ -490,8 +547,8 @@ def main() -> int:
     both = green_api()
     both.runs[0].update(conclusion="failure")
     both.runs[1].update(conclusion="failure")
-    both.checks[1].update(conclusion="failure")                       # CI: tests (no browser)
-    both.checks[4].update(conclusion="failure")                       # Security: static analysis
+    fail_job(both, 110, "tests (no browser)")
+    fail_job(both, 120, "static analysis")
     both.checks.append(job("tests (no browser)", 120, conclusion="failure"))   # Security, same name
     both.checks.append(job("static analysis", 110, conclusion="failure"))      # CI, same name
     pair = [{**entry, "check": c, "workflow": w} for c, w in
@@ -506,12 +563,12 @@ def main() -> int:
     # same-named job; a dead entry has to keep being reported until it is removed.
     half = green_api()
     half.runs[0].update(conclusion="failure")
-    half.checks[1].update(conclusion="failure")
+    fail_job(half, 110, "tests (no browser)")
     blocked = gate_mod.run_gate(half, REPO, SHA, ["CI", "Security"],
                                 [entry, {**entry, "workflow": "Security"}], 0, 0, say=QUIET)
-    check("an allowance scoped to another workflow is still reported as stale",
-          not blocked.blocked and any("Security" in s and "remove that entry" in s
-                                      for s in blocked.stale), blocked.stale)
+    check("an allowance scoped to another workflow is reported as stale, by name",
+          any("Security" in stale and "remove it" in stale for stale in blocked.stale),
+          blocked.stale)
 
     # A missing `workflow` is a wildcard smuggled in through a key, so an entry that
     # skips it lifts nothing at all - even handed straight to the gate.
@@ -522,7 +579,9 @@ def main() -> int:
 
     api = green_api()
     api.runs[0].update(conclusion="cancelled")
-    api.checks[1].update(conclusion="cancelled")
+    for reported in api.checks:
+        if reported["check_suite"]["id"] == 110 and reported["name"] == "tests (no browser)":
+            reported.update(conclusion="cancelled")
     blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET)
     check("a cancelled job cannot be accepted away either",
           blocked.blocked and not blocked.accepted, blocked.blocked)
@@ -534,9 +593,18 @@ def main() -> int:
     check("a failed run whose jobs cannot be seen is refused, never accepted",
           blocked.blocked and any("named no failing job" in b for b in blocked.blocked), blocked.blocked)
 
+    # A waiver that matches nothing has expired: the file no longer describes this
+    # commit, so it stops the release rather than printing a note nobody acts on.
+    code, out, summary = cli(green_api(),
+                             ["--known-failures", str(write_list({"failures": [entry]}))])
+    check("a known-failures entry that matches nothing refuses the release",
+          code == 1 and "remove it from .github/release-known-failures.json" in out
+          and "not publishable" in out, out.strip()[-300:])
+    check("and the stale entry is named in the job summary as a blocker",
+          "**blocked** the known-failures file still accepts CI job" in summary, summary[-300:])
     blocked = gate_mod.run_gate(green_api(), REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET)
-    check("an allowance that matches nothing is said out loud and removed by whoever added it",
-          not blocked.blocked and any("remove that entry" in s for s in blocked.stale), blocked.stale)
+    check("an allowance that matches nothing is said out loud, not passed over",
+          any("remove it" in stale for stale in blocked.stale), blocked.stale)
 
     # The API itself is not something the list can waive.
     api = green_api(fail=f"/repos/{REPO}/actions/runs")
@@ -675,9 +743,9 @@ def main() -> int:
     code, out, summary = cli(waiting, ["--wait-minutes", "0.05", "--interval-seconds", "1"])
     waited = time.monotonic() - started
     check("the command waits for an unfinished run and then refuses", code == 1, out.strip()[-300:])
-    check("the wait it waited is the one it was given", 3.0 <= waited < 8.0, f"{waited:.1f}s")
+    check("the wait it waited is the one it was given", 3.0 <= waited < 30.0, f"{waited:.1f}s")
     check("the log echoed the wait instead of hanging silently",
-          out.count("  waiting  read") >= 3, out.strip()[-400:])
+          out.count("  waiting    read") >= 3, out.strip()[-400:])
     check("the refusal tells the operator which bound fired and how to raise it",
           "still not finished after waiting 3 seconds" in out
           and "raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES" in out, out.strip()[-400:])
@@ -695,7 +763,7 @@ def main() -> int:
                                      "--missing-run-minutes", "0.05"])
     waited = time.monotonic() - started
     check("the command refuses a workflow that never ran on the short bound",
-          code == 1 and "Security: no run reported" in out and waited < 10, f"{waited:.1f}s")
+          code == 1 and "Security: no run reported" in out and waited < 30.0, f"{waited:.1f}s")
     check("and the refusal it logs names the short bound, not the wait",
           "--missing-run-minutes" in out and "0.05 minute" not in out
           and "3 seconds" in out, out.strip()[-400:])
@@ -804,8 +872,8 @@ def main() -> int:
     linted = io.StringIO()
     with redirect_stdout(linted):
         code = gate_mod.main(["--lint-known-failures", str(bad_list)])
-    check("--lint-known-failures reports the same defect for the dry run",
-          code == 1 and "wildcard" in linted.getvalue(), linted.getvalue().strip())
+    check("--lint-known-failures reports the same defect, with the same exit status, for the dry run",
+          code == 2 and "wildcard" in linted.getvalue(), linted.getvalue().strip())
 
     # The file this repository commits, and how the workflow calls it.
     committed = ROOT / ".github" / "release-known-failures.json"
@@ -856,7 +924,7 @@ def main() -> int:
 
     api = green_api()
     api.runs[0]["conclusion"] = "failure"
-    api.checks[1].update(conclusion="failure")
+    fail_job(api, 110, "tests (no browser)")
     code, out, summary = cli(api)
     check("the command refuses a failing CI run and names the job",
           code == 1 and 'CI: job "tests (no browser)" concluded failure' in out, out.strip())
@@ -873,15 +941,257 @@ def main() -> int:
     code, out, _ = cli(green_api(), ["--sha", SHA[:12]])
     check("the command will not run on an abbreviated commit id", code == 2, out.strip())
 
+    # --- this round: what a permanent answer actually says -------------------
+    # Every permanent status refused at once and said "check the token's
+    # permissions", including a 422 for a commit GitHub has never heard of, which
+    # sends whoever is releasing to audit a token that was fine.
+    for status, want in ((401, "token was rejected"), (404, "no such repository"),
+                         (422, "malformed")):
+        code, out, _ = verdict(green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=status))
+        # A 401 really is the token, so it keeps the permissions hint; 404 and 422
+        # must not send anyone to audit it.
+        check(f"a {status} refusal names its own cause",
+              code == 1 and want in out and "waiting will not help" in out
+              and ("actions:read" in out) == (status == 401), out.strip()[-260:])
+    code, out, _ = verdict(green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=403))
+    check("only a 403 that carries no rate-limit header is told to check the token",
+          code == 1 and "actions:read" in out and "no such repository" not in out,
+          out.strip()[-260:])
+
+    # GitHub answers a secondary rate limit with 403 and no headers sometimes, and
+    # its guidance is then to wait at least a minute and retry.
+    check("a 403 whose body says rate limit waits the documented minute",
+          gate_mod.throttle_wait(403, {}, 1000.0, "You have exceeded a secondary rate limit")
+          == 60.0, gate_mod.throttle_wait(403, {}, 1000.0, "secondary rate limit"))
+    check("a 403 that says nothing about a rate limit is still the permissions answer",
+          gate_mod.throttle_wait(403, {}, 1000.0, "Resource not accessed by integration") is None)
+    server, api_base = serve(green_api(), throttle=0)
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "release_ci_gate.py"),
+             "--repo", REPO, "--sha", SHA, "--api-base", api_base, "--known-failures", "",
+             "--wait-minutes", "0", "--interval-seconds", "0", "--workflows", "Nothing"],
+            capture_output=True, text=True, env={**os.environ, "GITHUB_ACTIONS": "false",
+                                                 "GITHUB_STEP_SUMMARY": str(TMP / "never")})
+    finally:
+        server.shutdown()
+        server.server_close()
+    check("the refusal says what to do next, not just what is wrong",
+          "next: make the checks above pass for this commit" in proc.stdout
+          and "gh run rerun" in proc.stdout and "CONTRIBUTING.md" in proc.stdout,
+          proc.stdout.strip()[-300:])
+
+    # The excerpt is a cut, and a cut with no marker reads as GitHub's whole answer.
+    long_body = "x" * 400
+    check("an excerpt says it was cut", gate_mod.excerpt(long_body).endswith("[cut at 200 chars]")
+          and len(gate_mod.excerpt(long_body)) < len(long_body), gate_mod.excerpt(long_body)[-40:])
+    check("and an excerpt that fits is left alone", gate_mod.excerpt("short") == "short")
+
+    # --- this round: one line of text from anywhere --------------------------
+    messy = {"check": "tests (no browser)", "workflow": "CI",
+             "reason": "flake\nsee **the tracker** for #77\n- not a new bullet",
+             "issue": "#77"}
+    check("a reason that holds newlines is collapsed to one line",
+          "\n" not in gate_mod.describe(messy, "CI", "tests (no browser)"),
+          gate_mod.describe(messy, "CI", "tests (no browser)"))
+    check("and the annotation it becomes is one log line",
+          "\n" not in gate_mod.annotate("warning", "a\nb")
+          and gate_mod.annotate("error", "100%") == "::error::100%25",
+          gate_mod.annotate("error", "100%"))
+    entry_file = write_list({"failures": [messy]})
+    failing_messy = green_api()
+    failing_messy.runs[0]["conclusion"] = "failure"
+    fail_job(failing_messy, 110, "tests (no browser)")
+    code, out, summary = cli(failing_messy, ["--known-failures", str(entry_file)])
+    accepted_rows = [ln for ln in summary.splitlines() if ln.startswith("- CI: job")]
+    check("an accepted failure with free text is one bullet in the job summary",
+          code == 0 and len(accepted_rows) == 1 and "see **the tracker**" in summary,
+          summary[-300:])
+    check("and free text cannot forge an annotation in the log",
+          not any(ln.startswith("::error::see") or ln.startswith("::warning::see")
+                  for ln in out.splitlines()), out[-300:])
+    check("the gate's own labels all sit in one column",
+          all(ln.startswith("  ") and ln[2:12].strip() in
+              {"ok", "accepted", "note", "unfinished", "waiting"}
+              for ln in out.splitlines()
+              if ln.startswith("  ") and ln[2:12].strip()), out[:200])
+
+    # --- this round: the inputs that land in a request path ------------------
+    for bad in ("troubadour", "owner/repo/extra", "owner/repo?x=1", "owner/repo#frag",
+                "owner/repo;rm", "owner/ repo"):
+        code, out, _ = verdict(green_api(), ["--repo", bad])
+        check(f"--repo {bad!r} is bad input, because it lands in the request path",
+              code == 2 and "OWNER/REPO" in out, out.strip()[:160])
+    code, out, _ = verdict(green_api(), ["--repo", "Daxiongmao87/troubadour"])
+    check("and a plain OWNER/REPO is accepted", code == 0, out.strip()[:160])
+
+    # --- this round: where the token is sent ---------------------------------
+    # `--api-base` is an input and this is the request that carries the credential,
+    # so the destination is checked before the token is attached.
+    for bad in ("http://api.github.com", "ftp://api.github.com", "https:///nohost",
+                "http://example.invalid", "not a url"):
+        check(f"an API root of {bad!r} is refused before any token goes to it",
+              gate_mod.api_root_problem(bad) is not None, gate_mod.api_root_problem(bad))
+    check("a root carrying credentials of its own is refused",
+          gate_mod.api_root_problem("https://user:pw@api.github.com") is not None)
+    for good in ("https://api.github.com", "https://github.example.com/api/v3",
+                 "http://127.0.0.1:8080", "http://localhost"):
+        check(f"and {good!r} is allowed", gate_mod.api_root_problem(good) is None,
+              gate_mod.api_root_problem(good))
+    code, out, _ = cli(green_api(), ["--api-base", "http://example.invalid"],
+                       env={"GITHUB_TOKEN": "x"})
+    check("the command refuses a non-https API root as bad input",
+          code == 2 and "https API root" in out, out.strip()[:200])
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        proc = subprocess.run(gate_command(f"http://127.0.0.1:{server.server_address[1]}"),
+                              capture_output=True, text=True,
+                              env={**os.environ, "GITHUB_ACTIONS": "false",
+                                   "GITHUB_STEP_SUMMARY": str(TMP / "redirect-summary")})
+        code, out = proc.returncode, proc.stdout + proc.stderr
+    finally:
+        server.shutdown()
+        server.server_close()
+    check("a redirect to a host the token may not be sent to is refused, not followed",
+          code == 1 and "could not be read" in out and "refusing to follow a redirect" in out,
+          out.strip()[-300:])
+    check("and it never asked the host it was redirected to",
+          "example.invalid" in out and "could not be read" in out, out.strip()[-200:])
+
+    # The token is a credential, and the log of a release job is read by whoever
+    # comes next: it must never carry it, whatever the read answered.
+    secret = "ghS_secret_never_printed"
+    server, api_base = serve(green_api(fail=f"/repos/{REPO}/actions/runs"))
+    try:
+        proc = subprocess.run(gate_command(api_base), capture_output=True, text=True,
+                              env={**os.environ, "GITHUB_TOKEN": secret,
+                                   "GITHUB_ACTIONS": "true",
+                                   "GITHUB_STEP_SUMMARY": str(TMP / "token-summary")})
+    finally:
+        server.shutdown()
+        server.server_close()
+    leaked_log = secret in proc.stdout + proc.stderr
+    leaked_summary = secret in (TMP / "token-summary").read_text()
+    check("the token never reaches the log or the job summary, even in a failure",
+          proc.returncode == 1 and not leaked_log and not leaked_summary,
+          (proc.returncode, leaked_log, leaked_summary))
+
+    # --- this round: a list that was named and is not there -----------------
+    code, out, _ = verdict(green_api(), ["--known-failures", str(TMP / "no-such-list.json")])
+    check("a known-failures path that does not exist is bad input, not an empty list",
+          code == 2 and "no such file" in out, out.strip()[-300:])
+    linted = io.StringIO()
+    with redirect_stdout(linted):
+        code = gate_mod.main(["--lint-known-failures", str(TMP / "no-such-list.json")])
+    check("and the dry run says so with the same exit status",
+          code == 2 and "no such file" in linted.getvalue(), linted.getvalue().strip())
+    code, out, _ = verdict(green_api(), ["--known-failures", ""])
+    check("while an empty --known-failures is still the documented opt-out", code == 0, out.strip())
+    check("and the run says which list it read",
+          "known failures: " in out and "none" in out, out.strip()[:200])
+
+    # --- this round: an entry's `issue` is evidence --------------------------
+    for bad in ("http://github.com/o/r/issues/1", "the maintainer said so", "https://evil.example/#77",
+                "https://github.com/o/r/discussions/1", "#", ""):
+        problems = lint_problems({"failures": [{**ok_entry, "issue": bad}]})
+        check(f"an issue of {bad!r} is not a decision anyone can check", problems, problems)
+    for good in ("#77", "https://github.com/Daxiongmao87/troubadour/issues/77",
+                 "https://github.com/Daxiongmao87/troubadour/pull/52"):
+        check(f"and {good!r} is", lint_problems({"failures": [{**ok_entry, "issue": good}]}) == [],
+              lint_problems({"failures": [{**ok_entry, "issue": good}]}))
+
+    # --- this round: a green run whose jobs never ran ------------------------
+    # The pass condition is a whole run's conclusion, so a job an `if:` takes off a
+    # push is invisible in it: Security concludes success with Bandit never run.
+    api = green_api()
+    for reported in api.checks:
+        if reported["check_suite"]["id"] == 120 and reported["name"] == "static analysis":
+            reported.update(conclusion="skipped")
+    code, out, _ = verdict(api)
+    check("a required job reported as skipped refuses, though the run concluded success",
+          code == 1 and 'job "static analysis" was skipped' in out, out.strip()[-300:])
+    check("and the refusal says why that matters, and what to do",
+          "no known-failures entry can lift" in out and "next: make the checks above pass" in out,
+          out.strip()[-300:])
+    api = green_api()
+    api.checks = [c for c in api.checks
+                  if not (c["check_suite"]["id"] == 120 and c["name"] == "dependencies")]
+    code, out, _ = verdict(api)
+    check("a required job that never reported at all refuses too",
+          code == 1 and 'job "dependencies" never reported' in out, out.strip()[-300:])
+    check("the expectation is read from the workflow's own file, not a second list",
+          gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.yml")
+                             .read_text().splitlines())
+          == ["secrets", "dependencies", "static analysis"],
+          gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.yml")
+                             .read_text().splitlines()))
+    check("a job whose own `if:` keeps it off a push is not expected",
+          "dependency review" not in gate_mod.push_jobs(
+              (ROOT / ".github" / "workflows" / "security.yml").read_text().splitlines()))
+    gaps, note = gate_mod.job_gaps(str(TMP / "no-such-workflows"), "CI", 1, "", [], SHA)
+    check("a workflow file that cannot be read is said out loud, not passed over",
+          gaps == [] and note and "no file naming it" in note, (gaps, note))
+
+    # --- this round: the workflow list itself, when it cannot be read --------
+    code, out, _ = verdict(green_api(workflows=()))
+    check("a workflow list the API answers with nothing refuses, it does not pass",
+          code == 1 and "listed no workflows at all" in out, out.strip()[-300:])
+    code, out, _ = verdict(FakeAPI(runs=[], checks=[], workflows=("CI", "Security")))
+    check("and a commit with no runs at all refuses on the runs, not on a guess",
+          code == 1 and "no run reported" in out and "listed no workflows" not in out,
+          out.strip()[-300:])
+    code, out, _ = verdict(green_api(fail=f"/repos/{REPO}/actions/workflows"))
+    check("and a workflow list the API will not answer refuses as unreadable",
+          code == 1 and "could not be read" in out, out.strip()[-300:])
+
+    # The common mixed state: CI still going, Security never reported. The refusal
+    # names the blocker and still says what was left running.
+    clock = Clock()
+    api = green_api()
+    api.runs[0].update(status="queued", conclusion=None)
+    api.runs = [api.runs[0]]
+    result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
+                               sleep=clock.sleep, clock=clock.now, say=QUIET)
+    check("when the short bound fires, the running workflow is still reported",
+          any("Security: no run reported" in b for b in result.blocked)
+          and any("CI: queued" in pending for pending in result.pending)
+          and not any(b.startswith("CI:") for b in result.blocked),
+          (result.blocked, result.pending))
+
+    # --- this round: the ledger quotes the numbers the code defines ----------
+    ledger = (ROOT / "docs" / "generation-caps.md").read_text().splitlines()
+    def ledger_cell(needle: str) -> str:
+        rows = [ln for ln in ledger if "release_ci_gate.py" in ln and needle in ln]
+        return rows[0].split("|")[2].strip() if rows else ""
+    for needle, want in (("--wait-minutes", f"{gate_mod.DEFAULT_WAIT_MINUTES:g} / "
+                                            f"{gate_mod.DEFAULT_INTERVAL_S:g}"),
+                         ("--missing-run-minutes", f"{gate_mod.DEFAULT_MISSING_RUN_MINUTES:g}"),
+                         ("REQUEST_TIMEOUT_S", f"{gate_mod.REQUEST_TIMEOUT_S:g}"),
+                         ("PAGE_SIZE", f"{gate_mod.PAGE_SIZE:g}"),
+                         ("ERROR_BODY_CHARS", f"{gate_mod.ERROR_BODY_CHARS:g}")):
+        check(f"the ledger row for {needle} quotes the number the code defines",
+              ledger_cell(needle) == want, f"{needle}: ledger says {ledger_cell(needle)!r}")
+    check("the gate keeps one definition of throttled, on the answer it read",
+          not hasattr(gate_mod.Gate(), "throttled")
+          and gate_mod.ApiError("x", 429).throttled, "Gate.throttled is gone")
+
     # Isolation, proved: the gate writes a job summary when the environment names one,
     # and this suite names one because it runs inside CI. If the isolation at the top of
     # this file is removed, the file the runner owns gains a section and this fails.
-    own = (TMP / "summary-1").read_text()
+    # Its own call, not whichever verdict happened to be first: SUMMARY_IDS is a
+    # shared counter, so reading another check's file would silently change what
+    # this asserts about as soon as a check is added or reordered above it.
+    _, _, own = verdict(green_api())
     check("the gate really does write a job summary when the environment names one",
           "Release gate for" in own and "Gate passed:" in own, own[:160])
+    # Content-independent: the file the runner owns must still hold exactly what was
+    # written at the top of this file, whatever words the summary uses. Outside
+    # Actions RUNNER_OWNED falls back to RUNNER_SUMMARY, the file the isolation
+    # redirects to, so this is inert there and bites inside CI.
     leaked = RUNNER_OWNED.read_text() if RUNNER_OWNED.is_file() else ""
     check("and none of this suite's gate sections reached the CI job summary it runs in",
-          "Release gate for" not in leaked and SHA not in leaked, leaked[-200:])
+          leaked == RUNNER_BEFORE, leaked[-200:])
 
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

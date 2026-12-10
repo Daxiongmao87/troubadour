@@ -84,9 +84,13 @@ def main() -> int:
                for job in (dry, release) for entry in sum(permissions(job), [])}
     check("no job asks for a permission key outside the three this workflow needs",
           granted <= {"contents", "actions", "checks"}, repr(sorted(granted)))
+    # The rule the name states, checked over every grant in the file rather than
+    # re-asserting the dry run's own list (which the check above already pins
+    # exactly): the only write in this workflow is the one that publishes.
+    writes = [(job_name, entry) for job_name, job in found.items()
+              for entry in sum(permissions(job), []) if entry.endswith(": write")]
     check("nothing is granted write access except publishing",
-          all(entry != "contents: write" for entry in sum(permissions(dry), [])),
-          repr(sum(permissions(dry), [])))
+          writes == [("github-release", "contents: write")], repr(writes))
     check("the dry run never runs on a tag push and the release only does",
           "if: github.event_name != 'push'" in dry
           and "if: github.event_name == 'push'" in release)
@@ -130,12 +134,34 @@ def main() -> int:
     check("the dry run reads the required names from the gate rather than splitting them itself",
           "--list-required" in dry and "tr ',' ' '" not in dry,
           "one parser for a name, in scripts/release_ci_gate.py")
+    check("and compares each name literally, so a name holding `.` or `[` cannot match",
+          "grep -qxF \"name: $wf\"" in dry, "the line this replaced used a BRE")
     check("the gate is asked about exactly the workflows the workflow names, by flag",
           '--workflows "$REQUIRED_WORKFLOWS"' in release
           and '--known-failures "$KNOWN_FAILURES"' in release, "the env value is authoritative")
     check("a change to the gate or the accepted-failures list runs the dry run",
           all(p in text for p in ("      - scripts/release_ci_gate.py\n",
                                   "      - .github/release-known-failures.json\n")))
+
+    # The names REQUIRED_WORKFLOWS asks for must be workflows this repository
+    # defines. The dry run checks that, but only on the pull-request path filter,
+    # and it is not a required status check - so a rename would merge green and be
+    # first noticed when a tag refuses. Checked here, where the rename happens.
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import release_ci_gate  # noqa: E402
+    required = re.search(r"^  REQUIRED_WORKFLOWS: (.+)$", text, re.MULTILINE).group(1)
+    defined = {}
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for line in path.read_text().splitlines():
+            if line.startswith("name: "):
+                defined.setdefault(line[len("name: "):].strip(), path.name)
+    for name in release_ci_gate.parse_workflows(required):
+        check(f"the required workflow `{name}` is one this repository defines",
+              name in defined, f"{sorted(defined)}")
+    check("and both of them run on a push to main, which is what a tag commit gets",
+          all("  push:\n" in (ROOT / ".github" / "workflows" / defined[name]).read_text()
+              for name in release_ci_gate.parse_workflows(required) if name in defined),
+          "a tag commit has no pull request")
 
     action = ACTION.read_text()
     check("the shared action builds with release_artifacts.py and verifies the sums and archive",
