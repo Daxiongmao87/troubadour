@@ -42,7 +42,6 @@ import sys
 import threading
 import time
 import urllib.error
-from pathlib import Path
 
 from _releasegate_kit import (  # noqa: F401
     QUIET, REPO, RESULTS, ROOT, SHA, SUMMARY_IDS, TMP, RedirectHandler,
