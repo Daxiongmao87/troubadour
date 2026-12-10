@@ -1,0 +1,5 @@
+$ /tmp/venv/bin/ruff check --select E9,F --output-format github server agentcore sandboxctl scripts tests
+All checks passed!
+rc=0
+$ /tmp/venv/bin/python tests/run_all.py --fast ... (8 suites, round-8 head)
+see run-18-suites-touching-this-change/ per-suite logs

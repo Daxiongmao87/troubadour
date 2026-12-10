@@ -1,0 +1,14 @@
+Round-5 before/after proof (review round 8, point 4880130342).
+Claim under test: tests/test_release_ci_gate_round5.py is red without the code added for the round-5 fixes, so a later refactor that deletes one of them is distinguishable from a check that never bit.
+
+== Mutation: remove the empty ProxyHandler({}) from the credentialed opener in scripts/release_gate_api.py (round-5 fix: a proxy in the environment must not route the runner's token).
+281:    opener = urllib.request.build_opener(
+
+== tests/test_release_ci_gate_round5.py with the round-5 fix reverted:
+FAIL the credentialed opener carries an empty ProxyHandler, so a proxy in the environment cannot route the token's request to a peer no destination check saw ['CheckedRedirects']
+FAIL and with HTTP(S)_PROXY/ALL_PROXY set to a dead proxy the gate still reads the API root it checked and publishes names> --ref <tag>) - then re-run this job (gh run rerun <this run's id>). Re-running the Release workflow from the Actions tab cannot do it: only a tag push runs the release job. See CONTRIBUTING.md.
+TOTAL 25 FAIL 2
+rc=0
+
+== Restore, and the suite green again:
+TOTAL 25 FAIL 0

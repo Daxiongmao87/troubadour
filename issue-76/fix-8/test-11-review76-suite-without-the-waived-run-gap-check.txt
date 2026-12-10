@@ -1,0 +1,14 @@
+Review-76 before/after proof (review round 8, point 4880130342).
+Claim under test: tests/test_release_ci_gate_review76.py is red without the code added for the fixes it pins, so a later refactor that deletes one of them is distinguishable from a check that never bit.
+
+== Mutation: drop the waived-run job-coverage ask (the two lines in scripts/release_ci_gate.py that ask every completed run which push jobs the workflow's own file runs on a push - the waived-run gap check the suite pins).
+412:        # MUTATION: gate.defects += job_expectation_problems(workflow_dir, name, run_id)
+413:        # MUTATION: gate.blocked += job_gaps(workflow_dir, name, run_id, url, jobs, sha)
+
+== tests/test_release_ci_gate_review76.py with the waived-run gap check reverted:
+FAIL a waived failure run is still asked which push jobs ran, and a skipped one blocks ([], ['CI: job "tests (no browser)" accepted as a known failure - flake (#77, listed in the known-failures file)'])
+FAIL an unreadable workflows directory blocks a green commit instead of noting it []
+TOTAL 41 FAIL 2
+
+== Restore, and the suite green again:
+TOTAL 41 FAIL 0

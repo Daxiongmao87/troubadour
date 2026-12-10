@@ -1,0 +1,13 @@
+Release gate for Daxiongmao87/troubadour 3ee92b7979714b87c6de39ab202fa241785328ff
+required: CI, Security
+known failures: .github/release-known-failures.json
+REFUSED: 3ee92b797971 is not publishable. Each blocking check:
+  - CI: job "docs" never reported for 3ee92b797971 although the workflow runs it on a push (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185) - a success that skipped it publishes without it
+  - CI: job "CI no new failures" never reported for 3ee92b797971 although the workflow runs it on a push (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185) - a success that skipped it publishes without it
+  - CI: job "CI ok" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - CI: job "lint" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - CI: job "tests (browser)" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - CI: job "tests (no browser)" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - Security: job "secrets" concluded failure (run 46982957052, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957052)
+  - Security: job "static analysis" concluded failure (run 46982957052, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957052)
+  next: make the checks above pass for this commit - re-run the run that failed or was cancelled (gh run rerun <run id>), or start one for a commit that has none (gh workflow run <the workflow file that blocker names> --ref <tag>) - then re-run this job (gh run rerun <this run's id>). Re-running the Release workflow from the Actions tab cannot do it: only a tag push runs the release job. See CONTRIBUTING.md.

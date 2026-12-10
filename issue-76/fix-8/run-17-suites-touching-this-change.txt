@@ -1,0 +1,13 @@
+$ /tmp/venv/bin/python tests/run_all.py --fast $EV/run-17-suites-touching-this-change \
+    test_release_ci_gate test_release_ci_gate_review76 test_release_ci_gate_round5 \
+    test_release_workflow test_ci_gate test_docs_gate test_release_artifacts test_file_sizes
+base server on 21000 logs in .../run-17-suites-touching-this-change
+test_ci_gate.py                            rc=0 pass=14 fail=0 skip=0 0s
+test_docs_gate.py                          rc=0 pass=102 fail=0 skip=0 7s
+test_file_sizes.py                         rc=0 pass=1 fail=0 skip=0 1s
+test_release_artifacts.py                  rc=0 pass=18 fail=0 skip=0 1s
+test_release_ci_gate.py                    rc=0 pass=197 fail=0 skip=0 22s
+test_release_ci_gate_review76.py           rc=0 pass=41 fail=0 skip=0 3s
+test_release_ci_gate_round5.py             rc=0 pass=25 fail=0 skip=0 3s
+test_release_workflow.py                   rc=0 pass=29 fail=0 skip=0 1s
+DONE suites=8 pass=427 fail=0 skip=0 nonzero_rc=0
