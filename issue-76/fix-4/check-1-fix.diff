@@ -1,0 +1,12 @@
+diff --git a/tests/test_release_ci_gate_review76.py b/tests/test_release_ci_gate_review76.py
+index 7d68b01..61dd277 100644
+--- a/tests/test_release_ci_gate_review76.py
++++ b/tests/test_release_ci_gate_review76.py
+@@ -42,7 +42,6 @@ import sys
+ import threading
+ import time
+ import urllib.error
+-from pathlib import Path
+ 
+ from _releasegate_kit import (  # noqa: F401
+     QUIET, REPO, RESULTS, ROOT, SHA, SUMMARY_IDS, TMP, RedirectHandler,
