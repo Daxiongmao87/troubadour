@@ -1,0 +1,18 @@
+# a throttled 403 is a waiting problem, not a permissions problem
+
+$ python3 scripts/release_ci_gate.py --repo octo/troubadour --sha 0123456789abcdef0123456789abcdef01234567 --api-base http://127.0.0.1:18110 --wait-minutes 5 --interval-seconds 1
+# stand-in API answers the first two reads like GitHub answers a rate limit:
+#   HTTP 403  {"message": "You have exceeded a secondary rate limit..."}  Retry-After: 3  x-ratelimit-remaining: 0  x-ratelimit-reset: <epoch+3>
+# https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api (a rate limit is answered with 403 or 429)
+
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+  waiting  up to 5 minutes for unfinished runs (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES), 2 minutes for a run that has not appeared (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES), re-reading every 1s (raise --interval-seconds / RELEASE_GATE_INTERVAL_SECONDS; see docs/generation-caps.md)
+  waiting  read 1: GitHub API: the results for 0123456789ab could not be read (HTTP 403 from /repos/octo/troubadour/actions/runs: {"message": "You have exceeded a secondary rate limit. Please wait a moment before trying again."}); the gate cannot tell success from failure without them - GitHub is rate limiting this token; reading again in 3s
+  waiting  re-reading in 3s, 4m 59s of the 5 minutes wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  waiting  read 2: GitHub API: the results for 0123456789ab could not be read (HTTP 403 from /repos/octo/troubadour/actions/runs: {"message": "You have exceeded a secondary rate limit. Please wait a moment before trying again."}); the gate cannot tell success from failure without them - GitHub is rate limiting this token; reading again in 3s
+  waiting  re-reading in 3s, 4m 56s of the 5 minutes wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  ok       CI: success (run 11, https://github.com/octo/troubadour/actions/runs/11)
+  ok       Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+OK: octo/troubadour 0123456789ab passed CI, Security; publishing may proceed
+exit=0

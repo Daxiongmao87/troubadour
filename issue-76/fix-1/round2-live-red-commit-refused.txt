@@ -1,0 +1,13 @@
+# the gate against the live api.github.com, on a real commit of Daxiongmao87/troubadour whose CI failed
+
+$ python3 scripts/release_ci_gate.py --repo Daxiongmao87/troubadour --sha 9d1207be387b86b1d1f8a35448d9906b617a4d61 --wait-minutes 0
+# unauthenticated; main's head (f3f2be3...) is green today, so the refusal case is read from an earlier commit on main
+
+Release gate for Daxiongmao87/troubadour 9d1207be387b86b1d1f8a35448d9906b617a4d61
+required: CI, Security
+REFUSED: 9d1207be387b is not publishable. Each blocking check:
+  - CI: job "CI ok" concluded failure (run 47579258136, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258136)
+  - CI: job "tests (browser)" concluded failure (run 47579258136, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258136)
+  - CI: job "tests (no browser)" concluded failure (run 47579258136, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258136)
+  - Security: job "static analysis" concluded failure (run 47579258204, https://github.com/Daxiongmao87/troubadour/actions/runs/47579258204)
+exit=1

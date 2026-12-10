@@ -1,0 +1,14 @@
+$ python3 scripts/release_ci_gate.py --repo Daxiongmao87/troubadour --sha 65dc1b9537d7744e88c043b2a777163732ea3ed9 --wait-minutes 0
+# a commit whose CI run failed (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445), read live from api.github.com on 2026-12-09
+
+Release gate for Daxiongmao87/troubadour 65dc1b9537d7744e88c043b2a777163732ea3ed9
+required: CI, Security
+  ok       Security: success (run 47871830644, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830644)
+REFUSED: 65dc1b9537d7 is not publishable. Each blocking check:
+  - CI: job "CI no new failures" concluded failure (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445)
+::error::CI: job "CI no new failures" concluded failure (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445)
+  - CI: job "CI ok" concluded failure (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445)
+::error::CI: job "CI ok" concluded failure (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445)
+  - CI: job "lint" concluded failure (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445)
+::error::CI: job "lint" concluded failure (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445)
+exit=1

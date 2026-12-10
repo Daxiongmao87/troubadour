@@ -1,0 +1,15 @@
+$ python3 scripts/release_ci_gate.py --repo Daxiongmao87/troubadour --sha f3f2be372d810a82abf6950d6289bde7c4977f44 --workflows CI,Security,Release --wait-minutes 10 --missing-run-minutes 0.05 --interval-seconds 2
+# live against api.github.com: a required workflow (`Release`) that reported nothing for this commit - CI and Security are green, so this isolates the never-ran case.
+# the short bound fires in 3 seconds; the 10-minute wait is never spent.
+
+Release gate for Daxiongmao87/troubadour f3f2be372d810a82abf6950d6289bde7c4977f44
+required: CI, Security, Release
+  waiting  up to 10 minutes for unfinished runs (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES), 3 seconds for a run that has not appeared (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES), re-reading every 2s (raise --interval-seconds / RELEASE_GATE_INTERVAL_SECONDS; see docs/generation-caps.md)
+  waiting  read 1: Release: no run reported for f3f2be372d81 (never started, or reported against another commit)
+  waiting  re-reading in 2s, 9m 59s of the 10 minutes wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  ok       CI: success (run 47949232045, https://github.com/Daxiongmao87/troubadour/actions/runs/47949232045)
+  ok       Security: success (run 47949231914, https://github.com/Daxiongmao87/troubadour/actions/runs/47949231914)
+REFUSED: f3f2be372d81 is not publishable. Each blocking check:
+  - Release: no run reported for f3f2be372d81 (never started, or reported against another commit) - nothing reported it within 3 seconds of the release job asking (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES; see docs/generation-caps.md)
+::error::Release: no run reported for f3f2be372d81 (never started, or reported against another commit) - nothing reported it within 3 seconds of the release job asking (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES; see docs/generation-caps.md)
+exit=1

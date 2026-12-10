@@ -1,0 +1,92 @@
+step script under test, verbatim from .github/workflows/release.yml:
+set -euo pipefail
+# Refuses unless the required workflows succeeded for $COMMIT alone -
+# not for main's head or a later commit - and refuses a run that is
+# missing, queued, in progress, cancelled or skipped too. It waits on
+# two bounds, because the two waits are different: a run that is going
+# may take as long as CI takes (--wait-minutes, and a tag can follow
+# its merge by minutes), while a workflow that has reported nothing at
+# all is a matter of seconds or nothing (--missing-run-minutes), so it
+# is not worth an hour of a release job. Both print what they are
+# waiting for on every read, and both refuse with the bound that fired
+# named. Every blocker is printed with the workflow and the job it
+# names, and put in the job summary by the gate itself.
+# scripts/release_ci_gate.py is the whole rule, and
+# tests/test_release_ci_gate.py says so.
+python3 scripts/release_ci_gate.py \
+  --repo "$GITHUB_REPOSITORY" --sha "$COMMIT" \
+  --workflows "$REQUIRED_WORKFLOWS" --known-failures "$KNOWN_FAILURES"
+
+
+########## green (step exit=0)
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+  ok       CI: success (run 11, https://github.com/octo/troubadour/actions/runs/11)
+  ok       Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+OK: octo/troubadour 0123456789ab passed CI, Security; publishing may proceed
+--- $GITHUB_STEP_SUMMARY now holds:
+
+## Release gate for 0123456789abcdef0123456789abcdef01234567
+
+Gate passed: CI, Security succeeded on this commit; publishing may proceed.
+
+- ok CI: success (run 11, https://github.com/octo/troubadour/actions/runs/11)
+- ok Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+
+
+########## red (step exit=1)
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+  ok       Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+REFUSED: 0123456789ab is not publishable. Each blocking check:
+  - CI: job "tests (no browser)" concluded failure (run 11, https://github.com/octo/troubadour/actions/runs/11)
+::error::CI: job "tests (no browser)" concluded failure (run 11, https://github.com/octo/troubadour/actions/runs/11)
+--- $GITHUB_STEP_SUMMARY now holds:
+
+## Release gate for 0123456789abcdef0123456789abcdef01234567
+
+Refused: this commit may not be published.
+
+- ok Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+- **blocked** CI: job "tests (no browser)" concluded failure (run 11, https://github.com/octo/troubadour/actions/runs/11)
+
+
+########## never-ran (step exit=1)
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+  waiting  up to 60 minutes for unfinished runs (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES), 6 seconds for a run that has not appeared (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES), re-reading every 20s (raise --interval-seconds / RELEASE_GATE_INTERVAL_SECONDS; see docs/generation-caps.md)
+  waiting  read 1: Security: no run reported for 0123456789ab (never started, or reported against another commit)
+  waiting  re-reading in 5.95165s, 59m 59s of the 60 minutes wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  ok       CI: success (run 11, https://github.com/octo/troubadour/actions/runs/11)
+REFUSED: 0123456789ab is not publishable. Each blocking check:
+  - Security: no run reported for 0123456789ab (never started, or reported against another commit) - nothing reported it within 6 seconds of the release job asking (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES; see docs/generation-caps.md)
+::error::Security: no run reported for 0123456789ab (never started, or reported against another commit) - nothing reported it within 6 seconds of the release job asking (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES; see docs/generation-caps.md)
+--- $GITHUB_STEP_SUMMARY now holds:
+
+## Release gate for 0123456789abcdef0123456789abcdef01234567
+
+Refused: this commit may not be published.
+
+- ok CI: success (run 11, https://github.com/octo/troubadour/actions/runs/11)
+- **blocked** Security: no run reported for 0123456789ab (never started, or reported against another commit) - nothing reported it within 6 seconds of the release job asking (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES; see docs/generation-caps.md)
+
+
+########## throttled (step exit=1)
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+  waiting  up to 6 seconds for unfinished runs (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES), 6 seconds for a run that has not appeared (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES), re-reading every 20s (raise --interval-seconds / RELEASE_GATE_INTERVAL_SECONDS; see docs/generation-caps.md)
+  waiting  read 1: CI: in_progress (run 11, https://github.com/octo/troubadour/actions/runs/11)
+  waiting  re-reading in 5.92998s, 6s of the 6 seconds wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  ok       Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+REFUSED: 0123456789ab is not publishable. Each blocking check:
+  - CI: in_progress (run 11, https://github.com/octo/troubadour/actions/runs/11) - still not finished after waiting 6 seconds (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES; see docs/generation-caps.md)
+::error::CI: in_progress (run 11, https://github.com/octo/troubadour/actions/runs/11) - still not finished after waiting 6 seconds (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES; see docs/generation-caps.md)
+--- $GITHUB_STEP_SUMMARY now holds:
+
+## Release gate for 0123456789abcdef0123456789abcdef01234567
+
+Refused: this commit may not be published.
+
+- ok Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+- **blocked** CI: in_progress (run 11, https://github.com/octo/troubadour/actions/runs/11) - still not finished after waiting 6 seconds (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES; see docs/generation-caps.md)
+

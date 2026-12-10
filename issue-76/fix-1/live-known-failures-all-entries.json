@@ -1,0 +1,8 @@
+{
+ "_about": "evidence only: every failing job of this commit accepted, to show the gate can still publish through the hatch",
+ "failures": [
+  {"check": "CI no new failures", "workflow": "CI", "reason": "accepted for the evidence run", "issue": "#76"},
+  {"check": "CI ok", "workflow": "CI", "reason": "accepted for the evidence run", "issue": "#76"},
+  {"check": "lint", "workflow": "CI", "reason": "accepted for the evidence run", "issue": "#76"}
+ ]
+}

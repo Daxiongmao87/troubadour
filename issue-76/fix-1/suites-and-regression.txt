@@ -1,0 +1,20 @@
+# relevant suites, via the project runner
+$ /tmp/venv/bin/python tests/run_all.py --fast /tmp/relfinal6 test_release_ci_gate test_release_workflow test_ci_gate test_docs_gate test_release_artifacts
+base server on 21000 logs in /tmp/relfinal6
+test_ci_gate.py                            rc=0 pass=14 fail=0 skip=0 0s
+test_docs_gate.py                          rc=0 pass=102 fail=0 skip=0 6s
+test_release_artifacts.py                  rc=0 pass=18 fail=0 skip=0 1s
+test_release_ci_gate.py                    rc=0 pass=126 fail=0 skip=0 15s
+test_release_workflow.py                   rc=0 pass=22 fail=0 skip=0 0s
+DONE suites=5 pass=282 fail=0 skip=0 nonzero_rc=0
+
+# the whole fast suite, and the same suites at the base commit for comparison
+$ /tmp/venv/bin/python tests/run_all.py --fast /tmp/relfull2   (this branch, tip)
+DONE suites=117 pass=2390 fail=76 skip=3 nonzero_rc=12
+$ git clone . /tmp/basecheck && cd /tmp/basecheck && git checkout f3f2be3   # base commit
+$ /tmp/venv/bin/python tests/run_all.py --fast /tmp/baseout <the 12 suites this VM cannot run>
+DONE suites=15 pass=284 fail=76 skip=0 nonzero_rc=12
+$ python3 scripts/ci_gate.py --observed --fast /tmp/baseout/results.json > /tmp/base-baseline.json
+$ python3 scripts/ci_gate.py /tmp/base-baseline.json --fast /tmp/relfull2/results.json
+No new failures. What this run saw, in baseline form:
+exit=0

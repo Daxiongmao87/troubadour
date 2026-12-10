@@ -1,0 +1,12 @@
+$ /usr/bin/python3 /mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-76/scripts/release_ci_gate.py --repo octo/troubadour --sha 0123456789abcdef0123456789abcdef01234567 --api-base http://127.0.0.1:43659 --wait-minutes 0 --known-failures /tmp/states/known-failures-accepted.json
+(exit=0 after 0.2s)
+
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+  ok       CI: run 11 concluded failure, every failing job accepted by the known-failures file
+  ok       Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+  accepted CI: job "CI ok" accepted as a known failure - quarantined while the flake is fixed (#77, listed in the known-failures file)
+::warning::CI: job "CI ok" accepted as a known failure - quarantined while the flake is fixed (#77, listed in the known-failures file)
+  accepted CI: job "tests (no browser)" accepted as a known failure - quarantined while the flake is fixed (https://github.com/Daxiongmao87/troubadour/issues/77, listed in the known-failures file)
+::warning::CI: job "tests (no browser)" accepted as a known failure - quarantined while the flake is fixed (https://github.com/Daxiongmao87/troubadour/issues/77, listed in the known-failures file)
+OK: octo/troubadour 0123456789ab passed CI, Security; publishing may proceed

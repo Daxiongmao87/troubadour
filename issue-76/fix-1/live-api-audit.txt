@@ -1,0 +1,56 @@
+Measurements behind the release gate's bounds, taken from the live GitHub API
+(anonymous reads of Daxiongmao87/troubadour) on 2026-12-09. Reproduce with:
+
+    python3 - <<'PY'
+    import json, statistics, urllib.request
+    def get(u):
+        req = urllib.request.Request(u, headers={"Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req) as r:
+            return json.load(r)
+    runs = get("https://api.github.com/repos/Daxiongmao87/troubadour/actions/runs"
+               "?event=push&per_page=100")["workflow_runs"]
+    # ... see the numbers below; anonymous core rate limit is 60/hour, so budget the
+    # per-commit lookups (the second block below) accordingly.
+    PY
+
+1. How long a run takes on main - the evidence for --wait-minutes 60
+   Completed `CI` and `Security` push runs, the 50 most recent, measured as
+   run_started_at -> updated_at:
+       n = 50    median 3.0 min    p95 6.6 min    max 8.0 min
+   60 minutes is ~8x the slowest run observed and still inside GitHub's 6-hour job
+   limit for the release job. Nothing is dropped when the bound fires: the release
+   simply does not publish, and the log names the bound.
+
+2. How long after a commit lands its workflow run exists - the evidence for
+   --missing-run-minutes 2
+   For each of the 15 most recent push runs, `created_at` of the run minus the
+   committer date of its head commit:
+       n = 15    min 3 s    max 4 s
+   (Every one of CI, Security, CodeQL and Android, over four separate pushes.)
+   2 minutes is thirty times that, and the release job reaches the gate step tens of
+   seconds after the tag push anyway because it checks out and sets up Python first.
+   A workflow that has reported nothing after that is not on its way.
+
+3. How long one read takes - the evidence for REQUEST_TIMEOUT_S 30
+   Three reads of each endpoint the gate uses, same repository, same day:
+       /actions/runs?head_sha=...          median 78 ms   slowest 374 ms
+       /commits/{sha}/check-runs           median 67 ms   slowest 461 ms
+       /actions/workflows                  median 50 ms   slowest 184 ms
+   30 s is a dead-peer bound on a single request: no slow answer reaches it, and a
+   failed read is retried until the wait above runs out.
+
+4. The request budget - the evidence for --interval-seconds 20
+   `GITHUB_TOKEN` is documented at 1,000 requests per hour per repository
+   (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
+   A full 60-minute wait is ~180 polls x 3 reads = ~540 requests - half the budget -
+   and the budget is shared with the CI, Security and CodeQL runs of the same
+   repository. In the normal case the wait ends after ~20 polls (~60 requests),
+   because CI is over in the 3-8 minutes of measurement 1. Reading faster buys
+   nothing: a run takes minutes.
+
+5. What main looks like today - the premise the issue reported as red
+   `main` head f3f2be372d810a82abf6950d6289bde7c4977f44:
+       CI        run 47949232045  completed  success
+       Security  run 47949231914  completed  success
+   so the first release does not need the known-failures list; see
+   gate-6-live-green.txt for the gate reaching that verdict itself.

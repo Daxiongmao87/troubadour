@@ -1,0 +1,11 @@
+# a 403 that carries no rate-limit header is still read as 'you may not', and refuses at once
+
+$ python3 scripts/release_ci_gate.py --repo octo/troubadour --sha 0123456789abcdef0123456789abcdef01234567 --api-base http://127.0.0.1:18111 --wait-minutes 5 --interval-seconds 1
+# stand-in API answers the first two reads with a bare 403 and no retry-after / x-ratelimit-* headers
+# (the case the review said must keep the permissions hint)
+
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+REFUSED: 0123456789ab is not publishable. Each blocking check:
+  - GitHub API: the results for 0123456789ab could not be read (HTTP 403 from /repos/octo/troubadour/actions/runs: {"message": "Resource protected by organization level SAML enforcement (HTTP 403)"}); the gate cannot tell success from failure without them - waiting will not help; check the token's actions:read and checks:read permissions
+exit=1

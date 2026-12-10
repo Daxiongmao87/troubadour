@@ -1,0 +1,6 @@
+{
+ "_about": "evidence only: one accepted failure, to show what the gate prints when it uses an entry",
+ "failures": [
+  {"check": "lint", "workflow": "CI", "reason": "quarantined while the flake is fixed", "issue": "https://github.com/Daxiongmao87/troubadour/issues/76"}
+ ]
+}

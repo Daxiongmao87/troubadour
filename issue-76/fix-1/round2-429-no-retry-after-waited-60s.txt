@@ -1,0 +1,14 @@
+# a 429 with no retry-after is a waiting problem too: GitHub's own guidance is to wait at least a minute
+
+$ python3 scripts/release_ci_gate.py --repo octo/troubadour --sha 0123456789abcdef0123456789abcdef01234567 --api-base http://127.0.0.1:18112 --wait-minutes 5 --interval-seconds 1
+# stand-in API answers the first read with a bare 429 and no headers
+
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+  waiting  up to 5 minutes for unfinished runs (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES), 2 minutes for a run that has not appeared (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES), re-reading every 1s (raise --interval-seconds / RELEASE_GATE_INTERVAL_SECONDS; see docs/generation-caps.md)
+  waiting  read 1: GitHub API: the results for 0123456789ab could not be read (HTTP 429 from /repos/octo/troubadour/actions/runs: {"message": "Resource protected by organization level SAML enforcement (HTTP 429)"}); the gate cannot tell success from failure without them - GitHub is rate limiting this token; reading again in 60s
+  waiting  re-reading in 60s, 4m 59s of the 5 minutes wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  ok       CI: success (run 11, https://github.com/octo/troubadour/actions/runs/11)
+  ok       Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+OK: octo/troubadour 0123456789ab passed CI, Security; publishing may proceed
+exit=0

@@ -1,0 +1,14 @@
+$ python3 scripts/release_ci_gate.py --repo Daxiongmao87/troubadour --sha 65dc1b9537d7744e88c043b2a777163732ea3ed9 --known-failures /tmp/kf-one.json --wait-minutes 0
+# live against api.github.com: the same red commit, with an escape-hatch file that accepts one of its three failing jobs
+
+Release gate for Daxiongmao87/troubadour 65dc1b9537d7744e88c043b2a777163732ea3ed9
+required: CI, Security
+  ok       Security: success (run 47871830644, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830644)
+  accepted CI: job "lint" accepted as a known failure - quarantined while the flake is fixed (https://github.com/Daxiongmao87/troubadour/issues/76, listed in the known-failures file)
+::warning::CI: job "lint" accepted as a known failure - quarantined while the flake is fixed (https://github.com/Daxiongmao87/troubadour/issues/76, listed in the known-failures file)
+REFUSED: 65dc1b9537d7 is not publishable. Each blocking check:
+  - CI: job "CI no new failures" concluded failure (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445)
+::error::CI: job "CI no new failures" concluded failure (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445)
+  - CI: job "CI ok" concluded failure (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445)
+::error::CI: job "CI ok" concluded failure (run 47871830445, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830445)
+exit=1

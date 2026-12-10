@@ -1,0 +1,16 @@
+$ python3 scripts/release_ci_gate.py --repo Daxiongmao87/troubadour --sha f3f2be372d810a82abf6950d6289bde7c4977f44 --workflows CI,Security,Release --wait-minutes 0.05 --interval-seconds 1 --missing-run-minutes 5
+# live against api.github.com, the wait is the bound that expires (3 seconds) while a required workflow has reported nothing: this is the message a maintainer sees when CI has not finished and the wait ran out. Every read is printed, so the job log is never silent.
+
+Release gate for Daxiongmao87/troubadour f3f2be372d810a82abf6950d6289bde7c4977f44
+required: CI, Security, Release
+  waiting  up to 3 seconds for unfinished runs (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES), 3 seconds for a run that has not appeared (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES), re-reading every 1s (raise --interval-seconds / RELEASE_GATE_INTERVAL_SECONDS; see docs/generation-caps.md)
+  waiting  read 1: Release: no run reported for f3f2be372d81 (never started, or reported against another commit)
+  waiting  re-reading in 1s, 2s of the 3 seconds wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  waiting  read 2: Release: no run reported for f3f2be372d81 (never started, or reported against another commit)
+  waiting  re-reading in 0.899662s, 1s of the 3 seconds wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  ok       CI: success (run 47949232045, https://github.com/Daxiongmao87/troubadour/actions/runs/47949232045)
+  ok       Security: success (run 47949231914, https://github.com/Daxiongmao87/troubadour/actions/runs/47949231914)
+REFUSED: f3f2be372d81 is not publishable. Each blocking check:
+  - Release: no run reported for f3f2be372d81 (never started, or reported against another commit) - still not reported after waiting 3 seconds (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES; see docs/generation-caps.md)
+::error::Release: no run reported for f3f2be372d81 (never started, or reported against another commit) - still not reported after waiting 3 seconds (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES; see docs/generation-caps.md)
+exit=1

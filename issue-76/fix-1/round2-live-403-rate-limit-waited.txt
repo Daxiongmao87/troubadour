@@ -1,0 +1,15 @@
+# a real rate limit from api.github.com, met by the gate on a real read
+# Wed Dec  9 23:51:43 UTC 2026: request 55 answered HTTP 403; the response headers were:  HTTP/2 403  access-control-expose-headers: ETag, Link, Location, Retry-After, X-GitHub-OTP, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-RateLimit-Used, X-RateLimit-Resource, X-OAuth-Scopes, X-Accepted-OAuth-Scopes, X-Poll-Interval, X-GitHub-Media-Type, Deprecation, Sunset|x-ratelimit-remaining: 0 x-ratelimit-reset: 1796862976
+# https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api — a rate limit is answered with 403 or 429,
+# and retry-after or x-ratelimit-remaining: 0 is what says so. The gate must wait this out, not blame the token.
+
+$ python3 scripts/release_ci_gate.py --repo Daxiongmao87/troubadour --sha f3f2be372d810a82abf6950d6289bde7c4977f44 --wait-minutes 2 --interval-seconds 20
+
+Release gate for Daxiongmao87/troubadour f3f2be372d810a82abf6950d6289bde7c4977f44
+required: CI, Security
+  waiting  up to 2 minutes for unfinished runs (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES), 2 minutes for a run that has not appeared (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES), re-reading every 20s (raise --interval-seconds / RELEASE_GATE_INTERVAL_SECONDS; see docs/generation-caps.md)
+  waiting  read 1: GitHub API: the results for f3f2be372d81 could not be read (HTTP 403 from /repos/Daxiongmao87/troubadour/actions/runs: {"message":"API rate limit exceeded for 108.18.190.45. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)","documentation_url":"h); the gate cannot tell success from failure without them - GitHub is rate limiting this token; reading again in 2671.73s
+  waiting  re-reading in 119.884s, 1m 59s of the 2 minutes wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+REFUSED: f3f2be372d81 is not publishable. Each blocking check:
+  - GitHub API: the results for f3f2be372d81 could not be read (HTTP 403 from /repos/Daxiongmao87/troubadour/actions/runs: {"message":"API rate limit exceeded for 108.18.190.45. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)","documentation_url":"h); the gate cannot tell success from failure without them - GitHub is rate limiting this token; reading again in 2368.79s - still not finished after waiting 2 minutes (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES; see docs/generation-caps.md)
+exit=1

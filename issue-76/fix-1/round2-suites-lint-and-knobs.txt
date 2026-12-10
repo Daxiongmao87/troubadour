@@ -1,0 +1,58 @@
+# lint and docs gates
+
+$ ruff check --select E9,F server agentcore sandboxctl scripts tests
+All checks passed!
+
+$ python3 scripts/check_docs.py
+PASS docs/links: relative links and #anchors in docs resolve
+PASS docs/paths: repository paths named in docs exist
+PASS docs/canonical: every file the built-in docs skill serves exists
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+
+# the suites this change touches, through the project runner
+$ /tmp/venv/bin/python tests/run_all.py --fast /tmp/relround2 tests/test_release_ci_gate.py tests/test_release_workflow.py tests/test_ci_gate.py tests/test_docs_gate.py tests/test_release_artifacts.py
+base server on 21000 logs in /tmp/relround2
+test_ci_gate.py                            rc=0 pass=14 fail=0 skip=0 0s
+test_docs_gate.py                          rc=0 pass=102 fail=0 skip=0 5s
+test_release_artifacts.py                  rc=0 pass=18 fail=0 skip=0 1s
+test_release_ci_gate.py                    rc=0 pass=126 fail=0 skip=0 15s
+test_release_workflow.py                   rc=0 pass=22 fail=0 skip=0 0s
+DONE suites=5 pass=282 fail=0 skip=0 nonzero_rc=0
+
+# the gate suite twice in a row: it must be hermetic against its own scratch files and against the Actions environment
+$ python3 tests/test_release_ci_gate.py   # run 1
+TOTAL 126 FAIL 0
+$ python3 tests/test_release_ci_gate.py   # run 2
+TOTAL 126 FAIL 0
+
+# every knob checked at the door: a value the gate cannot act on is bad input (exit 2), never a quiet change of behaviour
+$ python3 scripts/release_ci_gate.py --repo octo/t --sha 0123456789abcdef0123456789abcdef01234567 --wait-minutes -5 --list-required >/dev/null; \
+    python3 scripts/release_ci_gate.py --repo octo/t --sha 0123456789abcdef0123456789abcdef01234567 --wait-minutes -5
+BAD INPUT: --wait-minutes -5 is not a value the gate can act on. 0 refuses at once and a negative wait is not a wait; there is no wait-forever value, because a job that waits forever is one GitHub cancels at its 6-hour job limit and the release then says nothing at all.
+exit=2
+
+$ python3 scripts/release_ci_gate.py --repo octo/t --sha 0123456789abcdef0123456789abcdef01234567 --wait-minutes 10 --interval-seconds 0 --list-required >/dev/null; \
+    python3 scripts/release_ci_gate.py --repo octo/t --sha 0123456789abcdef0123456789abcdef01234567 --wait-minutes 10 --interval-seconds 0
+BAD INPUT: --interval-seconds 0 while waiting 10 minutes: a pause of 0 re-reads the API as fast as it answers, which is the pattern GitHub's secondary rate limit exists to answer. Raise it (raise --interval-seconds / RELEASE_GATE_INTERVAL_SECONDS), or pass --wait-minutes 0 to refuse at once.
+exit=2
+
+$ python3 scripts/release_ci_gate.py --repo octo/t --sha 0123456789abcdef0123456789abcdef01234567 --missing-run-minutes -1 --list-required >/dev/null; \
+    python3 scripts/release_ci_gate.py --repo octo/t --sha 0123456789abcdef0123456789abcdef01234567 --missing-run-minutes -1
+BAD INPUT: --missing-run-minutes -1 is not a value the gate can act on: 0 refuses a workflow that has reported nothing at once, and a negative bound would refuse before the first read.
+exit=2
+
+$ python3 scripts/release_ci_gate.py --repo octo/t --sha 0123456789abcdef0123456789abcdef01234567 --wait-minutes abc --list-required >/dev/null; \
+    python3 scripts/release_ci_gate.py --repo octo/t --sha 0123456789abcdef0123456789abcdef01234567 --wait-minutes abc
+                          [--missing-run-minutes MISSING_RUN_MINUTES]
+                          [--api-base API_BASE] [--lint-known-failures [PATH]]
+                          [--list-required]
+release_ci_gate.py: error: argument --wait-minutes: invalid float value: 'abc'
+exit=2
+
+$ RELEASE_GATE_WAIT_MINUTES=0 python3 scripts/release_ci_gate.py --repo octo/t --sha 0123456789ab... --wait-minutes x
+                          [--list-required]
+release_ci_gate.py: error: argument --wait-minutes: invalid float value: 'x'
+exit=2

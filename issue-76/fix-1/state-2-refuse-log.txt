@@ -1,0 +1,11 @@
+$ /usr/bin/python3 /mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-76/scripts/release_ci_gate.py --repo octo/troubadour --sha 0123456789abcdef0123456789abcdef01234567 --api-base http://127.0.0.1:36141 --wait-minutes 0
+(exit=1 after 0.2s)
+
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+  ok       Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+REFUSED: 0123456789ab is not publishable. Each blocking check:
+  - CI: job "CI ok" concluded failure (run 11, https://github.com/octo/troubadour/actions/runs/11)
+::error::CI: job "CI ok" concluded failure (run 11, https://github.com/octo/troubadour/actions/runs/11)
+  - CI: job "tests (no browser)" concluded failure (run 11, https://github.com/octo/troubadour/actions/runs/11)
+::error::CI: job "tests (no browser)" concluded failure (run 11, https://github.com/octo/troubadour/actions/runs/11)

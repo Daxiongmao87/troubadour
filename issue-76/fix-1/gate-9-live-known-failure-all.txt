@@ -1,0 +1,15 @@
+$ python3 scripts/release_ci_gate.py --repo Daxiongmao87/troubadour --sha 65dc1b9537d7744e88c043b2a777163732ea3ed9 --known-failures /tmp/kf-all.json --wait-minutes 0
+# the same commit once every failing job is named, with a reason and an issue: accepted, said out loud, published
+
+Release gate for Daxiongmao87/troubadour 65dc1b9537d7744e88c043b2a777163732ea3ed9
+required: CI, Security
+  ok       CI: run 47871830445 concluded failure, every failing job accepted by the known-failures file
+  ok       Security: success (run 47871830644, https://github.com/Daxiongmao87/troubadour/actions/runs/47871830644)
+  accepted CI: job "CI no new failures" accepted as a known failure - accepted for the evidence run (#76, listed in the known-failures file)
+::warning::CI: job "CI no new failures" accepted as a known failure - accepted for the evidence run (#76, listed in the known-failures file)
+  accepted CI: job "CI ok" accepted as a known failure - accepted for the evidence run (#76, listed in the known-failures file)
+::warning::CI: job "CI ok" accepted as a known failure - accepted for the evidence run (#76, listed in the known-failures file)
+  accepted CI: job "lint" accepted as a known failure - accepted for the evidence run (#76, listed in the known-failures file)
+::warning::CI: job "lint" accepted as a known failure - accepted for the evidence run (#76, listed in the known-failures file)
+OK: Daxiongmao87/troubadour 65dc1b9537d7 passed CI, Security; publishing may proceed
+exit=0

@@ -1,0 +1,17 @@
+{
+ "_about": "evidence",
+ "failures": [
+  {
+   "check": "tests (no browser)",
+   "workflow": "CI",
+   "reason": "quarantined while the flake is fixed",
+   "issue": "https://github.com/Daxiongmao87/troubadour/issues/77"
+  },
+  {
+   "check": "CI ok",
+   "workflow": "CI",
+   "reason": "quarantined while the flake is fixed",
+   "issue": "#77"
+  }
+ ]
+}

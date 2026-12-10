@@ -1,0 +1,29 @@
+# final verification of the working tree, in one place
+$ /tmp/ruffenv/bin/ruff check --select E9,F server agentcore sandboxctl scripts tests
+All checks passed!
+
+$ python3 -m compileall -q server agentcore sandboxctl scripts tests
+exit=0
+
+$ /tmp/venv/bin/bandit -q -r server agentcore sandboxctl scripts -ll   # Security's static analysis
+[tester]	WARNING	nosec encountered (B608), but no failed test on file server/storage/schema.py:862
+[tester]	WARNING	nosec encountered (B608), but no failed test on file server/storage/schema.py:885
+[tester]	WARNING	nosec encountered (B608), but no failed test on file server/storage/schema.py:885
+exit=0
+
+$ python3 scripts/check_docs.py
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+
+$ /tmp/venv/bin/python tests/run_all.py --fast /tmp/relround2 tests/test_release_ci_gate.py tests/test_release_workflow.py tests/test_ci_gate.py tests/test_docs_gate.py tests/test_release_artifacts.py
+base server on 21000 logs in /tmp/relround2b
+test_ci_gate.py                            rc=0 pass=14 fail=0 skip=0 0s
+test_docs_gate.py                          rc=0 pass=102 fail=0 skip=0 5s
+test_release_artifacts.py                  rc=0 pass=18 fail=0 skip=0 1s
+test_release_ci_gate.py                    rc=0 pass=126 fail=0 skip=0 15s
+test_release_workflow.py                   rc=0 pass=22 fail=0 skip=0 0s
+DONE suites=5 pass=282 fail=0 skip=0 nonzero_rc=0
+
+$ python3 scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json
+.github/release-known-failures.json: 0 accepted failure(s); nothing is accepted, which is the default
+exit=0

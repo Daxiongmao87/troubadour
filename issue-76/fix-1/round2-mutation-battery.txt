@@ -1,0 +1,79 @@
+# each rule, broken on purpose, and what the suite says about it
+# $ python3 tests/test_release_ci_gate.py     (after replacing one expression)
+
+== MUTATION: every 403 is a permissions problem again
+   6 check(s) go red:
+   FAIL a read the token is not allowed to make refuses at once, not after an hour (['GitHub API: the results for 0123456789ab could not be read (HTTP 403 from /re
+   FAIL a 403 with retry-after is a throttle, and for as long as the header says 
+   FAIL a 403 with the primary limit spent waits until x-ratelimit-reset 
+   FAIL a throttled 403 is not permanent, an unthrottled one is 
+   TOTAL 126 FAIL 6
+
+== MUTATION: GitHub's retry-after is ignored; the interval decides every pause
+   2 check(s) go red:
+   FAIL the retry waits at least as long as GitHub asked for, not just the interval [20]
+   FAIL and a longer header is honoured as long as GitHub wrote it [20]
+   TOTAL 126 FAIL 2
+
+== MUTATION: the used-allowance set is keyed by the check name alone
+   1 check(s) go red:
+   FAIL the same job name in two workflows is two decisions, both recorded and both used (['CI: job "static analysis" accepted as a known failure - quarantined whi
+   TOTAL 126 FAIL 1
+
+== MUTATION: allowance_for() stops comparing the workflow
+   2 check(s) go red:
+   FAIL an entry for another workflow does not lift this one []
+   FAIL an entry with no workflow waives nothing, so the hole cannot be reached at all ([], ['CI: job "tests (no browser)" accepted as a known failure - quarantine
+   TOTAL 126 FAIL 2
+
+== MUTATION: validate_allowances() no longer requires `workflow`
+   2 check(s) go red:
+   FAIL an entry naming no workflow is refused (it would waive the job everywhere) 
+   FAIL an entry whose workflow is blank is refused 
+   TOTAL 126 FAIL 2
+
+== MUTATION: a job that never reported `failure` can be accepted away
+   2 check(s) go red:
+   FAIL an unfinished job can never be accepted away ([], ['CI: job "tests (no browser)" accepted as a known failure - quarantined while the flake is fixed (#77, l
+   FAIL a cancelled job cannot be accepted away either []
+   TOTAL 126 FAIL 2
+
+== MUTATION: a negative --wait-minutes is accepted
+   2 check(s) go red:
+   FAIL a negative wait is bad input, not a silent 'refuse at once' Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567 | required: CI, Secur
+   FAIL including a negative wait from the environment ef0123456789abcdef01234567 | required: CI, Security |   ok       CI: success (run 11, https://github.com/oct
+   TOTAL 126 FAIL 2
+
+== MUTATION: a zero --interval-seconds while waiting is accepted
+   1 check(s) go red:
+   FAIL a zero interval while waiting is bad input, not a loop that never pauses Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567 | requir
+   TOTAL 126 FAIL 1
+
+== MUTATION: the short missing-run bound is removed, so a workflow that never ran waits the hour
+   4 check(s) go red:
+   FAIL a workflow that never ran is refused on the short bound, not the hour (['Security: no run reported for 0123456789ab (never started, or reported against ano
+   FAIL --missing-run-minutes 0 refuses a workflow that has reported nothing at once ['Security: no run reported for 0123456789ab (never started, or reported again
+   FAIL the command refuses a workflow that never ran on the short bound 300.7s
+   FAIL and the refusal it logs names the short bound, not the wait  within 5 minutes of the release job asking (raise --missing-run-minutes / RELEASE_GATE_MISSING
+   TOTAL 126 FAIL 4
+
+== MUTATION: the exhausted wait stops naming the knob that moves it
+   2 check(s) go red:
+   FAIL the exhausted refusal names the bound, the flag and the environment name ['CI: queued (run 11, https://github.com/octo/troubadour/actions/runs/11) - still 
+   FAIL and the same words reach the job summary and the Actions annotations 34567 |  | Refused: this commit may not be published. |  | - ok Security: success (run
+   TOTAL 126 FAIL 2
+
+== MUTATION: the job summary claims the release is published again
+   3 check(s) go red:
+   FAIL the job summary says the commit may be published, and why  | ## Release gate for 0123456789abcdef0123456789abcdef01234567 |  | Published: CI, Security succ
+   FAIL and does not claim a release that this step has not published yet  | ## Release gate for 0123456789abcdef0123456789abcdef01234567 |  | Published: CI, Secur
+   FAIL the gate really does write a job summary when the environment names one  | ## Release gate for 0123456789abcdef0123456789abcdef01234567 |  | Published: CI,
+   TOTAL 126 FAIL 3
+
+== MUTATION: the gate stops re-filtering API results on the tagged SHA
+   1 check(s) go red:
+   FAIL a green run for another commit does not publish this one Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567 | required: CI, Security
+   TOTAL 126 FAIL 1
+
+== control: the file as committed
+   TOTAL 126 FAIL 0

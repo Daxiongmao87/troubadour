@@ -1,0 +1,16 @@
+$ /usr/bin/python3 /mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-76/scripts/release_ci_gate.py --repo octo/troubadour --sha 0123456789abcdef0123456789abcdef01234567 --api-base http://127.0.0.1:40551 --wait-minutes 0 --wait-minutes 0.05 --interval-seconds 1
+(exit=1 after 3.2s)
+
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+  waiting  up to 3 seconds for unfinished runs (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES), 3 seconds for a run that has not appeared (raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES), re-reading every 1s (raise --interval-seconds / RELEASE_GATE_INTERVAL_SECONDS; see docs/generation-caps.md)
+  waiting  read 1: CI: in_progress (run 11, https://github.com/octo/troubadour/actions/runs/11)
+  waiting  re-reading in 1s, 3s of the 3 seconds wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  waiting  read 2: CI: in_progress (run 11, https://github.com/octo/troubadour/actions/runs/11)
+  waiting  re-reading in 1s, 2s of the 3 seconds wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  waiting  read 3: CI: in_progress (run 11, https://github.com/octo/troubadour/actions/runs/11)
+  waiting  re-reading in 0.945402s, 1s of the 3 seconds wait left (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES)
+  ok       Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+REFUSED: 0123456789ab is not publishable. Each blocking check:
+  - CI: in_progress (run 11, https://github.com/octo/troubadour/actions/runs/11) - still not finished after waiting 3 seconds (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES; see docs/generation-caps.md)
+::error::CI: in_progress (run 11, https://github.com/octo/troubadour/actions/runs/11) - still not finished after waiting 3 seconds (raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES; see docs/generation-caps.md)

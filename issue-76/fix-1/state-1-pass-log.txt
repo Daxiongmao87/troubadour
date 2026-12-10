@@ -1,0 +1,8 @@
+$ /usr/bin/python3 /mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-76/scripts/release_ci_gate.py --repo octo/troubadour --sha 0123456789abcdef0123456789abcdef01234567 --api-base http://127.0.0.1:43651 --wait-minutes 0
+(exit=0 after 0.2s)
+
+Release gate for octo/troubadour 0123456789abcdef0123456789abcdef01234567
+required: CI, Security
+  ok       CI: success (run 11, https://github.com/octo/troubadour/actions/runs/11)
+  ok       Security: success (run 12, https://github.com/octo/troubadour/actions/runs/12)
+OK: octo/troubadour 0123456789ab passed CI, Security; publishing may proceed

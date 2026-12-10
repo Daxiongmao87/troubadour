@@ -1,0 +1,16 @@
+# the repository's first commit: no CI or Security run was ever made for it
+
+$ time python3 scripts/release_ci_gate.py --repo Daxiongmao87/troubadour --sha 3ee92b7979714b87c6de39ab202fa241785328ff --wait-minutes 60 --missing-run-minutes 2 --interval-seconds 5
+# the hour bound is configured; the short never-started bound is what answers, so the release job
+# is not held open for an hour on an answer that will never arrive (it also names its own knob)
+
+Release gate for Daxiongmao87/troubadour 3ee92b7979714b87c6de39ab202fa241785328ff
+required: CI, Security
+REFUSED: 3ee92b797971 is not publishable. Each blocking check:
+  - CI: job "CI ok" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - CI: job "lint" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - CI: job "tests (browser)" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - CI: job "tests (no browser)" concluded failure (run 46982957185, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957185)
+  - Security: job "secrets" concluded failure (run 46982957052, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957052)
+  - Security: job "static analysis" concluded failure (run 46982957052, https://github.com/Daxiongmao87/troubadour/actions/runs/46982957052)
+exit=1 after 1s, with --wait-minutes 60 configured
