@@ -1,0 +1,6 @@
+$ python3 tests/test_docs_gate.py  (tail)
+PASS journeys: an edge that is not an object fails instead of crashing {'journeys': ['docs/journeys/J01-flow.json: edge #3 is not an object']}
+PASS journeys: a file that is not JSON fails instead of crashing {'journeys': ['docs/journeys/J01-flow.json: not a journey graph (JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1))']}
+PASS main: exits 1 and prints a FAIL line naming the check env.example matches the settings the runtime reads | PASS docs/limits: every limit-like setting has a ledger row with its evidence | PASS docs/journeys: journey maps are well-formed graphs | TOTAL 6 F
+PASS this repository passes its own documentation gate  docs/links: relative links and #anchors in docs resolve | PASS docs/paths: repository paths named in docs exist | PASS docs/canonical: every file the built-in docs skill serves exists | PASS docs/con
+TOTAL 102 FAIL 0
