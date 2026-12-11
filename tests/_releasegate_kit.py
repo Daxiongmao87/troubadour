@@ -61,6 +61,17 @@ RUNNER_OWNED = Path(os.environ.get("GITHUB_STEP_SUMMARY") or RUNNER_SUMMARY)
 RUNNER_BEFORE = RUNNER_OWNED.read_text() if RUNNER_OWNED.is_file() else ""
 os.environ["GITHUB_STEP_SUMMARY"] = str(RUNNER_SUMMARY)
 os.environ.pop("GITHUB_ACTIONS", None)
+# The gate's own knobs, scrubbed the same way: a maintainer who exported
+# RELEASE_REQUIRED_WORKFLOWS (or any of the others) while running the gate by
+# hand would otherwise hand that shell state to every check here, and the
+# happy path would fail on an environment variable no check set (review round
+# 13). Checks that deliberately exercise a knob pass it through `cli(env=...)`
+# or the flag of the same name, which overrides this.
+RELEASE_KNOBS = ("RELEASE_REQUIRED_WORKFLOWS", "RELEASE_KNOWN_FAILURES",
+                 "RELEASE_GATE_WAIT_MINUTES", "RELEASE_GATE_INTERVAL_SECONDS",
+                 "RELEASE_GATE_MISSING_RUN_MINUTES")
+for _knob in RELEASE_KNOBS:
+    os.environ.pop(_knob, None)
 
 
 @contextlib.contextmanager
@@ -390,7 +401,8 @@ def gate_command(api_base, extra=()) -> list[str]:
             "--known-failures", "", "--wait-minutes", "0", "--interval-seconds", "0", *extra]
 
 
-def cli(api, extra=(), env=None, bare=False, cwd=None, api_env=False) -> tuple[int, str, str]:
+def cli(api, extra=(), env=None, bare=False, cwd=None, api_env=False,
+        known_failures=True) -> tuple[int, str, str]:
     """Run the real script as a command against a local stand-in for the GitHub API.
 
     Returns the exit status, what the job log saw, and what the run wrote to the
@@ -401,18 +413,21 @@ def cli(api, extra=(), env=None, bare=False, cwd=None, api_env=False) -> tuple[i
     (review round 8). `api_env` leaves out `--api-base` and sets
     `GITHUB_API_URL` to the stand-in instead, so a test can pin that the
     environment default is read - the input that decides where the runner's
-    credential is sent (review round 12).
+    credential is sent (review round 12). `known_failures=False` leaves the
+    `--known-failures` flag out as well, so a check can pin that the
+    `RELEASE_KNOWN_FAILURES` environment default reaches the waiver reader
+    (review round 13); the ambient knobs are scrubbed at import, so what a
+    check sets here is what the command reads.
     """
     server, api_base = serve(api)
     summary = TMP / f"summary-{next(SUMMARY_IDS)}"
     base = [] if api_env else ["--api-base", api_base]
+    kf = [] if not known_failures else ["--known-failures", ""]
     cmd = ([sys.executable, str(ROOT / "scripts" / "release_ci_gate.py"),
-            "--repo", REPO, "--sha", SHA, *base,
-            "--known-failures", "", *extra] if bare else
+            "--repo", REPO, "--sha", SHA, *base, *kf, *extra] if bare else
            [sys.executable, str(ROOT / "scripts" / "release_ci_gate.py"),
-            "--repo", REPO, "--sha", SHA, *base,
-            "--known-failures", "", "--wait-minutes", "0",
-            "--interval-seconds", "0", *extra])
+            "--repo", REPO, "--sha", SHA, *base, *kf,
+            "--wait-minutes", "0", "--interval-seconds", "0", *extra])
     try:
         # The token is pinned empty before the caller's env is merged: the gate
         # reads GITHUB_TOKEN/GH_TOKEN from the environment, and a machine with a

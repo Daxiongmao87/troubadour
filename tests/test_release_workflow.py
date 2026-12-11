@@ -67,6 +67,34 @@ def run_blocks(text: str) -> list[str]:
     return blocks
 
 
+def step_bodies(job: str) -> dict[str, str]:
+    """Each step's `run: |` body with comment lines removed, keyed by its `id:`.
+
+    Steps are the six-space `      - ` list items of a job block; the body of a
+    step that declares an id is what that step actually executes (review round
+    13). A step with no `id:`, or no run body, is not in the mapping.
+    """
+    bodies = {}
+    lines = job.splitlines()
+    starts = [i for i, ln in enumerate(lines) if ln.startswith("      - ")]
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else len(lines)
+        seg = lines[start:end]
+        step_id = next((ln.split("id:", 1)[1].strip() for ln in seg
+                        if ln.strip().startswith("id:")), None)
+        run = next((j for j, ln in enumerate(seg) if ln.strip() == "run: |"), None)
+        if step_id is None or run is None:
+            continue
+        body = []
+        for ln in seg[run + 1:]:
+            if ln.strip() and len(ln) - len(ln.lstrip()) <= 8:
+                break
+            body.append(ln)
+        bodies[step_id] = "\n".join(ln for ln in body
+                                     if not ln.lstrip().startswith("#"))
+    return bodies
+
+
 def push_covers_main(wf_text: str) -> tuple[bool, str]:
     """Whether a workflow's `push:` trigger reports for main, and why if it does not.
 
@@ -86,7 +114,14 @@ def push_covers_main(wf_text: str) -> tuple[bool, str]:
     block = push.group(1)
     branches = re.search(r"^    branches(-ignore)?: *(.*)$", block, re.MULTILINE)
     if branches is None:
-        # No `branches:` filter: a push runs on every branch, main included.
+        # No `branches:` key. A bare `push:` runs on every branch, main
+        # included - but a sibling filter key (`tags:`, `paths:`) narrows the
+        # event to pushes that match that filter, which is not the scope this
+        # reader can judge, so it is a refusal, not a pass (review round 13).
+        filters = re.findall(r"^    ([A-Za-z0-9_-]+):", block, re.MULTILINE)
+        if filters:
+            return False, (f"`push:` carries the filter key(s) {filters}, whose scope "
+                           "this check does not model; refused as unproven scope")
         return True, ""
     if branches.group(1):
         # `branches-ignore:` is likewise unmodelled: a filter that excludes a
@@ -119,8 +154,11 @@ def main() -> int:
           permissions(dry) == [["contents: read"]], repr(permissions(dry)))
     # A grant list is only a cap if an unexpected key is noticed: `id-token: write` would
     # be as well-formed as the rest and would let a job mint an attestation identity.
+    # Over every job the file holds - `found.values()`, not a named pair - so a
+    # job a future commit adds cannot smuggle a `packages: read` past a check
+    # whose name says "no job" (review round 13).
     granted = {entry.split(":")[0].strip()
-               for job in (dry, release) for entry in sum(permissions(job), [])}
+               for job in found.values() for entry in sum(permissions(job), [])}
     check("no job asks for a permission key outside the three this workflow needs",
           granted <= {"contents", "actions", "checks"}, repr(sorted(granted)))
     # The rule the name states, checked over every grant in the file rather than
@@ -175,6 +213,44 @@ def main() -> int:
           "notes<<$delim" in gate_executed and 'echo "$delim"' in gate_executed
           and "notes<<GATE_NOTES" not in text
           and "/dev/urandom" in gate_executed)
+    # Round 13: the verdict reaches the publish job only through the gate's
+    # declared outputs, and a renamed step id, a renamed output key or a
+    # dropped `id:` resolves to an empty string here rather than failing the
+    # workflow parse - so nothing would go red until the next tag refused
+    # (review round 13). Pinned in the suite's own idiom: every declared
+    # output names a step this job declares, that step's executed body writes
+    # the key, and the publish job reads back exactly the declared keys.
+    outputs_block = re.search(r"^    outputs:\n((?:      [^\n]*\n)*)", gate, re.MULTILINE)
+    declared, bad_lines = {}, []
+    for ln in (outputs_block.group(1).splitlines() if outputs_block else []):
+        m = re.match(r"^      ([A-Za-z0-9_-]+): "
+                     r"\$\{\{ steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+) \}\}$", ln)
+        if m is None:
+            bad_lines.append(ln)
+        else:
+            declared[m.group(1)] = (m.group(2), m.group(3))
+    step_ids = set(re.findall(r"^        id: ([A-Za-z0-9_-]+)$", gate, re.MULTILINE))
+    bodies = step_bodies(gate)
+    problems = [f"output line is not a steps reference: {ln.strip()}"
+                for ln in bad_lines]
+    problems += [f"`{key}`: step `{step}` is not an `id:` this job declares"
+                 for key, (step, _) in declared.items() if step not in step_ids]
+    problems += [f"`{key}`: step `{step}` has no run body here"
+                 for key, (step, _) in declared.items()
+                 if step in step_ids and step not in bodies]
+    problems += [f"`{key}`: `{step}` never writes `{out}` to $GITHUB_OUTPUT"
+                 for key, (step, out) in declared.items()
+                 if step in bodies
+                 and f'echo "{out}=' not in bodies[step]
+                 and f'echo "{out}<<' not in bodies[step]]
+    check("every output the gate job declares names a step that declares an id "
+          "and an executed body that writes the key",
+          outputs_block is not None and declared and not problems,
+          problems or f"{sorted(declared)}")
+    refs = set(re.findall(r"needs\.gate\.outputs\.([A-Za-z0-9_-]+)", release))
+    check("and the publish job reads back exactly the keys the gate declares - "
+          "no renamed key resolving to an empty string at the next tag",
+          refs == set(declared), f"read back {sorted(refs)}, declared {sorted(declared)}")
 
     # The gate (#76): what it may read, when it runs, and what it must not do.
     # The gate and the publish are separate jobs, so the credential that leaves
@@ -191,14 +267,21 @@ def main() -> int:
           and "needs: gate" in release, "needs: gate wires the order across jobs")
     check("the workflows that must be green are named once, in the environment",
           re.search(r"^  REQUIRED_WORKFLOWS: CI,Security$", text, re.MULTILINE) is not None)
-    gate_steps = [i for i, line in enumerate(gate.splitlines())
-                  if line.strip().startswith("python3 scripts/release_ci_gate.py")]
-    build_steps = [i for i, line in enumerate(release.splitlines())
-                   if "uses: ./.github/actions/release-build" in line]
-    check("the gate runs before anything is built or published, and the build waits "
-          "on it across the job boundary",
-          len(gate_steps) == 1 and len(build_steps) == 1 and "needs: gate" in release,
-          (gate_steps, build_steps))
+    # The old shape of this check compared step *indices* that were never
+    # compared - the only ordering fact Actions has is `needs:` - so it now
+    # proves the split it was written for instead: the gate job runs the gate
+    # and holds no build or publish step of its own, and the publish job is
+    # the only one that builds, wired to the gate across the job boundary
+    # (review round 13).
+    check("the gate job runs the gate and builds or publishes nothing itself",
+          "python3 scripts/release_ci_gate.py" in gate
+          and "release-build" not in gate and "gh release" not in gate,
+          "a build or publish step in the gate job would run before the audit")
+    check("and the publish job is the only one that builds, waiting on the gate "
+          "across the job boundary - `needs:` is the only order Actions has",
+          release.count("uses: ./.github/actions/release-build") == 1
+          and "needs: gate" in release and "needs: gate" not in gate,
+          "the dry run builds too, on its own pull-request path")
     check("the gate is asked about the tagged commit, not about the branch head",
           '--sha "$COMMIT"' in gate and "--sha HEAD" not in text
           and "$GITHUB_SHA" not in text, "--sha" in gate)
@@ -242,9 +325,16 @@ def main() -> int:
           "one parser for a name, in scripts/release_ci_gate.py; the call it "
           "used to duplicate (--list-required > required.txt) wrote a file "
           "nothing read and is gone")
-    check("and resolves each name through the gate's own lookup, not a shell grep that "
-          "had its own quoting and extension rules (one parser in the repository)",
-          "grep -qxF" not in dry_executed,
+    # The guard asserts on a command the reintroduced path must contain, not on
+    # the spelling of one it happens not to have: `grep -qxF` was never the
+    # command this replaced (`grep -qF` was), so a grep-based reader could come
+    # back green while the check's name promised otherwise. Reading a workflow
+    # file out of git - `git show` - is what the duplicate had to do, and it is
+    # not in the dry run's executed scripts (review round 13).
+    check("and resolves each name through the gate's own lookup, not a shell grep "
+          "or `git show` with its own quoting and extension rules (one parser in "
+          "the repository)",
+          "grep -qxF" not in dry_executed and "git show" not in dry_executed,
           "the grep this replaced matched only an unquoted `name:` in a `.yml` file")
     check("the dry run's summary line prints the required names in prose form, so "
           "the machine format `CI,Security` does not render as one workflow",
@@ -296,11 +386,13 @@ def main() -> int:
     for label, sample, want in [
             ("inline main", "on:\n  push:\n    branches: [main]\n", True),
             ("inline other", "on:\n  push:\n    branches: [release]\n", False),
-            ("no branches key", "on:\n  push:\n    tags: ['v*']\n", True),
+            ("bare push", "on:\n  push:\n", True),
+            ("push filtered by tags only", "on:\n  push:\n    tags: ['v*']\n", False),
+            ("push filtered by paths only", "on:\n  push:\n    paths: ['docs/**']\n", False),
             ("block sequence", "on:\n  push:\n    branches:\n      - main\n", False),
             ("branches-ignore", "on:\n  push:\n    branches-ignore: [main]\n", False),
             ("sibling trigger not borrowed",
-             "on:\n  pull_request:\n    branches: [release]\n  push:\n    tags: ['v*']\n",
+             "on:\n  pull_request:\n    branches: [release]\n  push:\n",
              True),
             ("no push trigger", "on:\n  pull_request:\n", False)]:
         got, why = push_covers_main(sample)
