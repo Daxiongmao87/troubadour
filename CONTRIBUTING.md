@@ -107,11 +107,12 @@ each Bandit finding (test id, file and code line, not line number) with
 A suite main fails must also pass at least as many checks as it does on main, so a suite that
 stops early cannot hide failures. A pull request that fixes a failure removes its entry; the
 job prints what to remove. Once the file is empty, require `CI ok` and `static analysis` in
-`.github/rulesets/main.json` and drop this job. The release gate judges `CI` as `CI` reports it,
-baseline included: while `CI no new failures` carries main's known reds, a tag on a commit whose
-baseline gate concludes `success` may publish, and emptying the baseline is what makes `CI`
-strictly red for them - the gate refuses what the required workflow refuses, not a private second
-opinion of which suites failed.
+`.github/rulesets/main.json` and drop this job. The release gate never reads this baseline and
+forms no second opinion about which suites failed: it publishes exactly when the `CI` and
+`Security` runs concluded `success` for the tagged commit, so while `CI` is red on `main` for
+the quarantined suites a tag on such a commit is refused - and a quarantined failure that
+actually occurs still blocks, with a known-failures entry the only way through until `CI` is
+green again.
 
 **What must be green to publish.** A `v*` tag is published only after `scripts/release_ci_gate.py`
 says the tagged commit may be released. It reads the workflow runs of that exact SHA - never a
@@ -200,11 +201,16 @@ re-runs the run that failed or was cancelled and keeps its run id, and `gh workf
 <the workflow file that blocker names> --ref vX.Y.Z` starts one for a commit that has none (the
 blocker names the file, because `Security` is as likely as `CI` to be the workflow that never
 ran) - then re-run the release job itself with `gh run rerun <the tag push's run id>`. Note that
-`CI` and `Security` both run with `cancel-in-progress: true` on one group per branch, so a *later*
-push to `main` cancels the run of the commit you are releasing while it is still going; that
-concludes `cancelled`, which blocks, and no entry in the known-failures list can lift it. Re-run
-the cancelled run for the tagged commit (the gate takes the new conclusion of the same run) and
-re-run the release job.
+`CI` and `Security` both run with `cancel-in-progress: true`, and the group is per ref, not per
+branch: a *later* push to `main` lands in the group `main`'s head holds and cancels the run of
+the commit you are releasing while it is still going; that concludes `cancelled`, which blocks,
+and no entry in the known-failures list can lift it. Re-run the cancelled run for the tagged
+commit (the gate takes the new conclusion of the same run) and re-run the release job - but check
+first that no `CI`/`Security` run for `main`'s head is still in flight, or wait for it: a re-run
+re-enters the group and cancels whatever it finds there, which for a run started on a push to
+`main` is the run the *next* release will be gated on. `gh workflow run <file> --ref vX.Y.Z` is
+the safe command while `main` is busy: its run lands in `ci-CI-refs/tags/vX.Y.Z`, a group of its
+own.
 
 One refusal no command clears, and it is the case that motivated the gate: the tagged commit is
 genuinely red - a suite fails on the code the tag points at. `gh run rerun` of that run re-runs
@@ -216,14 +222,17 @@ changelog section onto the tag that can actually publish. The refused tag stays 
 nothing about the abandoned release needs undoing beyond that.
 
 Not every refusal is a refusal of reality. In the job summary, read the `- **blocked**` rows
-after `Refused:` - the rows above them can read `- ok`, `- accepted` or `- waived`, and those
-are not refusals and triaging from the first row sends you to the one row that says the commit
+after `Refused:` - the rows above them can read `- ok`, `- accepted`, `- waived` or
+`- unfinished`, and those are not refusals - a row carrying `(not waited on ...)` was never read
+to an answer - and triaging from the first row sends you to the one row that says the commit
 is fine. A `- **blocked**` row naming a job or a run describes the commit; a `- **blocked**` row
 naming the gate's own inputs -
 "holds no file naming it", "no job names could be read", "listed no workflows at all", an
-entry that matches nothing (a waiver whose check has gone green has expired, and the tag's own
+entry that matches nothing because the check has gone green (the tag's own
 copy of the list still carries it, so re-running the job cannot remove it - remove the entry on
-`main` and cut a new tag), or a job reported `skipped` inside a run the gate judged (it never
+`main` and cut a new tag; an entry whose job reported `timed_out`, `cancelled` or
+`action_required` is *not* this class - its row names the state and routes to the re-run), or a
+job reported `skipped` inside a run the gate judged (it never
 ran, whether a `needs` failed or an `if:` keeps it off a push, so re-running reproduces the
 identical skip) - is a gate defect, and the known-failures list cannot lift it, because it
 lifts only a reported `failure`. A rate limit or 5xx that outlasted `--wait-minutes` is *not* in
@@ -245,7 +254,9 @@ The knobs are `RELEASE_REQUIRED_WORKFLOWS`, `RELEASE_KNOWN_FAILURES`, `RELEASE_G
 flag of the same name; a value that is not a number, a negative bound, a zero interval while a
 wait is configured, or a `--wait-minutes` above 300 - which cannot fit inside GitHub's 6-hour
 job limit with room for the build and the publish steps that follow the gate - is bad input
-(exit 2) rather than a quiet change of behaviour. The bounds and
+(exit 2) rather than a quiet change of behaviour. All five are read from the `release.yml` the
+tag carries, so none of them - and no flag either - can be changed for a tag already pushed:
+raising a bound means a commit on `main` and a new tag. The bounds and
 their evidence are in [`docs/generation-caps.md`](docs/generation-caps.md).
 
 The only way past the gate is `.github/release-known-failures.json`: one entry per accepted
@@ -273,9 +284,13 @@ malformed list on the pull request that would have needed it - with the same exi
 itself gives the same defect (`2`, bad input), because the exit status is the only
 machine-readable signal that step has. Keep it empty: an entry is a decision to ship something
 known to be broken, and it must be removed as soon as the check goes green. An entry that matches
-nothing now *refuses* the release like any other blocker, naming the entry to remove: a waiver
-whose check has gone green has expired, and the committed file has to describe the commit being
-published. What the gate cannot do is prove a human made the decision - it checks the shape of an
+nothing now *refuses* the release like any other blocker, naming the entry - and the refusal
+distinguishes why: an entry whose check has gone green has expired, and the row says to remove it
+on `main` and cut a new tag; an entry whose job reported a bad state no waiver can lift
+(`timed_out`, `cancelled` or `action_required`) is not expired at all - the row names the state
+it reported and routes to the re-run, because `gh run rerun <run id>` reports `failure`, which an
+entry lifts, or `success`, which retires it. And the committed file has to describe the commit
+being published. What the gate cannot do is prove a human made the decision - it checks the shape of an
 entry, not who wrote it - and today nothing else enforces it either: `.github/rulesets/main.json`
 sets `required_approving_review_count: 0` and `require_code_owner_review: false`, so an entry
 waiving `static analysis`, `secrets` or `dependencies` can reach `main` with no approving review,
@@ -286,12 +301,13 @@ is named and is not there is bad input too, rather than an empty list: the docum
 `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
 this.
 
-Three files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
+Four files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
 that talks to GitHub (paging, what a rate limit means, and the check that the runner's token is
 only ever sent to an https root it was allowed to be sent to), `scripts/release_ci_gate.py` is the
-rule, the waits and the report, and `scripts/release_gate_list.py` reads and validates the
-known-failures list - the one input the refusal can be lifted by - so its rules sit with the
-file, not inside the deciding half. The test harness - the stand-in API and the two ways to run
+rule, the waits and the report, `scripts/release_gate_jobs.py` reads the required workflow's own
+file in `.github/workflows/` and derives the job list the coverage check asks about, and
+`scripts/release_gate_list.py` reads and validates the known-failures list - the one input the
+refusal can be lifted by - so its rules sit with the file, not inside the deciding half. The test harness - the stand-in API and the two ways to run
 the gate against it - is `tests/_releasegate_kit.py`, which `run_all.py` does not collect because
 of its leading underscore.
 

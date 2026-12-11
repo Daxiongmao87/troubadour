@@ -47,7 +47,12 @@ fix bumps the patch.
   unfinished run it is. The one escape hatch is `.github/release-known-failures.json`: one
   committed entry per accepted failing job, each naming a reason and a linked issue, lifting
   only a job that reported `failure`; it is empty in this repository, and an entry that matches
-  nothing refuses the release like any other blocker. `CONTRIBUTING.md` describes the rules and
+  nothing refuses the release like any other blocker - an expired one names the entry to remove
+  on `main`, while one whose job reported `timed_out`, `cancelled` or `action_required` names the
+  state and routes to the re-run that clears it. The gate runs in its own read-only job
+  (`contents`, `actions` and `checks` read only), so the only credential the release run sends
+  out cannot write, and the publishing job holds `contents: write` alone behind it.
+  `CONTRIBUTING.md` describes the rules and
   the recovery from a refusal, including the route for a gate defect; the bounds and their
   evidence are in `docs/generation-caps.md`. No version change on its own (`ci`).
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
