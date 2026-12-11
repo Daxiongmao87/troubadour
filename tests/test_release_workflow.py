@@ -201,9 +201,21 @@ def main() -> int:
         found = release_ci_gate._workflow_file(workflows_dir, name)
         check(f"the required workflow `{name}` is one this repository defines",
               found is not None, name)
-        check(f"and `{name}` runs on a push to main, which is what a tag commit gets",
-              found is not None and "  push:\n" in Path(found[0]).read_text(),
-              "a tag commit has no pull request")
+        # The key alone proves nothing: `push:` with `branches: [release]` reports
+        # for every push except the one a tag commit lands on (review round 10,
+        # comment-4884749021). The trigger's own scope is what is asserted: a push
+        # with no `branches:` filter runs on every branch, main included.
+        wf_text = Path(found[0]).read_text() if found is not None else ""
+        on_block = re.search(r"^on:\n((?:[ \t].*\n|\n)*)", wf_text, re.MULTILINE)
+        push_block = (re.search(r"^  push:\n((?:[ \t]+.*\n|\n)*)", on_block.group(1),
+                                re.MULTILINE) if on_block else None)
+        branches = (re.search(r"^    branches: \[(.*)\]", push_block.group(1), re.MULTILINE)
+                    if push_block else None)
+        scoped = (push_block is not None and (
+            branches is None
+            or "main" in [b.strip().strip("'\"") for b in branches.group(1).split(",")]))
+        check(f"and `{name}`'s `push:` trigger covers main, which is what a tag commit gets",
+              scoped, f"{found[0] if found else 'not found'}: no push trigger scoped to main")
 
     action = ACTION.read_text()
     check("the shared action builds with release_artifacts.py and verifies the sums and archive",
