@@ -6,7 +6,6 @@
         [--wait-minutes N] [--interval-seconds N] [--missing-run-minutes N]
         [--api-base URL]
     python3 scripts/release_ci_gate.py --lint-known-failures [PATH]
-    python3 scripts/release_ci_gate.py --workflows CI,Security --list-required
     python3 scripts/release_ci_gate.py --workflows CI,Security --lint-required
 
 Why this exists (#76). The *Release* workflow publishes a GitHub release, and the
@@ -44,7 +43,10 @@ token is being rate limited is waited out too: GitHub answers a rate limit with 
 is transient, and the next read is held off for at least as long as the header asked.
 Only the answers that cannot fix themselves - 401, 404, 422 and a 403 that carries no
 rate-limit header - refuse at once, and each names its own cause: a 404 or a 422 is
-about the repository or the commit, not about a token that was fine. A refusal also
+about the repository or the commit, not about a token that was fine. All of them are
+defects of the gate's own inputs (round 13), so they route to the fix-or-revert tail
+rather than the re-run one - waiting cannot fix a permanent status, and a re-run of a
+run that never answered cannot either. A refusal also
 says what to do next, because the tag push is the only event that runs the release
 job and re-running the workflow from the Actions tab cannot recover it.
 https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
@@ -94,7 +96,6 @@ Standard library only, like the rest of scripts/.
 from __future__ import annotations
 
 import argparse
-import math
 import os
 import pathlib
 import re
@@ -120,6 +121,14 @@ from release_gate_jobs import (  # noqa: F401
     _name_value, _pull_request_only, _workflow_file, job_expectation_problems,
     job_gaps, name_claims, push_job_problems, push_jobs,
 )
+# The reporting half lives in its own module (the recovery tails, the labels and
+# the job summary the verdict is written to); these names are re-exported so that
+# the workflow, the tests and the ledger all name one module, `release_ci_gate.py`.
+from release_gate_report import (  # noqa: F401
+    LABEL_W, RECOVERY, RECOVERY_DEFECT, RECOVERY_MIXED_NOTE, RECOVERY_SUMMARY,
+    RECOVERY_SUMMARY_DEFECT, RECOVERY_SUMMARY_MIXED_NOTE, UNWAITED, annotate,
+    format_left, format_wait, label, number, qualify_unwaited, report,
+)
 
 DEFAULT_WORKFLOWS = "CI,Security"
 DEFAULT_KNOWN_FAILURES = ".github/release-known-failures.json"
@@ -131,15 +140,14 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 # segment, which an upstream normalizer would turn into a read of another path.
 REPO_RE = re.compile(r"^[-\w.]+/[-\w.]+$")
 # The one column the gate's verdict lines align to, so every label sits in it.
-LABEL_W = 10
 
 # #76's acceptance criterion: "a tag on a commit whose CI is still running is
 # refused (or waits with a bounded timeout, then refuses)". The wait exists
 # because a tag can be pushed minutes after its merge, while CI is still going;
 # the bound is measured, not guessed - over the 50 most recent completed `CI` and
 # `Security` push runs (API, 2026-12-09) a run takes median 3.0 minutes, p95 6.6 and
-# at worst 8.0, and the release job as a whole must stay well inside GitHub's 6-hour
-# job limit. `0` refuses at
+# at worst 8.0, and the gate job as a whole must stay well inside GitHub's 6-hour
+# job limit for the job it runs in. `0` refuses at
 # once; there is no "wait forever", because a job that waits forever is a job
 # GitHub cancels at that 6-hour limit and the release then says nothing at all.
 # Re-reading more often than DEFAULT_INTERVAL_S buys nothing (a run takes minutes)
@@ -148,12 +156,14 @@ LABEL_W = 10
 DEFAULT_WAIT_MINUTES = 60.0
 DEFAULT_INTERVAL_S = 20.0
 # The ceiling on the wait, and the reason it is a ceiling: 360 minutes is GitHub's
-# whole job limit, and the build and `gh release create` after the gate need room
-# inside it, so a wait that cannot finish inside the limit is bad input here
-# rather than the outcome this default exists to prevent - a job the runner kills
-# at 360 minutes publishes nothing and leaves the release no verdict at all: no
-# annotation, no summary row, nothing for CONTRIBUTING's triage route to read
-# (review round 9).
+# job limit, and since round 12 the gate is its own job, so the limit that matters
+# here is the gate job's own budget - the wait is bracketed by the checkout and the
+# report steps around it, and a wait that cannot finish inside that budget is bad
+# input rather than the outcome this default exists to prevent: a job the runner
+# kills at 360 minutes leaves the release no verdict at all - no annotation, no
+# summary row, nothing for CONTRIBUTING's triage route to read (review round 9,
+# restated for the job split in round 13). The publish steps have their own
+# 360-minute budget and are not constrained by this ceiling.
 MAX_WAIT_MINUTES = 300.0
 # How long to wait for a required workflow's run to appear at all. Measured on the
 # live API (the 15 most recent push runs of this repository, 2026-12-09): GitHub
@@ -168,66 +178,6 @@ WAIT_KNOB = "raise --wait-minutes / RELEASE_GATE_WAIT_MINUTES"
 INTERVAL_KNOB = "raise --interval-seconds / RELEASE_GATE_INTERVAL_SECONDS"
 MISSING_KNOB = "raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES"
 # What to do next, printed under a refusal. Every bound the gate has names the knob
-# that moves it; this is the same rule for the verdict itself, because the refusal
-# is the last thing a maintainer reads and the next step is not inferable from the
-# workflow: a tag push is the only event that runs the release job, so re-running
-# the Release workflow from the Actions tab selects the dry run and publishes
-# nothing, and a run cancelled by a later push to main has to be re-run for that
-# commit before this job will pass.
-#
-# One source string per message, rendered for both channels (review round 10):
-# the log prints `  next: body`, the job summary prints `**next:** body` with the
-# commands as code spans, so the two channels cannot drift into telling the
-# operator different things - the hand-maintained duplicate pairs here had
-# already drifted twice (round 8's "below"/"above", and "the checks" vs "the
-# blocked checks"). The body stays true in both channels: report() prints the
-# tail after the rows, so the rows sit above it in the log and the summary alike.
-def _tail(prefix: str, body: str, summary: bool) -> str:
-    """Render one message for the log (plain text, commands unquoted) or for the
-    job summary (markdown: bold prefix, commands in code spans)."""
-    text = body if summary else body.replace("`", "")
-    return f"**{prefix}:** {text}" if summary else f"  {prefix}: {text}"
-
-
-NEXT_BODY = ("make the blocking checks above pass for this commit - re-run the run "
-             "that failed or was cancelled (`gh run rerun <run id>`), or start one "
-             "for a commit that has none (`gh workflow run <the workflow file that "
-             "blocker names> --ref <tag>`) - then re-run this job (`gh run rerun "
-             "<this run's id>`). Re-running the Release workflow from the Actions "
-             "tab cannot do it: only a tag push runs the release job. See "
-             "CONTRIBUTING.md.")
-# The next step when what refused is not the commit but the gate: the required
-# workflow list, the workflow files the gate reads, the known-failures file, or an
-# API read that refuses the gate's own inputs. A re-run cannot fix these - a tag
-# push runs the `release.yml` committed to the tag, so the same defect answers the
-# same way every time (CONTRIBUTING.md, gate defects) - and the only route out is
-# to fix or revert the gate on `main` and cut a new tag. The blocker text itself
-# may already say so (a stale waiver names the new tag); this is the tail, so the
-# operator who reads only the last paragraph is sent the same way.
-DEFECT_BODY = ("no re-run fixes this refusal - the blockers above are defects of "
-               "the gate's own inputs (the required workflow list, a workflow name "
-               "two files claim, the workflow files it reads, a job a workflow's own "
-               "`if:` keeps off a push, the known-failures file, or an API read that "
-               "answers 401, 404 or 422 for the --repo and --sha it was given), not "
-               "of the commit, and a tag push re-runs the tag's own copy of the "
-               "gate, so the same defect answers the same way. Fix the gate on main "
-               "(or revert the change that introduced the defect), bump the version "
-               "in pyproject.toml and CHANGELOG.md, and cut a new tag "
-               "(CONTRIBUTING.md, gate defects).")
-# When both kinds are present, the re-run route is still the one that gets the
-# commit-class blockers cleared, but the operator must also be told that part of
-# the list is not re-runnable, or following the first tail reproduces half the
-# refusal forever.
-MIXED_BODY = ("some of the blockers above are defects of the gate's own inputs, "
-              "which no re-run fixes - clear them by fixing or reverting the gate "
-              "on main and cutting a new tag (CONTRIBUTING.md, gate defects).")
-RECOVERY = _tail("next", NEXT_BODY, summary=False)
-RECOVERY_SUMMARY = _tail("next", NEXT_BODY, summary=True)
-RECOVERY_DEFECT = _tail("next", DEFECT_BODY, summary=False)
-RECOVERY_SUMMARY_DEFECT = _tail("next", DEFECT_BODY, summary=True)
-RECOVERY_MIXED_NOTE = _tail("note", MIXED_BODY, summary=False)
-RECOVERY_SUMMARY_MIXED_NOTE = _tail("note", MIXED_BODY, summary=True)
-
 # Where the required workflows' own files are, resolved from this script rather
 # than from the working directory, so the job check reads the repository's own
 # workflows whatever directory the release job runs the gate from.
@@ -247,16 +197,6 @@ class Gate:
     blocked: list[str] = field(default_factory=list)    # refuse: the commit is not publishable
     defects: list[str] = field(default_factory=list)    # refuse: the gate's own inputs are broken
     wait_hint: float = 0.0                              # seconds GitHub asked for
-
-
-def annotate(kind: str, line: str) -> str:
-    """An Actions workflow command: one line, with `%` escaped as GitHub asks."""
-    return f"::{kind}::{clean(line).replace('%', '%25')}"
-
-
-def label(kind: str, text: str) -> str:
-    """A verdict line: the label padded to the column every other label sits in."""
-    return f"  {clean(kind):<{LABEL_W}} {clean(text)}"
 
 
 def job_state(run: dict) -> str:
@@ -390,22 +330,21 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             # permanent is PERMANENT_STATUS (401/404/422) or a 403 that carried no
             # rate-limit header, so the hint is chosen per status: a 422 for a
             # commit GitHub has never heard of must not send the operator to audit
-            # a token. The two classes route differently (review round 10): in the
+            # a token. Every permanent status routes to the same class - a defect
+            # of the gate, not a verdict on the commit (review round 13). In the
             # release job every read names `--repo "$GITHUB_REPOSITORY"` and
             # `--sha "$COMMIT"`, so a 401, 404 or 422 can only come from the
             # gate's own inputs - the repository it was given, the commit it was
-            # given, or the token it carries - never from the commit's CI state,
-            # and it belongs with the other gate defects under the
-            # fix-or-revert-and-re-tag tail; the row above would otherwise send
-            # the operator to `gh run rerun` for a run that never answered. A 403
-            # with no header may be GitHub's secondary rate limit answering
-            # without one, so it stays a blocker of the commit that waiting can
-            # clear.
-            refusal = unreadable + " - waiting will not help; " + exc.hint
-            if exc.status in (401, 404, 422):
-                gate.defects.append(refusal)
-            else:
-                gate.blocked.append(refusal)
+            # given, or the token it carries - never from the commit's CI state.
+            # A headerless 403 belongs there too, and the earlier routing
+            # (round 10, keeping it a "blocker of the commit that waiting can
+            # clear") contradicted what the code does: `permanent` short-circuits
+            # evaluate() at the first read, so --wait-minutes is never spent and
+            # the blocked-only tail sent the operator to `gh run rerun` for a run
+            # that never answered, while the row itself said "waiting will not
+            # help" and to audit the token's permissions. One cause, one route:
+            # a mis-scoped token is fixed on `main`, not by re-running.
+            gate.defects.append(unreadable + " - waiting will not help; " + exc.hint)
         elif exc.retry_after:
             gate.pending.append(unreadable + f" - GitHub is rate limiting this token; reading "
                                              f"again in {exc.retry_after:g}s")
@@ -682,164 +621,6 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
         sleep(pause)
 
 
-# An unfinished row the gate stopped reading before it had an answer for. On the
-# first poll GitHub creates a push run seconds after the commit lands, so a
-# workflow with no run yet is "not waited on", not "never started" - the row must
-# not claim a verdict the gate had no time to establish.
-UNWAITED = ("(not waited on: another row in this release already refused it, so the gate "
-            "stopped reading; this row is not a verdict on the workflow)")
-
-
-def qualify_unwaited(gate: "Gate") -> "Gate":
-    """Mark unfinished rows the gate stopped reading before it had an answer for.
-
-    Rows in `gate.absent` are skipped: an absent run's "never started" row is an
-    observation, while "(not waited on ...)" is the absence of one, and a row
-    claiming both is the contradiction CONTRIBUTING's invariant forbids (r12).
-    """
-    if gate.blocked or gate.defects or gate.stale:
-        gate.pending = [r if r in gate.absent else f"{r} {UNWAITED}" for r in gate.pending]
-    return gate
-
-
-def format_wait(minutes: float) -> str:
-    """A bound in the words a person reads, singular or plural as it should be."""
-    if minutes < 1:
-        seconds = round(minutes * 60)
-        return f"{seconds} second" + ("s" if seconds != 1 else "")
-    return f"{minutes:g} minute" + ("s" if minutes != 1 else "")
-
-
-def format_left(seconds: float) -> str:
-    """What is left of the wait, in the words a person watching the log reads."""
-    left = max(0.0, seconds)
-    if left < 60:
-        return f"{left:.0f}s"
-    if left < 60 * 60 * 2:
-        return f"{int(left // 60)}m {int(left % 60):02d}s"
-    return f"{int(left // 3600)}h {int(left % 3600 // 60):02d}m"
-
-
-def report(gate: Gate, repo: str, sha: str, workflows: list[str]) -> int:
-    """Say what was found: plain text out, annotations for the Actions log, the same
-    verdict in the job summary when one is being written."""
-    in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
-    for line in gate.lines:
-        print(label("ok", line))
-    for line in gate.accepted:
-        print(label("accepted", line))
-        if in_actions:
-            print(annotate("warning", line))
-    # A roll-up carried by waivers alone gets its own label: the reason it passed
-    # is an exception a human decided, and an `ok` row that says so only further
-    # down the list contradicts itself in the one audit view a human reads.
-    for line in gate.waived:
-        print(label("waived", line))
-        if in_actions:
-            print(annotate("warning", line))
-    for line in gate.pending:
-        print(label("unfinished", line))
-    # A waiver that matches nothing is a decision that has expired, so it refuses
-    # like a blocker rather than as a note nobody has to act on: the committed file
-    # must describe the commit being published.
-    blockers = list(gate.blocked) + list(gate.defects) + list(gate.stale)
-    refused = bool(blockers)
-    if refused:
-        print(f"REFUSED: {sha[:12]} is not publishable. Each blocking check:")
-        for line in blockers:
-            print(f"  - {line}")
-            if in_actions:
-                print(annotate("error", line))
-        # The recovery prose follows the blocker class, not the verdict line
-        # (review round 8): a re-run route is only true for a refusal of the
-        # commit; a refusal of the gate's own inputs is cleared by fixing or
-        # reverting the gate on main and cutting a new tag, and sending that
-        # operator to `gh run rerun` makes them reproduce the identical refusal.
-        commit_refusals = bool(gate.blocked)
-        defect_refusals = bool(gate.defects or gate.stale)
-        if defect_refusals and not commit_refusals:
-            print(RECOVERY_DEFECT)
-        else:
-            print(RECOVERY)
-            if defect_refusals:
-                print(RECOVERY_MIXED_NOTE)
-        verdict = "Refused: this commit may not be published"
-    else:
-        waived = len(gate.accepted)
-        if waived:
-            # Not "succeeded on this commit": a job was accepted by a known-failures
-            # entry, and the verdict is the one line a person reads first, so it
-            # says a waiver was used. "succeeded on this commit" would state a
-            # success that did not happen.
-            print(f"OK: {repo} {sha[:12]} passed {', '.join(workflows)} with {waived} "
-                  f"accepted known failure(s); publishing may proceed")
-            # Not "published": this step runs before the build and before `gh
-            # release create`, and either can still fail. The word belongs to the
-            # publish step.
-            verdict = (f"Gate passed with {waived} accepted known failure(s): "
-                       f"{', '.join(workflows)} passed on this commit except the waived "
-                       f"jobs; publishing may proceed")
-        else:
-            print(f"OK: {repo} {sha[:12]} passed {', '.join(workflows)}; publishing may proceed")
-            # Not "published": this step runs before the build and before `gh
-            # release create`, and either can still fail. The word belongs to the
-            # publish step.
-            verdict = (f"Gate passed: {', '.join(workflows)} succeeded on this commit; "
-                       f"publishing may proceed")
-
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if path:
-        # Every row escapes the values it does not control - a job name off the
-        # API, a `reason` out of the committed list - while a plain https URL, the
-        # run link, survives (review round 12). The log and annotations stay verbatim.
-        rows = ([f"- ok {md_escape_keep_urls(line)}" for line in gate.lines]
-                # The waived row carries its label like every other category: a
-                # waiver is the one row that should not scan like an `ok` row in
-                # the rendered list, because it is an exception a human decided.
-                + [f"- accepted {md_escape_keep_urls(line)}" for line in gate.accepted]
-                + [f"- waived {md_escape_keep_urls(line)}" for line in gate.waived]
-                + [f"- unfinished {md_escape_keep_urls(line)}" for line in gate.pending]
-                + [f"- **blocked** {md_escape_keep_urls(line)}" for line in blockers])
-        # The next step reaches the summary too: it is where a refusal is actually
-        # read, and the log's RECOVERY scrolls past while the operator is still
-        # looking for what to do. It is routed by blocker class like the log's,
-        # and it is appended after the rows, so "the blocked checks above" is the
-        # direction that is true here.
-        tail = ""
-        if refused:
-            commit_refusals = bool(gate.blocked)
-            defect_refusals = bool(gate.defects or gate.stale)
-            if defect_refusals and not commit_refusals:
-                tail = f"\n\n{RECOVERY_SUMMARY_DEFECT}"
-            else:
-                tail = f"\n\n{RECOVERY_SUMMARY}"
-                if defect_refusals:
-                    tail += f"\n\n{RECOVERY_SUMMARY_MIXED_NOTE}"
-        with open(path, "a") as fh:
-            fh.write(f"\n## Release gate for {sha}\n\n{verdict}.\n\n"
-                     + "\n".join(rows) + tail + "\n")
-    return 1 if refused else 0
-
-
-def number(cli: float | None, flag: str, env: str, default: float) -> tuple[float, str | None]:
-    """A numeric knob from the command line, else from the environment, else the default.
-
-    The environment is read here and not as an argparse default so that a value that
-    is not a number is reported as bad input (exit 2) instead of raising on startup.
-    """
-    raw = cli if cli is not None else (os.environ.get(env) or "").strip()
-    if raw == "":
-        return default, None
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        return default, f"{flag if cli is not None else env}={raw!r} is not a number"
-    if not math.isfinite(value):
-        return default, (f"{flag if cli is not None else env}={raw!r} is not a finite number "
-                         f"of minutes or seconds")
-    return value, None
-
-
 def main(argv: list[str] | None = None, fetch=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""),
@@ -856,8 +637,9 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
     ap.add_argument("--wait-minutes", type=float, default=None,
         help=f"how long to wait for unfinished runs (default {DEFAULT_WAIT_MINUTES:g}, or "
              f"$RELEASE_GATE_WAIT_MINUTES); 0 refuses at once, and a wait above "
-             f"{MAX_WAIT_MINUTES:g} minutes is bad input: GitHub's 6-hour job limit is "
-             f"shared with the build and the publish steps that follow the gate")
+             f"{MAX_WAIT_MINUTES:g} minutes is bad input: the gate job's own 6-hour "
+             f"job limit still has to hold the wait plus the checkout and report "
+             f"steps around it")
     ap.add_argument("--interval-seconds", type=float, default=None,
         help=f"how often to re-read the results (default {DEFAULT_INTERVAL_S:g}, or "
              f"$RELEASE_GATE_INTERVAL_SECONDS); must be above 0 whenever a wait is configured")
@@ -870,13 +652,13 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
                     help="API root; defaults to $GITHUB_API_URL")
     ap.add_argument("--lint-known-failures", metavar="PATH", nargs="?", const="", default=None,
                     help="check the known-failures file and exit without reading the API")
-    ap.add_argument("--list-required", action="store_true",
-                    help="print the required workflow names, one per line, and exit; this is "
-                         "the list the gate would use, so nothing else has to parse it")
     ap.add_argument("--lint-required", action="store_true",
                     help="resolve each --workflows name through this module's own workflow "
-                         "lookup and exit; the dry run resolves names through this instead of "
-                         "a shell grep, so there is one parser of workflow names here")
+                         "lookup, print the resolved names one per line, and exit; the dry "
+                         "run resolves names through this instead of a shell grep, so there "
+                         "is one parser of workflow names here. This replaced the old "
+                         "--list-required, which printed the raw names without resolving "
+                         "them (review round 13)")
     args = ap.parse_args(argv)
 
     def bad_input(problem: str, label: str = "bad input",
@@ -900,7 +682,7 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
                          f"not a verdict on the commit\n")
         return 2
 
-    if args.list_required or args.lint_required:
+    if args.lint_required:
         names = parse_workflows(args.workflows)
         if not names:
             return bad_input(f"--workflows {args.workflows!r} names nothing; refusing without "
@@ -936,14 +718,18 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         # A file that cannot be read or parsed is bad input here exactly as it is on
         # the gate path (exit 2), not a refusal: the exit status is the only
         # machine-readable signal the step has, and the two modes must not read the
-        # same broken file as two different things.
+        # same broken file as two different things. The refusal goes through
+        # bad_input like every other one, so the pull request that introduced it
+        # gets the `::error::` annotation and the summary row it is sent to read -
+        # a dry run that dies here has its `bash -e` step aborted, and the log-only
+        # output this used to write left the summary empty (review round 13).
         path = args.lint_known_failures or args.known_failures
         entries, problems = load_allowances(path)
         if problems:
             for one in problems:
                 print(f"  - {one}")
-            print(f"BAD INPUT: {path} is not a valid known-failures list")
-            return 2
+            return bad_input(f"{path} is not a valid known-failures list: "
+                             + "; ".join(problems))
         print(f"{path}: {len(entries)} accepted failure(s)"
               + ("" if entries else "; nothing is accepted, which is the default")
               + "; issue links are shape-checked only here - this mode has no repository to "
@@ -993,12 +779,14 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         return bad_input(f"--wait-minutes {wait_minutes:g} is not a value the gate can act on. "
                          f"0 refuses at once and a negative wait is not a wait; there is no "
                          f"wait-forever value, because a job that waits forever is one GitHub "
-                         f"cancels at its 6-hour job limit and the release then says nothing "
+                         f"cancels at its 6-hour job limit and the gate then says nothing "
                          f"at all.")
     if wait_minutes > MAX_WAIT_MINUTES:
         return bad_input(f"--wait-minutes {wait_minutes:g} cannot fit inside GitHub's "
-                         f"360-minute job limit with room for the build and the publish steps "
-                         f"that follow the gate, so it is refused here instead: a job the "
+                         f"360-minute job limit for the gate job itself, which still has to "
+                         f"hold the wait plus the checkout and the report that bracket it "
+                         f"(the gate is its own job since round 12; the publish steps have "
+                         f"their own budget), so it is refused here instead: a job the "
                          f"runner kills at the limit publishes nothing and leaves the release "
                          f"no verdict to triage - the very outcome the bounded wait exists to "
                          f"prevent. Lower it (--wait-minutes / RELEASE_GATE_WAIT_MINUTES); the "
@@ -1035,7 +823,11 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
                                workflow_dir=WORKFLOWS_DIR),
                       args.repo, args.sha, workflows)
     except Exception as exc:  # not SystemExit/KeyboardInterrupt: those propagate
-        return bad_input(f"the gate failed before it reached a verdict "
+        # The label supplies the subject ("the gate failed"), so the problem
+        # starts at the verb: composing a full sentence here used to render the
+        # same statement three times in the one row an operator reads to learn
+        # that the gate itself broke (review round 13).
+        return bad_input(f"failed before it reached a verdict "
                          f"({type(exc).__name__}: {exc}); nothing was published "
                          f"(CONTRIBUTING.md, gate defects)", label="the gate failed",
                          heading="Release gate failure")

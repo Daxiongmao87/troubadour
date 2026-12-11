@@ -15,6 +15,7 @@ on:
       - scripts/release_gate_api.py
       - scripts/release_gate_jobs.py
       - scripts/release_gate_list.py
+      - scripts/release_gate_report.py
       - tests/_releasegate_kit.py
       - scripts/release_artifacts.py
       - requirements.txt

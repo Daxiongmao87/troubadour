@@ -55,6 +55,7 @@ from _releasegate_kit import (  # noqa: F401
     CI_JOBS, OTHER, QUIET, REPO, RESULTS, ROOT, SHA, SUMMARY_IDS, TMP,
     RedirectHandler, check_expectations_pinned,
     ThreadingHTTPServer, check, cli, fail_job, gate_command, green_api, job,
+    private_summary,
     suite_jobs, verdict, wf_run, write_list,
     Clock, FakeAPI, GoingGreen,
 )
@@ -628,7 +629,8 @@ def main() -> int:
           and "ci-copy.yml" in lint_out and "ci.yml" in lint_out, lint_out.strip()[:300])
 
     # --- round 9: the wait has a ceiling ---------------------------------------
-    check("the ceiling is the 6-hour job limit minus the build and publish steps",
+    check("the ceiling is the gate job's own 6-hour limit minus the checkout and "
+          "the report that bracket the wait",
           gate_mod.MAX_WAIT_MINUTES == 300.0, gate_mod.MAX_WAIT_MINUTES)
     code, out, _ = verdict(green_api(), ["--wait-minutes", "301"])
     check("a wait that cannot fit inside GitHub's job limit is bad input, exit 2, "
@@ -673,7 +675,7 @@ def main() -> int:
           "entry that names it",
           code == 2 and "non-waivable" in out, out.strip()[-300:])
     linted = io.StringIO()
-    with redirect_stdout(linted):
+    with redirect_stdout(linted), private_summary(TMP / f"summary-{next(SUMMARY_IDS)}"):
         code = gate_mod.main(["--lint-known-failures", str(bandit_file)])
     check("and the dry run refuses the same file, so the entry dies on the pull "
           "request that would have needed it",

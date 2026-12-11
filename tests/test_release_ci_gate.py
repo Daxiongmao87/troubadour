@@ -343,8 +343,8 @@ def main() -> int:
     blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
                                 sleep=clock.sleep, clock=clock.now, say=QUIET, workflow_dir=None)
     check("a read the token is not allowed to make refuses at once, not after an hour",
-          blocked.blocked and not clock.slept and "actions:read" in blocked.blocked[0],
-          (blocked.blocked[:1], clock.slept))
+          blocked.defects and not clock.slept and "actions:read" in blocked.defects[0],
+          (blocked.defects[:1], clock.slept))
 
     # A rate limit is GitHub saying "later", not "never": it answers with 403 or 429
     # and a header, so the header - not the status - decides whether to wait.
@@ -367,11 +367,9 @@ def main() -> int:
     check("a 429 is never permanent, and neither is a network failure",
           not gate_mod.ApiError("x", 429).permanent and not gate_mod.ApiError("x", 0).permanent)
 
-    # The throttle is read from the response, then waited out - inside the wait,
-    # honouring the header, and without ever blaming the token.
-    # The throttle is a wait, so a gate with a wait to spend reads again and publishes;
-    # the same 403 with no wait left refuses as an unfinished read, never as a
-    # permissions problem.
+    # The throttle is a wait: a gate with a wait to spend reads again and
+    # publishes; the same 403 with no wait left refuses as an unfinished read,
+    # never as a permissions problem.
     clock = Clock()
     api = green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=403, fail_retry_after=30.0,
                     fail_limit=1)
@@ -591,38 +589,40 @@ def main() -> int:
     bad_list.write_text(json.dumps({"failures": [{**ok_entry, "check": "*"}]}))
     code, out, _ = verdict(green_api(), ["--known-failures", str(bad_list)])
     check("a wildcard in the committed file stops the release as bad input", code == 2, out.strip())
+    lint_summary = TMP / f"summary-{next(SUMMARY_IDS)}"
     linted = io.StringIO()
-    with redirect_stdout(linted):
+    with redirect_stdout(linted), private_summary(lint_summary):
         code = gate_mod.main(["--lint-known-failures", str(bad_list)])
     check("--lint-known-failures reports the same defect, with the same exit status, for the dry run",
           code == 2 and "wildcard" in linted.getvalue(), linted.getvalue().strip())
+    # Round 13: the lint refusal goes through bad_input, so the pull request that
+    # introduced it gets the summary row CONTRIBUTING sends the operator to - the
+    # dry run's `bash -e` step dies here, and log-only output left it empty.
+    check("and the lint refusal writes the summary row too, not just the log",
+          code == 2 and "not a valid known-failures list" in lint_summary.read_text(),
+          lint_summary.read_text()[-200:] if lint_summary.is_file() else "(no summary)")
 
     # The file this repository commits, and how the workflow calls it.
     committed = ROOT / ".github" / "release-known-failures.json"
     linted = io.StringIO()
-    with redirect_stdout(linted):
+    with redirect_stdout(linted), private_summary(TMP / f"summary-{next(SUMMARY_IDS)}"):
         code = gate_mod.main(["--lint-known-failures", str(committed)])
     body = json.loads(committed.read_text())
     check("this repository's known-failures list is valid", code == 0, linted.getvalue().strip())
     check("and accepts nothing today, so every release needs a green commit",
           body.get("failures") == [], body)
 
-    # The prose and the schema are one rule, so neither can drift from the other in
-    # the one mechanism that can turn a red job into a published release. Slice the
+    # The prose and the schema are one rule, so neither can drift in the one
+    # mechanism that can turn a red job into a published release. Slice the
     # release-gate block out of the document first: `check` and `workflow` are
-    # ordinary vocabulary in the rest of CONTRIBUTING.md, so a whole-document grep
-    # would silently turn this drift guard into a tautology the first time either
-    # word appears in another section (review round 5).
+    # ordinary vocabulary elsewhere in CONTRIBUTING.md (review round 5).
     about = str(body.get("_about", ""))
     contributing = (ROOT / "CONTRIBUTING.md").read_text()
     start = contributing.index("**What must be green to publish")
     # The slice ends at a structural anchor of its own - the paragraph that maps
-    # the gate's modules onto the seam - which exists whether or not any asserted
-    # key does. Ending it at the keys' own last occurrences was a tautology (the
-    # last occurrence of a key is inside the slice it was measured in, so the
-    # assertion could never fail), and an absent key then raised ValueError
-    # instead of reporting (review round 12). An absent key is now a FAIL row.
-    terminus = contributing.index("Four files, along the seam", start)
+    # the gate's modules onto the seam; ending it at the keys' own last occurrences
+    # was a tautology that raised ValueError on an absent key (review round 12).
+    terminus = contributing.index("Five files, along the seam", start)
     section = contributing[start:terminus]
     for key in sorted(gate_mod.ENTRY_KEYS):
         check(f"the file's own `_about` names `{key}` as required", f"`{key}`" in about,
@@ -637,18 +637,29 @@ def main() -> int:
           gate_mod.parse_workflows("CI, PR title ,Android,"))
     out, own = io.StringIO(), TMP / f"summary-{next(SUMMARY_IDS)}"
     with redirect_stdout(out), private_summary(own):
-        code = gate_mod.main(["--workflows", "CI, Release dry run, Security", "--list-required"])
-    check("--list-required prints the names the gate itself would use, one per line",
-          code == 0 and out.getvalue().splitlines() == ["CI", "Release dry run", "Security"],
+        code = gate_mod.main(["--workflows", "CI, Security, Release", "--lint-required"])
+    check("--lint-required resolves each name through the workflow lookup and prints "
+          "the names the gate itself would use, one per line",
+          code == 0 and out.getvalue().splitlines() == ["CI", "Security", "Release"],
           out.getvalue())
     out, own = io.StringIO(), TMP / f"summary-{next(SUMMARY_IDS)}"
     with redirect_stdout(out), private_summary(own):
-        code = gate_mod.main(["--workflows", " , ", "--list-required"])
+        code = gate_mod.main(["--workflows", " , ", "--lint-required"])
     check("a required list that names nothing is bad input here too", code == 2, out.getvalue())
     check("and bad input is legible where CONTRIBUTING sends an operator to look, not "
           "just exit 2 in a scrolling log",
           "Release gate input" in own.read_text() and "bad input" in own.read_text(),
           own.read_text()[-200:] if own.is_file() else "(no summary)")
+    # --list-required printed the raw names with no resolution and lost its only
+    # consumer in round 8; round 13 folds its printing into --lint-required and
+    # drops it - two flags differing by one validation step survive only to cause
+    # confusion.
+    try:
+        gate_mod.main(["--workflows", "CI", "--list-required"])
+        gone = False
+    except SystemExit as exc:
+        gone = exc.code == 2
+    check("and the superseded --list-required is gone: argparse refuses it", gone)
 
     # End to end: the same decisions through the command line and a real HTTP API.
     code, out, summary = cli(green_api())
@@ -681,9 +692,8 @@ def main() -> int:
     check("the command will not run on an abbreviated commit id", code == 2, out.strip())
 
     # --- this round: what a permanent answer actually says -------------------
-    # Every permanent status refused at once and said "check the token's
-    # permissions", including a 422 for a commit GitHub has never heard of, which
-    # sends whoever is releasing to audit a token that was fine.
+    # Every permanent status refuses at once and names its own cause - a 422 for a
+    # commit GitHub has never heard of must not send the operator to audit a token.
     for status, want in ((401, "token was rejected"), (404, "no such repository"),
                          (422, "malformed")):
         code, out, _ = verdict(green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=status))
@@ -696,19 +706,21 @@ def main() -> int:
     check("only a 403 that carries no rate-limit header is told to check the token",
           code == 1 and "actions:read" in out and "no such repository" not in out,
           out.strip()[-260:])
-    # The routing follows the cause (review round 10): a 401, 404 or 422 on a read
-    # of `--repo "$GITHUB_REPOSITORY"` for `--sha "$COMMIT"` can only come from
-    # the gate's own inputs, so it refuses with the defect tail instead of sending
-    # the operator to `gh run rerun` for a run that never answered; a headerless
-    # 403 may be GitHub's secondary rate limit, so it stays a blocker of the
-    # commit with the re-run route.
+    # The routing follows the cause (review rounds 10, 13): every permanent status
+    # comes from the gate's own inputs - the repository, the commit, or the token's
+    # permissions - so all of them, the headerless 403 included, refuse with the
+    # defect tail; the 403 used to stay a "blocker that waiting can clear", but
+    # `permanent` short-circuits the wait, sending the operator to re-run a run
+    # that never answered.
     code, out, _ = verdict(green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=404))
     check("a 404 refusal routes to the defect tail, not the re-run one",
           code == 1 and "no re-run fixes this refusal" in out
           and "gh run rerun" not in out, out.strip()[-300:])
     code, out, _ = verdict(green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=403))
-    check("while a headerless 403 is still a blocker of the commit, re-run route and all",
-          code == 1 and "no re-run fixes" not in out and "gh run rerun" in out,
+    check("and a headerless 403 routes there too: it never waits, so it is a defect "
+          "of the gate's token, not a re-runnable blocker of the commit",
+          code == 1 and "no re-run fixes this refusal" in out
+          and "gh run rerun" not in out and "actions:read" in out,
           out.strip()[-300:])
 
     # GitHub answers a secondary rate limit with 403 and no headers sometimes, and
@@ -765,10 +777,9 @@ def main() -> int:
           and "see \\*\\*the tracker\\*\\*" in summary
           and "see **the tracker**" not in summary,
           summary[-300:])
-    # The property, not a spelling of it: a reason carrying an annotation of its
-    # own must not add a line to the log. Exactly one line starts with `::` and
-    # it is the gate's own waived-job row - the old check grepped for a prefix no
-    # log line could ever carry, so it could not fail (review round 5).
+    # The property, not a spelling of it: a reason carrying an annotation of its own
+    # must not add a line to the log. The old check grepped for a prefix no log
+    # line could carry, so it could not fail (review round 5).
     forged = [ln for ln in out.splitlines() if ln.startswith("::")]
     check("a reason carrying an annotation forges no second annotation line",
           code == 0 and len(forged) == 2
@@ -843,8 +854,7 @@ def main() -> int:
           out.strip()[-300:])
     # The count the name claims: the stand-in answered exactly the one request the
     # gate sent, so nothing went to the host the redirect names - the old check
-    # asserted only that the message mentioned the hop, which it would have done
-    # either way.
+    # asserted only that the message mentioned the hop, either way (review round).
     check("and the stand-in served exactly the one request, never the redirect target",
           RedirectHandler.served - before == 1, f"served {RedirectHandler.served - before}")
 
@@ -871,7 +881,7 @@ def main() -> int:
     check("a known-failures path that does not exist is bad input, not an empty list",
           code == 2 and "no such file" in out, out.strip()[-300:])
     linted = io.StringIO()
-    with redirect_stdout(linted):
+    with redirect_stdout(linted), private_summary(TMP / f"summary-{next(SUMMARY_IDS)}"):
         code = gate_mod.main(["--lint-known-failures", str(TMP / "no-such-list.json")])
     check("and the dry run says so with the same exit status",
           code == 2 and "no such file" in linted.getvalue(), linted.getvalue().strip())
@@ -967,19 +977,15 @@ def main() -> int:
                          ("ERROR_BODY_CHARS", f"{gate_mod.ERROR_BODY_CHARS:g}")):
         check(f"the ledger row for {needle} quotes the number the code defines",
               ledger_cell(needle) == want, f"{needle}: ledger says {ledger_cell(needle)!r}")
-    # Isolation, proved: the gate writes a job summary when the environment names one,
-    # and this suite names one because it runs inside CI. If the isolation at the top of
-    # this file is removed, the file the runner owns gains a section and this fails.
-    # Its own call, not whichever verdict happened to be first: SUMMARY_IDS is a
-    # shared counter, so reading another check's file would silently change what
-    # this asserts about as soon as a check is added or reordered above it.
+    # Isolation, proved: the gate writes a job summary when the environment names
+    # one. Its own call, not whichever verdict happened to be first: SUMMARY_IDS
+    # is shared, so another check's file would change what this asserts about.
     _, _, own = verdict(green_api())
     check("the gate really does write a job summary when the environment names one",
           "Release gate for" in own and "Gate passed:" in own, own[:160])
-    # Content-independent: the file the runner owns must still hold exactly what was
-    # written at the top of this file, whatever words the summary uses. Outside
-    # Actions RUNNER_OWNED falls back to RUNNER_SUMMARY, the file the isolation
-    # redirects to, so this is inert there and bites inside CI.
+    # Content-independent: the file the runner owns must still hold exactly what
+    # was written at the top of this file. Outside Actions RUNNER_OWNED falls
+    # back to the file the isolation redirects to, so this bites inside CI only.
     leaked = RUNNER_OWNED.read_text() if RUNNER_OWNED.is_file() else ""
     check("and none of this suite's gate sections reached the CI job summary it runs in",
           leaked == RUNNER_BEFORE, leaked[-200:])

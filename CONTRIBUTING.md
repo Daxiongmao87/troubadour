@@ -253,7 +253,8 @@ The knobs are `RELEASE_REQUIRED_WORKFLOWS`, `RELEASE_KNOWN_FAILURES`, `RELEASE_G
 `RELEASE_GATE_INTERVAL_SECONDS` and `RELEASE_GATE_MISSING_RUN_MINUTES`, each the default of the
 flag of the same name; a value that is not a number, a negative bound, a zero interval while a
 wait is configured, or a `--wait-minutes` above 300 - which cannot fit inside GitHub's 6-hour
-job limit with room for the build and the publish steps that follow the gate - is bad input
+job limit for the gate job itself, which still has to hold the wait plus the checkout and
+the report that bracket it - is bad input
 (exit 2) rather than a quiet change of behaviour. All five are read from the `release.yml` the
 tag carries, so none of them - and no flag either - can be changed for a tag already pushed:
 raising a bound means a commit on `main` and a new tag. The bounds and
@@ -306,13 +307,17 @@ is named and is not there is bad input too, rather than an empty list: the docum
 `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
 this.
 
-Four files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
+Five files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
 that talks to GitHub (paging, what a rate limit means, and the check that the runner's token is
 only ever sent to an https root it was allowed to be sent to), `scripts/release_ci_gate.py` is the
-rule, the waits and the report, `scripts/release_gate_jobs.py` reads the required workflow's own
+rule and the waits, `scripts/release_gate_report.py` is the half that says what was found (the
+recovery tails, the log labels and the job summary the verdict is written to),
+`scripts/release_gate_jobs.py` reads the required workflow's own
 file in `.github/workflows/` and derives the job list the coverage check asks about, and
 `scripts/release_gate_list.py` reads and validates the known-failures list - the one input the
-refusal can be lifted by - so its rules sit with the file, not inside the deciding half. The test harness - the stand-in API and the two ways to run
+refusal can be lifted by - so its rules sit with the file, not inside the deciding half. Each
+half is re-exported by `release_ci_gate.py`, so the workflow, the tests and the ledger name one
+module for the gate. The test harness - the stand-in API and the two ways to run
 the gate against it - is `tests/_releasegate_kit.py`, which `run_all.py` does not collect because
 of its leading underscore.
 
