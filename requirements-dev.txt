@@ -4,6 +4,6 @@
 # prefers the `httpx2` package and falls back to this one with a warning.
 httpx==0.29.0
 # Browser suites (pixel, journeys): after installing, run `playwright install chromium`.
-playwright==1.65.2
+playwright==1.65.3
 # Dependency audit: pip-audit -r requirements.txt
 pip-audit
