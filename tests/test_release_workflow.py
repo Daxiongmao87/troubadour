@@ -147,6 +147,34 @@ def main() -> int:
     check("the tag release still checks main, CI and the checksums GitHub holds",
           "git merge-base --is-ancestor" in gate and "scripts/release_ci_gate.py" in gate
           and "gh release download" in release and "--draft --verify-tag" in release)
+    # Round 13: the tag is a mutable ref. The gate audits one SHA (steps.main),
+    # but `gh release create "$GITHUB_REF_NAME"` resolved the name again at
+    # publication time, and a force-push during the gate's wait (up to an hour)
+    # or after it returned would hand the release - notes, artifacts and all -
+    # to a commit no one audited. The publish step now re-reads the tag's remote
+    # target, dereferences an annotated tag, requires it to equal the gated
+    # commit, and pins the release to that SHA; the checkout is pinned too.
+    release_executed = "\n".join(
+        "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("#"))
+        for block in run_blocks(release))
+    check("the publish step re-reads the tag's remote target and refuses a moved tag",
+          'gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME"' in release_executed
+          and "git/tags/$tagged" in release_executed
+          and 'test "$tagged" = "$COMMIT"' in release_executed,
+          release_executed[-400:])
+    check("and pins the publication to the gated commit, not to the tag name",
+          '--target "$COMMIT"' in release_executed
+          and "ref: ${{ needs.gate.outputs.commit }}" in release)
+    # Round 13: the notes value comes from CHANGELOG.md, so a fixed heredoc
+    # delimiter could occur inside it - GitHub's guidance is a delimiter that
+    # cannot appear on a line of the value, i.e. a runtime-unique one.
+    gate_executed = "\n".join(
+        "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("#"))
+        for block in run_blocks(gate))
+    check("the notes output uses a runtime-unique delimiter, not a fixed one",
+          "notes<<$delim" in gate_executed and 'echo "$delim"' in gate_executed
+          and "notes<<GATE_NOTES" not in text
+          and "/dev/urandom" in gate_executed)
 
     # The gate (#76): what it may read, when it runs, and what it must not do.
     # The gate and the publish are separate jobs, so the credential that leaves

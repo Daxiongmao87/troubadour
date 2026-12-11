@@ -124,11 +124,17 @@ jobs:
           test "$version" = "$manifest" || { echo "tag $GITHUB_REF_NAME but pyproject.toml says $manifest"; exit 1; }
           awk -v v="$version" 'index($0, "## [" v "]") == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
+          # A unique runtime delimiter, not a fixed one: the value comes from
+          # CHANGELOG.md, and GitHub's guidance is that the delimiter must not
+          # occur on a line by itself in the value - a changelog section
+          # containing a fixed delimiter would end the output early and the
+          # lines after it would be read as further output assignments.
+          delim="GATE_NOTES_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
           {
             echo "version=$version"
-            echo "notes<<GATE_NOTES"
+            echo "notes<<$delim"
             cat notes.md
-            echo "GATE_NOTES"
+            echo "$delim"
           } >> "$GITHUB_OUTPUT"
       - name: The tagged commit is on main
         id: main
@@ -182,6 +188,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The gated commit, not whatever the tag name resolves to when this
+          # job starts: between the gate returning and here, the tag can be
+          # force-pushed, and a build from a moved tag is a build of a commit
+          # no one audited (the step below re-checks the ref regardless).
+          ref: ${{ needs.gate.outputs.commit }}
           persist-credentials: false
       - name: The changelog section the gate verified
         run: |
@@ -197,12 +208,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The tag is a mutable ref: it can be force-pushed while the gate
+          # waited (up to an hour) or after it returned, so resolving the name
+          # again here could hand the publication to a commit the gate never
+          # saw. Re-read the tag's current remote target - dereferencing an
+          # annotated tag to the commit it points at - and refuse unless it is
+          # the commit the gate accepted; `--target` below then pins the
+          # release to that SHA instead of to whatever the ref resolves to.
+          ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
+          tagged="$(echo "$ref_json" | jq -r .object.sha)"
+          if [ "$(echo "$ref_json" | jq -r .object.type)" = tag ]; then
+            tagged="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tagged" --jq .object.sha)"
+          fi
+          test "$tagged" = "$COMMIT" || {
+            echo "tag $GITHUB_REF_NAME now points at $tagged, but the gate accepted $COMMIT"
+            echo "the tag moved after the gate ran; re-run the gate (re-run this run) or cut a new tag"
+            exit 1; }
           # A draft first, so a half-uploaded release is never public. A draft left by
           # an earlier failed attempt was never published and is replaced.
           if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
             gh release delete "$GITHUB_REF_NAME" --yes
           fi
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --target "$COMMIT" \
             --title "Troubadour $GITHUB_REF_NAME" --notes-file notes.md dist/*
           # What GitHub now holds is what was verified.
           gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/published"
