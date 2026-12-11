@@ -174,61 +174,59 @@ MISSING_KNOB = "raise --missing-run-minutes / RELEASE_GATE_MISSING_RUN_MINUTES"
 # the Release workflow from the Actions tab selects the dry run and publishes
 # nothing, and a run cancelled by a later push to main has to be re-run for that
 # commit before this job will pass.
-RECOVERY = ("  next: make the checks above pass for this commit - re-run the run that failed or "
-            "was cancelled (gh run rerun <run id>), or start one for a commit that has none "
-            "(gh workflow run <the workflow file that blocker names> --ref <tag>) - then "
-            "re-run this job (gh run rerun <this run's id>). Re-running the Release workflow "
-            "from the Actions tab cannot do it: only a tag push runs the release job. See "
-            "CONTRIBUTING.md.")
-# The same next step in the summary's own words. The summary is where a refusal is
-# actually read - the log scrolls past - and `report()` appends it after the rows,
-# so in the rendered summary the `- **blocked**` rows sit *above* this paragraph:
-# "the blocked checks above" is the true direction in both channels (review round 8:
-# "below" pointed at the empty space under the last blocker).
-RECOVERY_SUMMARY = (
-    "**next:** make the blocked checks above pass for this commit - re-run the run "
-    "that failed or was cancelled (`gh run rerun <run id>`), or start one for a "
-    "commit that has none (`gh workflow run <the workflow file that blocker names> "
-    "--ref <tag>`) - then re-run this job (`gh run rerun <this run's id>`). "
-    "Re-running the Release workflow from the Actions tab cannot do it: only a "
-    "tag push runs the release job. See CONTRIBUTING.md.")
+#
+# One source string per message, rendered for both channels (review round 10):
+# the log prints `  next: body`, the job summary prints `**next:** body` with the
+# commands as code spans, so the two channels cannot drift into telling the
+# operator different things - the hand-maintained duplicate pairs here had
+# already drifted twice (round 8's "below"/"above", and "the checks" vs "the
+# blocked checks"). The body stays true in both channels: report() prints the
+# tail after the rows, so the rows sit above it in the log and the summary alike.
+def _tail(prefix: str, body: str, summary: bool) -> str:
+    """Render one message for the log (plain text, commands unquoted) or for the
+    job summary (markdown: bold prefix, commands in code spans)."""
+    text = body if summary else body.replace("`", "")
+    return f"**{prefix}:** {text}" if summary else f"  {prefix}: {text}"
+
+
+NEXT_BODY = ("make the blocking checks above pass for this commit - re-run the run "
+             "that failed or was cancelled (`gh run rerun <run id>`), or start one "
+             "for a commit that has none (`gh workflow run <the workflow file that "
+             "blocker names> --ref <tag>`) - then re-run this job (`gh run rerun "
+             "<this run's id>`). Re-running the Release workflow from the Actions "
+             "tab cannot do it: only a tag push runs the release job. See "
+             "CONTRIBUTING.md.")
 # The next step when what refused is not the commit but the gate: the required
-# workflow list, the workflow files the gate reads, the known-failures file. A re-run
-# cannot fix these - a tag push runs the `release.yml` committed to the tag, so the
-# same defect answers the same way every time (CONTRIBUTING.md, gate defects) - and
-# the only route out is to fix or revert the gate on `main` and cut a new tag. The
-# blocker text itself may already say so (a stale waiver names the new tag); this is
-# the tail, so the operator who reads only the last paragraph is sent the same way.
-RECOVERY_DEFECT = (
-    "  next: no re-run fixes this refusal - the blockers above are defects of the "
-    "gate's own inputs (the required workflow list, a workflow name two files "
-    "claim, the workflow files it reads, a job a workflow's own `if:` keeps off a "
-    "push, the known-failures file), not of the commit, and a tag push re-runs the "
-    "tag's own copy of the gate, so the same defect answers the same way. Fix the "
-    "gate on main (or revert the change that introduced the defect), bump the "
-    "version in pyproject.toml and CHANGELOG.md, and cut a new tag "
-    "(CONTRIBUTING.md, gate defects).")
-RECOVERY_SUMMARY_DEFECT = (
-    "**next:** no re-run fixes this refusal - the blockers above are defects of the "
-    "gate's own inputs (the required workflow list, a workflow name two files "
-    "claim, the workflow files it reads, a job a workflow's own `if:` keeps off a "
-    "push, the known-failures file), not of the commit, and a tag push re-runs the "
-    "tag's own copy of the gate, so the same defect answers the same way. Fix the "
-    "gate on main (or revert the change that introduced the defect), bump the "
-    "version in pyproject.toml and CHANGELOG.md, and cut a new tag "
-    "(CONTRIBUTING.md, gate defects).")
+# workflow list, the workflow files the gate reads, the known-failures file, or an
+# API read that refuses the gate's own inputs. A re-run cannot fix these - a tag
+# push runs the `release.yml` committed to the tag, so the same defect answers the
+# same way every time (CONTRIBUTING.md, gate defects) - and the only route out is
+# to fix or revert the gate on `main` and cut a new tag. The blocker text itself
+# may already say so (a stale waiver names the new tag); this is the tail, so the
+# operator who reads only the last paragraph is sent the same way.
+DEFECT_BODY = ("no re-run fixes this refusal - the blockers above are defects of "
+               "the gate's own inputs (the required workflow list, a workflow name "
+               "two files claim, the workflow files it reads, a job a workflow's own "
+               "`if:` keeps off a push, the known-failures file, or an API read that "
+               "answers 401, 404 or 422 for the --repo and --sha it was given), not "
+               "of the commit, and a tag push re-runs the tag's own copy of the "
+               "gate, so the same defect answers the same way. Fix the gate on main "
+               "(or revert the change that introduced the defect), bump the version "
+               "in pyproject.toml and CHANGELOG.md, and cut a new tag "
+               "(CONTRIBUTING.md, gate defects).")
 # When both kinds are present, the re-run route is still the one that gets the
 # commit-class blockers cleared, but the operator must also be told that part of
 # the list is not re-runnable, or following the first tail reproduces half the
 # refusal forever.
-RECOVERY_MIXED_NOTE = (
-    "  note: some of the blockers above are defects of the gate's own inputs, which "
-    "no re-run fixes - clear them by fixing or reverting the gate on main and cutting "
-    "a new tag (CONTRIBUTING.md, gate defects).")
-RECOVERY_SUMMARY_MIXED_NOTE = (
-    "**note:** some of the blockers above are defects of the gate's own inputs, which "
-    "no re-run fixes - clear them by fixing or reverting the gate on main and cutting "
-    "a new tag (CONTRIBUTING.md, gate defects).")
+MIXED_BODY = ("some of the blockers above are defects of the gate's own inputs, "
+              "which no re-run fixes - clear them by fixing or reverting the gate "
+              "on main and cutting a new tag (CONTRIBUTING.md, gate defects).")
+RECOVERY = _tail("next", NEXT_BODY, summary=False)
+RECOVERY_SUMMARY = _tail("next", NEXT_BODY, summary=True)
+RECOVERY_DEFECT = _tail("next", DEFECT_BODY, summary=False)
+RECOVERY_SUMMARY_DEFECT = _tail("next", DEFECT_BODY, summary=True)
+RECOVERY_MIXED_NOTE = _tail("note", MIXED_BODY, summary=False)
+RECOVERY_SUMMARY_MIXED_NOTE = _tail("note", MIXED_BODY, summary=True)
 
 # Where the required workflows' own files are, resolved from this script rather
 # than from the working directory, so the job check reads the repository's own
@@ -325,8 +323,17 @@ def describe(entry: dict, workflow: str, check_name: str) -> str:
 
 
 def evaluate(fetch, repo: str, sha: str, workflows: list[str],
-             allowances: list[dict], workflow_dir: str | None = None) -> Gate:
-    """One pass over the API: what is green, what is red, what is not known yet."""
+             allowances: list[dict], workflow_dir: str | None) -> Gate:
+    """One pass over the API: what is green, what is red, what is not known yet.
+
+    `workflow_dir` is where the job-coverage expectation lives, and it has no
+    default (review round 10): a caller that dropped it by omission would
+    silently turn off the one question the workflow files are read for - did
+    every job the workflow runs on a push actually report - and a green commit
+    would log the same verdict with coverage never asked. Pass `WORKFLOWS_DIR`
+    in every shipped path; pass `None` only to turn coverage off deliberately,
+    as the test fixtures that are not about coverage do.
+    """
     gate = Gate()
     used: set[tuple[str, str]] = set()
     try:
@@ -369,10 +376,25 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
                                 f"the destination, so the wait ends here")
             return gate
         if exc.permanent:
-            # permanent is PERMANENT_STATUS or a 403 that carried no rate-limit
-            # header, so the hint is chosen per status: a 422 for a commit GitHub
-            # has never heard of must not send the operator to audit a token.
-            gate.blocked.append(unreadable + " - waiting will not help; " + exc.hint)
+            # permanent is PERMANENT_STATUS (401/404/422) or a 403 that carried no
+            # rate-limit header, so the hint is chosen per status: a 422 for a
+            # commit GitHub has never heard of must not send the operator to audit
+            # a token. The two classes route differently (review round 10): in the
+            # release job every read names `--repo "$GITHUB_REPOSITORY"` and
+            # `--sha "$COMMIT"`, so a 401, 404 or 422 can only come from the
+            # gate's own inputs - the repository it was given, the commit it was
+            # given, or the token it carries - never from the commit's CI state,
+            # and it belongs with the other gate defects under the
+            # fix-or-revert-and-re-tag tail; the row above would otherwise send
+            # the operator to `gh run rerun` for a run that never answered. A 403
+            # with no header may be GitHub's secondary rate limit answering
+            # without one, so it stays a blocker of the commit that waiting can
+            # clear.
+            refusal = unreadable + " - waiting will not help; " + exc.hint
+            if exc.status in (401, 404, 422):
+                gate.defects.append(refusal)
+            else:
+                gate.blocked.append(refusal)
         elif exc.retry_after:
             gate.pending.append(unreadable + f" - GitHub is rate limiting this token; reading "
                                              f"again in {exc.retry_after:g}s")
@@ -523,7 +545,7 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
              wait_minutes: float, interval_s: float, sleep=time.sleep,
              clock=time.monotonic, say=print,
              missing_minutes: float = DEFAULT_MISSING_RUN_MINUTES,
-             workflow_dir: str | None = None) -> Gate:
+             *, workflow_dir: str | None) -> Gate:
     """Wait while the results are unfinished, then decide; a blocker, a defect of the
     gate's own inputs or a stale waiver refuses at once.
 
@@ -534,6 +556,10 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
 
     Every pass prints what is being waited for, so a release job that waits for an hour
     shows an hour of progress rather than a hang, and says what it found when it stops.
+
+    `workflow_dir` is keyword-only and has no default, so it cannot be dropped by
+    omission (review round 10): see evaluate()'s docstring for what passing `None`
+    turns off.
     """
     started = clock()
     deadline = started + wait_minutes * 60.0
@@ -545,7 +571,7 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
     polls = 0
     announced = False
     while True:
-        gate = evaluate(fetch, repo, sha, workflows, allowances, workflow_dir)
+        gate = evaluate(fetch, repo, sha, workflows, allowances, workflow_dir=workflow_dir)
         if gate.blocked or not gate.pending:
             return qualify_unwaited(gate)
         if gate.defects or gate.stale:

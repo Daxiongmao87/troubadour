@@ -225,7 +225,7 @@ def main() -> int:
              "reason": "quarantined while the flake is fixed", "issue": "#77"}
     out = io.StringIO()
     with redirect_stdout(out):
-        blocked = gate_mod.run_gate(failing, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET)
+        blocked = gate_mod.run_gate(failing, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET, workflow_dir=None)
     check("an accepted failing check publishes, said out loud",
           not blocked.blocked and any("accepted as a known failure" in a and "#77" in a
                                       for a in blocked.accepted), blocked.accepted or blocked.blocked)
@@ -233,7 +233,7 @@ def main() -> int:
     wrong = {**entry, "workflow": "Security"}
     out = io.StringIO()
     with redirect_stdout(out):
-        blocked = gate_mod.run_gate(failing, REPO, SHA, ["CI", "Security"], [wrong], 0, 0)
+        blocked = gate_mod.run_gate(failing, REPO, SHA, ["CI", "Security"], [wrong], 0, 0, workflow_dir=None)
     check("an entry for another workflow does not lift this one",
           blocked.blocked and not blocked.accepted, blocked.blocked)
 
@@ -244,7 +244,7 @@ def main() -> int:
     for reported in api.checks:
         if reported["check_suite"]["id"] == 110 and reported["name"] == "tests (no browser)":
             reported.update(status="in_progress", conclusion=None)
-    blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET)
+    blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET, workflow_dir=None)
     check("an unfinished job can never be accepted away",
           blocked.blocked and not blocked.accepted
           and any('CI: job "tests (no browser)" in_progress' in b for b in blocked.blocked),
@@ -262,7 +262,7 @@ def main() -> int:
     pair = [{**entry, "check": c, "workflow": w} for c, w in
             (("tests (no browser)", "CI"), ("static analysis", "Security"),
              ("static analysis", "CI"), ("tests (no browser)", "Security"))]
-    blocked = gate_mod.run_gate(both, REPO, SHA, ["CI", "Security"], pair, 0, 0, say=QUIET)
+    blocked = gate_mod.run_gate(both, REPO, SHA, ["CI", "Security"], pair, 0, 0, say=QUIET, workflow_dir=None)
     check("the same job name in two workflows is two decisions, both recorded and both used",
           not blocked.blocked and len(blocked.accepted) == 4 and not blocked.stale,
           (blocked.accepted, blocked.stale))
@@ -273,7 +273,7 @@ def main() -> int:
     half.runs[0].update(conclusion="failure")
     fail_job(half, 110, "tests (no browser)")
     blocked = gate_mod.run_gate(half, REPO, SHA, ["CI", "Security"],
-                                [entry, {**entry, "workflow": "Security"}], 0, 0, say=QUIET)
+                                [entry, {**entry, "workflow": "Security"}], 0, 0, say=QUIET, workflow_dir=None)
     check("an allowance scoped to another workflow is reported as stale, by name",
           any("Security" in stale and "remove it" in stale for stale in blocked.stale),
           blocked.stale)
@@ -281,7 +281,7 @@ def main() -> int:
     # A missing `workflow` is a wildcard smuggled in through a key, so an entry that
     # skips it lifts nothing at all - even handed straight to the gate.
     unnamed = {k: v for k, v in entry.items() if k != "workflow"}
-    blocked = gate_mod.run_gate(failing, REPO, SHA, ["CI", "Security"], [unnamed], 0, 0, say=QUIET)
+    blocked = gate_mod.run_gate(failing, REPO, SHA, ["CI", "Security"], [unnamed], 0, 0, say=QUIET, workflow_dir=None)
     check("an entry with no workflow waives nothing, so the hole cannot be reached at all",
           blocked.blocked and not blocked.accepted, (blocked.blocked, blocked.accepted))
 
@@ -290,14 +290,14 @@ def main() -> int:
     for reported in api.checks:
         if reported["check_suite"]["id"] == 110 and reported["name"] == "tests (no browser)":
             reported.update(conclusion="cancelled")
-    blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET)
+    blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET, workflow_dir=None)
     check("a cancelled job cannot be accepted away either",
           blocked.blocked and not blocked.accepted, blocked.blocked)
 
     api = green_api()
     api.runs[0].update(conclusion="failure")
     api.checks = [c for c in api.checks if c["check_suite"]["id"] != 110]
-    blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET)
+    blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET, workflow_dir=None)
     check("a failed run whose jobs cannot be seen is refused, never accepted",
           blocked.blocked and any("named no failing job" in b for b in blocked.blocked), blocked.blocked)
 
@@ -314,7 +314,7 @@ def main() -> int:
           out.strip()[-300:])
     check("and the stale entry is named in the job summary as a blocker",
           "**blocked** the known-failures file still accepts CI job" in summary, summary[-300:])
-    blocked = gate_mod.run_gate(green_api(), REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET)
+    blocked = gate_mod.run_gate(green_api(), REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET, workflow_dir=None)
     check("an allowance that matches nothing is said out loud, not passed over",
           any("remove it" in stale for stale in blocked.stale), blocked.stale)
 
@@ -323,7 +323,7 @@ def main() -> int:
     code, out, _ = verdict(api, [])
     check("an unreadable API is a refusal, not a pass",
           code == 1 and "could not be read" in out, out.strip())
-    blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET)
+    blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET, workflow_dir=None)
     check("the known-failures list cannot waive an unreadable API",
           blocked.blocked and not blocked.accepted, blocked.blocked)
 
@@ -339,7 +339,7 @@ def main() -> int:
     clock = Clock()
     api = green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=403)
     blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                                sleep=clock.sleep, clock=clock.now, say=QUIET)
+                                sleep=clock.sleep, clock=clock.now, say=QUIET, workflow_dir=None)
     check("a read the token is not allowed to make refuses at once, not after an hour",
           blocked.blocked and not clock.slept and "actions:read" in blocked.blocked[0],
           (blocked.blocked[:1], clock.slept))
@@ -687,6 +687,20 @@ def main() -> int:
     check("only a 403 that carries no rate-limit header is told to check the token",
           code == 1 and "actions:read" in out and "no such repository" not in out,
           out.strip()[-260:])
+    # The routing follows the cause (review round 10): a 401, 404 or 422 on a read
+    # of `--repo "$GITHUB_REPOSITORY"` for `--sha "$COMMIT"` can only come from
+    # the gate's own inputs, so it refuses with the defect tail instead of sending
+    # the operator to `gh run rerun` for a run that never answered; a headerless
+    # 403 may be GitHub's secondary rate limit, so it stays a blocker of the
+    # commit with the re-run route.
+    code, out, _ = verdict(green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=404))
+    check("a 404 refusal routes to the defect tail, not the re-run one",
+          code == 1 and "no re-run fixes this refusal" in out
+          and "gh run rerun" not in out, out.strip()[-300:])
+    code, out, _ = verdict(green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=403))
+    check("while a headerless 403 is still a blocker of the commit, re-run route and all",
+          code == 1 and "no re-run fixes" not in out and "gh run rerun" in out,
+          out.strip()[-300:])
 
     # GitHub answers a secondary rate limit with 403 and no headers sometimes, and
     # its guidance is then to wait at least a minute and retry.

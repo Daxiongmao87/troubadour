@@ -334,7 +334,7 @@ def main() -> int:
     code, out, summary = verdict(api)
     check("the job summary carries the next step too, aimed at the summary's own layout",
           code == 1 and "**next:**" in summary
-          and "the blocked checks above" in summary
+          and "the blocking checks above" in summary
           and "gh run rerun" in summary, summary[-300:])
     check("and the direction it names is the one the summary renders: the blocked "
           "rows above the next-step paragraph",
@@ -431,7 +431,7 @@ def main() -> int:
     fail_job(commit_api, 110, "tests (no browser)")
     code, out, summary = verdict(commit_api)
     check("a refusal of the commit alone still offers the re-run route",
-          code == 1 and "next: make the checks above pass for this commit" in out
+          code == 1 and "next: make the blocking checks above pass for this commit" in out
           and "gh run rerun" in out and "no re-run fixes" not in out, out.strip()[-400:])
     api = green_api()
     api.runs[0].update(conclusion="failure")
@@ -440,7 +440,7 @@ def main() -> int:
     check("and a mixed refusal offers the re-run route plus the note that part of the "
           "list is not re-runnable, in both channels",
           code == 1
-          and "next: make the checks above pass for this commit" in out
+          and "next: make the blocking checks above pass for this commit" in out
           and "note: some of the blockers above are defects" in out
           and "**note:**" in summary, (out.strip()[-400:], summary[-300:]))
 

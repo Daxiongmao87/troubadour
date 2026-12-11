@@ -164,7 +164,7 @@ def main() -> int:
     api = green_api()
     fail_job(api, 110, "tests (no browser)")     # CI refuses at once
     api.runs[1]["status"] = "queued"             # Security was never read to an answer
-    g = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 0, 0, say=QUIET)
+    g = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 0, 0, say=QUIET, workflow_dir=None)
     check("when a blocker ends the first poll, the unfinished row beside it is marked not "
           "waited on, not never started, and the blocker itself is not",
           bool(g.blocked) and any("not waited on" in p for p in g.pending)
@@ -176,7 +176,7 @@ def main() -> int:
     api.runs = [api.runs[0]]                     # Security never reported at all
     api.runs[0]["status"] = "in_progress"        # CI going
     g = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 0, 0,
-                          missing_minutes=0, say=QUIET)
+                          missing_minutes=0, say=QUIET, workflow_dir=None)
     check("when the short missing-run bound fires, the absent row refuses with its bound while "
           "the still-running row is kept but marked not waited on",
           any("not waited on" in p for p in g.pending)
