@@ -279,6 +279,22 @@ def main() -> int:
     check("a workflow whose name is quoted locally still matches the name the API reports",
           found is not None and gate_mod.push_jobs(found[1]) == ["lint"], found)
 
+    # Review round 13: a YAML inline comment on the workflow's own `name:` is a
+    # second spelling of the same trap - the raw-line comparison read
+    # `name: CI  # gates main` as a name the API never reports, so job coverage
+    # and --lint-required would refuse every tag over one comment character.
+    cdir = TMP / f"commented-workflows-{next(SUMMARY_IDS)}"
+    cdir.mkdir()
+    (cdir / "ci.yml").write_text("name: CI  # gates main\njobs:\n  lint:\n    name: lint\n")
+    found = gate_mod._workflow_file(str(cdir), "CI")
+    check("a workflow `name:` carrying an inline comment still matches the name "
+          "GitHub reports, so a comment cannot refuse every tag",
+          found is not None and gate_mod.push_jobs(found[1]) == ["lint"], found)
+    check("and name_claims reads the same value, so the collision check sees the "
+          "name the lookup matches",
+          gate_mod.name_claims(str(cdir)) == {"CI": ["ci.yml"]},
+          gate_mod.name_claims(str(cdir)))
+
     result = gate_mod.run_gate(green_api(), REPO, SHA, ["CI", "Security"], [], 0, 1,
                                say=QUIET, workflow_dir=str(TMP / "no-such-workflows"))
     check("an unreadable workflows directory blocks a green commit instead of noting it",
@@ -734,6 +750,31 @@ def main() -> int:
               "line split (fullmatch, like release_gate_list.issue_ok)",
               code == 2 and "BAD INPUT" in out.getvalue(),
               out.getvalue().strip()[:160])
+
+    check("a job `if:` comparing github.event_name against an event other than "
+          "push or pull_request is refused by the parser as an unreadable shape, "
+          "at the pull request that introduces it: this reader judges any other "
+          "event comparison as running on a push, so a schedule-only job would "
+          "otherwise be expected on every tag and refuse each release",
+          any("schedule" in pr
+              for pr in gate_mod.push_job_problems(
+                  ["jobs:", "  lint:",
+                   "    if: github.event_name == 'schedule'"]))
+          and any("workflow_dispatch" in pr
+                  for pr in gate_mod.push_job_problems(
+                      ["jobs:", "  lint:", "    if: github.event_name == \"workflow_dispatch\""]))
+          and gate_mod.push_job_problems(
+                  ["jobs:", "  lint:",
+                   "    if: github.event_name == 'push'"]) == []
+          and gate_mod.push_job_problems(
+                  ["jobs:", "  lint:",
+                   "    if: github.event_name != 'pull_request'"]) == []
+          and gate_mod.push_job_problems(
+                  ["jobs:", "  lint:",
+                   "    if: github.event_name == 'pull_request' "
+                   "&& !github.event.repository.private"]) == [],
+          gate_mod.push_job_problems(["jobs:", "  lint:",
+                                      "    if: github.event_name == 'schedule'"]))
 
     check("a folded or block job `if:` is refused by the parser as an unreadable "
           "shape, at the pull request that introduces it, instead of being "

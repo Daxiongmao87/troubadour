@@ -282,12 +282,21 @@ def main() -> int:
     # gate's one-line reader cannot judge, and `push_job_problems` refuses it at
     # release time; pinning it here moves the catch to the pull request that
     # introduces it (review round 12).
+    import release_gate_jobs
     for path in (ROOT / ".github" / "workflows" / "ci.yml",
                  ROOT / ".github" / "workflows" / "security.yml"):
         bad = [ln.strip() for ln in path.read_text().splitlines()
                if re.match(r"^    if:\s*[>|]", ln)]
         check(f"{path.name} keeps every job-level `if:` a single line the gate can read",
               not bad, bad)
+        # Same fail-closed rule, one step earlier (review round 13): a job `if:`
+        # comparing github.event_name against an event other than push or
+        # pull_request is one this reader judges the wrong way round, so the
+        # shape dies here - on the pull request that introduces it - instead of
+        # refusing every later tag.
+        problems = release_gate_jobs.push_job_problems(path.read_text().splitlines())
+        check(f"{path.name} declares no job `if:` this reader judges wrongly",
+              not problems, problems)
 
     action = ACTION.read_text()
     check("the shared action builds with release_artifacts.py and verifies the sums and archive",

@@ -40,11 +40,15 @@ def _workflow_file(directory: str, workflow: str) -> tuple[str, list[str]] | Non
             continue
         for line in lines:
             # The workflow's own `name:` is at column 0; a job's `name:` is
-            # indented, and YAML allows the quotes the API does not echo back.
+            # indented, and YAML allows the quotes and inline comments the
+            # API does not echo back.
             # Comparing the raw line to `name: <workflow>` let one quote
-            # character (`name: "CI"`) make the API's name unresolvable locally,
-            # which used to switch the job-coverage check off behind one `"` .
-            if line.startswith("name:") and line[len("name:"):].strip().strip("\"'") == workflow:
+            # character (`name: "CI"`) or one trailing comment (`name: CI  #
+            # gates main`) make the API's name unresolvable locally, which
+            # used to switch the job-coverage check off behind a single
+            # character (review round 8 for the quote, round 13 for the
+            # comment - now both go through the same `_name_value`).
+            if line.startswith("name:") and _name_value(line[len("name:"):]) == workflow:
                 return path, lines
     return None
 
@@ -67,7 +71,11 @@ def push_jobs(lines: list[str]) -> list[str]:
     with no `name:` of its own is expected under its key - GitHub reports a job
     under the name the workflow gives it, and a job that declares none is reported
     under its key, so a block without `name:` must not drop out of the expectation
-    silently. `defaults:` under `jobs:` is a settings block, not a job. Shapes this
+    silently, so every indent-2 key under `jobs:` is read as a job id,
+    including one named `defaults`: Actions has workflow-level and
+    job-level `defaults`, not a `jobs.defaults` settings block (review
+    round 13), and a keyless job the parser dropped is the silent waiver
+    this check exists to catch. Shapes this
     parser cannot read at all are `push_job_problems`' business, and a refusal.
 
     Only a single-line `    if: ` is read as a job condition, and a folded or
@@ -102,7 +110,7 @@ def push_jobs(lines: list[str]) -> list[str]:
         indent = len(line) - len(line.lstrip())
         if indent == 2:
             match = re.match(r"^  ([A-Za-z0-9_-]+):", line.rstrip())
-            if match and match.group(1) != "defaults":
+            if match:
                 flush()
                 key = match.group(1)
         elif indent == 4 and line.startswith("    name: "):
@@ -130,7 +138,9 @@ def push_job_problems(lines: list[str]) -> list[str]:
     its condition lives on lines below and cannot be read in one line, so the job
     stays in the expectation while the run may conclude `success` without ever
     executing it - a refusal discovered at release time instead of at the pull
-    request that introduced it (review round 12). `job_gaps` turns one of these
+    request that introduced it (review round 12), and a job `if:` comparing
+    `github.event_name` against an event other than `push` or `pull_request`
+    joins the same rule (review round 13). `job_gaps` turns one of these
     problems into a refusal.
     """
     problems: list[str] = []
@@ -153,6 +163,23 @@ def push_job_problems(lines: list[str]) -> list[str]:
                 problems.append(f"{line.strip()!r} is a job `if:` in a folded or block "
                                 f"scalar, which this reader cannot judge; keep push "
                                 f"conditions single-line")
+            # A comparison against an event other than push or pull_request
+            # is one this reader judges the wrong way round: `if: github.
+            # event_name == 'schedule'` is read as running on a push, so the
+            # job stays in the expectation on every tag, reports skipped,
+            # and each release refuses as a gate defect (review round 13) -
+            # a fix is only cheap if the shape dies here, on the pull
+            # request that introduces it.
+            for event in re.findall(
+                    r"github\.event_name\s*(?:==|!=)\s*['\"]?([A-Za-z_]+)", line):
+                if event not in ("push", "pull_request"):
+                    problems.append(
+                        f"job `if:` compares github.event_name against {event!r}, "
+                        f"which is neither `push` nor `pull_request`: this reader "
+                        f"judges any other event comparison as running on a push, "
+                        f"so the expectation would be wrong; compare only `push` "
+                        f"and `pull_request`, or leave the job out of a required "
+                        f"workflow")
     return problems
 
 
@@ -340,9 +367,11 @@ def name_claims(directory: str | None) -> dict[str, list[str]]:
         for line in lines:
             # The workflow's own `name:` is at column 0, and a file declares
             # exactly one; a job's `name:` is indented and does not claim the
-            # workflow. The quotes the API does not echo back are stripped, the
-            # same way `_workflow_file` strips them.
+            # workflow. The quotes and inline comments the API does not
+            # echo back are stripped, through the same `_name_value` that
+            # `_workflow_file` resolves with (review round 13), so the
+            # collision check reads exactly the name the lookup matches.
             if line.startswith("name:"):
-                claims.setdefault(line[len("name:"):].strip().strip("\"'"), []).append(fname)
+                claims.setdefault(_name_value(line[len("name:"):]), []).append(fname)
                 break
     return claims

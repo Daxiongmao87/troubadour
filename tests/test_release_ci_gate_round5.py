@@ -44,7 +44,8 @@ What it pins, and why each one was a hole:
 * the gate really puts the runner's token on the wire as a Bearer header,
   observed at the stand-in rather than inferred from the script's spelling;
 * `push_jobs` closes a block at a second `name:` instead of overwriting the job
-  before it, and reads `defaults:` and a trailing comment as what they are.
+  before it, and reads a trailing comment as what it is while treating every
+  indent-2 key under `jobs:` - including one named `defaults` - as a job id.
 
 Standard library only, and no network: the same fake fetch and local stand-in
 API as the main suite.
@@ -266,9 +267,12 @@ def main() -> int:
           gate_mod.push_jobs(["jobs:", "  a:", "    name: first",
                               "    name: second"]) == ["first", "second"],
           gate_mod.push_jobs(["jobs:", "  a:", "    name: first", "    name: second"]))
-    check("a `defaults:` settings block under `jobs:` is not read as a job",
+    check("every indent-2 key under `jobs:` is a job id, including one named "
+          "`defaults` (review round 13: Actions has workflow-level and job-level "
+          "`defaults`, not a `jobs.defaults` settings block, and a keyless job "
+          "the parser dropped is the silent waiver this check exists to catch)",
           gate_mod.push_jobs(["jobs:", "  defaults:", "    run:", "      shell: bash",
-                              "  lint:", "    name: lint"]) == ["lint"],
+                              "  lint:", "    name: lint"]) == ["defaults", "lint"],
           gate_mod.push_jobs(["jobs:", "  defaults:", "    run:", "      shell: bash",
                               "  lint:", "    name: lint"]))
     check("a job key with a trailing comment is still a job key",
