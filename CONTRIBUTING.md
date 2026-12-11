@@ -107,7 +107,11 @@ each Bandit finding (test id, file and code line, not line number) with
 A suite main fails must also pass at least as many checks as it does on main, so a suite that
 stops early cannot hide failures. A pull request that fixes a failure removes its entry; the
 job prints what to remove. Once the file is empty, require `CI ok` and `static analysis` in
-`.github/rulesets/main.json` and drop this job.
+`.github/rulesets/main.json` and drop this job. The release gate judges `CI` as `CI` reports it,
+baseline included: while `CI no new failures` carries main's known reds, a tag on a commit whose
+baseline gate concludes `success` may publish, and emptying the baseline is what makes `CI`
+strictly red for them - the gate refuses what the required workflow refuses, not a private second
+opinion of which suites failed.
 
 **What must be green to publish.** A `v*` tag is published only after `scripts/release_ci_gate.py`
 says the tagged commit may be released. It reads the workflow runs of that exact SHA - never a
@@ -165,8 +169,9 @@ as never having run. Both print every read - what is still unfinished, what is l
 and the flag and environment variable that move the bound - so a release job that waits shows
 progress instead of looking hung, and both refuse with the bound that fired named in the message
 and in the job summary. A defect of the gate's own inputs - a workflow file the lookup cannot
-resolve, a required name two files claim, a waiver that matches nothing - refuses at once beside
-the unfinished rows rather than being waited out: it is a settled fact no re-read of the same
+resolve, a required name two files claim, a waiver that matches nothing, or an API read that
+answers `401`, `404` or `422` for the repository and commit the workflow itself named - refuses
+at once beside the unfinished rows rather than being waited out: it is a settled fact no re-read of the same
 commit changes, and holding a release job (a fast-tracked security patch included) for an hour
 on a refusal no re-run clears serves nobody. A row the gate stopped reading before it had an answer for - unfinished
 runs beside a refusal the other rows already settled - is printed marked `(not waited on: ...)`,
@@ -178,7 +183,12 @@ long as GitHub asked. Only what cannot fix itself - `401`, `404`, `422`, and a `
 rate-limit header and saying nothing about a rate limit - refuses at once, and each names its own
 cause: a `401` and a bare `403` say to check the token, a `404` says the repository or commit is
 not there and a `422` says GitHub refused the request as malformed. A busy API is never reported
-to whoever is releasing as a token bug, and a typo'd `--repo` never sends them to audit one.
+to whoever is releasing as a token bug, and a typo'd `--repo` never sends them to audit one. The
+routing follows the cause: a `401`, `404` or `422` can only come from the gate's own inputs - the
+repository, the commit or the token the workflow gave the gate - so it refuses with the other
+gate defects and the tail says fix or revert the gate and cut a new tag, not re-run a run that
+never answered; a bare `403` may be a secondary rate limit, so it stays a blocker of the commit
+that the re-run route can clear.
 The API root itself (`--api-base`, `$GITHUB_API_URL`) is checked before the runner's token is
 attached to it and again at every redirect: https only, or plain http to a loopback host.
 
