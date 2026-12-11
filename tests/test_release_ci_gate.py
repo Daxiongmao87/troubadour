@@ -44,7 +44,7 @@ from contextlib import redirect_stdout
 from _releasegate_kit import (  # noqa: F401
     AppearsAfter, Clock, FakeAPI, GoingGreen, OTHER, QUIET, REPO, RESULTS, ROOT,
     RedirectHandler, RUNNER_BEFORE, RUNNER_OWNED, SHA, SUMMARY_IDS, TMP,
-    ThreadingHTTPServer, check, cli, private_summary,
+    ThreadingHTTPServer, check, check_expectations_pinned, cli, private_summary,
     fail_job, gate_command, green_api, job, serve, suite_jobs, verdict, wf_run,
     write_list,
 )
@@ -902,12 +902,10 @@ def main() -> int:
     code, out, _ = verdict(api)
     check("a required job that never reported at all refuses too",
           code == 1 and 'job "dependencies" never reported' in out, out.strip()[-300:])
-    check("the expectation is read from the workflow's own file, not a second list",
-          gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.yml")
-                             .read_text().splitlines())
-          == ["secrets", "dependencies", "static analysis"],
-          gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.yml")
-                             .read_text().splitlines()))
+    # The expectation comes from the workflow's own file; the lists it yields are
+    # pinned as literals in the kit (review round 10), so a parser regression that
+    # drops a job fails here and not only in the parser's own unit checks.
+    check_expectations_pinned()
     check("a job whose own `if:` keeps it off a push is not expected",
           "dependency review" not in gate_mod.push_jobs(
               (ROOT / ".github" / "workflows" / "security.yml").read_text().splitlines()))

@@ -47,6 +47,7 @@ from contextlib import redirect_stdout
 
 from _releasegate_kit import (  # noqa: F401
     QUIET, REPO, RESULTS, ROOT, SHA, SUMMARY_IDS, TMP, RedirectHandler,
+    check_expectations_pinned,
     ThreadingHTTPServer, check, cli, fail_job, gate_command, green_api, job,
     suite_jobs, verdict, wf_run, write_list,
     Clock, FakeAPI, GoingGreen,
@@ -255,13 +256,11 @@ def main() -> int:
     check("push_jobs expects the job guarded to run off a pull request, the OR-ed one, "
           "and the unguarded one, and not the pull-request-only one",
           syn == ["a", "c", "d"], syn)
-    check("and the real Security workflow reads the same as before: its `if:` with a "
-          "negated repository.private is still pull-request-only",
-          gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.yml")
-                             .read_text().splitlines())
-          == ["secrets", "dependencies", "static analysis"],
-          gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.yml")
-                             .read_text().splitlines()))
+    # Both required workflows' push-job lists, pinned once in the kit beside the
+    # parser that derives them (review round 10) rather than as a literal here
+    # and another there: adding a job to a required workflow now means editing
+    # one pair of literals, not widening duplicated copies.
+    check_expectations_pinned()
 
     # --- a workflow file the local lookup cannot resolve blocks ---------------
     qdir = TMP / f"quoted-workflows-{next(SUMMARY_IDS)}"

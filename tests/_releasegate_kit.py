@@ -218,6 +218,29 @@ CI_JOBS = gate_mod.push_jobs((ROOT / ".github" / "workflows" / "ci.yml")
 SECURITY_JOBS = gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.yml")
                                    .read_text().splitlines())
 
+# The two lists above, pinned as literals beside the parser that derives them
+# (review round 10). The fixture and the expectation are built from the same
+# `push_jobs()` call, so a parser regression that silently drops a job shrinks
+# both together and every coverage check stays green while the gate asks about
+# fewer jobs than ci.yml actually runs. These literals exist nowhere else, and
+# `check_expectations_pinned()` - which the suites call from their fast path -
+# fails in `tests (no browser)` when either list drifts, in either direction.
+EXPECTED_CI_PUSH_JOBS = ["lint", "docs", "tests (no browser)", "tests (browser)",
+                         "CI ok", "CI no new failures"]
+EXPECTED_SECURITY_PUSH_JOBS = ["secrets", "dependencies", "static analysis"]
+
+
+def check_expectations_pinned() -> None:
+    """Both required workflows' push-job expectations, against the literals above.
+    Call once per suite; the results land in this kit's RESULTS, which every
+    suite reports in its own TOTAL."""
+    check("the jobs ci.yml runs on a push are the six every tag is held to, pinned "
+          "as a literal beside the parser that derives them",
+          CI_JOBS == EXPECTED_CI_PUSH_JOBS, CI_JOBS)
+    check("and security.yml's three likewise, so neither fixture expectation can "
+          "shrink with the parser",
+          SECURITY_JOBS == EXPECTED_SECURITY_PUSH_JOBS, SECURITY_JOBS)
+
 
 def suite_jobs(suite, workflow="CI"):
     """The check runs one workflow's run reports, job names and all."""
