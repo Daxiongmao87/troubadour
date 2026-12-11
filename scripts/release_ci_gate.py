@@ -989,8 +989,7 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
                       args.repo, args.sha, workflows)
     except Exception as exc:  # not SystemExit/KeyboardInterrupt: those propagate
         return bad_input(f"the gate failed before it reached a verdict "
-                         f"({type(exc).__name__}: {exc}); nothing was published, and this "
-                         f"is a defect of the gate, not a verdict on the commit "
+                         f"({type(exc).__name__}: {exc}); nothing was published "
                          f"(CONTRIBUTING.md, gate defects)", label="the gate failed",
                          heading="Release gate failure")
 
