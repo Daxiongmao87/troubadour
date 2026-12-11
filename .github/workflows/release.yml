@@ -10,6 +10,13 @@ on:
       - .github/workflows/release.yml
       - .github/actions/release-build/**
       - .github/workflows/ci.yml
+      - .github/release-known-failures.json
+      - scripts/release_ci_gate.py
+      - scripts/release_gate_api.py
+      - scripts/release_gate_jobs.py
+      - scripts/release_gate_list.py
+      - scripts/release_gate_report.py
+      - tests/_releasegate_kit.py
       - scripts/release_artifacts.py
       - requirements.txt
       - pyproject.toml
@@ -19,11 +26,14 @@ on:
 permissions: {}
 
 env:
-  # The check that must have succeeded on the tagged commit: CI's
-  # no-new-failures gate (issue #83), which rolls up lint, docs, the tests and
-  # Bandit. Once main is green its baseline is empty and it fails on any
-  # failure. Both jobs refuse a name that ci.yml no longer defines.
-  REQUIRED_CHECK: CI no new failures
+  # The workflows that must have succeeded on the tagged commit before anything
+  # is published (#76). CI is lint, docs, the suites and the no-new-failures
+  # gate; Security is the secret scan, pip-audit and Bandit. Between them they
+  # are what gates a merge to main, and a release that skipped them would be
+  # handed to every instance by the updater (#43). A tag release refuses a name
+  # no workflow in this repository defines, so a rename cannot silently stop
+  # gating.
+  REQUIRED_WORKFLOWS: CI,Security
 
 jobs:
   dry-run:
@@ -36,14 +46,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: What a release from here would be
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)"
           echo "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "pyproject.toml version '$version' is not X.Y.Z"; exit 1; }
           grep -q '^## \[Unreleased\]' CHANGELOG.md || { echo "CHANGELOG.md has no [Unreleased] section"; exit 1; }
           awk 'index($0, "## [Unreleased]") == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
-          git show HEAD:.github/workflows/ci.yml | grep -qF "name: $REQUIRED_CHECK" \
-            || { echo "::error::ci.yml defines no job named '$REQUIRED_CHECK'; update REQUIRED_CHECK in release.yml"; exit 1; }
+          # A required workflow nothing reports would hold a real release until
+          # the gate's wait ran out; say so here instead. `--lint-required` parses
+          # the names with the gate's own parser - a workflow name may hold
+          # spaces, and a comma is the only separator - resolves each name through
+          # the gate's own workflow lookup and refuses a list that names nothing,
+          # all in one pass: no shell split and no shell grep here, so a quoted
+          # `name:` or a `.yaml` extension cannot make the dry run disagree with
+          # the gate it stands in for.
+          python3 scripts/release_ci_gate.py --workflows "$REQUIRED_WORKFLOWS" --lint-required
+          # The escape hatch a tag release would honour, checked here where a
+          # pull request can still fix it.
+          python3 scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json
           commit="$(git rev-parse HEAD)"
           {
             echo "VERSION=$version"
@@ -51,7 +74,11 @@ jobs:
           } >> "$GITHUB_ENV"
           # A tag release also checks the tag, the changelog section, that the
           # commit is on main and that CI passed on it; none of those apply here.
-          echo "Dry run of $version from $commit: nothing is tagged or published." >> "$GITHUB_STEP_SUMMARY"
+          # The prose form, not the machine format: `CI,Security` renders as one
+          # workflow called "CI,Security", which is also how the gate parses
+          # that value (review round 9). The env value stays authoritative for
+          # --workflows above.
+          echo "Dry run of $version from $commit: nothing is tagged or published; a tag also needs ${REQUIRED_WORKFLOWS//,/, } green on that commit." >> "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/release-build
         with:
           version: ${{ env.VERSION }}
@@ -66,58 +93,113 @@ jobs:
           path: dist/
           retention-days: 7
 
-  github-release:
-    name: GitHub release
+  # The gate is its own job so the credential that leaves the runner is the only
+  # read-only one: this job's outbound request is the gate's API read, and its
+  # token holds the two reads the gate needs plus the checkout that supplies the
+  # tag's own known-failures list. The write a release needs belongs to the job
+  # below, which needs nothing else - so a misconfigured or substituted API root
+  # cannot cost a release-writing token (review round 12).
+  gate:
+    name: Release gate
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    # Most of this is waiting for CI on the tagged commit (below).
     permissions:
-      contents: write
-      checks: read  # the tagged commit's CI result
+      contents: read   # the checkout: the tag's own release-known-failures.json
+      actions: read   # the workflow runs of the tagged commit
+      checks: read    # the jobs inside them, to name what failed
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.main.outputs.commit }}
+      notes: ${{ steps.tag.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0  # main's history, to check the tag is on it
           persist-credentials: false
       - name: The tag, the manifest and the changelog agree
+        id: tag
         run: |
           version="${GITHUB_REF_NAME#v}"
           manifest="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)"
           test "$version" = "$manifest" || { echo "tag $GITHUB_REF_NAME but pyproject.toml says $manifest"; exit 1; }
           awk -v v="$version" 'index($0, "## [" v "]") == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          # A unique runtime delimiter, not a fixed one: the value comes from
+          # CHANGELOG.md, and GitHub's guidance is that the delimiter must not
+          # occur on a line by itself in the value - a changelog section
+          # containing a fixed delimiter would end the output early and the
+          # lines after it would be read as further output assignments.
+          delim="GATE_NOTES_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          {
+            echo "version=$version"
+            echo "notes<<$delim"
+            cat notes.md
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
       - name: The tagged commit is on main
+        id: main
         run: |
           commit="$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
           git merge-base --is-ancestor "$commit" origin/main || { echo "$commit is not on main"; exit 1; }
-          echo "COMMIT=$commit" >> "$GITHUB_ENV"
-      - name: CI passed on the tagged commit
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: CI and Security passed on the tagged commit
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # The accepted failures as the tagged commit itself defines them: the
+          # checkout is the tag, so a tag cannot borrow an allowance added later.
+          KNOWN_FAILURES: ${{ github.workspace }}/.github/release-known-failures.json
+          COMMIT: ${{ steps.main.outputs.commit }}
         run: |
-          # A check ci.yml no longer defines would never report: say so now
-          # rather than wait out the loop.
-          git show "$COMMIT:.github/workflows/ci.yml" | grep -qF "name: $REQUIRED_CHECK" \
-            || { echo "::error::ci.yml at $COMMIT defines no job named '$REQUIRED_CHECK'; update REQUIRED_CHECK"; exit 1; }
-          # Waits while CI is still running (the tag can follow its merge closely),
-          # and refuses anything but success: failed, cancelled or never run.
-          for _ in $(seq 1 100); do
-            if ! run="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$COMMIT/check-runs" \
-              -f check_name="$REQUIRED_CHECK" -f filter=latest --jq '.check_runs[0] // {} | "\(.status // "none") \(.conclusion // "")"')"; then
-              echo "could not read the check runs; trying again"
-              sleep 30
-              continue
-            fi
-            echo "$REQUIRED_CHECK: $run"
-            case "$run" in
-              "completed success") exit 0 ;;
-              completed*) echo "::error::$REQUIRED_CHECK did not succeed on $COMMIT"; exit 1 ;;
-            esac
-            sleep 30
-          done
-          echo "::error::$REQUIRED_CHECK has no result on $COMMIT; re-run this workflow once CI has finished"
-          exit 1
+          set -euo pipefail
+          # Refuses unless the required workflows succeeded for $COMMIT alone -
+          # not for main's head or a later commit - and refuses a run that is
+          # missing, queued, in progress, cancelled or skipped too. It waits on
+          # two bounds, because the two waits are different: a run that is going
+          # may take as long as CI takes (--wait-minutes, and a tag can follow
+          # its merge by minutes), while a workflow that has reported nothing at
+          # all is a matter of seconds or nothing (--missing-run-minutes), so it
+          # is not worth an hour of a release job. Both print what they are
+          # waiting for on every read, and both refuse with the bound that fired
+          # named. Every blocker is printed with the workflow and the job it
+          # names, and put in the job summary by the gate itself.
+          # scripts/release_ci_gate.py is the whole rule, and
+          # tests/test_release_ci_gate.py says so.
+          python3 scripts/release_ci_gate.py \
+            --repo "$GITHUB_REPOSITORY" --sha "$COMMIT" \
+            --workflows "$REQUIRED_WORKFLOWS" --known-failures "$KNOWN_FAILURES"
+
+  github-release:
+    name: GitHub release
+    needs: gate
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    # Publishing is the only write in this workflow, and it is the only grant
+    # this job holds: the gate above ran on a read-only token, and the artifact
+    # below is built and verified from the commit the gate accepted.
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      COMMIT: ${{ needs.gate.outputs.commit }}
+      NOTES: ${{ needs.gate.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The gated commit, not whatever the tag name resolves to when this
+          # job starts: between the gate returning and here, the tag can be
+          # force-pushed, and a build from a moved tag is a build of a commit
+          # no one audited (the step below re-checks the ref regardless).
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+      - name: The changelog section the gate verified
+        run: |
+          # The section the gate accepted, re-created from its output rather than
+          # re-read: what is published is the changelog section the gate saw.
+          test -n "$NOTES" || { echo "the gate verified no changelog section"; exit 1; }
+          printf '%s\n' "$NOTES" > notes.md
       - uses: ./.github/actions/release-build
         with:
           version: ${{ env.VERSION }}
@@ -126,12 +208,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The tag is a mutable ref: it can be force-pushed while the gate
+          # waited (up to an hour) or after it returned, so resolving the name
+          # again here could hand the publication to a commit the gate never
+          # saw. Re-read the tag's current remote target - dereferencing an
+          # annotated tag to the commit it points at - and refuse unless it is
+          # the commit the gate accepted; `--target` below then pins the
+          # release to that SHA instead of to whatever the ref resolves to.
+          ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
+          tagged="$(echo "$ref_json" | jq -r .object.sha)"
+          if [ "$(echo "$ref_json" | jq -r .object.type)" = tag ]; then
+            tagged="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tagged" --jq .object.sha)"
+          fi
+          test "$tagged" = "$COMMIT" || {
+            echo "tag $GITHUB_REF_NAME now points at $tagged, but the gate accepted $COMMIT"
+            echo "the tag moved after the gate ran; re-run the gate (re-run this run) or cut a new tag"
+            exit 1; }
           # A draft first, so a half-uploaded release is never public. A draft left by
           # an earlier failed attempt was never published and is replaced.
           if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
             gh release delete "$GITHUB_REF_NAME" --yes
           fi
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --target "$COMMIT" \
             --title "Troubadour $GITHUB_REF_NAME" --notes-file notes.md dist/*
           # What GitHub now holds is what was verified.
           gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/published"

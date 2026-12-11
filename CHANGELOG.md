@@ -35,6 +35,30 @@ fix bumps the patch.
   artifact. The tag release and the dry run share one build-and-verify action
   (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
   it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
+- **A release cannot publish a commit that did not pass CI (`#76`):** the *Release* workflow now
+  refuses a `v*` tag unless `CI` and `Security` each completed `success` on the exact commit the
+  tag points at (`scripts/release_ci_gate.py`, `tests/test_release_ci_gate.py`): a missing,
+  queued, running, cancelled, skipped or failed run blocks, every blocker is named down to the
+  job in the log and the job summary, and a run that concluded `success` is still asked which
+  jobs it reported inside it. Two bounded waits cover a tag that arrives mid-CI - while a run is
+  going (`--wait-minutes`, default 60; a wait above 300 minutes is bad input, because the gate
+  is its own job and GitHub cancels a job at its 6-hour limit) and while a required workflow has reported nothing at all
+  (`--missing-run-minutes`, default 2) - and a rate-limited read is waited out like the
+  unfinished run it is. The one escape hatch is `.github/release-known-failures.json`: one
+  committed entry per accepted failing job, each naming a reason and a linked issue, lifting
+  only a job that reported `failure`, and the four jobs whose failure means a leaked secret or a
+  known-vulnerable dependency (`secrets`, `dependencies`, `static analysis`, `dependency review`)
+  are non-waivable outright - no entry can lift them; it is empty in this repository, and an
+  entry that matches nothing refuses the release like any other blocker - an expired one names the entry to remove
+  on `main`, while one whose job reported `timed_out`, `cancelled` or `action_required` names the
+  state and routes to the re-run that clears it. The gate runs in its own read-only job
+  (`contents`, `actions` and `checks` read only), so the only credential the release run sends
+  out cannot write, and the publishing job holds `contents: write` alone behind it - it checks
+  out the gated commit and re-reads the tag's remote target before creating the release, so a
+  tag force-pushed while the gate waited cannot hand the publication to an unaudited commit.
+  `CONTRIBUTING.md` describes the rules and
+  the recovery from a refusal, including the route for a gate defect; the bounds and their
+  evidence are in `docs/generation-caps.md`. No version change on its own (`ci`).
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
   cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
   behaviour or verified technical dependency, defaults to no limit and never drops completed work.
