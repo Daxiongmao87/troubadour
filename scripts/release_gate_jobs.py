@@ -69,6 +69,13 @@ def push_jobs(lines: list[str]) -> list[str]:
     under its key, so a block without `name:` must not drop out of the expectation
     silently. `defaults:` under `jobs:` is a settings block, not a job. Shapes this
     parser cannot read at all are `push_job_problems`' business, and a refusal.
+
+    One known seam, deliberately not parsed: only a single-line `    if: ` is
+    read as a job condition, so a folded-scalar condition (`if: >-`) that skips
+    the job on a push is not seen here - the job then sits in the expectation
+    although the run never executes it, and every tag refuses with the job named
+    as missing. That fails closed and says which job wedged the gate, so the
+    fix is to keep push conditions single-line, not to teach this parser YAML.
     """
     jobs: list[str] = []
     in_jobs = False
