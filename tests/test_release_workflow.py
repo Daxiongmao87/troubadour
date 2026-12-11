@@ -67,12 +67,51 @@ def run_blocks(text: str) -> list[str]:
     return blocks
 
 
+def push_covers_main(wf_text: str) -> tuple[bool, str]:
+    """Whether a workflow's `push:` trigger reports for main, and why if it does not.
+
+    The block reader stops at the next key at the same indent or at column 0, so
+    it cannot run past `push:` into a sibling trigger and pick up another event's
+    `branches:` (review round 12). A `branches:` key with no parseable inline
+    list - the block-sequence spelling `- main`, or any shape this reader cannot
+    judge - is refused as unproven rather than read as "unscoped".
+    """
+    on = re.search(r"^on:\n((?:[ \t].*\n|\n)*)", wf_text, re.MULTILINE)
+    if on is None:
+        return False, "no `on:` block to read"
+    push = re.search(r"^  push:\n(((?:[ \t]{3,}[^\n]*)|([ \t]*\n)|[ \t]*#[^\n]*)*)",
+                     on.group(1), re.MULTILINE)
+    if push is None:
+        return False, "no `push:` trigger"
+    block = push.group(1)
+    branches = re.search(r"^    branches(-ignore)?: *(.*)$", block, re.MULTILINE)
+    if branches is None:
+        # No `branches:` filter: a push runs on every branch, main included.
+        return True, ""
+    if branches.group(1):
+        # `branches-ignore:` is likewise unmodelled: a filter that excludes a
+        # branch this reader cannot see is unproven scope, not a pass.
+        return False, "`branches-ignore:` is a filter this check does not model; " \
+                      "refused as unproven scope (review round 12)"
+    inline = re.match(r"\s*\[(.*)\] *$", branches.group(2).rstrip())
+    if inline is None:
+        # Block sequence (`    branches:\n      - main`) or anything else this
+        # reader cannot judge: unproven scope is a refusal, not a pass.
+        return False, ("`branches:` is not an inline list this reader can parse; "
+                       "write it inline (`branches: [main]`) or teach this check the shape")
+    names = [b.strip().strip("'\"") for b in inline.group(1).split(",")]
+    if "main" not in names:
+        return False, f"`push:` is scoped to {names}, which does not include main"
+    return True, ""
+
+
 def main() -> int:
     text = WORKFLOW.read_text()
     found = jobs(text)
-    check("the workflow has a dry run and a tag release job",
-          sorted(found) == ["dry-run", "github-release"], repr(sorted(found)))
-    dry, release = found.get("dry-run", ""), found.get("github-release", "")
+    check("the workflow has a dry run, a read-only gate job and a write-only publish job",
+          sorted(found) == ["dry-run", "gate", "github-release"], repr(sorted(found)))
+    dry, gate, release = (found.get("dry-run", ""), found.get("gate", ""),
+                          found.get("github-release", ""))
 
     check("no permission is granted to the workflow as a whole",
           re.search(r"^permissions: \{\}$", text, re.MULTILINE) is not None)
@@ -106,27 +145,37 @@ def main() -> int:
                                   "      - scripts/release_artifacts.py\n",
                                   "  workflow_dispatch:\n")))
     check("the tag release still checks main, CI and the checksums GitHub holds",
-          "git merge-base --is-ancestor" in release and "scripts/release_ci_gate.py" in release
+          "git merge-base --is-ancestor" in gate and "scripts/release_ci_gate.py" in gate
           and "gh release download" in release and "--draft --verify-tag" in release)
 
     # The gate (#76): what it may read, when it runs, and what it must not do.
-    check("the token gets exactly the two reads the gate needs, plus what publishing needs",
-          sorted(permissions(release)[0]) == sorted(["contents: write", "actions: read",
-                                                    "checks: read"]), repr(permissions(release)))
+    # The gate and the publish are separate jobs, so the credential that leaves
+    # the runner on the gate's outbound request is read-only even if the API root
+    # is misconfigured or substituted (review round 12).
+    check("the gate job holds exactly the two reads it needs plus its checkout",
+          permissions(gate) == [["contents: read", "actions: read", "checks: read"]],
+          repr(permissions(gate)))
+    check("the publish job holds the write it publishes with, and nothing else",
+          permissions(release) == [["contents: write"]], repr(permissions(release)))
+    check("the publish job needs the gate job, so nothing is built or published "
+          "before the gate has run",
+          re.search(r"^    needs: gate$", gate + release, re.MULTILINE) is not None
+          and "needs: gate" in release, "needs: gate wires the order across jobs")
     check("the workflows that must be green are named once, in the environment",
           re.search(r"^  REQUIRED_WORKFLOWS: CI,Security$", text, re.MULTILINE) is not None)
-    gate_steps = [i for i, line in enumerate(release.splitlines())
+    gate_steps = [i for i, line in enumerate(gate.splitlines())
                   if line.strip().startswith("python3 scripts/release_ci_gate.py")]
     build_steps = [i for i, line in enumerate(release.splitlines())
                    if "uses: ./.github/actions/release-build" in line]
-    check("the gate runs before anything is built or published",
-          len(gate_steps) == 1 and len(build_steps) == 1 and gate_steps[0] < build_steps[0],
+    check("the gate runs before anything is built or published, and the build waits "
+          "on it across the job boundary",
+          len(gate_steps) == 1 and len(build_steps) == 1 and "needs: gate" in release,
           (gate_steps, build_steps))
     check("the gate is asked about the tagged commit, not about the branch head",
-          '--sha "$COMMIT"' in release and "--sha HEAD" not in release
-          and "$GITHUB_SHA" not in release, "--sha" in release)
+          '--sha "$COMMIT"' in gate and "--sha HEAD" not in text
+          and "$GITHUB_SHA" not in text, "--sha" in gate)
     check("the known-failures file it honours is the tagged commit's own copy",
-          "github.workspace }}/.github/release-known-failures.json" in release)
+          "github.workspace }}/.github/release-known-failures.json" in gate)
     # The gate reads GITHUB_TOKEN, then GH_TOKEN (scripts/release_ci_gate.py, main()).
     # The step hands it `GITHUB_TOKEN`; a third name, or a dropped env block while
     # someone tidies the step, leaves the gate reading unauthenticated - still 200
@@ -135,7 +184,7 @@ def main() -> int:
     # operator at the wrong thing.
     gate_src = (ROOT / "scripts" / "release_ci_gate.py").read_text()
     check("the gate step passes the runner token under the name the gate reads",
-          "GITHUB_TOKEN: ${{ github.token }}" in release
+          "GITHUB_TOKEN: ${{ github.token }}" in gate
           and 'os.environ.get("GITHUB_TOKEN")' in gate_src,
           "the names on both sides must agree, or the gate reads unauthenticated")
     # The rule is over the release *path*, and the tag job's build and
@@ -175,8 +224,8 @@ def main() -> int:
           "the env value stays authoritative for --workflows; only the sentence "
           "changes (review round 9)")
     check("the gate is asked about exactly the workflows the workflow names, by flag",
-          '--workflows "$REQUIRED_WORKFLOWS"' in release
-          and '--known-failures "$KNOWN_FAILURES"' in release, "the env value is authoritative")
+          '--workflows "$REQUIRED_WORKFLOWS"' in gate
+          and '--known-failures "$KNOWN_FAILURES"' in gate, "the env value is authoritative")
     check("a change to the gate or the accepted-failures list runs the dry run",
           all(p in text for p in ("      - scripts/release_ci_gate.py\n",
                                   "      - .github/release-known-failures.json\n")))
@@ -202,20 +251,43 @@ def main() -> int:
         check(f"the required workflow `{name}` is one this repository defines",
               found is not None, name)
         # The key alone proves nothing: `push:` with `branches: [release]` reports
-        # for every push except the one a tag commit lands on (review round 10,
-        # comment-4884749021). The trigger's own scope is what is asserted: a push
-        # with no `branches:` filter runs on every branch, main included.
+        # for every push except the one a tag commit lands on (review round 10).
+        # The trigger's own scope is what is asserted, and every shape this reader
+        # cannot prove is refused rather than passed (review round 12): a
+        # `branches:` key without a parseable inline list - the block-sequence
+        # spelling, or a `branches-ignore:` sibling - is unproven scope, not
+        # "unscoped, therefore covers main".
         wf_text = Path(found[0]).read_text() if found is not None else ""
-        on_block = re.search(r"^on:\n((?:[ \t].*\n|\n)*)", wf_text, re.MULTILINE)
-        push_block = (re.search(r"^  push:\n((?:[ \t]+.*\n|\n)*)", on_block.group(1),
-                                re.MULTILINE) if on_block else None)
-        branches = (re.search(r"^    branches: \[(.*)\]", push_block.group(1), re.MULTILINE)
-                    if push_block else None)
-        scoped = (push_block is not None and (
-            branches is None
-            or "main" in [b.strip().strip("'\"") for b in branches.group(1).split(",")]))
+        scoped, why = push_covers_main(wf_text)
         check(f"and `{name}`'s `push:` trigger covers main, which is what a tag commit gets",
-              scoped, f"{found[0] if found else 'not found'}: no push trigger scoped to main")
+              scoped, why or (found[0] if found else "not found"))
+
+    # The push-scope reader is fail-closed on the shapes it cannot judge, and the
+    # block-sequence spelling is exactly the case the old reader passed by
+    # reading `branches is None` as "unscoped" (review round 12).
+    for label, sample, want in [
+            ("inline main", "on:\n  push:\n    branches: [main]\n", True),
+            ("inline other", "on:\n  push:\n    branches: [release]\n", False),
+            ("no branches key", "on:\n  push:\n    tags: ['v*']\n", True),
+            ("block sequence", "on:\n  push:\n    branches:\n      - main\n", False),
+            ("branches-ignore", "on:\n  push:\n    branches-ignore: [main]\n", False),
+            ("sibling trigger not borrowed",
+             "on:\n  pull_request:\n    branches: [release]\n  push:\n    tags: ['v*']\n",
+             True),
+            ("no push trigger", "on:\n  pull_request:\n", False)]:
+        got, why = push_covers_main(sample)
+        check(f"the push-scope reader refuses or passes `{label}` as designed",
+              got is want, why)
+    # A folded or block-scalar job `if:` in a required workflow is a shape the
+    # gate's one-line reader cannot judge, and `push_job_problems` refuses it at
+    # release time; pinning it here moves the catch to the pull request that
+    # introduces it (review round 12).
+    for path in (ROOT / ".github" / "workflows" / "ci.yml",
+                 ROOT / ".github" / "workflows" / "security.yml"):
+        bad = [ln.strip() for ln in path.read_text().splitlines()
+               if re.match(r"^    if:\s*[>|]", ln)]
+        check(f"{path.name} keeps every job-level `if:` a single line the gate can read",
+              not bad, bad)
 
     action = ACTION.read_text()
     check("the shared action builds with release_artifacts.py and verifies the sums and archive",

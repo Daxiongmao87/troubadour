@@ -92,35 +92,49 @@ jobs:
           path: dist/
           retention-days: 7
 
-  github-release:
-    name: GitHub release
+  # The gate is its own job so the credential that leaves the runner is the only
+  # read-only one: this job's outbound request is the gate's API read, and its
+  # token holds the two reads the gate needs plus the checkout that supplies the
+  # tag's own known-failures list. The write a release needs belongs to the job
+  # below, which needs nothing else - so a misconfigured or substituted API root
+  # cannot cost a release-writing token (review round 12).
+  gate:
+    name: Release gate
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    # Most of this is waiting for CI on the tagged commit (below). The token
-    # gets the two reads that gate needs and nothing else: workflow runs are
-    # `actions: read`, the jobs inside them are `checks: read`.
     permissions:
-      contents: write
+      contents: read   # the checkout: the tag's own release-known-failures.json
       actions: read   # the workflow runs of the tagged commit
       checks: read    # the jobs inside them, to name what failed
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.main.outputs.commit }}
+      notes: ${{ steps.tag.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0  # main's history, to check the tag is on it
           persist-credentials: false
       - name: The tag, the manifest and the changelog agree
+        id: tag
         run: |
           version="${GITHUB_REF_NAME#v}"
           manifest="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)"
           test "$version" = "$manifest" || { echo "tag $GITHUB_REF_NAME but pyproject.toml says $manifest"; exit 1; }
           awk -v v="$version" 'index($0, "## [" v "]") == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          {
+            echo "version=$version"
+            echo "notes<<GATE_NOTES"
+            cat notes.md
+            echo "GATE_NOTES"
+          } >> "$GITHUB_OUTPUT"
       - name: The tagged commit is on main
+        id: main
         run: |
           commit="$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
           git merge-base --is-ancestor "$commit" origin/main || { echo "$commit is not on main"; exit 1; }
-          echo "COMMIT=$commit" >> "$GITHUB_ENV"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -130,6 +144,7 @@ jobs:
           # The accepted failures as the tagged commit itself defines them: the
           # checkout is the tag, so a tag cannot borrow an allowance added later.
           KNOWN_FAILURES: ${{ github.workspace }}/.github/release-known-failures.json
+          COMMIT: ${{ steps.main.outputs.commit }}
         run: |
           set -euo pipefail
           # Refuses unless the required workflows succeeded for $COMMIT alone -
@@ -148,6 +163,31 @@ jobs:
           python3 scripts/release_ci_gate.py \
             --repo "$GITHUB_REPOSITORY" --sha "$COMMIT" \
             --workflows "$REQUIRED_WORKFLOWS" --known-failures "$KNOWN_FAILURES"
+
+  github-release:
+    name: GitHub release
+    needs: gate
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    # Publishing is the only write in this workflow, and it is the only grant
+    # this job holds: the gate above ran on a read-only token, and the artifact
+    # below is built and verified from the commit the gate accepted.
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      COMMIT: ${{ needs.gate.outputs.commit }}
+      NOTES: ${{ needs.gate.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The changelog section the gate verified
+        run: |
+          # The section the gate accepted, re-created from its output rather than
+          # re-read: what is published is the changelog section the gate saw.
+          test -n "$NOTES" || { echo "the gate verified no changelog section"; exit 1; }
+          printf '%s\n' "$NOTES" > notes.md
       - uses: ./.github/actions/release-build
         with:
           version: ${{ env.VERSION }}
