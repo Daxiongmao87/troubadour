@@ -41,7 +41,8 @@ fix bumps the patch.
   queued, running, cancelled, skipped or failed run blocks, every blocker is named down to the
   job in the log and the job summary, and a run that concluded `success` is still asked which
   jobs it reported inside it. Two bounded waits cover a tag that arrives mid-CI - while a run is
-  going (`--wait-minutes`, default 60) and while a required workflow has reported nothing at all
+  going (`--wait-minutes`, default 60; a wait above 300 minutes is bad input, because GitHub
+  cancels a job at its 6-hour limit) and while a required workflow has reported nothing at all
   (`--missing-run-minutes`, default 2) - and a rate-limited read is waited out like the
   unfinished run it is. The one escape hatch is `.github/release-known-failures.json`: one
   committed entry per accepted failing job, each naming a reason and a linked issue, lifting

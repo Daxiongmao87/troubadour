@@ -239,7 +239,8 @@ def main() -> int:
     try:
         proc = subprocess.run(
             gate_command(api_base), capture_output=True, text=True,
-            env={**os.environ, "GITHUB_TOKEN": secret, "GITHUB_STEP_SUMMARY": str(summary)})
+            env={**os.environ, "GITHUB_TOKEN": secret, "GH_TOKEN": "",
+                 "GITHUB_STEP_SUMMARY": str(summary)})
     finally:
         server.shutdown()
         server.server_close()

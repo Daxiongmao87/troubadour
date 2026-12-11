@@ -126,8 +126,11 @@ in `.github/workflows/` and requires every job it runs on a push to have reporte
 own `if:` keeps it off a push is not expected, because a tag commit has none (Security's
 `dependency review` is exactly that, and GitHub reports it `skipped`); the reading is of the
 comparison, not of the word, so `if: github.event_name != 'pull_request'` still counts as a job
-that runs on a push and stays expected. A job that was skipped or never reported blocks, naming
-the job and the run, and a workflow file the lookup cannot resolve - missing, or named with quotes
+that runs on a push and stays expected. A job that was skipped or never reported refuses,
+naming the job and the run: a job that never reported is a blocker of the commit - start the run
+or re-run it - while a job GitHub reported `skipped` never ran at all, whether a `needs` of its
+failed or an `if:` keeps it off a push, so no re-run and no known-failures entry can lift it and
+the only fix is on `main` before the next tag. A workflow file the lookup cannot resolve - missing, or named with quotes
 the API does not echo - refuses the run it was asked about rather than passing it over: the check
 is the one place an unreadable input used to become a note nobody had to act on. The expectation
 comes from the workflow file itself, so there is no second list to drift from the workflows it
@@ -149,7 +152,10 @@ to `main`, and GitHub creates the run 3-4 seconds after the push). The ruleset g
 these two workflows gate the publish; each workflow runs on `push` to `main` with the same code
 the pull request ran. Changing one list is a decision about the other: a new workflow that must be
 green before a release goes into `REQUIRED_WORKFLOWS` in `.github/workflows/release.yml`, and the
-release dry run then refuses a name no workflow in `.github/workflows` defines.
+release dry run then refuses a name no workflow in `.github/workflows` defines - and one that
+more than one workflow file claims at once, because the gate identifies a required workflow by
+its display name and a green run of one file could otherwise stand for the red run of the
+other.
 
 Two things are waited for, and each has its own bound, because they are different waits. A run
 that is going may take as long as CI takes, so it is waited for up to `--wait-minutes` (measured
@@ -158,7 +164,11 @@ matter of seconds or nothing, so it is waited for up to `--missing-run-minutes` 
 as never having run. Both print every read - what is still unfinished, what is left of the wait,
 and the flag and environment variable that move the bound - so a release job that waits shows
 progress instead of looking hung, and both refuse with the bound that fired named in the message
-and in the job summary. A row the gate stopped reading before it had an answer for - unfinished
+and in the job summary. A defect of the gate's own inputs - a workflow file the lookup cannot
+resolve, a required name two files claim, a waiver that matches nothing - refuses at once beside
+the unfinished rows rather than being waited out: it is a settled fact no re-read of the same
+commit changes, and holding a release job (a fast-tracked security patch included) for an hour
+on a refusal no re-run clears serves nobody. A row the gate stopped reading before it had an answer for - unfinished
 runs beside a refusal the other rows already settled - is printed marked `(not waited on: ...)`,
 so the audit text never claims a verdict the gate had no time to establish: `never started` is a
 thing the gate observed, `not waited on` is the absence of that observation. A read GitHub turns away because the token is being rate limited is
@@ -203,8 +213,11 @@ naming the gate's own inputs -
 "holds no file naming it", "no job names could be read", "listed no workflows at all", an
 entry that matches nothing (a waiver whose check has gone green has expired, and the tag's own
 copy of the list still carries it, so re-running the job cannot remove it - remove the entry on
-`main` and cut a new tag), or a rate limit or 5xx that outlasted `--wait-minutes` - is a gate
-defect, and the known-failures list cannot lift it, because it lifts only a reported `failure`. A re-run does not fix a gate defect
+`main` and cut a new tag), or a job reported `skipped` inside a run the gate judged (it never
+ran, whether a `needs` failed or an `if:` keeps it off a push, so re-running reproduces the
+identical skip) - is a gate defect, and the known-failures list cannot lift it, because it
+lifts only a reported `failure`. A rate limit or 5xx that outlasted `--wait-minutes` is *not* in
+this class: it is a blocker of the run, and re-running is the fix that transient answer needs. A re-run does not fix a gate defect
 either: a tag push runs the `release.yml` committed to the tag, so `gh run rerun` of the tag
 push's release job re-runs the *tag's own* copy of the workflow, the gate and every bound, and a
 fix merged to `main` changes nothing for a tag already pushed. The route for a gate defect, then,
@@ -219,8 +232,10 @@ that already carries the gate.
 
 The knobs are `RELEASE_REQUIRED_WORKFLOWS`, `RELEASE_KNOWN_FAILURES`, `RELEASE_GATE_WAIT_MINUTES`,
 `RELEASE_GATE_INTERVAL_SECONDS` and `RELEASE_GATE_MISSING_RUN_MINUTES`, each the default of the
-flag of the same name; a value that is not a number, a negative bound or a zero interval while a
-wait is configured is bad input (exit 2) rather than a quiet change of behaviour. The bounds and
+flag of the same name; a value that is not a number, a negative bound, a zero interval while a
+wait is configured, or a `--wait-minutes` above 300 - which cannot fit inside GitHub's 6-hour
+job limit with room for the build and the publish steps that follow the gate - is bad input
+(exit 2) rather than a quiet change of behaviour. The bounds and
 their evidence are in [`docs/generation-caps.md`](docs/generation-caps.md).
 
 The only way past the gate is `.github/release-known-failures.json`: one entry per accepted
@@ -318,7 +333,8 @@ Maintainers:
   when run by hand from the Actions tab, and keeps the files as a workflow artifact; it also
   checks the gate's inputs - that every `REQUIRED_WORKFLOWS` name is a real workflow, resolved
   through the gate's own lookup (`--lint-required`) rather than a shell grep with its own quoting
-  and extension rules, and that `.github/release-known-failures.json` is well-formed - and it
+  and extension rules, and that no two workflow files claim one required name, and that
+  `.github/release-known-failures.json` is well-formed - and it
   publishes nothing and can write nothing.
 
 ## Security

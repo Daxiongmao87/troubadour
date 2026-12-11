@@ -118,7 +118,7 @@ from release_gate_list import (  # noqa: F401
 # the workflow, the tests and the ledger all name one module, `release_ci_gate.py`.
 from release_gate_jobs import (  # noqa: F401
     _name_value, _pull_request_only, _workflow_file, job_expectation_problems,
-    job_gaps, push_job_problems, push_jobs,
+    job_gaps, name_claims, push_job_problems, push_jobs,
 )
 
 DEFAULT_WORKFLOWS = "CI,Security"
@@ -147,6 +147,14 @@ LABEL_W = 10
 # the request volume this loop is sized for; see the ledger row.
 DEFAULT_WAIT_MINUTES = 60.0
 DEFAULT_INTERVAL_S = 20.0
+# The ceiling on the wait, and the reason it is a ceiling: 360 minutes is GitHub's
+# whole job limit, and the build and `gh release create` after the gate need room
+# inside it, so a wait that cannot finish inside the limit is bad input here
+# rather than the outcome this default exists to prevent - a job the runner kills
+# at 360 minutes publishes nothing and leaves the release no verdict at all: no
+# annotation, no summary row, nothing for CONTRIBUTING's triage route to read
+# (review round 9).
+MAX_WAIT_MINUTES = 300.0
 # How long to wait for a required workflow's run to appear at all. Measured on the
 # live API (the 15 most recent push runs of this repository, 2026-12-09): GitHub
 # creates the run 3-4 seconds after the commit lands on main, and the release job
@@ -193,20 +201,22 @@ RECOVERY_SUMMARY = (
 # the tail, so the operator who reads only the last paragraph is sent the same way.
 RECOVERY_DEFECT = (
     "  next: no re-run fixes this refusal - the blockers above are defects of the "
-    "gate's own inputs (the required workflow list, the workflow files it reads, the "
-    "known-failures file), not of the commit, and a tag push re-runs the tag's own "
-    "copy of the gate, so the same defect answers the same way. Fix the gate on "
-    "main (or revert the change that introduced the defect), bump the version in "
-    "pyproject.toml and CHANGELOG.md, and cut a new tag (CONTRIBUTING.md, gate "
-    "defects).")
+    "gate's own inputs (the required workflow list, a workflow name two files "
+    "claim, the workflow files it reads, a job a workflow's own `if:` keeps off a "
+    "push, the known-failures file), not of the commit, and a tag push re-runs the "
+    "tag's own copy of the gate, so the same defect answers the same way. Fix the "
+    "gate on main (or revert the change that introduced the defect), bump the "
+    "version in pyproject.toml and CHANGELOG.md, and cut a new tag "
+    "(CONTRIBUTING.md, gate defects).")
 RECOVERY_SUMMARY_DEFECT = (
     "**next:** no re-run fixes this refusal - the blockers above are defects of the "
-    "gate's own inputs (the required workflow list, the workflow files it reads, the "
-    "known-failures file), not of the commit, and a tag push re-runs the tag's own "
-    "copy of the gate, so the same defect answers the same way. Fix the gate on "
-    "main (or revert the change that introduced the defect), bump the version in "
-    "pyproject.toml and CHANGELOG.md, and cut a new tag (CONTRIBUTING.md, gate "
-    "defects).")
+    "gate's own inputs (the required workflow list, a workflow name two files "
+    "claim, the workflow files it reads, a job a workflow's own `if:` keeps off a "
+    "push, the known-failures file), not of the commit, and a tag push re-runs the "
+    "tag's own copy of the gate, so the same defect answers the same way. Fix the "
+    "gate on main (or revert the change that introduced the defect), bump the "
+    "version in pyproject.toml and CHANGELOG.md, and cut a new tag "
+    "(CONTRIBUTING.md, gate defects).")
 # When both kinds are present, the re-run route is still the one that gets the
 # commit-class blockers cleared, but the operator must also be told that part of
 # the list is not re-runnable, or following the first tail reproduces half the
@@ -323,10 +333,27 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
         runs = [r for r in paged(fetch, f"/repos/{repo}/actions/runs", {"head_sha": sha},
                                  key="workflow_runs") if r.get("head_sha") == sha]
         checks = [c for c in paged(fetch, f"/repos/{repo}/commits/{sha}/check-runs",
-                                   {"filter": "latest"}, key="check_runs")
+                                   {"filter": "all"}, key="check_runs")
                   if c.get("head_sha") == sha]
-        defined = {w.get("name") for w in paged(fetch, f"/repos/{repo}/actions/workflows", {},
-                                                key="workflows")}
+        # `filter=all` because everything downstream is partitioned by
+        # `check_suite_id`, and a job missing from `jobs` becomes a hard "never
+        # reported" blocker: the answer must contain one check run per (job,
+        # suite), and `latest` is documented only as "the most recent check
+        # runs", which a same-named check run arriving later - a job name shared
+        # between two workflows, or another app reporting under one - is not
+        # documented to preserve (review round 9). `all` also answers with
+        # superseded check runs of a re-run, so dedupe by (suite, name) keeping
+        # the newest id: a stale `failure` under the name of the run that passed
+        # after it must not stand in for it.
+        newest: dict[tuple[object, str], dict] = {}
+        for c in checks:
+            key = ((c.get("check_suite") or {}).get("id"), clean(c.get("name") or ""))
+            held = newest.get(key)
+            if held is None or (c.get("id") or 0) > (held.get("id") or 0):
+                newest[key] = c
+        checks = list(newest.values())
+        workflows_listed = paged(fetch, f"/repos/{repo}/actions/workflows", {},
+                                 key="workflows")
     except ApiError as exc:
         if exc.retry_after:
             gate.wait_hint = max(gate.wait_hint, exc.retry_after)
@@ -353,6 +380,8 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             gate.pending.append(unreadable)
         return gate
 
+    defined = {w.get("name") for w in workflows_listed}
+
     if not defined:
         # An answer that lists no workflows at all is not "every workflow is fine":
         # it says nothing about which ones must report, and reading it as a pass is
@@ -370,6 +399,22 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
                                 f"{clean(repo)}, so nothing can ever report it for "
                                 f"{sha[:12]} - update the required list in "
                                 f".github/workflows/release.yml")
+            continue
+        claimants = [w for w in workflows_listed if w.get("name") == name]
+        if len(claimants) > 1:
+            # A required workflow is identified by its display name, so two files
+            # claiming one name collapse into a single requirement: the newest run
+            # of either would judge it, and the job-coverage expectation would
+            # come from the alphabetically-first file claiming the name - a green
+            # run of one standing for the red run of the other, with the gate
+            # printing `ok`. Every other ambiguous input here refuses, so this
+            # one refuses too (review round 9).
+            gate.defects.append(f"{clean(name)}: {clean(repo)} lists {len(claimants)} "
+                                f"workflows named `{clean(name)}` (ids "
+                                + ", ".join(str(w.get("id")) for w in claimants) + "), so "
+                                "a green run of one could stand for the red run of the "
+                                "other and the gate cannot tell them apart - rename or "
+                                "delete one and re-run the gate")
             continue
         # A pull request run reports a PR head before the merge, and a tag can
         # only be on main, so it never stands in for the merge. Among the runs
@@ -408,9 +453,16 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
         # so on the waiver path it would otherwise land in neither the failures
         # nor a gap: Bandit never ran, and the gate said every failing job was
         # accepted. The question is asked before that verdict, not only inside a
-        # run that concluded `success`.
+        # run that concluded `success`. The two gap lists route differently
+        # (review round 9): a job that never reported can be answered by a re-run
+        # and stays a blocker of the commit, while a job reported `skipped` is
+        # skipped again on every re-run of the same commit, so it refuses as a
+        # defect of the tag's own inputs with the revert-and-re-tag tail.
         gate.defects += job_expectation_problems(workflow_dir, name, run_id)
-        gate.blocked += job_gaps(workflow_dir, name, run_id, url, jobs, sha)
+        never, skipped = job_gaps(workflow_dir, name, run_id, url, jobs, sha,
+                                  run.get("conclusion"))
+        gate.blocked += never
+        gate.defects += skipped
         bad = [c for c in jobs if job_blocking(c)]
         if run.get("conclusion") == "success":
             # The conclusion is the whole pass condition, so what the run did
@@ -472,7 +524,8 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
              clock=time.monotonic, say=print,
              missing_minutes: float = DEFAULT_MISSING_RUN_MINUTES,
              workflow_dir: str | None = None) -> Gate:
-    """Wait while the results are unfinished, then decide; a blocker refuses at once.
+    """Wait while the results are unfinished, then decide; a blocker, a defect of the
+    gate's own inputs or a stale waiver refuses at once.
 
     Two bounds, because two things are being waited for: a run that is going may take
     as long as CI takes (`wait_minutes`), while a run that has not been reported at all
@@ -494,6 +547,16 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
     while True:
         gate = evaluate(fetch, repo, sha, workflows, allowances, workflow_dir)
         if gate.blocked or not gate.pending:
+            return qualify_unwaited(gate)
+        if gate.defects or gate.stale:
+            # A defect of the gate's own inputs - an unresolvable workflow file, a
+            # required name two files claim, a waiver that matches nothing - is a
+            # settled fact: no re-read of the same commit changes it, and the
+            # pending rows beside it cannot turn it into a pass. Waiting them out
+            # for the full --wait-minutes would hold the release job, including a
+            # fast-tracked security patch, for an hour on a refusal no re-run can
+            # clear (review round 9). The unfinished rows are still reported,
+            # marked as not waited on.
             return qualify_unwaited(gate)
         now = clock()
         left = deadline - now
@@ -549,7 +612,7 @@ UNWAITED = ("(not waited on: another row in this release already refused it, so 
 
 def qualify_unwaited(gate: "Gate") -> "Gate":
     """Mark unfinished rows the gate stopped reading before it had an answer for."""
-    if gate.blocked:
+    if gate.blocked or gate.defects or gate.stale:
         gate.pending = [f"{row} {UNWAITED}" for row in gate.pending]
     return gate
 
@@ -708,8 +771,9 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
                     help="committed list of accepted failing checks; empty to allow none")
     ap.add_argument("--wait-minutes", type=float, default=None,
         help=f"how long to wait for unfinished runs (default {DEFAULT_WAIT_MINUTES:g}, or "
-             f"$RELEASE_GATE_WAIT_MINUTES); 0 refuses at once, and there is no wait-forever: "
-             f"the release job has GitHub's 6-hour limit")
+             f"$RELEASE_GATE_WAIT_MINUTES); 0 refuses at once, and a wait above "
+             f"{MAX_WAIT_MINUTES:g} minutes is bad input: GitHub's 6-hour job limit is "
+             f"shared with the build and the publish steps that follow the gate")
     ap.add_argument("--interval-seconds", type=float, default=None,
         help=f"how often to re-read the results (default {DEFAULT_INTERVAL_S:g}, or "
              f"$RELEASE_GATE_INTERVAL_SECONDS); must be above 0 whenever a wait is configured")
@@ -764,6 +828,20 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
                 return bad_input("no workflow in .github/workflows is named "
                                  + ", ".join(repr(n) for n in unresolved)
                                  + "; update REQUIRED_WORKFLOWS in release.yml")
+            # A required name is identified by its display name, so a second file
+            # claiming one is a collision the gate would resolve silently - the
+            # newest run of either judging the requirement, the expectation coming
+            # from whichever file sorts first. The dry run refuses it here, where
+            # a pull request can still fix it (review round 9).
+            claims = name_claims(WORKFLOWS_DIR)
+            duplicated = {n: claims.get(n, []) for n in names if len(claims.get(n, [])) > 1}
+            if duplicated:
+                return bad_input("more than one workflow file in .github/workflows is named "
+                                 + "; ".join(f"{n} ({', '.join(files)})"
+                                             for n, files in sorted(duplicated.items()))
+                                 + "; the gate would read whichever it found first, so a "
+                                   "green run of one could stand for the red run of the "
+                                   "other - rename or delete one")
         for name in names:
             print(name)
         return 0
@@ -831,6 +909,16 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
                          f"wait-forever value, because a job that waits forever is one GitHub "
                          f"cancels at its 6-hour job limit and the release then says nothing "
                          f"at all.")
+    if wait_minutes > MAX_WAIT_MINUTES:
+        return bad_input(f"--wait-minutes {wait_minutes:g} cannot fit inside GitHub's "
+                         f"360-minute job limit with room for the build and the publish steps "
+                         f"that follow the gate, so it is refused here instead: a job the "
+                         f"runner kills at the limit publishes nothing and leaves the release "
+                         f"no verdict to triage - the very outcome the bounded wait exists to "
+                         f"prevent. Lower it (--wait-minutes / RELEASE_GATE_WAIT_MINUTES); the "
+                         f"measured p95 of a CI run on main is 6.6 minutes "
+                         f"(docs/generation-caps.md), so the default {DEFAULT_WAIT_MINUTES:g} "
+                         f"is far above what a wait needs.")
     if wait_minutes > 0 and interval_s <= 0:
         return bad_input(f"--interval-seconds {interval_s:g} while waiting "
                          f"{format_wait(wait_minutes)}: a pause of 0 re-reads the API as "

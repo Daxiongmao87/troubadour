@@ -104,7 +104,8 @@ def main() -> int:
     api = green_api()
     api.runs[0].update(status="queued", conclusion=None)
     blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                               sleep=clock.sleep, clock=clock.now, say=QUIET)
+                               sleep=clock.sleep, clock=clock.now, say=QUIET,
+                               workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("an unfinished run is waited for, bounded, then refused",
           blocked.blocked and any("CI: queued" in b and "60 minutes" in b for b in blocked.blocked),
           blocked.blocked)
@@ -113,9 +114,10 @@ def main() -> int:
     clock = Clock()
     api = GoingGreen(2, runs=[wf_run("CI", run_id=11, suite=110, status="in_progress", conclusion=None),
                              wf_run("Security", run_id=12, suite=120)],
-                     checks=[job("tests (no browser)", 110)])
+                     checks=suite_jobs(110) + suite_jobs(120, "Security"))
     verdict_after = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                                     sleep=clock.sleep, clock=clock.now, say=QUIET)
+                                     sleep=clock.sleep, clock=clock.now, say=QUIET,
+                                     workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("a run that goes green inside the wait publishes",
           not verdict_after.blocked and len(clock.slept) == 2, verdict_after.blocked or clock.slept)
 
@@ -155,7 +157,8 @@ def main() -> int:
     clock = Clock()
     api = green_api(workflows=("CI", "CodeQL"))
     result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                              sleep=clock.sleep, clock=clock.now, say=QUIET)
+                              sleep=clock.sleep, clock=clock.now, say=QUIET,
+                              workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("a required workflow the repository does not define refuses at once",
           result.defects and any("no workflow named `Security`" in b for b in result.defects)
           and not result.blocked and not clock.slept, result.defects or clock.slept)
@@ -168,7 +171,8 @@ def main() -> int:
     api.runs = [api.runs[0]]                      # Security never reported
     lines: list[str] = []
     result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                               sleep=clock.sleep, clock=clock.now, say=lines.append)
+                               sleep=clock.sleep, clock=clock.now, say=lines.append,
+                               workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("a workflow that never ran is refused on the short bound, not the hour",
           result.blocked and any("Security: no run reported" in b and "2 minutes" in b
                                  for b in result.blocked)
@@ -184,9 +188,10 @@ def main() -> int:
     clock = Clock()
     api = AppearsAfter(2, wf_run("Security", run_id=12, suite=120),
                        runs=[wf_run("CI", run_id=11, suite=110)],
-                       checks=[job("lint", 110), job("tests (no browser)", 110)])
+                       checks=suite_jobs(110) + suite_jobs(120, "Security"))
     result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                               sleep=clock.sleep, clock=clock.now, say=QUIET)
+                               sleep=clock.sleep, clock=clock.now, say=QUIET,
+                               workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("a run created moments after the commit is waited for, not refused",
           not result.blocked and len(clock.slept) == 2, result.blocked or clock.slept)
 
@@ -195,7 +200,8 @@ def main() -> int:
     api = green_api()
     api.runs = [api.runs[0]]
     result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 1, 20,
-                               sleep=clock.sleep, clock=clock.now, say=QUIET)
+                               sleep=clock.sleep, clock=clock.now, say=QUIET,
+                               workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("when the wait is the shorter bound, the wait is what the message names",
           result.blocked and any("still not reported after waiting 1 minute" in b
                                  and "RELEASE_GATE_WAIT_MINUTES" in b
@@ -207,7 +213,7 @@ def main() -> int:
     api.runs = [api.runs[0]]
     result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
                                sleep=clock.sleep, clock=clock.now, say=QUIET,
-                               missing_minutes=0)
+                               missing_minutes=0, workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("--missing-run-minutes 0 refuses a workflow that has reported nothing at once",
           result.blocked and not clock.slept, result.blocked or clock.slept)
 
@@ -324,7 +330,8 @@ def main() -> int:
     clock = Clock()
     api = green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=502)
     blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                                sleep=clock.sleep, clock=clock.now, say=QUIET)
+                                sleep=clock.sleep, clock=clock.now, say=QUIET,
+                                workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("a failed read is retried inside the wait, then refused with the reason",
           blocked.blocked and len(clock.slept) > 2 and "502" in blocked.blocked[0],
           (blocked.blocked[:1], len(clock.slept)))
@@ -367,7 +374,8 @@ def main() -> int:
     api = green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=403, fail_retry_after=30.0,
                     fail_limit=1)
     after = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                              sleep=clock.sleep, clock=clock.now, say=QUIET)
+                              sleep=clock.sleep, clock=clock.now, say=QUIET,
+                              workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("a 403 that says rate limited is retried inside the wait, then publishes",
           not after.blocked and not after.pending, after.blocked or after.pending)
     check("the retry waits at least as long as GitHub asked for, not just the interval",
@@ -377,7 +385,8 @@ def main() -> int:
     api = green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=403, fail_retry_after=45.0,
                     fail_limit=1)
     gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                      sleep=clock.sleep, clock=clock.now, say=QUIET)
+                      sleep=clock.sleep, clock=clock.now, say=QUIET,
+                      workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("and a longer header is honoured as long as GitHub wrote it",
           clock.slept[:1] == [45.0], clock.slept[:3])
 
@@ -390,7 +399,8 @@ def main() -> int:
     clock = Clock()
     api = green_api(fail=f"/repos/{REPO}/actions/runs", fail_status=403, fail_retry_after=30.0)
     blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 5, 20,
-                                sleep=clock.sleep, clock=clock.now, say=QUIET)
+                                sleep=clock.sleep, clock=clock.now, say=QUIET,
+                                workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("a throttle that outlasts the wait refuses, and says the wait is what ran out",
           blocked.blocked and "still not finished after waiting 5 minutes" in blocked.blocked[0]
           and "actions:read" not in blocked.blocked[0], blocked.blocked[:1])
@@ -404,7 +414,8 @@ def main() -> int:
         proc = subprocess.run(
             gate_command(api_base, ["--wait-minutes", "1", "--interval-seconds", "0.2"]),
             capture_output=True, text=True,
-            env={**os.environ, "GITHUB_ACTIONS": "false", "GITHUB_STEP_SUMMARY": str(summary)})
+            env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": "",
+                 "GITHUB_ACTIONS": "false", "GITHUB_STEP_SUMMARY": str(summary)})
     finally:
         server.shutdown()
         server.server_close()
@@ -425,7 +436,8 @@ def main() -> int:
     api.runs[0].update(status="queued", conclusion=None)
     api.runs[1].update(status="in_progress", conclusion=None)
     blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                                sleep=clock.sleep, clock=clock.now, say=lines.append)
+                                sleep=clock.sleep, clock=clock.now, say=lines.append,
+                                workflow_dir=gate_mod.WORKFLOWS_DIR)
     checks_that_waited = [ln for ln in lines if "waiting" in ln and "CI: queued" in ln]
     check("every poll says what is still unfinished", len(checks_that_waited) > 2, checks_that_waited[:2])
     re_reading = [ln for ln in lines if "re-reading in" in ln]
@@ -689,8 +701,9 @@ def main() -> int:
             [sys.executable, str(ROOT / "scripts" / "release_ci_gate.py"),
              "--repo", REPO, "--sha", SHA, "--api-base", api_base, "--known-failures", "",
              "--wait-minutes", "0", "--interval-seconds", "0", "--workflows", "Nothing"],
-            capture_output=True, text=True, env={**os.environ, "GITHUB_ACTIONS": "false",
-                                                 "GITHUB_STEP_SUMMARY": str(TMP / "never")})
+            capture_output=True, text=True,
+            env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": "",
+                 "GITHUB_ACTIONS": "false", "GITHUB_STEP_SUMMARY": str(TMP / "never")})
     finally:
         server.shutdown()
         server.server_close()
@@ -794,7 +807,8 @@ def main() -> int:
     try:
         proc = subprocess.run(gate_command(f"http://127.0.0.1:{server.server_address[1]}"),
                               capture_output=True, text=True,
-                              env={**os.environ, "GITHUB_ACTIONS": "false",
+                              env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": "",
+                                   "GITHUB_ACTIONS": "false",
                                    "GITHUB_STEP_SUMMARY": str(TMP / "redirect-summary")})
         code, out = proc.returncode, proc.stdout + proc.stderr
     finally:
@@ -813,7 +827,7 @@ def main() -> int:
 
     # The token is a credential, and the log of a release job is read by whoever
     # comes next: it must never carry it, whatever the read answered.
-    secret = "ghS_secret_never_printed"
+    secret = "ghS_" + "secret_never_printed"
     server, api_base = serve(green_api(fail=f"/repos/{REPO}/actions/runs"))
     try:
         proc = subprocess.run(gate_command(api_base), capture_output=True, text=True,
@@ -863,8 +877,10 @@ def main() -> int:
     code, out, _ = verdict(api)
     check("a required job reported as skipped refuses, though the run concluded success",
           code == 1 and 'job "static analysis" was skipped' in out, out.strip()[-300:])
-    check("and the refusal says why that matters, and what to do",
-          "no known-failures entry can lift" in out and "next: make the checks above pass" in out,
+    check("and the refusal says why that matters, and names the fix that is not a "
+          "re-run: a skipped job is skipped again on every re-run of the tag",
+          "no known-failures entry can lift" in out and "no re-run fixes this refusal" in out
+          and "the only fix is on `main`" in out,
           out.strip()[-300:])
     api = green_api()
     api.checks = [c for c in api.checks
@@ -905,7 +921,8 @@ def main() -> int:
     api.runs[0].update(status="queued", conclusion=None)
     api.runs = [api.runs[0]]
     result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
-                               sleep=clock.sleep, clock=clock.now, say=QUIET)
+                               sleep=clock.sleep, clock=clock.now, say=QUIET,
+                               workflow_dir=gate_mod.WORKFLOWS_DIR)
     check("when the short bound fires, the running workflow is still reported",
           any("Security: no run reported" in b for b in result.blocked)
           and any("CI: queued" in pending for pending in result.pending)

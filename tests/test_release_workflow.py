@@ -144,18 +144,36 @@ def main() -> int:
     # artifact while this check stayed green (review round 8).
     check("nothing in the release path continues after a failed step",
           "continue-on-error" not in text and "continue-on-error" not in ACTION.read_text())
-    check("the dry run checks the required workflow names and the known-failures file",
-          "REQUIRED_WORKFLOWS" in dry and "--lint-known-failures" in dry)
+    # The dry run's own words are not the guarantee: a bash comment names
+    # `--lint-required` exactly as a step does, and a check that greps the job
+    # text is satisfied by prose - the call it pins was removed once while the
+    # comment, CONTRIBUTING and these assertions all survived it (review round
+    # 9). These read the executed script - the `run: |` bodies - with comment
+    # lines removed, so only a command the runner actually executes can make
+    # them pass.
+    dry_executed = "\n".join(
+        "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("#"))
+        for block in run_blocks(dry))
+    check("the dry run executes the required-names lint and the known-failures lint, "
+          "not merely mentions them",
+          "--lint-required" in dry_executed
+          and "--lint-known-failures .github/release-known-failures.json" in dry_executed)
     check("the dry run reads the required names from the gate rather than splitting them itself",
-          "--lint-required" in dry and "tr ',' ' '" not in dry
-          and "required.txt" not in dry,
+          '--workflows "$REQUIRED_WORKFLOWS"' in dry_executed
+          and "tr ',' ' '" not in dry_executed
+          and "required.txt" not in dry_executed,
           "one parser for a name, in scripts/release_ci_gate.py; the call it "
           "used to duplicate (--list-required > required.txt) wrote a file "
           "nothing read and is gone")
     check("and resolves each name through the gate's own lookup, not a shell grep that "
           "had its own quoting and extension rules (one parser in the repository)",
-          "--lint-required" in dry and "grep -qxF" not in dry,
+          "grep -qxF" not in dry_executed,
           "the grep this replaced matched only an unquoted `name:` in a `.yml` file")
+    check("the dry run's summary line prints the required names in prose form, so "
+          "the machine format `CI,Security` does not render as one workflow",
+          "${REQUIRED_WORKFLOWS//,/, }" in dry_executed,
+          "the env value stays authoritative for --workflows; only the sentence "
+          "changes (review round 9)")
     check("the gate is asked about exactly the workflows the workflow names, by flag",
           '--workflows "$REQUIRED_WORKFLOWS"' in release
           and '--known-failures "$KNOWN_FAILURES"' in release, "the env value is authoritative")

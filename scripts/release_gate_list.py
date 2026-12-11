@@ -146,6 +146,12 @@ def issue_ok(issue: str, repo: str) -> bool:
     if ISSUE_RE.match(issue):
         if not repo:
             return True
+        # GitHub resolves owner and repository names case-insensitively, so
+        # `.../daxiongmao87/troubadour/issues/77` and the canonical-casing form
+        # are the same issue - an entry written with different casing is
+        # exactly that decision, and refusing it as "not a decision anyone can
+        # check" would be an over-refusal no waiver or re-run lifts (review
+        # round 9). The scoping rule is unchanged: still this repository only.
         return re.fullmatch(r"https://github\.com/" + re.escape(repo)
-                            + r"/(?:issues|pull)/\d+", issue) is not None
+                            + r"/(?:issues|pull)/\d+", issue, re.IGNORECASE) is not None
     return False

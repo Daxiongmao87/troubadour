@@ -355,8 +355,17 @@ def cli(api, extra=(), env=None, bare=False, cwd=None) -> tuple[int, str, str]:
             "--repo", REPO, "--sha", SHA, "--api-base", api_base,
             "--known-failures", "", *extra] if bare else gate_command(api_base, extra))
     try:
+        # The token is pinned empty before the caller's env is merged: the gate
+        # reads GITHUB_TOKEN/GH_TOKEN from the environment, and a machine with a
+        # real `gh` token exported would otherwise send it, as
+        # `Authorization: Bearer ...`, to the loopback stand-in over plain http -
+        # with `ApiHandler` recording every header it receives into a check
+        # detail one env-ordering edit away from putting a live credential in a
+        # CI log (review round 9). The checks that deliberately put a credential
+        # on the wire pass one through `env=`, which overrides this pin.
         proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd,
-                              env={**os.environ, "GITHUB_ACTIONS": "true",
+                              env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": "",
+                                   "GITHUB_ACTIONS": "true",
                                    "GITHUB_STEP_SUMMARY": str(summary), **(env or {})})
     finally:
         server.shutdown()

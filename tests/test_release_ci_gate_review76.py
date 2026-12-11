@@ -36,17 +36,20 @@ API as the main suite.
 """
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
+from contextlib import redirect_stdout
 
 from _releasegate_kit import (  # noqa: F401
     QUIET, REPO, RESULTS, ROOT, SHA, SUMMARY_IDS, TMP, RedirectHandler,
     ThreadingHTTPServer, check, cli, fail_job, gate_command, green_api, job,
     suite_jobs, verdict, wf_run, write_list,
+    Clock, FakeAPI, GoingGreen,
 )
 import release_ci_gate as gate_mod
 import release_gate_api as api_mod  # noqa: E402  # noqa: E402
@@ -99,10 +102,15 @@ def main() -> int:
             reported.update(conclusion="skipped")
     result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [CI_ENTRY], 0, 1,
                                say=QUIET, workflow_dir=WORKFLOWS)
-    check("a waived failure run is still asked which push jobs ran, and a skipped one blocks",
-          any('job "CI ok" was skipped' in b for b in result.blocked)
-          and not any("tests (no browser)" in b for b in result.blocked),
-          (result.blocked, result.accepted))
+    # Round 9: a skipped job is no longer a blocker of the commit - nothing
+    # published and a re-run skips it again - it is a defect of the gate's inputs
+    # and refuses on the fix-or-revert-and-re-tag tail instead.
+    check("a waived failure run is still asked which push jobs ran, and a skipped one "
+          "refuses as a defect",
+          any('job "CI ok" was skipped' in d for d in result.defects)
+          and not any("tests (no browser)" in d for d in result.defects)
+          and not any("CI ok" in b for b in result.blocked),
+          (result.defects, result.blocked, result.accepted))
     check("and the waived job is still recorded as accepted beside the blocker",
           any("tests (no browser)" in a for a in result.accepted), result.accepted)
 
@@ -160,7 +168,8 @@ def main() -> int:
             gate_command(f"http://127.0.0.1:{server.server_address[1]}",
                          ["--wait-minutes", "60", "--interval-seconds", "1"]),
             capture_output=True, text=True,
-            env={**os.environ, "GITHUB_ACTIONS": "false",
+            env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": "",
+                 "GITHUB_ACTIONS": "false",
                  "GITHUB_STEP_SUMMARY": str(TMP / f"redirect-default-{next(SUMMARY_IDS)}")})
         elapsed = time.monotonic() - started
         code, out = proc.returncode, proc.stdout + proc.stderr
@@ -468,6 +477,183 @@ def main() -> int:
     check("and the script run as a command from another working directory still passes "
           "a green commit, because the lookup is resolved from the script, not the cwd",
           code == 0 and "passed CI, Security" in out, out.strip()[-300:])
+
+    # --- round 9: a defect or a stale waiver ends the wait, not the deadline --
+    # Waiting out a settled refusal for the full --wait-minutes held the release
+    # job (a fast-tracked security patch included) for an hour on a refusal no
+    # re-run clears. A defect of the gate's inputs now returns at once, and the
+    # unfinished rows are still reported, marked as not waited on.
+    clock = Clock()
+    api = FakeAPI(runs=[wf_run("CI", run_id=11, suite=110, status="in_progress",
+                               conclusion=None)],
+                  workflows=("CI", "CodeQL"))
+    res = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
+                            sleep=clock.sleep, clock=clock.now, say=QUIET,
+                            workflow_dir=WORKFLOWS)
+    check("a required name nothing defines ends the wait at once, without sleeping, "
+          "even with a run still going",
+          any("no workflow named `Security`" in d for d in res.defects)
+          and clock.slept == [] and not res.blocked,
+          (res.defects, clock.slept))
+    check("and the run that was still going is reported, marked as not waited on",
+          len(res.pending) == 1 and res.pending[0].endswith(gate_mod.UNWAITED),
+          res.pending)
+    clock = Clock()
+    api = FakeAPI(runs=[wf_run("CI", run_id=11, suite=110, status="in_progress",
+                               conclusion=None),
+                        wf_run("Security", run_id=12, suite=120, status="in_progress",
+                               conclusion=None)],
+                  checks=suite_jobs(110) + suite_jobs(120, "Security"))
+    res = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [CI_ENTRY], 60, 20,
+                            sleep=clock.sleep, clock=clock.now, say=QUIET,
+                            workflow_dir=WORKFLOWS)
+    check("a stale waiver ends the wait the same way, beside the unfinished rows",
+          any("still accepts" in st for st in res.stale)
+          and clock.slept == [] and len(res.pending) == 2,
+          (res.stale, clock.slept, res.pending))
+
+    # --- round 9: the check-runs read asks for all of them, and dedupes -------
+    # Everything downstream is partitioned by check_suite_id, and a job missing
+    # from the read is a hard "never reported" blocker - so the read cannot rely
+    # on `filter=latest` promising one check run per name per suite.
+    api = green_api()
+    verdict(api)
+    cr_params = [params for path, params in api.calls if path.endswith("/check-runs")]
+    check("the check-runs read asks GitHub for filter=all, so nothing can drop out "
+          "of the response by name",
+          cr_params and all(params.get("filter") == "all" for params in cr_params),
+          cr_params[:1])
+    stale_run = {**job("tests (no browser)", 110), "id": 1, "conclusion": "failure"}
+    fresh_run = {**job("tests (no browser)", 110), "id": 2, "conclusion": "success"}
+    api = FakeAPI(
+        runs=[wf_run("CI", run_id=11, suite=110), wf_run("Security", run_id=12, suite=120)],
+        checks=[c for c in suite_jobs(110) if c["name"] != "tests (no browser)"]
+               + suite_jobs(120, "Security") + [stale_run, fresh_run])
+    code, out, _ = verdict(api)
+    check("a stale failure and a later success under one (suite, name) dedupe to the "
+          "newest id, so the failure of the older read does not refuse a green commit",
+          code == 0, out.strip()[-300:])
+
+    # The same job name reported under two different suites is two answers, and
+    # the partition decides: CI's suite failing refuses, Security's passing does not.
+    api = FakeAPI(
+        runs=[wf_run("CI", run_id=11, suite=110), wf_run("Security", run_id=12, suite=120)],
+        checks=suite_jobs(110) + suite_jobs(120, "Security")
+               + [{**job("shared name", 110), "id": 5, "conclusion": "failure"},
+                  {**job("shared name", 120), "id": 6, "conclusion": "success"}])
+    code, out, _ = verdict(api)
+    check("the same job name in two suites is judged per suite, not per name",
+          code == 1 and 'CI: job "shared name"' in out
+          and "Security: job \"shared name\"" not in out, out.strip()[-300:])
+
+    # --- round 9: a required name two workflow files claim refuses ------------
+    # The gate identifies a required workflow by its display name; two files
+    # claiming one name collapse into a single requirement whose verdict is the
+    # newest run of either. Every other ambiguous input refuses, so this one
+    # does too - in the read and in the dry run.
+    code, out, _ = verdict(green_api(workflows=("CI", "CI", "Security")))
+    check("two workflows the API lists under one required name refuse the gate",
+          code == 1 and "workflows named `CI`" in out
+          and "cannot tell them apart" in out, out.strip()[-300:])
+    dupdir = TMP / f"dup-workflows-{next(SUMMARY_IDS)}"
+    dupdir.mkdir()
+    (dupdir / "ci.yml").write_text("name: CI\njobs:\n  a:\n    name: A\n"
+                                   "    runs-on: ubuntu-latest\n")
+    (dupdir / "ci-copy.yml").write_text("name: CI\njobs:\n  b:\n    name: B\n"
+                                        "    runs-on: ubuntu-latest\n")
+    (dupdir / "security.yml").write_text("name: Security\njobs:\n  s:\n"
+                                         "    name: S\n    runs-on: ubuntu-latest\n")
+    claims = gate_mod.name_claims(str(dupdir))
+    check("name_claims reads each file's first name: and lists every file claiming a "
+          "name, in file order",
+          claims.get("CI") == ["ci-copy.yml", "ci.yml"] and claims.get("Security") == ["security.yml"],
+          claims)
+    old_dir = gate_mod.WORKFLOWS_DIR
+    try:
+        gate_mod.WORKFLOWS_DIR = str(dupdir)
+        linted = io.StringIO()
+        with redirect_stdout(linted):
+            code = gate_mod.main(["--workflows", "CI,Security", "--lint-required"])
+        lint_out = linted.getvalue()
+    finally:
+        gate_mod.WORKFLOWS_DIR = old_dir
+    check("and the dry run refuses the collision before a tag can carry it",
+          code == 2 and "more than one workflow file" in lint_out
+          and "ci-copy.yml" in lint_out and "ci.yml" in lint_out, lint_out.strip()[:300])
+
+    # --- round 9: the wait has a ceiling ---------------------------------------
+    check("the ceiling is the 6-hour job limit minus the build and publish steps",
+          gate_mod.MAX_WAIT_MINUTES == 300.0, gate_mod.MAX_WAIT_MINUTES)
+    code, out, _ = verdict(green_api(), ["--wait-minutes", "301"])
+    check("a wait that cannot fit inside GitHub's job limit is bad input, exit 2, "
+          "naming the knob",
+          code == 2 and "--wait-minutes 301" in out and "360-minute job limit" in out,
+          out.strip()[-300:])
+    code, out, _ = verdict(green_api(), ["--wait-minutes", "300"])
+    check("while the ceiling itself is accepted", code == 0, out.strip()[-200:])
+
+    # --- round 9: an issue link is scoped, and casing is not part of identity --
+    # GitHub resolves owner and repository names case-insensitively, so a link
+    # written `https://github.com/OCTO/TROUBADOUR/issues/77` under repo
+    # octo/troubadour is exactly the decision the waiver names.
+    upper = {"failures": [{**ENTRY, "issue": "https://github.com/OCTO/TROUBADOUR/issues/77"}]}
+    _, problems = gate_mod.validate_allowances(upper, "list.json", REPO)
+    check("an issue link in any casing is the scoped issue, not a foreign one",
+          problems == [], problems)
+    foreign = {"failures": [{**ENTRY, "issue": "https://github.com/octo/other/issues/77"}]}
+    _, problems = gate_mod.validate_allowances(foreign, "list.json", REPO)
+    check("while a different repository's link is still refused whatever the casing",
+          problems != [], problems)
+
+    # --- round 9: the skipped-job wording follows the run's conclusion --------
+    # A skipped job on a run that concluded failure was skipped because a `needs`
+    # did not pass - there is no `if:` to hunt for - and on a run that concluded
+    # success a skip really is a waiver the known-failures file cannot lift. Both
+    # refuse as a defect of the gate's inputs (nothing published), but they send
+    # the operator to different facts.
+    api = green_api()
+    api.runs[0].update(conclusion="failure")
+    fail_job(api, 110, "tests (no browser)")
+    for c in api.checks:
+        if c["check_suite"]["id"] == 110 and c["name"] == "CI ok":
+            c["conclusion"] = "skipped"
+    result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [CI_ENTRY], 0, 1,
+                               say=QUIET, workflow_dir=WORKFLOWS)
+    check("a skipped job of a run that concluded failure refuses with the `needs` "
+          "wording, not the `if:` one",
+          any('job "CI ok" was skipped' in d and "needs" in d
+              and "if:" not in d.split("was skipped")[0] for d in result.defects),
+          result.defects)
+    api = green_api()
+    for c in api.checks:
+        if c["check_suite"]["id"] == 110 and c["name"] == "CI ok":
+            c["conclusion"] = "skipped"
+    result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 0, 1,
+                               say=QUIET, workflow_dir=WORKFLOWS)
+    check("the same skip on a run that concluded success refuses with the waiver "
+          "wording, because there a skip really hides a job that never ran",
+          any('job "CI ok" was skipped' in d and "if:" in d for d in result.defects),
+          result.defects)
+
+    # --- round 9: green inside the wait, skipped job, still refused -----------
+    # The wait composes with the job-coverage control: a run that goes green
+    # during the wait but skipped a push job refuses instead of publishing.
+    clock = Clock()
+    checks = suite_jobs(110) + suite_jobs(120, "Security")
+    for c in checks:
+        if c["check_suite"]["id"] == 110 and c["name"] == "CI ok":
+            c["conclusion"] = "skipped"
+    api = GoingGreen(2, runs=[wf_run("CI", run_id=11, suite=110, status="in_progress",
+                                     conclusion=None),
+                              wf_run("Security", run_id=12, suite=120)],
+                     checks=checks)
+    result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
+                               sleep=clock.sleep, clock=clock.now, say=QUIET,
+                               workflow_dir=WORKFLOWS)
+    check("a run that goes green inside the wait but skipped a push job refuses as a "
+          "defect instead of publishing",
+          any('job "CI ok" was skipped' in d for d in result.defects) and not result.blocked,
+          (result.defects, result.blocked))
 
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

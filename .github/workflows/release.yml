@@ -62,6 +62,7 @@ jobs:
           # all in one pass: no shell split and no shell grep here, so a quoted
           # `name:` or a `.yaml` extension cannot make the dry run disagree with
           # the gate it stands in for.
+          python3 scripts/release_ci_gate.py --workflows "$REQUIRED_WORKFLOWS" --lint-required
           # The escape hatch a tag release would honour, checked here where a
           # pull request can still fix it.
           python3 scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json
@@ -72,7 +73,11 @@ jobs:
           } >> "$GITHUB_ENV"
           # A tag release also checks the tag, the changelog section, that the
           # commit is on main and that CI passed on it; none of those apply here.
-          echo "Dry run of $version from $commit: nothing is tagged or published; a tag also needs $REQUIRED_WORKFLOWS green on that commit." >> "$GITHUB_STEP_SUMMARY"
+          # The prose form, not the machine format: `CI,Security` renders as one
+          # workflow called "CI,Security", which is also how the gate parses
+          # that value (review round 9). The env value stays authoritative for
+          # --workflows above.
+          echo "Dry run of $version from $commit: nothing is tagged or published; a tag also needs ${REQUIRED_WORKFLOWS//,/, } green on that commit." >> "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/release-build
         with:
           version: ${{ env.VERSION }}

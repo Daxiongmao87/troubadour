@@ -217,36 +217,109 @@ def job_expectation_problems(directory: str | None, workflow: str,
 
 
 def job_gaps(directory: str | None, workflow: str, run_id: object, url: str,
-             jobs: list[dict], sha: str) -> list[str]:
-    """What a completed run never reported: a job the workflow's own file runs on a
-    push that this run either skipped or never reported at all.
+             jobs: list[dict], sha: str, conclusion: object = "success",
+             ) -> tuple[list[str], list[str]]:
+    """What a completed run never reported, split by what clears it.
+
+    Returns two lists of rows. The first holds rows a re-run can answer - a job
+    that never reported at all, which a re-run of the run gives a check run for -
+    and those stay commit blockers, so the recovery tail sends the operator to
+    `gh run rerun`. The second holds rows no re-run can answer: a job reported
+    `skipped` is skipped again on every re-run of the same commit, so the row is
+    a defect of the tag's own inputs and the recovery tail sends the operator to
+    main and a new tag instead (review round 9: the old single list routed a
+    deterministic skip to "re-run the run", which reproduces the identical
+    refusal forever).
+
+    The `skipped` wording follows the run's own `conclusion`, because the two
+    causes are different and the old text claimed an `if:` in both of them: on a
+    run that concluded `success` a skip is the workflow's own condition, while on
+    a run that concluded badly a job under a `needs` that did not pass is skipped
+    with no `if:` involved (review round 9). Coverage is kept for both - a run
+    whose failing jobs are about to be waived is still asked which push jobs ran,
+    or Bandit could be accepted away while never having run - and the question
+    does not depend on the conclusion deciding anything.
 
     Only the per-job verdicts live here; the unreadable-expectation cases that
     used to be folded into this list are `job_expectation_problems`' - they are
     defects of the gate's inputs, not of the commit, and the recovery routes
     differently. This function assumes the expectation is readable; when it is
-    not, the gap list stays empty and the problems refuse on their own.
+    not, both gap lists stay empty and the problems refuse on their own.
     """
     if not directory:
-        return []
+        return [], []
     found = _workflow_file(directory, workflow)
     if found is None or job_expectation_problems(directory, workflow, run_id):
-        return []
+        return [], []
     _, lines = found
     expected = push_jobs(lines)
     reported = {}
     for job in jobs:
         reported.setdefault(clean(job.get("name") or ""), job)
-    gaps: list[str] = []
+    never: list[str] = []
+    skipped: list[str] = []
     for job_name in expected:
         job = reported.get(job_name)
         if job is None:
-            gaps.append(f"{clean(workflow)}: job \"{job_name}\" never reported for "
-                        f"{sha[:12]} although the workflow runs it on a push (run {run_id}, "
-                        f"{url}) - a success that skipped it publishes without it")
+            if conclusion == "success":
+                never.append(f"{clean(workflow)}: job \"{job_name}\" never reported for "
+                             f"{sha[:12]} although the workflow runs it on a push (run {run_id}, "
+                             f"{url}) - a success that skipped it publishes without it")
+            else:
+                never.append(f"{clean(workflow)}: job \"{job_name}\" never reported for "
+                             f"{sha[:12]} although the workflow runs it on a push (run {run_id}, "
+                             f"{url}), which concluded {clean(str(conclusion))}")
         elif job.get("status") == "completed" and job.get("conclusion") == "skipped":
-            gaps.append(f"{clean(workflow)}: job \"{job_name}\" was skipped on run {run_id} "
-                        f"({url}) although {os.path.basename(found[0])} runs it on every push; "
-                        f"an `if:` that skips it here is a waiver no known-failures entry can "
-                        f"lift and no one would see")
-    return gaps
+            if conclusion == "success":
+                skipped.append(f"{clean(workflow)}: job \"{job_name}\" was skipped on run "
+                               f"{run_id} ({url}) although {os.path.basename(found[0])} runs "
+                               f"it on every push; an `if:` that skips it here is a waiver no "
+                               f"known-failures entry can lift and no one would see, and a "
+                               f"re-run of the same commit skips it again - the only fix is on "
+                               f"`main`")
+            else:
+                skipped.append(f"{clean(workflow)}: job \"{job_name}\" was skipped on run "
+                               f"{run_id} ({url}) of a run that concluded "
+                               f"{clean(str(conclusion))}: a job under a `needs` that did not "
+                               f"pass is skipped with no `if:` involved, and a skipped job "
+                               f"never ran whether or not the run's failures are waived, so no "
+                               f"known-failures entry lifts it - the fix is on `main`")
+    return never, skipped
+
+
+def name_claims(directory: str | None) -> dict[str, list[str]]:
+    """Every workflow `name:` in `directory`, mapped to the files that claim it.
+
+    A required workflow is identified by its display name, and the API lists
+    every file claiming one: two files both saying `name: CI` are two workflows
+    to the gate, and without this reading a green run of one would stand for the
+    red run of the other (review round 9). `release_ci_gate.py` uses it twice -
+    `--lint-required` refuses a required name claimed by more than one file, so
+    the collision dies on the pull request that introduces it, and `evaluate`
+    refuses the same collision at release time.
+    """
+    claims: dict[str, list[str]] = {}
+    if not directory:
+        return claims
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return claims
+    for fname in names:
+        if not fname.endswith((".yml", ".yaml")):
+            continue
+        path = os.path.join(directory, fname)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            # The workflow's own `name:` is at column 0, and a file declares
+            # exactly one; a job's `name:` is indented and does not claim the
+            # workflow. The quotes the API does not echo back are stripped, the
+            # same way `_workflow_file` strips them.
+            if line.startswith("name:"):
+                claims.setdefault(line[len("name:"):].strip().strip("\"'"), []).append(fname)
+                break
+    return claims
