@@ -19,7 +19,7 @@ import json
 import os
 import re
 
-from release_gate_api import clean
+from release_gate_api import clean, in_suite
 
 # The four keys an entry may carry; anything else in a committed file that can
 # turn a failing job into a published release is a typo, not an extension.
@@ -208,8 +208,7 @@ def waiver_verdicts(runs: list[dict], checks: list[dict], allowances: list[dict]
                    and r.get("event") != "pull_request"),
                   key=lambda r: r.get("id") or 0, default=None)
         reported = [c for c in checks
-                    if run is not None
-                    and (c.get("check_suite") or {}).get("id") == run.get("check_suite_id")
+                    if run is not None and in_suite(c, run)
                     and clean(c.get("name") or "(unnamed job)") == check_name]
         stuck = [c for c in reported
                  if c.get("status") == "completed"

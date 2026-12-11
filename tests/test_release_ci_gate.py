@@ -76,9 +76,11 @@ def main() -> int:
     api = green_api()
     api.runs[0].update(status="completed", conclusion="cancelled")
     code, out, _ = verdict(api)
-    check("a run cancelled by a later push says so without inventing a failing job",
-          code == 1 and "concluded cancelled" in out
-          and "no job inside it reported a failure either" in out
+    check("a run cancelled by a later push blocks at the run itself, before any job "
+          "is classified (review round 13: only `success` publishes and only a "
+          "`failure` run has waivable jobs, whatever the job rows say)",
+          code == 1 and "CI: run 11 concluded cancelled" in out
+          and "only a run that concluded `success` publishes" in out
           and "named no failing job" not in out, out.strip()[-300:])
 
     for conclusion in ("cancelled", "skipped", "timed_out", "action_required"):

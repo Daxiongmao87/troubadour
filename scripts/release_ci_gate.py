@@ -108,8 +108,8 @@ from dataclasses import dataclass, field
 from release_gate_api import (  # noqa: F401
     ApiError, CheckedRedirects, ERROR_BODY_CHARS, LOOPBACK_HOSTS, PAGE_SIZE,
     PERMANENT_HINT, PERMANENT_STATUS, RATE_LIMIT_STATUS, REQUEST_TIMEOUT_S,
-    api_root_problem, clean, excerpt, http_fetch, md_escape, md_escape_keep_urls,
-    paged, throttle_wait,
+    api_root_problem, clean, excerpt, http_fetch, in_suite, md_escape,
+    md_escape_keep_urls, paged, suite_id_of, throttle_wait,
 )
 from release_gate_list import (  # noqa: F401
     ENTRY_KEYS, ISSUE_RE, allowance_for, load_allowances, validate_allowances, waiver_verdicts)
@@ -260,10 +260,15 @@ def label(kind: str, text: str) -> str:
 
 
 def job_state(run: dict) -> str:
-    """How a job that did not pass reported itself, in the words the log should use."""
+    """How a job that did not pass reported itself, in the words the log should use.
+
+    The state fields come off the API and this row reaches the job summary, so
+    they go through `clean` like every other API-sourced value: a newline in
+    one would open a new bullet in the audit line (review round 13).
+    """
     if run.get("status") != "completed":
-        return str(run.get("status") or "in an unknown state")
-    return f"concluded {run.get('conclusion') or 'with no conclusion'}"
+        return clean(run.get("status") or "in an unknown state")
+    return f"concluded {clean(run.get('conclusion') or 'with no conclusion')}"
 
 
 def job_blocking(run: dict) -> bool:
@@ -342,6 +347,12 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
         checks = [c for c in paged(fetch, f"/repos/{repo}/commits/{sha}/check-runs",
                                    {"filter": "all"}, key="check_runs")
                   if c.get("head_sha") == sha]
+        # A check run with no check-suite id belongs to no workflow run, and
+        # keeping one in the (suite, name) dedupe key would let the `None`
+        # collide with a run whose own `check_suite_id` the API also omitted
+        # (review round 13); `in_suite` below refuses suite-less membership,
+        # so dropping them here changes no verdict, only the key's honesty.
+        checks = [c for c in checks if suite_id_of(c) is not None]
         # `filter=all` because everything downstream is partitioned by
         # `check_suite_id`, and a job missing from `jobs` becomes a hard "never
         # reported" blocker: the answer must contain one check run per (job,
@@ -462,13 +473,49 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             gate.absent.append(missing)
             continue
         run = max(mine, key=lambda r: r.get("id") or 0)
-        run_id, url = run.get("id"), clean(run.get("html_url", ""))
+        run_id, url = clean(run.get("id")), clean(run.get("html_url", ""))
+        # (run_id and url were collapsed above, at the source: both fields
+        # come off the API and reach the summary through `md_escape_keep_urls`,
+        # which escapes markdown but by design keeps control characters - the
+        # invariant every other API-sourced value already keeps, review round
+        # 13. The `max` comparison above stays on the raw ids: it must compare
+        # numbers, not their collapsed spellings.)
         if run.get("status") != "completed":
             gate.pending.append(f"{clean(name)}: {clean(run.get('status') or 'unknown state')} "
                                 f"(run {run_id}, {url})")
             continue
-        jobs = [c for c in checks
-                if (c.get("check_suite") or {}).get("id") == run.get("check_suite_id")]
+        if run.get("check_suite_id") is None:
+            # Without a check-suite id no reported check run can be shown to
+            # belong to this run: the membership test would match two missing
+            # ids (review round 13), letting unrelated check runs for the same
+            # head SHA decide the verdict. A run the API answers without one
+            # is refused rather than trusted; a re-run answers with a fresh
+            # run that carries it.
+            gate.blocked.append(
+                f"{clean(name)}: run {run_id} ({url}) reports no check-suite id, "
+                f"so no reported check run can be shown to belong to it and its "
+                f"jobs cannot be judged - refusing the run as lacking reliable "
+                f"identity; a re-run of the workflow answers with a run that "
+                f"carries one (`gh run rerun {run_id}`)")
+            continue
+        if run.get("conclusion") not in ("success", "failure"):
+            # The waiver path below accepts only jobs that reported a plain
+            # `failure`, and a run concluded `cancelled`, `timed_out` or
+            # `action_required` may leave nothing but such rows - job-level
+            # failures with the cancellation itself recorded elsewhere. Every
+            # row would then be accepted and the run recorded as waived,
+            # although the documented rule is that a cancelled or unfinished
+            # run blocks (review round 13): the conclusion is constrained
+            # before any job is classified.
+            gate.blocked.append(
+                f"{clean(name)}: run {run_id} concluded "
+                f"{clean(run.get('conclusion') or 'unknown')} ({url}) - only a "
+                f"run that concluded `success` publishes, and only a run that "
+                f"concluded `failure` has jobs a known-failures entry can "
+                f"accept; a run in any other state blocks whatever its job "
+                f"rows say")
+            continue
+        jobs = [c for c in checks if in_suite(c, run)]
         # Every completed run the gate is about to accept is asked which jobs the
         # workflow's own file runs on a push - including a run whose failing jobs
         # are about to be waived. A `skipped` job is not blocking by conclusion,

@@ -697,6 +697,37 @@ def main() -> int:
     check("and the gate refuses the tag with the same reason instead of a traceback",
           code == 2 and "cannot be read" in out, out.strip()[-260:])
 
+    # --- round 13: a cancelled run blocks before its jobs are classified -----
+    # The waiver path accepts only plain reported `failure` rows; a run
+    # concluded `cancelled` can leave exactly those rows behind (the
+    # cancellation itself recorded on the run), and before this guard every
+    # row was accepted and the workflow recorded as waived - a cancellation
+    # lifted by an entry, the one route the documented rule forbids.
+    api = green_api()
+    api.runs[0].update(conclusion="cancelled")
+    fail_job(api, 110, "tests (no browser)")
+    result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [CI_ENTRY], 0, 0,
+                               say=QUIET, workflow_dir=None)
+    check("a cancelled run blocks at the run even when its only job rows are "
+          "failures an entry would lift",
+          result.blocked and not result.accepted and not result.waived,
+          (result.blocked, result.accepted, result.waived))
+
+    # --- round 13: a run without a check-suite id is refused, not trusted ----
+    # `(c.get("check_suite") or {}).get("id") == run.get("check_suite_id")` is
+    # true when both are missing: a run the API answers without
+    # `check_suite_id` would absorb unrelated check runs for the same head SHA
+    # and let them decide the verdict.
+    api = green_api()
+    api.runs[0].pop("check_suite_id", None)
+    api.checks.append(job("tests (no browser)", 110, conclusion="failure"))
+    result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 0, 0,
+                               say=QUIET, workflow_dir=None)
+    check("a run the API answers without a check-suite id refuses as lacking "
+          "reliable identity instead of matching two missing ids",
+          result.blocked and any("no check-suite id" in b for b in result.blocked)
+          and not result.waived, result.blocked)
+
     # --- round 9: the skipped-job wording follows the run's conclusion --------
     # A skipped job on a run that concluded failure was skipped because a `needs`
     # did not pass - there is no `if:` to hunt for - and on a run that concluded

@@ -32,6 +32,7 @@ Standard library only, like the rest of scripts/.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import time
@@ -224,6 +225,27 @@ class CheckedRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def suite_id_of(check_run: dict) -> object:
+    """The check-suite id a check run reports, or None when it reports none."""
+    suite = check_run.get("check_suite")
+    return suite.get("id") if isinstance(suite, dict) else None
+
+
+def in_suite(check_run: dict, run: dict) -> bool:
+    """Whether a check run belongs to this workflow run, by a shared non-null id.
+
+    Comparing `check_suite.id` against `check_suite_id` alone is also true when
+    *both are missing* (review round 13): a run the API answered without
+    `check_suite_id` would then absorb unrelated check runs for the same head
+    SHA, and misclassify jobs, coverage and waiver decisions with them. One
+    shared predicate - a suite id on both sides, or no match at all - so the
+    deciding half and the list half cannot drift apart on it again.
+    """
+    cid = suite_id_of(check_run)
+    rid = run.get("check_suite_id")
+    return cid is not None and cid == rid
+
+
 def clean(value: object) -> str:
     """One line of text from anywhere: whitespace collapsed, nothing reflowed.
 
@@ -343,11 +365,23 @@ def http_fetch(api: str, token: str):
             # The destination rule, refused by this gate and not by GitHub: no
             # status, no retry, and permanent so the wait ends at the first read.
             raise ApiError(f"{path}: {exc.reason}", policy=True) from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, OSError,
+                TimeoutError, json.JSONDecodeError) as exc:
             # A status-0 error is a transport failure - a DNS blip, a dropped
             # connection, an HTML error page - and those can fix themselves, so
             # they stay on the retried path. The one status-0 failure that
             # cannot is the refused redirect above, and it is marked permanent.
+            # urllib only wraps the request half of the exchange (review round
+            # 13): `h.getresponse()` and the body read sit outside its
+            # `except OSError: raise URLError(...)` guard, so the ordinary
+            # transient failures of a long-polling client - a
+            # `RemoteDisconnected` when the API hangs up before the response
+            # head, an `IncompleteRead` when a body is cut short, an `ssl`
+            # error mid-read, a connection reset while paging - are not
+            # `URLError` and would leave this as a bare exception the crash
+            # wrapper routes to the revert-and-re-tag tail. `HTTPError` is a
+            # `URLError` and is handled above, and `KeyboardInterrupt` /
+            # `SystemExit` still propagate.
             raise ApiError(f"{path}: {exc}") from exc
     return fetch
 

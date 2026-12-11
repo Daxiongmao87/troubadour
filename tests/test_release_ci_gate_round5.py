@@ -63,6 +63,7 @@ from contextlib import redirect_stdout
 from _releasegate_kit import (  # noqa: F401
     QUIET, REPO, RESULTS, ROOT, SHA, TMP, SUMMARY_IDS, check, cli, fail_job,
     gate_command, green_api, private_summary, serve, verdict, write_list,
+    RudeHandler,
 )
 import release_ci_gate as gate_mod  # noqa: E402
 import release_gate_api as api_mod  # noqa: E402
@@ -282,6 +283,26 @@ def main() -> int:
           gate_mod.push_jobs(["jobs:", "  gate: # the merge gate",
                               "    name: lint"]) == ["lint"],
           gate_mod.push_jobs(["jobs:", "  gate: # the merge gate", "    name: lint"]))
+
+    # --- round 13: a response cut short is a transport failure, not a crash ----
+    # urllib wraps only the request half of the exchange, so a body cut short
+    # mid-read raises `http.client.IncompleteRead` - not a `URLError`. The gate
+    # documents "a failed read is retried until the wait runs out", so the row
+    # must land in the gate's unfinished reads and exit with the wait's status,
+    # not surface in main()'s crash wrapper as "the gate failed" and send the
+    # operator down the revert-and-re-tag route over a self-healing blip.
+    server, api_base = serve(green_api(), handler=RudeHandler)
+    try:
+        proc = subprocess.run(gate_command(api_base), capture_output=True, text=True)
+    finally:
+        server.shutdown()
+        server.server_close()
+    check("a response the server hangs up mid-body is a retried transport failure: "
+          "the row lands among the gate's unfinished reads and the exit is the "
+          "wait's (1), not the crash wrapper's (2)",
+          proc.returncode == 1 and "could not be read" in proc.stdout
+          and "the gate failed" not in proc.stdout,
+          proc.stdout.strip()[-300:])
 
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

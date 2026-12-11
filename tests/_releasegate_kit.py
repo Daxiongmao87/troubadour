@@ -345,9 +345,37 @@ class RedirectHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def serve(api, throttle=0, throttle_status=403, throttle_after=1) -> tuple[ThreadingHTTPServer, str]:
+class RudeHandler(BaseHTTPRequestHandler):
+    """Starts a response and hangs up mid-body, like an API or intermediary dropping.
+
+    The failure this produces is an `http.client.IncompleteRead` (or a
+    `RemoteDisconnected`), and neither is a `URLError`: urllib only wraps the
+    request half of the exchange, `h.getresponse()` and the body read sit
+    outside its guard (review round 13). A gate that catches only `URLError`
+    leaks this as a bare exception; the kit's suites pin that it lands in the
+    retried transport path instead.
+    """
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler's name
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", "500")   # more than the body written
+        self.end_headers()
+        self.wfile.write(b'{"workflow_runs": [')    # a body cut short mid-object
+        try:
+            self.wfile.flush()
+        except OSError:
+            pass
+        self.close_connection = True
+
+
+def serve(api, throttle=0, throttle_status=403, throttle_after=1,
+          handler=ApiHandler) -> tuple[ThreadingHTTPServer, str]:
     """Serve `api` on a loopback port and hand back the server and its API root."""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), ApiHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.auth = []
     server.routes = lambda path, params: api(path, params)
     server.throttle, server.throttled = throttle, 0
