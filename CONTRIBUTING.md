@@ -367,7 +367,9 @@ Maintainers:
   cancel an in-progress run on the same branch, and a cancelled run blocks the release. Otherwise it
   builds the source archive, SBOM, provenance and `SHA256SUMS` (`scripts/release_artifacts.py`),
   verifies them, and publishes the GitHub release with that section as its notes and those files
-  attached.
+  attached. Before creating it, the job re-reads the tag's remote target and requires it to be
+  the commit the gate accepted (`gh release create --target` then pins the release to that SHA),
+  so a tag force-pushed while the gate waited is refused rather than published.
   Its dry run does the same build and verification on any pull request that changes the release
   path (`.github/actions/release-build/action.yml`, the gate or the accepted-failures list), or
   when run by hand from the Actions tab, and keeps the files as a workflow artifact; it also
