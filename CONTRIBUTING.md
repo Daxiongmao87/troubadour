@@ -108,18 +108,22 @@ A suite main fails must also pass at least as many checks as it does on main, so
 stops early cannot hide failures. A pull request that fixes a failure removes its entry; the
 job prints what to remove. Once the file is empty, require `CI ok` and `static analysis` in
 `.github/rulesets/main.json` and drop this job. The release gate never reads this baseline and
-forms no second opinion about which suites failed: it publishes exactly when the `CI` and
-`Security` runs concluded `success` for the tagged commit, so while `CI` is red on `main` for
-the quarantined suites a tag on such a commit is refused - and a quarantined failure that
-actually occurs still blocks, with a known-failures entry the only way through until `CI` is
-green again.
+forms no second opinion about which suites failed: it publishes when the `CI` and `Security`
+runs for the tagged commit concluded `success` and every push job inside them reported - or
+when a committed known-failures entry covers the jobs that reported `failure` - so while `CI`
+is red on `main` for the quarantined suites a tag on such a commit is refused, and a
+quarantined failure that actually occurs still blocks, with a known-failures entry the only
+way through until `CI` is green again.
 
 **What must be green to publish.** A `v*` tag is published only after `scripts/release_ci_gate.py`
 says the tagged commit may be released. It reads the workflow runs of that exact SHA - never a
 branch head, never a later commit, and it refuses a tag whose commit id it was not given whole -
 and requires each workflow named in `REQUIRED_WORKFLOWS` in `.github/workflows/release.yml`
 (`CI` and `Security`: lint, docs, the suites, the merge gate, the secret scan, pip-audit and
-Bandit) to have concluded `success` there. A run that is missing, queued, in progress, cancelled
+Bandit) to have concluded `success` there, and every push job inside them to have reported -
+a run that concluded `success` but skipped or never reported a push job still refuses, and
+the one path that lifts a job that reported `failure` is the committed known-failures list
+described below. A run that is missing, queued, in progress, cancelled
 or skipped blocks as surely as a failed one, and the log names every blocker down to the job
 inside the run.
 
