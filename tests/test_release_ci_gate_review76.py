@@ -1,10 +1,16 @@
 """The rules the second review of #76 found unpinned, each checked until it bites.
 
-This suite is the regression half of the review round: every check here was red
-against the code as the first review left it, and each names the rule it now
-pins. It shares `tests/_releasegate_kit.py` with `test_release_ci_gate.py` and
-stays a file of its own because that file is at the 1000-line limit the
-repository keeps (`tests/test_file_sizes.py`).
+This suite is the regression half of the review round, and each check names the
+rule it now pins. Every rule was demonstrated red before the fix that pins it,
+and the proof is scoped to what was actually run: the round 8 and 9 rules have
+one reverted change each in `evidence/round11/mutations/` (the log names the
+checks that went red and the exit code), the round-5 rules in
+`evidence/round5/mutation-battery.txt`, and the earlier rounds in the round-2
+to round-7 evidence folders - the `test-10`/`test-11` before/after captures
+named in the round-8 report are no longer in that folder, and the batteries are
+the durable form of that proof. It shares `tests/_releasegate_kit.py` with
+`test_release_ci_gate.py` and stays a file of its own because that file is at
+the 1000-line limit the repository keeps (`tests/test_file_sizes.py`).
 
 What it pins, and why each one was a hole:
 
