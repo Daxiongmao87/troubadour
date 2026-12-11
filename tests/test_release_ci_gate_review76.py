@@ -59,10 +59,14 @@ from _releasegate_kit import (  # noqa: F401
     Clock, FakeAPI, GoingGreen,
 )
 import release_ci_gate as gate_mod
-import release_gate_api as api_mod  # noqa: E402  # noqa: E402
+import release_gate_api as api_mod  # noqa: E402
+import release_gate_list as list_mod  # noqa: E402
 
 WORKFLOWS = gate_mod.WORKFLOWS_DIR
-ENTRY = {"check": "static analysis", "workflow": "Security",
+# A waivable job on purpose: `static analysis`, `secrets`, `dependencies` and
+# `dependency review` are non-waivable (review round 13), so the fixture that
+# proves a waiver lifts a badly-reported job has to name a CI job.
+ENTRY = {"check": "tests (no browser)", "workflow": "CI",
          "reason": "flake accepted while #77 is open", "issue": "#77"}
 CI_ENTRY = {"check": "tests (no browser)", "workflow": "CI",
             "reason": "flake", "issue": "#77"}
@@ -77,10 +81,10 @@ def main() -> int:
     # published: one line in security.yml would have turned a red Bandit run
     # into a green release with nothing recorded anywhere.
     api = green_api()
-    fail_job(api, 120, "static analysis")          # the run still concludes success
+    fail_job(api, 110, "tests (no browser)")       # the run still concludes success
     code, out, _ = verdict(api)
     check("a job that reported failure inside a run that concluded success refuses",
-          code == 1 and 'job "static analysis" concluded failure inside a run that '
+          code == 1 and 'job "tests (no browser)" concluded failure inside a run that '
           'concluded success' in out and "the roll-up is not the job's answer" in out,
           out.strip()[-300:])
     check("and the refusal names the continue-on-error shape it catches",
@@ -93,7 +97,7 @@ def main() -> int:
     check("an entry lifts a badly-reported job of a green run, and the verdict counts it",
           code == 0 and "with 1 accepted known failure" in out, out.strip()[-300:])
     check("the job summary labels the waived row, and its verdict says the same",
-          "- accepted Security: job" in summary
+          "- accepted CI: job" in summary
           and "Gate passed with 1 accepted known failure" in summary
           and "publishing may proceed" in summary
           and "succeeded on this commit" not in summary, summary[-400:])
@@ -646,6 +650,52 @@ def main() -> int:
     _, problems = gate_mod.validate_allowances(foreign, "list.json", REPO)
     check("while a different repository's link is still refused whatever the casing",
           problems != [], problems)
+
+    # --- round 13: the security jobs are non-waivable, at the gate and at lint --
+    # `secrets`, `dependencies`, `static analysis` and `dependency review` failing
+    # means a leaked secret or a known-vulnerable dependency; shipping one into the
+    # updater's latest stable (#43) is not an accepted failure, and the ruleset
+    # requires no approving review, so the file itself is the only place the rule
+    # can live - refused as bad input on the pull request that would have needed
+    # the entry, not discovered at release time.
+    for name in sorted(list_mod.NON_WAIVABLE):
+        _, problems = gate_mod.validate_allowances(
+            {"failures": [{**CI_ENTRY, "check": name}]}, "list.json", REPO)
+        check(f"`{name}` is non-waivable whatever the rest of the entry says",
+              any("non-waivable" in pr for pr in problems), problems)
+    api = green_api()
+    fail_job(api, 120, "static analysis")
+    bandit_file = write_list({"failures": [{"check": "static analysis",
+                                            "workflow": "Security",
+                                            "reason": "flake", "issue": "#77"}]})
+    code, out, _ = verdict(api, ["--known-failures", str(bandit_file)])
+    check("a failing `static analysis` job is refused at the gate, not lifted by an "
+          "entry that names it",
+          code == 2 and "non-waivable" in out, out.strip()[-300:])
+    linted = io.StringIO()
+    with redirect_stdout(linted):
+        code = gate_mod.main(["--lint-known-failures", str(bandit_file)])
+    check("and the dry run refuses the same file, so the entry dies on the pull "
+          "request that would have needed it",
+          code == 2 and "non-waivable" in linted.getvalue(),
+          linted.getvalue().strip()[-200:])
+
+    # --- round 13: JSON is UTF-8 whatever the runner's locale says ------------
+    # A valid UTF-8 `reason` must decode under any locale, and a file that is not
+    # valid UTF-8 at all is bad input (exit 2 with a reason), not an unhandled
+    # UnicodeDecodeError traceback: main() has not entered its broad gate-failure
+    # wrapper when the list is read, so the reader itself must catch it.
+    latin = TMP / f"latin-list-{next(SUMMARY_IDS)}.json"
+    latin.write_bytes('{"failures": [{"check": "caf\u00e9", "workflow": "CI", '
+                      '"reason": "r", "issue": "#77"}]}'.encode("latin-1"))
+    _, problems = gate_mod.load_allowances(str(latin))
+    check("a known-failures file that is not valid UTF-8 is bad input, not a crash",
+          len(problems) == 1 and "cannot be read" in problems[0], problems)
+    api = green_api()
+    fail_job(api, 110, "tests (no browser)")
+    code, out, _ = verdict(api, ["--known-failures", str(latin)])
+    check("and the gate refuses the tag with the same reason instead of a traceback",
+          code == 2 and "cannot be read" in out, out.strip()[-260:])
 
     # --- round 9: the skipped-job wording follows the run's conclusion --------
     # A skipped job on a run that concluded failure was skipped because a `needs`

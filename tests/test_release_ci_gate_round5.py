@@ -136,7 +136,10 @@ def main() -> int:
           and "abc" in cleaned and cleaned.endswith("g"), repr(cleaned))
 
     # --- the issue link is scoped to the repository being released -----------
-    entry = {"check": "static analysis", "workflow": "Security", "reason": "flake"}
+    # A waivable job on purpose (review round 13): the Security jobs that mean a
+    # leaked secret or a vulnerable dependency are non-waivable, so the entry
+    # whose link is scoped - and lifted - here names a CI job.
+    entry = {"check": "tests (no browser)", "workflow": "CI", "reason": "flake"}
     same = {**entry, "issue": f"https://github.com/{REPO}/issues/77"}
     foreign = {**entry, "issue": "https://github.com/someone/else/issues/77"}
     _, problems = list_mod.validate_allowances({"failures": [same]}, "x.json", repo=REPO)
@@ -158,13 +161,13 @@ def main() -> int:
           code == 0 and "shape-checked only" in linted.getvalue(), linted.getvalue()[-200:])
 
     api = green_api()
-    fail_job(api, 120, "static analysis")
+    fail_job(api, 110, "tests (no browser)")
     code, out, _ = verdict(api, ["--known-failures", str(foreign_file)])
     check("the gate path scopes the link to --repo: a foreign-repo link is bad input, not a "
           "waiver that lifts the job",
           code == 2 and REPO in out, out.strip()[-260:])
     api = green_api()
-    fail_job(api, 120, "static analysis")
+    fail_job(api, 110, "tests (no browser)")
     same_file = write_list({"failures": [same]})
     code, out, _ = verdict(api, ["--known-failures", str(same_file)])
     check("and a link scoped to the released repository lifts exactly the job it names",

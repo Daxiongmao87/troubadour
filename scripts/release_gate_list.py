@@ -24,6 +24,17 @@ from release_gate_api import clean
 # The four keys an entry may carry; anything else in a committed file that can
 # turn a failing job into a published release is a typo, not an extension.
 ENTRY_KEYS = {"check", "workflow", "reason", "issue"}
+
+# The jobs whose failure means a leaked secret or a known-vulnerable dependency
+# (review round 13). No known-failures entry may lift one: the escape hatch
+# stays where it is genuinely needed - a flaky suite in CI - and is withdrawn
+# where "accepted failure" would mean publishing a known secret leak or a
+# vulnerable dependency into the updater's latest stable (#43). `validate_-
+# allowances` refuses an entry naming one as bad input (exit 2), on the pull
+# request that would have needed it, because `.github/rulesets/main.json`
+# requires no approving review, so no control behind the file would otherwise
+# stop such an entry reaching main.
+NON_WAIVABLE = {"secrets", "dependencies", "static analysis", "dependency review"}
 ISSUE_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/(issues|pull)/\d+$")
 
 
@@ -45,10 +56,15 @@ def load_allowances(path: str | None, repo: str = "") -> tuple[list[dict], list[
                     f"redirect a tag push - cut the tag from a commit that carries the "
                     f"list, or run the gate by hand with --known-failures \"\" to accept "
                     f"nothing"]
+    # JSON is UTF-8 (review round 13): the system locale must not decide how the
+    # file decodes, and a body that is not valid UTF-8 raises UnicodeDecodeError,
+    # a ValueError like JSONDecodeError - caught here, because main() has not
+    # entered its broad gate-failure wrapper yet and the documented contract is
+    # "a broken known-failures file is exit 2 with a reason", not a traceback.
     try:
-        with open(path) as fh:
+        with open(path, encoding="utf-8") as fh:
             body = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         return [], [f"{path}: cannot be read ({exc}); a broken known-failures file is not a pass"]
     return validate_allowances(body, path, repo)
 
@@ -92,6 +108,11 @@ def validate_allowances(body: object, path: str, repo: str = "") -> tuple[list[d
         # An entry without a workflow is a wildcard smuggled in through a missing key:
         # it would lift this job name in every required workflow at once, and this is
         # the one place where a missing key can turn into a published release.
+        if name in NON_WAIVABLE:
+            problems.append(f"{where}: `{name}` is non-waivable: a failed {name} job means a "
+                            f"leaked secret or a known-vulnerable dependency, and no "
+                            f"known-failures entry lifts those (NON_WAIVABLE in "
+                            f"release_gate_list.py) - fix it on main, do not accept it here")
         if not workflow:
             problems.append(f"{where}: `workflow` must name the workflow the check belongs to "
                             f"(CI, Security); without it the entry would accept a same-named "
