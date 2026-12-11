@@ -614,17 +614,14 @@ def main() -> int:
     about = str(body.get("_about", ""))
     contributing = (ROOT / "CONTRIBUTING.md").read_text()
     start = contributing.index("**What must be green to publish")
-    # The slice ends where the schema prose ends - the paragraph holding the last
-    # backticked key - not at the next `## ` heading: the next heading is
-    # `## Security`, and everything between is unrelated prose (the Android J13
-    # paragraph, the rerun note, the Maintainers release recipe) whose own words
-    # could satisfy the guard without the gate section ever naming the keys, the
-    # silent-tautology failure the round-5 fix existed to prevent (review round
-    # 10, comment-4884749014).
-    heading = contributing.index("\n## ", start)
-    last_key = max(contributing.rindex(f"`{key}`", start, heading)
-                   for key in gate_mod.ENTRY_KEYS)
-    section = contributing[start:contributing.index("\n\n", last_key)]
+    # The slice ends at a structural anchor of its own - the paragraph that maps
+    # the gate's modules onto the seam - which exists whether or not any asserted
+    # key does. Ending it at the keys' own last occurrences was a tautology (the
+    # last occurrence of a key is inside the slice it was measured in, so the
+    # assertion could never fail), and an absent key then raised ValueError
+    # instead of reporting (review round 12). An absent key is now a FAIL row.
+    terminus = contributing.index("Four files, along the seam", start)
+    section = contributing[start:terminus]
     for key in sorted(gate_mod.ENTRY_KEYS):
         check(f"the file's own `_about` names `{key}` as required", f"`{key}`" in about,
               about[:120])

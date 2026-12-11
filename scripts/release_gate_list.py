@@ -155,3 +155,59 @@ def issue_ok(issue: str, repo: str) -> bool:
         return re.fullmatch(r"https://github\.com/" + re.escape(repo)
                             + r"/(?:issues|pull)/\d+", issue, re.IGNORECASE) is not None
     return False
+# A check run that completed in one of these states is a bad state that is not a
+# plain failure, and no known-failures entry can lift it (review round 12).
+NON_FAILURE_STATES = ("timed_out", "cancelled", "action_required")
+
+
+def waiver_verdicts(runs: list[dict], checks: list[dict], allowances: list[dict],
+                    used: set, sha: str) -> tuple[list[str], list[str]]:
+    """What each unmatched entry says about this commit: (stale rows, re-run rows).
+
+    Called by the deciding half only once every required workflow has concluded -
+    while a run is going its jobs have not reported, so an entry has matched
+    nothing *yet*, and a verdict then is not a fact but a race (review round 12).
+
+    A waiver lifts a plain reported failure. An entry whose job reported a bad
+    state that is not failure - timed_out, cancelled, action_required - cannot be
+    used at all, and calling it stale ("not failing on ...", remove the entry and
+    cut a new tag) would send the operator to the heavier route when the fix is
+    the re-run, which reports failure - which an entry lifts - or success, which
+    retires the entry. Those rows come back in `rerun`, a blocker of the commit,
+    not a defect of the tag's inputs.
+    """
+    stale: list[str] = []
+    rerun: list[str] = []
+    for entry in allowances:
+        pair = (str(entry.get("workflow") or "*"), entry["check"])
+        if pair in used:
+            continue
+        workflow, check_name = pair
+        run = max((r for r in runs if r.get("name") == workflow
+                   and r.get("event") != "pull_request"),
+                  key=lambda r: r.get("id") or 0, default=None)
+        reported = [c for c in checks
+                    if run is not None
+                    and (c.get("check_suite") or {}).get("id") == run.get("check_suite_id")
+                    and clean(c.get("name") or "(unnamed job)") == check_name]
+        stuck = [c for c in reported
+                 if c.get("status") == "completed"
+                 and c.get("conclusion") in NON_FAILURE_STATES]
+        if stuck:
+            states = ", ".join(sorted({f"concluded {c.get('conclusion')}" for c in stuck}))
+            rerun.append(
+                f'{clean(workflow)}: the known-failures file still accepts job '
+                f'"{clean(check_name)}", which reported {states} in run {run.get("id")} '
+                f'({clean(run.get("html_url", ""))}) rather than a plain failure - no '
+                f'known-failures entry lifts a job in any other state, so the entry '
+                f'cannot be used here. The fix is the re-run '
+                f'(`gh run rerun {run.get("id")}`), which reports failure - which an '
+                f'entry lifts - or success, which retires the entry')
+        else:
+            stale.append(f'the known-failures file still accepts {pair[0]} job '
+                         f'"{pair[1]}", which is not failing on {sha[:12]}: the entry no '
+                         f'longer describes this commit. The tag\'s own copy of the list '
+                         f'still carries it, so re-running this job cannot remove it - '
+                         f'remove the entry on main and cut a new tag '
+                         f'(CONTRIBUTING.md, gate defects)')
+    return stale, rerun

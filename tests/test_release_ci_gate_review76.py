@@ -52,8 +52,8 @@ import urllib.error
 from contextlib import redirect_stdout
 
 from _releasegate_kit import (  # noqa: F401
-    QUIET, REPO, RESULTS, ROOT, SHA, SUMMARY_IDS, TMP, RedirectHandler,
-    check_expectations_pinned,
+    CI_JOBS, OTHER, QUIET, REPO, RESULTS, ROOT, SHA, SUMMARY_IDS, TMP,
+    RedirectHandler, check_expectations_pinned,
     ThreadingHTTPServer, check, cli, fail_job, gate_command, green_api, job,
     suite_jobs, verdict, wf_run, write_list,
     Clock, FakeAPI, GoingGreen,
@@ -66,6 +66,8 @@ ENTRY = {"check": "static analysis", "workflow": "Security",
          "reason": "flake accepted while #77 is open", "issue": "#77"}
 CI_ENTRY = {"check": "tests (no browser)", "workflow": "CI",
             "reason": "flake", "issue": "#77"}
+CI_BROWSER_ENTRY = {"check": "tests (browser)", "workflow": "CI",
+                    "reason": "flake", "issue": "#77"}
 
 
 def main() -> int:
@@ -512,10 +514,29 @@ def main() -> int:
     res = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [CI_ENTRY], 60, 20,
                             sleep=clock.sleep, clock=clock.now, say=QUIET,
                             workflow_dir=WORKFLOWS)
-    check("a stale waiver ends the wait the same way, beside the unfinished rows",
+    check("a waiver beside unfinished runs waits instead of refusing before the "
+          "wait started, and the wait-expiry row names the re-run that clears it "
+          "(round 12: staleness is decided on concluded runs only)",
+          not res.stale and clock.slept
+          and any("still not finished after waiting" in b
+                  and "re-running this job starts a fresh wait" in b
+                  for b in res.blocked)
+          and len(res.blocked) == 2,
+          (res.stale, clock.slept, res.pending, res.blocked))
+    api = GoingGreen(1, runs=[wf_run("CI", run_id=11, suite=110, status="in_progress",
+                                     conclusion=None),
+                              wf_run("Security", run_id=12, suite=120, status="in_progress",
+                                     conclusion=None)],
+                     checks=suite_jobs(110) + suite_jobs(120, "Security"))
+    clock = Clock()
+    res = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [CI_ENTRY], 60, 20,
+                            sleep=clock.sleep, clock=clock.now, say=QUIET,
+                            workflow_dir=WORKFLOWS)
+    check("and once the runs conclude and the entry still matches nothing, the "
+          "staleness verdict arrives with no refusal and no wait left",
           any("still accepts" in st for st in res.stale)
-          and clock.slept == [] and len(res.pending) == 2,
-          (res.stale, clock.slept, res.pending))
+          and not res.blocked and clock.slept,
+          (res.stale, res.blocked, clock.slept))
 
     # --- round 9: the check-runs read asks for all of them, and dedupes -------
     # Everything downstream is partitioned by check_suite_id, and a job missing
@@ -659,6 +680,142 @@ def main() -> int:
           "defect instead of publishing",
           any('job "CI ok" was skipped' in d for d in result.defects) and not result.blocked,
           (result.defects, result.blocked))
+
+    # --- round 12: the deciding order and the audit text ----------------------
+    # Staleness is decided once every required workflow has concluded, the
+    # "not waited on" marker never overwrites an absent run's own observation,
+    # URLs survive the summary's escaping, values reach the path whole, folded
+    # job `if:`s are refused by the parser, check runs are re-filtered on their
+    # own head_sha, the API root is read from the environment, a waiver for a
+    # non-failure bad state routes to the re-run, and a failure between the read
+    # and the report refuses in every channel instead of dying on a traceback.
+
+    clock = Clock()
+    api = FakeAPI(runs=[wf_run("CI", run_id=11, suite=110, status="in_progress",
+                               conclusion=None)],
+                  workflows=("CI", "Security", "CodeQL"))
+    res = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security", "Ghost"], [], 60, 20,
+                            sleep=clock.sleep, clock=clock.now, say=QUIET,
+                            workflow_dir=WORKFLOWS)
+    check("an absent run's row keeps its own 'never started' observation beside a "
+          "defect, instead of the 'not waited on' marker overwriting the "
+          "distinction CONTRIBUTING promises",
+          any("no workflow named `Ghost`" in d for d in res.defects)
+          and any("no run reported" in p and "not waited on" not in p
+                  for p in res.pending)
+          and any(p.endswith(gate_mod.UNWAITED) and "no run reported" not in p
+                  for p in res.pending),
+          (res.defects, res.pending))
+
+    api = green_api()
+    api.runs[0]["html_url"] = "https://github.com/foo_bar/troubadour/actions/runs/11"
+    api.runs[1]["html_url"] = "https://github.com/foo_bar/troubadour/actions/runs/12"
+    code, out, summary = verdict(api)
+    check("a run URL whose owner holds an underscore reaches the summary intact "
+          "and clickable, not escaped into a dead link",
+          code == 0
+          and "https://github.com/foo_bar/troubadour/actions/runs/11" in summary
+          and "foo\\_bar" not in summary,
+          summary[:300])
+    check("and the escape still does its job on free text beside the URL",
+          api_mod.md_escape_keep_urls(
+              "run 11 (https://github.com/foo_bar/t/actions/runs/11) `x`|y")
+          == "run 11 (https://github.com/foo_bar/t/actions/runs/11) \\`x\\`\\|y",
+          api_mod.md_escape_keep_urls(
+              "run 11 (https://github.com/foo_bar/t/actions/runs/11) `x`|y"))
+
+    for flag, value in [("--repo", REPO + "\n"), ("--sha", SHA + "\n")]:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = gate_mod.main(["--repo", REPO, "--sha", SHA, flag, value,
+                                  "--known-failures", "", "--wait-minutes", "0"],
+                                 fetch=green_api())
+        check(f"a {flag} carrying a trailing newline is bad input, not a request "
+              "line split (fullmatch, like release_gate_list.issue_ok)",
+              code == 2 and "BAD INPUT" in out.getvalue(),
+              out.getvalue().strip()[:160])
+
+    check("a folded or block job `if:` is refused by the parser as an unreadable "
+          "shape, at the pull request that introduces it, instead of being "
+          "discovered at release time",
+          any("folded or block scalar" in p
+              for p in gate_mod.push_job_problems(
+                  ["jobs:", "  lint:", "    if: >-",
+                   "      github.event_name == 'push'"]))
+          and gate_mod.push_job_problems(
+                  ["jobs:", "  lint:", "    if: github.event_name == 'push'",
+                   "    steps:", "      - run: x", "        if: >-"]) == [],
+          gate_mod.push_job_problems(["jobs:", "  lint:", "    if: >-"]))
+
+    api = green_api(ignore_head_sha=True)
+    api.checks.append({**job("tests (no browser)", 110, conclusion="failure",
+                             sha=OTHER), "id": 999})
+    code, out, _ = verdict(api)
+    check("a failing check run reported against another commit is re-filtered "
+          "out by head_sha, not adopted as coverage for the run under it",
+          code == 0, out.strip()[-200:])
+    api = FakeAPI(runs=[wf_run("CI", run_id=11, suite=110),
+                        wf_run("Security", run_id=12, suite=120)],
+                  checks=suite_jobs(120, "Security")
+                  + [{**job(name, 110, sha=OTHER), "id": 500 + i}
+                     for i, name in enumerate(CI_JOBS)],
+                  ignore_head_sha=True)
+    code, out, _ = verdict(api)
+    check("a push job whose only report is against another commit refuses as "
+          "never reported instead of publishing",
+          code == 1 and "never reported" in out, out.strip()[-300:])
+
+    code, out, _ = cli(green_api(), api_env=True)
+    check("with no --api-base the gate reads $GITHUB_API_URL - the input that "
+          "decides where the runner's credential is sent - and a green commit "
+          "still passes against the stand-in",
+          code == 0 and "passed CI, Security" in out, out.strip()[-200:])
+
+    api = green_api()
+    api.runs[0]["conclusion"] = "failure"
+    for c in api.checks:
+        if c["check_suite"]["id"] == 110 and c["name"] == "tests (browser)":
+            c["conclusion"] = "timed_out"
+    res = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [CI_BROWSER_ENTRY], 0, 20,
+                            say=QUIET, workflow_dir=WORKFLOWS)
+    check("a waiver for a job that reported timed_out is not called stale: the "
+          "row names the state it reported and routes to the re-run, not to "
+          "remove the entry and cut a new tag",
+          not res.stale
+          and any("timed_out" in b and "gh run rerun 11" in b
+                  for b in res.blocked)
+          and not any("the entry no longer describes this commit" in b
+                      for b in res.blocked),
+          (res.stale, res.blocked))
+
+    real_report = gate_mod.report
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    gate_mod.report = explode
+    try:
+        code, out, summary = verdict(green_api())
+    finally:
+        gate_mod.report = real_report
+    check("a failure between the read and the report refuses in every channel - "
+          "log, annotation and summary - instead of dying on a bare traceback "
+          "with an empty summary",
+          code == 2 and "THE GATE FAILED" in out and "RuntimeError: boom" in out
+          and "Release gate failure" in summary,
+          (code, out.strip()[-200:], summary[:150]))
+
+    for body in ([{"id": 1}], 42):
+        try:
+            gate_mod.paged(lambda path, params, _b=body: _b,
+                           "/repos/octo/troubadour/actions/runs", {}, key="workflow_runs")
+            raised, detail = False, "no refusal"
+        except gate_mod.ApiError as exc:
+            raised, detail = True, str(exc)
+        check(f"a 200 whose body is {type(body).__name__}, not the shape the "
+              "endpoint answers, raises ApiError - the unreadable-read class - "
+              "instead of an AttributeError between run_gate and report()",
+              raised, detail)
 
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

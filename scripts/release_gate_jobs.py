@@ -70,12 +70,14 @@ def push_jobs(lines: list[str]) -> list[str]:
     silently. `defaults:` under `jobs:` is a settings block, not a job. Shapes this
     parser cannot read at all are `push_job_problems`' business, and a refusal.
 
-    One known seam, deliberately not parsed: only a single-line `    if: ` is
-    read as a job condition, so a folded-scalar condition (`if: >-`) that skips
-    the job on a push is not seen here - the job then sits in the expectation
-    although the run never executes it, and every tag refuses with the job named
-    as missing. That fails closed and says which job wedged the gate, so the
-    fix is to keep push conditions single-line, not to teach this parser YAML.
+    Only a single-line `    if: ` is read as a job condition, and a folded or
+    block scalar (`if: >-`) is refused as an unreadable shape by
+    `push_job_problems` instead of silently narrowing the expectation (review
+    round 12): a folded condition that keeps a job off a push would leave the job
+    in the expectation while the run concluded `success`, so every tag would
+    refuse with the job named as missing - discovered at release time, by the
+    heavier route, unless the shape is refused here and pinned single-line in
+    `tests/test_release_workflow.py`.
     """
     jobs: list[str] = []
     in_jobs = False
@@ -119,12 +121,17 @@ def push_jobs(lines: list[str]) -> list[str]:
 
 
 def push_job_problems(lines: list[str]) -> list[str]:
-    """The indent-2 lines under `jobs:` that are neither a comment nor a `key:` job key.
+    """Unreadable shapes under `jobs:`: bad indent-2 keys and folded job `if:` scalars.
 
     A shifted workflow shape - a quoted key, a stray list item - would otherwise
     narrow the expectation silently: the jobs under it stop being asked about and
     nothing in the log says so, which is the failure mode this whole check exists
-    to close. `job_gaps` turns one of these lines into a refusal.
+    to close. A job `if:` written as a folded or block scalar joins the same rule:
+    its condition lives on lines below and cannot be read in one line, so the job
+    stays in the expectation while the run may conclude `success` without ever
+    executing it - a refusal discovered at release time instead of at the pull
+    request that introduced it (review round 12). `job_gaps` turns one of these
+    problems into a refusal.
     """
     problems: list[str] = []
     in_jobs = False
@@ -134,9 +141,18 @@ def push_job_problems(lines: list[str]) -> list[str]:
         if not line.startswith(" "):
             in_jobs = line.rstrip() == "jobs:"
             continue
-        if in_jobs and len(line) - len(line.lstrip()) == 2:
+        indent = len(line) - len(line.lstrip())
+        if in_jobs and indent == 2:
             if not re.match(r"^  ([A-Za-z0-9_-]+):", line.rstrip()):
                 problems.append(f"{line.strip()!r} is neither a comment nor a `key:` job key")
+        elif in_jobs and indent == 4 and line.startswith("    if: "):
+            # Step-level `if:` lines are deeper and start with `- `, so a four-space
+            # `if: ` is a job condition; a folded or block value is one this reader
+            # cannot judge and must not silently narrow the expectation to.
+            if line[len("    if: "):].lstrip()[:1] in (">", "|"):
+                problems.append(f"{line.strip()!r} is a job `if:` in a folded or block "
+                                f"scalar, which this reader cannot judge; keep push "
+                                f"conditions single-line")
     return problems
 
 

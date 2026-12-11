@@ -108,11 +108,11 @@ from dataclasses import dataclass, field
 from release_gate_api import (  # noqa: F401
     ApiError, CheckedRedirects, ERROR_BODY_CHARS, LOOPBACK_HOSTS, PAGE_SIZE,
     PERMANENT_HINT, PERMANENT_STATUS, RATE_LIMIT_STATUS, REQUEST_TIMEOUT_S,
-    api_root_problem, clean, excerpt, http_fetch, md_escape, paged, throttle_wait,
+    api_root_problem, clean, excerpt, http_fetch, md_escape, md_escape_keep_urls,
+    paged, throttle_wait,
 )
 from release_gate_list import (  # noqa: F401
-    ENTRY_KEYS, ISSUE_RE, allowance_for, load_allowances, validate_allowances,
-)
+    ENTRY_KEYS, ISSUE_RE, allowance_for, load_allowances, validate_allowances, waiver_verdicts)
 # The job-coverage reading half lives in its own module (the workflow file's own
 # expectation of what must report on a push); these names are re-exported so that
 # the workflow, the tests and the ledger all name one module, `release_ci_gate.py`.
@@ -530,14 +530,14 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             gate.waived.append(f"{clean(name)}: run {run_id} concluded "
                               f"{clean(run.get('conclusion'))}, every failing job accepted by "
                               f"the known-failures file")
-    for entry in allowances:
-        pair = (str(entry.get("workflow") or "*"), entry["check"])
-        if pair not in used:
-            gate.stale.append(f'the known-failures file still accepts {pair[0]} job "{pair[1]}", '
-                              f'which is not failing on {sha[:12]}: the entry no longer describes '
-                              f'this commit. The tag\'s own copy of the list still carries it, '
-                              f'so re-running this job cannot remove it - remove the entry on '
-                              f'main and cut a new tag (CONTRIBUTING.md, gate defects)')
+    # An unmatched waiver is decided here, and only once every required workflow has
+    # concluded (`gate.pending` empty): while a run is going its jobs have not reported,
+    # so an entry matches nothing *yet* - a verdict then is a race, not a fact (round 12).
+    # Unreadable-API paths return above; the rows live in the list module.
+    if not gate.pending:
+        stale, rerun = waiver_verdicts(runs, checks, allowances, used, sha)
+        gate.stale.extend(stale)
+        gate.blocked.extend(rerun)
     return gate
 
 
@@ -607,8 +607,15 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
             # marked as not waited on - the gate never read them to an answer.
             return qualify_unwaited(gate)
         if left <= 0:
-            gate.blocked += [f"{p} - still not finished after waiting {format_wait(wait_minutes)}"
-                             f" ({WAIT_KNOB}; see docs/generation-caps.md)" for p in gate.pending]
+            # The row names what clears the refusal - the re-run - because neither knob
+            # is reachable for a tag already pushed: it reads the tag's own release.yml (r12).
+            gate.blocked += [
+                f"{p} - still not finished after waiting {format_wait(wait_minutes)}; "
+                f"re-running this job starts a fresh wait and usually clears it, while "
+                f"raising the bound ({WAIT_KNOB}; docs/generation-caps.md) needs a commit "
+                f"on main and a new tag, because a tag push runs the tag's own copy of "
+                f"the workflow (CONTRIBUTING.md, when a release is refused)"
+                for p in gate.pending]
             gate.pending = []
             return gate
         # GitHub's rate-limit header outranks our own interval: reading sooner than it
@@ -637,9 +644,14 @@ UNWAITED = ("(not waited on: another row in this release already refused it, so 
 
 
 def qualify_unwaited(gate: "Gate") -> "Gate":
-    """Mark unfinished rows the gate stopped reading before it had an answer for."""
+    """Mark unfinished rows the gate stopped reading before it had an answer for.
+
+    Rows in `gate.absent` are skipped: an absent run's "never started" row is an
+    observation, while "(not waited on ...)" is the absence of one, and a row
+    claiming both is the contradiction CONTRIBUTING's invariant forbids (r12).
+    """
     if gate.blocked or gate.defects or gate.stale:
-        gate.pending = [f"{row} {UNWAITED}" for row in gate.pending]
+        gate.pending = [r if r in gate.absent else f"{r} {UNWAITED}" for r in gate.pending]
     return gate
 
 
@@ -730,18 +742,17 @@ def report(gate: Gate, repo: str, sha: str, workflows: list[str]) -> int:
 
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if path:
-        # Every row is markdown-escaped: a job name off the API or a `reason` out
-        # of the committed list reaches a channel GitHub renders, and a link that
-        # mislabels its own target or a heading inside one audit row is a decision
-        # the gate never made. The log and the annotations stay verbatim.
-        rows = ([f"- ok {md_escape(line)}" for line in gate.lines]
+        # Every row escapes the values it does not control - a job name off the
+        # API, a `reason` out of the committed list - while a plain https URL, the
+        # run link, survives (review round 12). The log and annotations stay verbatim.
+        rows = ([f"- ok {md_escape_keep_urls(line)}" for line in gate.lines]
                 # The waived row carries its label like every other category: a
                 # waiver is the one row that should not scan like an `ok` row in
                 # the rendered list, because it is an exception a human decided.
-                + [f"- accepted {md_escape(line)}" for line in gate.accepted]
-                + [f"- waived {md_escape(line)}" for line in gate.waived]
-                + [f"- unfinished {md_escape(line)}" for line in gate.pending]
-                + [f"- **blocked** {md_escape(line)}" for line in blockers])
+                + [f"- accepted {md_escape_keep_urls(line)}" for line in gate.accepted]
+                + [f"- waived {md_escape_keep_urls(line)}" for line in gate.waived]
+                + [f"- unfinished {md_escape_keep_urls(line)}" for line in gate.pending]
+                + [f"- **blocked** {md_escape_keep_urls(line)}" for line in blockers])
         # The next step reaches the summary too: it is where a refusal is actually
         # read, and the log's RECOVERY scrolls past while the operator is still
         # looking for what to do. It is routed by blocker class like the log's,
@@ -821,22 +832,24 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
                          "a shell grep, so there is one parser of workflow names here")
     args = ap.parse_args(argv)
 
-    def bad_input(problem: str) -> int:
-        """Refuse this gate's own input, in every channel report() writes to.
+    def bad_input(problem: str, label: str = "bad input",
+                  heading: str = "Release gate input") -> int:
+        """Refuse this gate's own input or its own failure, in every channel report() writes to.
 
         Exit 2 alone leaves the Actions run with no annotation and an empty job
         summary, and CONTRIBUTING.md sends an operator to triage at the summary's
         first refusal line - so a step that dies on its input has to be as legible
-        there as one that refuses a commit.
+        there as one that refuses a commit. `label`/`heading` carry the one call
+        that is not an input problem: the gate failing between read and report (r12).
         """
-        print(f"BAD INPUT: {problem}")
+        print(f"{'BAD INPUT' if label == 'bad input' else label.upper()}: {problem}")
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(annotate("error", problem))
         path = os.environ.get("GITHUB_STEP_SUMMARY")
         if path:
             with open(path, "a") as fh:
-                fh.write(f"\n## Release gate input\n\n"
-                         f"- **bad input** {md_escape(problem)}; this is a defect of the gate, "
+                fh.write(f"\n## {heading}\n\n"
+                         f"- **{label}** {md_escape(problem)}; this is a defect of the gate, "
                          f"not a verdict on the commit\n")
         return 2
 
@@ -893,7 +906,7 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
     workflows = parse_workflows(args.workflows)
     if not workflows:
         return bad_input("--workflows names nothing; refusing without a gate")
-    if (not args.repo or not REPO_RE.match(args.repo)
+    if (not args.repo or not REPO_RE.fullmatch(args.repo)
             or any(seg in (".", "..") for seg in args.repo.split("/"))):
         return bad_input(f"--repo must be exactly OWNER/REPO, got {args.repo!r}. It is put in "
                          f"the path of every request the token is sent on, so extra segments, "
@@ -903,7 +916,7 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
     problem = api_root_problem(args.api_base)
     if problem:
         return bad_input(problem)
-    if not args.sha or not SHA_RE.match(args.sha):
+    if not args.sha or not SHA_RE.fullmatch(args.sha):
         return bad_input(f"--sha must be a full 40-character commit id, got {args.sha!r}. The "
                          f"gate reads results for that SHA only, so an abbreviated or branch "
                          f"name is refused.")
@@ -966,10 +979,20 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
     # was never opened used to be indistinguishable from an empty one.
     print(f"known failures: {args.known_failures}" if args.known_failures
           else "known failures: none (--known-failures is empty, so nothing is accepted)")
-    return report(run_gate(fetch, args.repo, args.sha, workflows, allowances,
-                           wait_minutes, interval_s, missing_minutes=missing_minutes,
-                           workflow_dir=WORKFLOWS_DIR),
-                  args.repo, args.sha, workflows)
+    # A failure between the read and the report must not die on a bare traceback
+    # with an empty job summary: it refuses like every unreadable input - exit 2,
+    # an annotation, a summary row, nothing published (review round 12).
+    try:
+        return report(run_gate(fetch, args.repo, args.sha, workflows, allowances,
+                               wait_minutes, interval_s, missing_minutes=missing_minutes,
+                               workflow_dir=WORKFLOWS_DIR),
+                      args.repo, args.sha, workflows)
+    except Exception as exc:  # not SystemExit/KeyboardInterrupt: those propagate
+        return bad_input(f"the gate failed before it reached a verdict "
+                         f"({type(exc).__name__}: {exc}); nothing was published, and this "
+                         f"is a defect of the gate, not a verdict on the commit "
+                         f"(CONTRIBUTING.md, gate defects)", label="the gate failed",
+                         heading="Release gate failure")
 
 
 if __name__ == "__main__":

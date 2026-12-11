@@ -33,6 +33,7 @@ Standard library only, like the rest of scripts/.
 from __future__ import annotations
 
 import json
+import re
 import time
 import unicodedata
 import urllib.error
@@ -255,6 +256,43 @@ def md_escape(text: str) -> str:
     return "".join("\\" + c if c in _MD_ESCAPE else c for c in text)
 
 
+# A run of text that begins like a URL: https:// and up to the first character
+# that cannot be part of one (space, angle, backtick, bracket, paren or quote).
+_URL_SPAN = re.compile(r"https://[^\s<>`\[\]()\"']*")
+# A URL this gate will emit verbatim: scheme, host, optional port, and only
+# characters a URL path may hold. Anything else that looks like a URL is escaped
+# like any other text, which keeps `md_escape_keep_urls` injection-safe.
+_URL_SHAPE = re.compile(r"https://[\w.-]+(?::\d+)?(?:/[\w./?%&=+#~%-]*)?")
+
+
+def md_escape_keep_urls(text: str) -> str:
+    """`md_escape`, but a span that is already a plain https URL survives verbatim.
+
+    Every summary row escapes the values it does not control, and `_` is one of
+    the escaped characters - so a run URL whose owner or repository name contains
+    one (`https://github.com/foo_bar/.../runs/11`) reached GitHub as
+    `foo\\_bar`, either inside the autolinked href - a path that does not exist,
+    with a stray backslash in the visible label - or truncating the link at the
+    escape: the operator loses the only clickable route to the failing run in the
+    one surface the gate exists to make triageable (review round 12). A span is
+    emitted verbatim only when the whole span is a plain https URL, so the rule
+    stays stricter than blanket escaping: anything that is not such a URL is
+    escaped like any other text. The log and the annotations stay verbatim.
+    """
+    out: list[str] = []
+    pos = 0
+    for match in _URL_SPAN.finditer(text):
+        # Sentence punctuation that follows a URL is not the URL's.
+        url = match.group(0).rstrip(".,;:!?'")
+        if _URL_SHAPE.fullmatch(url):
+            out.append(md_escape(text[pos:match.start()]))
+            out.append(url)
+            pos = match.start() + len(url)
+        # else: leave the span for the next md_escape call, with its surroundings
+    out.append(md_escape(text[pos:]))
+    return "".join(out)
+
+
 def excerpt(text: str) -> str:
     """The first ERROR_BODY_CHARS of a response body, marked when it was cut.
 
@@ -329,7 +367,23 @@ def paged(fetch, path: str, params: dict, key: str = "") -> list[dict]:
     page = 1
     while True:
         body = fetch(path, {**params, "per_page": PAGE_SIZE, "page": page})
-        batch = body.get(key, []) if key else body
+        # A 200 whose JSON is not the shape this endpoint answers - a list or a
+        # scalar from a caching intermediary, or a gateway answering the API root
+        # with its own JSON - is an unreadable read, not a crash: it raises like
+        # one and joins the reads that wait or refuse with a reason, instead of
+        # dying between run_gate and report() with a bare AttributeError that
+        # leaves the job summary empty (review round 12).
+        if key:
+            if not isinstance(body, dict) or not isinstance(body.get(key), list):
+                raise ApiError(f"{path}: page {page} was not the JSON object with a "
+                               f"`{key}` list this endpoint answers; refusing to read "
+                               f"the answer as results")
+            batch = body[key]
+        else:
+            batch = body
+        if not isinstance(batch, list) or any(not isinstance(item, dict) for item in batch):
+            raise ApiError(f"{path}: page {page} was not the list of objects this "
+                           f"endpoint answers; refusing to read the answer as results")
         ids = {item.get("id") for item in batch if isinstance(item, dict)}
         if ids and ids <= seen:
             raise ApiError(f"{path}: page {page} repeated ids already read, so the list is "

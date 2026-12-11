@@ -362,7 +362,7 @@ def gate_command(api_base, extra=()) -> list[str]:
             "--known-failures", "", "--wait-minutes", "0", "--interval-seconds", "0", *extra]
 
 
-def cli(api, extra=(), env=None, bare=False, cwd=None) -> tuple[int, str, str]:
+def cli(api, extra=(), env=None, bare=False, cwd=None, api_env=False) -> tuple[int, str, str]:
     """Run the real script as a command against a local stand-in for the GitHub API.
 
     Returns the exit status, what the job log saw, and what the run wrote to the
@@ -370,13 +370,21 @@ def cli(api, extra=(), env=None, bare=False, cwd=None) -> tuple[int, str, str]:
     wait and interval flags, so a test can see what the environment alone decides.
     `cwd` runs the command from another working directory, so a test can pin that
     the gate's own workflow lookup is resolved from the script, not the cwd
-    (review round 8).
+    (review round 8). `api_env` leaves out `--api-base` and sets
+    `GITHUB_API_URL` to the stand-in instead, so a test can pin that the
+    environment default is read - the input that decides where the runner's
+    credential is sent (review round 12).
     """
     server, api_base = serve(api)
     summary = TMP / f"summary-{next(SUMMARY_IDS)}"
+    base = [] if api_env else ["--api-base", api_base]
     cmd = ([sys.executable, str(ROOT / "scripts" / "release_ci_gate.py"),
-            "--repo", REPO, "--sha", SHA, "--api-base", api_base,
-            "--known-failures", "", *extra] if bare else gate_command(api_base, extra))
+            "--repo", REPO, "--sha", SHA, *base,
+            "--known-failures", "", *extra] if bare else
+           [sys.executable, str(ROOT / "scripts" / "release_ci_gate.py"),
+            "--repo", REPO, "--sha", SHA, *base,
+            "--known-failures", "", "--wait-minutes", "0",
+            "--interval-seconds", "0", *extra])
     try:
         # The token is pinned empty before the caller's env is merged: the gate
         # reads GITHUB_TOKEN/GH_TOKEN from the environment, and a machine with a
@@ -389,7 +397,9 @@ def cli(api, extra=(), env=None, bare=False, cwd=None) -> tuple[int, str, str]:
         proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd,
                               env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": "",
                                    "GITHUB_ACTIONS": "true",
-                                   "GITHUB_STEP_SUMMARY": str(summary), **(env or {})})
+                                   "GITHUB_STEP_SUMMARY": str(summary),
+                                   **({"GITHUB_API_URL": api_base} if api_env else {}),
+                                   **(env or {})})
     finally:
         server.shutdown()
         server.server_close()
