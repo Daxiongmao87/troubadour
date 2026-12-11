@@ -321,6 +321,6 @@
   `.env.example` now documents the 34 settings it was missing (sandbox limits
   and mode, private model hosts, background retry and cool-down, projects,
   heartbeat and others) and every invite-only registration mode; the docs
-  skill no longer lists `docs/personas.md`, which is not in the repository (the
-  personas are in `docs/journeys/README.md`).
+  skill no longer lists a personas document that the repository never had
+  (the personas live in `docs/journeys/README.md`).
 
