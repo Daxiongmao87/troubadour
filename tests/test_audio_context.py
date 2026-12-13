@@ -35,6 +35,19 @@ def replay():
 def guide(tmp):
     store = Store(str(Path(tmp) / "audio.db"))
     uid = store.create_user("audio@example.invalid", secrets.token_urlsafe())
+    chat = store.chat_create(uid, "Recording")["id"]
+    other = store.create_user("other@example.invalid", secrets.token_urlsafe())
+    own = store.attachment_add(uid, None, "original.wav", "audio/wav", 42, "unused")
+    foreign = store.attachment_add(other, None, "private.wav", "audio/wav", 17, "unused")
+    projected = [{"id": r["id"], "name": "stale.wav", "mime": "audio/wav", "size": 1}
+                 for r in (own, foreign)]
+    store.events_append(chat, "user_message", {"text": "Listen", "attachments": projected})
+    message = fold._replay(store, chat)[0][0]["content"]
+    assert json.loads(message.splitlines()[-1]) == [{
+        "id": own["id"], "mime": own["mime"], "size": 42,
+        "path": f'{tools.WS}/uploads/{own["id"]}-original.wav'}], message
+    assert store.events_after(chat, 0)[-1]["payload"]["attachments"] == projected
+    print("PASS replay uses the stored sandbox name and excludes a different account")
     key = "troubadour-audio"
     rows = skills.list_for_api(store, tmp, uid)
     assert sum(r["skill_id"] == key and r["builtin"] for r in rows) == 1

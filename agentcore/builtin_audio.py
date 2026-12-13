@@ -29,13 +29,24 @@ authorization. Keep any temporary conversions separate and remove them after use
 """
 
 
-def attachment_note(attachments):
+def attachment_note(attachments, store=None, chat_id=None):
     from .tools import WS
     refs = []
     for row in attachments:
         mime = row.get("mime") or ""
         if not (mime.startswith("audio/") or mime in ("video/webm", "video/mp4")):
             continue
+        if store is not None:
+            # Use the same stored metadata as Engine._copy_to_sandbox, even
+            # when an older event carries a stale display name.
+            if type(row.get("id")) is not int:
+                continue
+            row = store.attachment_get(row["id"])
+            if not row or row["user_id"] != store.chat_owner(chat_id):
+                continue
+            mime = row["mime"]
+            if not (mime.startswith("audio/") or mime in ("video/webm", "video/mp4")):
+                continue
         refs.append({"id": row["id"], "mime": mime, "size": row.get("size"),
                      "path": f"{WS}/uploads/{row['id']}-{row['name']}"})
     if not refs:
