@@ -11,7 +11,11 @@ fix bumps the patch.
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
   the partial-output continuation limit are gone (`agentcore/loop.py`,
   `agentcore/budgets.py`). Scheduled tasks no longer stop at five
-  failures (`CRON_FAIL_LIMIT`, `CRON_BACKOFF_MAX_S`). See #108 below. The nightly
+  failures (`CRON_FAIL_LIMIT`, `CRON_BACKOFF_MAX_S`). Instead, retry
+  transient failures quietly after one tick and verify in the background
+  after two ticks if the retry fails (#108). Settings shows the pending
+  phase. Ask for help if a previous action might repeat or verification
+  fails. The nightly
   review and cron digests wait for their turn however long it takes
   (`NIGHTLY_WAIT_S`, `CRON_WAIT_S` removed), so a long turn is no longer reported as a
   timeout and its digest is no longer dropped; orphaned run rows are closed
@@ -28,10 +32,6 @@ fix bumps the patch.
   (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
 
 ### Added
-- **Scheduled task recovery (#108).** Retry a transient failure quietly,
-  then attempt background recovery with exponential backoff. Settings shows
-  the next attempt. Ask for help if a previous action might repeat or
-  verification fails. Minor.
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
   that changes the release path, and by hand, building and verifying the release files from that
   commit without tagging or publishing, with read-only access, and keeping them as a workflow
