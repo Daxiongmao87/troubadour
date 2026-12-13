@@ -23,7 +23,7 @@ container per account.
 | `agentcore/` | The OpenAI-compatible client, the tool loop, tool definitions and safety checks (`project_tools.py`, `work_cycle_tools.py`, `desktop.py`), prompts, history compaction, vision encoding |
 | `sandboxctl/` | Container lifecycle (create, start, stop, reset, delete), `docker exec`, port/IP lookup, and isolated project desktop session brokering (`desktop_sessions.py`) |
 | `web/` | The front end: classic scripts and stylesheets served as files, no build step |
-| `scripts/` | The sandbox image definition and build script, the run script, a scripted fake LLM used by the tests |
+| `scripts/` | The host prerequisite check (`doctor.py`), sandbox image definition and build script, the run script, a scripted fake LLM used by the tests |
 | `tests/` | Unit, end-to-end, pixel and journey suites, and the runner `tests/run_all.py` |
 
 ## A turn
