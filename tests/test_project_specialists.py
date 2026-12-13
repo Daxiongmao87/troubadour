@@ -102,6 +102,17 @@ with tempfile.TemporaryDirectory() as tmp:
     text = worker_cycle_context(store, parallel)
     check("two slots overlap isolated outputs", "draft first" in text and "draft second" in text)
 
+    # Zero removes the endpoint cap. Three independent roles must be
+    # able to rendezvous even though the preceding case had only two slots.
+    roles = ("author", "editor", "illustrator")
+    both = threading.Barrier(len(roles))
+    cfg["_llm_limits"]["https://example.test"] = 0
+    unlimited = plan([task(role, role) for role in roles])
+    with patch("agentcore.client._chat_request", side_effect=overlap):
+        prepare(store, unlimited, cfg)
+    text = worker_cycle_context(store, unlimited)
+    check("explicit zero overlaps every ready role", all("draft " + role in text for role in roles))
+
     stopped = plan([task("halt", "stopper")])
 
     def cancel(*args):
