@@ -230,12 +230,11 @@ final class Notify {
             if (!seen.add(key)) continue;
             // The server already filtered read replies using this chat's
             // acknowledged sequence. A foreground app may show another chat.
-            if ("chat_reply".equals(cat) && target.matches("chat/[0-9]+/[0-9]+")) {
-                post(c, 100 + it.getInt("id"), it.getString("title"),
-                        c.getString(R.string.reply_body), target, CH_CHAT_REPLY);
-            } else if (!MainActivity.foreground) {
-                items.put(it);
-            }
+            String destination = target;
+            NotificationPoll.dispatch(cat, target, MainActivity.foreground,
+                    () -> post(c, 100 + it.getInt("id"), it.getString("title"),
+                            c.getString(R.string.reply_body), destination, CH_CHAT_REPLY),
+                    () -> items.put(it));
         }
         Log.i(TAG, "check: " + items.length() + " new, app in front: " + MainActivity.foreground);
         if (items.length() == 0) return;

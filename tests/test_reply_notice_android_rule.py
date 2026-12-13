@@ -7,7 +7,10 @@ See test_reply_notifications.py for the API and J13-E28/E29 on the emulator.
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,10 +30,16 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 def main() -> int:
     src = NOTIFY.read_text(encoding="utf-8")
 
-    check("direct replies are handled separately from foreground Feed suppression",
-          'if ("chat_reply".equals(cat) && target.matches("chat/[0-9]+/[0-9]+"))' in src
-          and 'else if (!MainActivity.foreground)' in src
-          and '|| MainActivity.foreground' not in src)
+    check("the live foreground flag reaches the dispatch rule",
+          "NotificationPoll.dispatch(cat, target, MainActivity.foreground," in src)
+    if shutil.which("javac") and shutil.which("java"):
+        with tempfile.TemporaryDirectory() as classes:
+            subprocess.run(["javac", "-d", classes, NOTIFY.with_name("NotificationPoll.java"),
+                            ROOT / "android/qa/NotificationPollTest.java"], check=True)
+            subprocess.run(["java", "-cp", classes, "org.troubadour.app.NotificationPollTest"],
+                           check=True)
+    else:
+        print("SKIP native dispatch and cancellation checks require a JDK")
     check("commit cursor only after delivery",
           src.index("deliver(c, p, d)") < src.index("putLong(SINCE")
           and ".putLong(AFTER_ID, nextId)" in src)
