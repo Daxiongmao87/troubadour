@@ -3,7 +3,6 @@ import base64
 import json
 import sys
 from pathlib import Path
-from xml.etree import ElementTree
 
 from playwright.sync_api import sync_playwright
 
@@ -14,15 +13,15 @@ from scripts.build_mark import WEB, vectors  # noqa: E402
 
 
 def main():
-    for file, expected in vectors():
-        assert file.read_text(encoding="utf-8") == expected, file
-        print("PASS generated", file.name)
-    path = ElementTree.parse(WEB / "mark.svg").getroot()[0]
-    assert path.get("fill") == "currentColor"
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page()
         page.goto((WEB / "mark.svg").as_uri())
+        path = page.locator("svg > path")
+        assert path.get_attribute("fill") == "currentColor"
+        for file, expected in vectors(path.get_attribute("d")):
+            assert file.read_text(encoding="utf-8") == expected, file
+            print("PASS generated", file.name)
         radius = page.evaluate("""() => {
             const path = document.querySelector('path');
             let r = 0;
