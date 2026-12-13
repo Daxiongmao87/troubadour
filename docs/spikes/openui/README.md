@@ -209,3 +209,8 @@ the next reply. The control minimum follows Android's
 [48 dp recommendation](https://developer.android.com/guide/topics/ui/accessibility/apps)
 at the initial viewport scale. Inspecting the accessibility tree does not
 verify TalkBack speech or navigation.
+
+When files under this prototype change, Android CI retains its disposable
+J13 emulator long enough to run the same check. It clears only the test
+app on that hosted runner, connects to a loopback fixture and removes the
+emulator afterward. The WebView check has its own verdict.

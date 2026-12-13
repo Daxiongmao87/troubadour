@@ -477,8 +477,10 @@ already fail, and a second one changes nothing (see [AGENTS.md](AGENTS.md)).
 
 The `Android emulator journey (J13)` check (`.github/workflows/android.yml`) reports on every
 pull request and push to `main`, and walks the journey only when one touches `android/`, `web/`,
+`docs/spikes/openui/`,
 `docs/journeys/J13-android-app.json`, `scripts/build_android.sh`, `scripts/android_stamp.py` or
-the workflow itself; otherwise it passes without building anything. It builds a
+the workflow itself. OpenUI changes add a WebView preview check after J13.
+Other paths pass without a build. When selected, the job builds a
 test-only APK (WebView debugging on, a throwaway signing key that is never uploaded), boots an
 Android 14 emulator on the runner's KVM and walks every J13 edge with `android/qa/j13_check.py`.
 A failed edge fails the check, and so does an edge the harness never reached because a segment

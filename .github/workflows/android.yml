@@ -46,6 +46,11 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           echo "$changed"
+          if grep -q '^docs/spikes/openui/' <<< "$changed"; then
+            echo "cards=1" >> "$GITHUB_OUTPUT"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if echo "$changed" | grep -qE '^(android/|web/|docs/journeys/J13-android-app\.json$|scripts/build_android\.sh$|scripts/android_stamp\.py$|scripts/android_version\.py$|\.github/workflows/android\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
@@ -162,6 +167,8 @@ jobs:
       - name: Walk J13 on the emulator
         if: steps.changes.outputs.run == 'true'
         id: j13
+        env:
+          J13_KEEP: ${{ steps.changes.outputs.cards }}
         run: |
           start=$(date +%s)
           python android/qa/j13_check.py "$RUNNER_TEMP/apk" "$RUNNER_TEMP/j13" || true
@@ -171,6 +178,17 @@ jobs:
             [ -f "$f" ] || continue
             echo "::group::$(basename "$f")"; tail -c 6000 "$f"; echo; echo "::endgroup::"
           done
+
+      - name: Check the OpenUI fixture in the test WebView
+        if: steps.changes.outputs.cards == '1'
+        working-directory: docs/spikes/openui
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          python emulator.py "$RUNNER_TEMP/apk" "$RUNNER_TEMP/j13"
+
+      - name: Remove the retained test emulator
+        if: always() && steps.changes.outputs.cards == '1'
+        run: docker rm -f tb-emu
 
       - name: Verdicts
         if: always() && steps.changes.outputs.run == 'true'

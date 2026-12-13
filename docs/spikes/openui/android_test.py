@@ -15,7 +15,7 @@ class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path).path
         if url == "/api/android":
-            return self.respond("application/json", b'{"web_build":"cards-test"}')
+            return self.respond("application/json", b'{"web_build":""}')
         if url == "/cards.html":
             return self.respond("text/html", PAGE.encode())
         path = (ROOT / url.lstrip("/")).resolve()
