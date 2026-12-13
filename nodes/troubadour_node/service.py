@@ -8,6 +8,7 @@ Supports:
 from __future__ import annotations
 
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -16,14 +17,18 @@ from pathlib import Path
 
 def systemd_unit(workdir: Path, python_exe: str | None = None) -> str:
     py = python_exe or sys.executable
+    if any(c in str(workdir) or c in py for c in "\r\n"):
+        raise ValueError("systemd service paths cannot span lines")
+    directory = str(workdir).replace("%", "%%")
+    command = py.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
     return (
         "[Unit]\n"
         "Description=Troubadour Remote Execution Node\n"
         "After=network-online.target\n\n"
         "[Service]\n"
         "Type=simple\n"
-        f"WorkingDirectory={workdir}\n"
-        f"ExecStart={py} -m troubadour_node\n"
+        f"WorkingDirectory={directory}\n"
+        f'ExecStart="{command}" -m troubadour_node\n'
         "Restart=on-failure\n"
         "RestartSec=5\n\n"
         "[Install]\n"
@@ -33,27 +38,21 @@ def systemd_unit(workdir: Path, python_exe: str | None = None) -> str:
 
 def launchd_plist(workdir: Path, python_exe: str | None = None) -> str:
     py = python_exe or sys.executable
-    return (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-        '<plist version="1.0"><dict>\n'
-        '  <key>Label</key><string>org.troubadour.node</string>\n'
-        '  <key>WorkingDirectory</key><string>' + str(workdir) + '</string>\n'
-        '  <key>ProgramArguments</key><array>\n'
-        f'    <string>{py}</string><string>-m</string><string>troubadour_node</string>\n'
-        '  </array>\n'
-        '  <key>RunAtLoad</key><true/>\n'
-        '  <key>KeepAlive</key><true/>\n'
-        '</dict></plist>\n'
-    )
+    return plistlib.dumps({
+        "Label": "org.troubadour.node",
+        "WorkingDirectory": str(workdir),
+        "ProgramArguments": [py, "-m", "troubadour_node"],
+        "RunAtLoad": True,
+        "KeepAlive": True,
+    }).decode("utf-8")
 
 
 def windows_task_script(workdir: Path, python_exe: str | None = None) -> str:
-    py = python_exe or "python"
+    py = (python_exe or sys.executable).replace("'", "''")
+    directory = str(workdir).replace("'", "''")
     return (
-        f'$action = New-ScheduledTaskAction -Execute "{py}" '
-        f'-Argument "-m troubadour_node" -WorkingDirectory "{workdir}"\n'
+        f"$action = New-ScheduledTaskAction -Execute '{py}' "
+        f"-Argument '-m troubadour_node' -WorkingDirectory '{directory}'\n"
         '$trigger = New-ScheduledTaskTrigger -AtLogOn\n'
         'Register-ScheduledTask -TaskName "TroubadourNode" -Action $action '
         '-Trigger $trigger -Force\n'
