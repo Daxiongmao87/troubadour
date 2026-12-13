@@ -56,6 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert ok, preview
     digest = json.loads(preview)["digest"]
     probe = dict(value="test", expected="TEST")
+    assert json.loads(call("list")[1])["packages"] == []
     assert call("test", files=one, **probe)[0]
     assert not broker.inventory(uid)["packages"]
     print("PASS preview and isolated validation do not install")
