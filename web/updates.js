@@ -449,10 +449,14 @@ function _triggerApkDownload(url) {
 }
 
 function openNativeUpdateModal(info) {
+  const fit = apkFit(info);
+  if (fit.blocked) {
+    toast(fit.note, { error: true });
+    return;
+  }
   _updState.nativeModalDismissed = false;
   const copy = el('p', 'update-modal__copy',
     'A newer version is available from your server.');
-  const fit = apkFit(info);
   if (fit.note) copy.append(' ' + fit.note);
 
   const statusWrap = el('div', 'update-modal__status');
@@ -534,6 +538,12 @@ function openNativeUpdateModal(info) {
       label: 'Install',
       cls: 'btn btn--primary update-modal__btn',
       onClick: () => {
+        const latest = apkFit(info);
+        if (latest.blocked) {
+          close();
+          toast(latest.note, { error: true });
+          return;
+        }
         _updState.nativeModalDismissed = false;
         const bridge = window.TroubadourApp;
         if (bridge && typeof bridge.installUpdate === 'function') {
