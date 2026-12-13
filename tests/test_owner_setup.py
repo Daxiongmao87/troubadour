@@ -76,3 +76,11 @@ with patch("socket.getaddrinfo", return_value=[
             with setup_connection(cfg):
                 raise AssertionError("address changed after validation")
         check(refused(changed), "reject private DNS change before connecting")
+
+from server.storage.base import _valid_email
+check(_valid_email("a@b.c.d") and _valid_email("a@b..c"), "multi-dot domains")
+check(not any(_valid_email(x) for x in ("name", "@b.c", "a@.b", "a@b.", "a@b.c@d", "a b@c.d",
+                                          "a@b" + "." * 50000 + " ")), "invalid email shapes")
+from server.account_routes import _err_or_raise
+for failure in (RuntimeError("internal detail"), StoreError("unexpected internal detail")):
+    check(b"internal detail" not in _err_or_raise(failure, 400).body, "hide unexpected server details")

@@ -19,7 +19,7 @@ from .base import (
     ANCHOR_TITLE,
     StoreError,
     WriteFencedError,
-    _EMAIL_RE,
+    _valid_email,
     _SEEN_EVERY_S,
     _hash_password,
     _rolls_back,
@@ -46,7 +46,7 @@ class AccountsMixin:
         if not isinstance(email, str) or not isinstance(password, str):
             raise StoreError("email and password must be text")
         email = email.strip().lower()
-        if not _EMAIL_RE.match(email):
+        if not _valid_email(email):
             raise StoreError("invalid email")
         if not password or len(password) < 6:
             raise StoreError("password must be at least 6 characters")

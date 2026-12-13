@@ -20,6 +20,35 @@ def _err(status: int, detail: str):
     return JSONResponse({"detail": detail}, status_code=status)
 
 
+# Only these public validation messages may cross the account boundary.
+_ACCOUNT_ERRORS = (
+    "email and password must be text",
+    "invalid email",
+    "password must be at least 6 characters",
+    "registration is closed on this server",
+    "email already registered",
+    "setup is unavailable, sign in or ask the operator",
+    "check your setup code or ask the operator for a new one",
+    "setup changed in another window, reload to continue",
+    "agent_name must be at most 40 characters",
+    "an invite link is required to create an account",
+    "this invite link is not valid",
+    "this invite link was revoked",
+    "this invite link has already been used",
+    "this invite link has expired",
+    "this server accepts owner invites only",
+    "enter an address, key and model as text",
+    "enter the full API key or leave it empty",
+    "enter the API base URL without credentials, query or fragment",
+    "cannot resolve the model address",
+    "private model address is blocked",
+    "the provider refused access, check the key and address",
+    "enter the model identifier supplied by your provider",
+    "connection failed, check the API address, model and tool support",
+    "unexpected response, check that the API supports chat completions",
+    "no valid tool call received, try another model with tool support",
+)
+
 def _err_or_raise(exc: Exception, status: int):
     """Answer ``status`` for ``exc`` -- unless it is a fence refusal (#97).
 
@@ -29,7 +58,15 @@ def _err_or_raise(exc: Exception, status: int):
     """
     if isinstance(exc, WriteFencedError):
         raise exc
-    return _err(status, str(exc))
+    if isinstance(exc, StoreError):
+        for message in _ACCOUNT_ERRORS:
+            if str(exc) == message:
+                return _err(status, message)
+        if "private or local" in str(exc) or "private or non-public" in str(exc):
+            return _err(status, "private or local model addresses require server approval")
+        if "hostname" in str(exc):
+            return _err(status, "cannot resolve the model address")
+    return _err(status, "could not complete this account request")
 
 
 def _is_https(request: Request) -> bool:
