@@ -186,6 +186,10 @@ class SchemaMixin:
                 cap_hash BLOB NOT NULL,
                 UNIQUE(user_id, id)
             );
+            CREATE TABLE IF NOT EXISTS event_hooks (
+                trigger_id INTEGER PRIMARY KEY REFERENCES triggers(id) ON DELETE CASCADE,
+                signing_key TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS trigger_events (
                 run_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,

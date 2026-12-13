@@ -161,12 +161,13 @@ class Runtime:
         while not self.stopping:
             try:
                 users = await asyncio.to_thread(self.store.trigger_owners)
-                for uid in self.servers.keys() - set(users):
+                local = await asyncio.to_thread(self.store.local_trigger_owners)
+                for uid in self.servers.keys() - local:
                     self.servers.pop(uid).close()
                 for uid, due in users.items():
                     if due:
                         self.schedule(uid)
-                    if uid not in self.servers:
+                    if uid in local and uid not in self.servers:
                         try:
                             await self.bind(uid)
                         except OSError:

@@ -80,6 +80,30 @@ class TriggersMixin:
         self._conn.commit()
         return cur.lastrowid, cap
 
+    @_rolls_back
+    def webhook_create(self, user_id, prompt):
+        _text(prompt, "task", MAX_TEXT, required=True)
+        key = secrets.token_urlsafe()
+        cur = self._conn.execute(
+            "INSERT INTO triggers(user_id, prompt, cap_hash) VALUES(?,?,?)",
+            (user_id, prompt, _digest(key)))
+        tid = cur.lastrowid
+        self._conn.execute("INSERT INTO event_hooks VALUES(?,?)", (tid, key))
+        self._conn.commit()
+        return tid, key
+
+    def webhook_source(self, trigger_id):
+        row = self._conn.execute(
+            "SELECT t.user_id,h.signing_key FROM triggers t JOIN event_hooks h "
+            "ON h.trigger_id=t.id WHERE t.id=?", (trigger_id,)).fetchone()
+        return tuple(row) if row else None
+
+    @_rolls_back
+    def webhook_revoke(self, user_id, trigger_id):
+        if not self.webhook_source(trigger_id):
+            raise StoreError("hook not found")
+        self.trigger_delete(user_id, trigger_id)
+
     def trigger_list(self, user_id):
         return [dict(r) for r in self._conn.execute(
             "SELECT id,prompt,active FROM triggers WHERE user_id=? ORDER BY id", (user_id,))]
@@ -105,6 +129,8 @@ class TriggersMixin:
     @_rolls_back
     def trigger_rotate(self, user_id, trigger_id):
         self._trigger(user_id, trigger_id)
+        if self.webhook_source(trigger_id):
+            raise StoreError("Revoke the webhook and create a new one.")
         cap = secrets.token_urlsafe(CAPABILITY_BYTES)
         self._conn.execute("UPDATE triggers SET cap_hash=? WHERE id=? AND user_id=?",
                            (_digest(cap), trigger_id, user_id))
@@ -197,6 +223,11 @@ class TriggersMixin:
         if not cur.rowcount:
             raise StoreError("no active run")
         self._conn.commit()
+
+    def local_trigger_owners(self):
+        return {r[0] for r in self._conn.execute(
+            "SELECT DISTINCT t.user_id FROM triggers t LEFT JOIN event_hooks h "
+            "ON h.trigger_id=t.id WHERE h.trigger_id IS NULL")}
 
     def trigger_owners(self):
         """Reopen listener sockets and recover due work after a restart."""

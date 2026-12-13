@@ -43,6 +43,16 @@ Troubadour is designed for **one household or team on a network they trust**.
 **Not** in scope: an anonymous visitor on the public internet, a hostile account
 holder on the same server, and a compromised host.
 
+## Event webhooks
+
+The signed delivery endpoint authenticates the exact body, trigger ID and
+delivery ID using HMAC-SHA256. It does not trust a session cookie as proof
+of delivery. The sender and host need the shared key. Webhook keys are
+stored in the server database in clear text, separate from agent tools and
+the sandbox. Protect database backups accordingly. Local script capabilities
+are separate. Follow the [webhook guide](docs/architecture.md#signed-webhook-delivery)
+for setup, retries and revocation.
+
 ## Feed research
 
 If you configure `TROUBADOUR_SEARCH_URL`, the server fetches pages that search
