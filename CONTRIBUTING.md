@@ -109,7 +109,9 @@ stay out of this file. To reproduce, run `python3 tests/run_all.py --fast
 /tmp/run-fast` or use `--browser`. Local evidence describes HEAD, so
 use a clean checkout for comparison. Outside Git the SHA is null.
 The regression gate still reads `results.json` and verifies the SHA,
-suite group and presence of results in CI.
+exact suite membership for each job, exit status, nonnegative counts and
+failure names. Focused local runs still work but cannot stand in for a
+complete CI group.
 
 **While main is red.** Main fails some suites and Bandit findings today (issue #77), so `CI ok`
 and `static analysis` cannot be required yet. The rule meanwhile is that a pull request may not

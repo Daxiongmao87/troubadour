@@ -33,7 +33,6 @@ CI uses 1): rerun a failed suite once, alone, and report a pass-on-retry loudly.
 """
 from __future__ import annotations
 
-import glob
 import json
 import os
 import re
@@ -138,16 +137,11 @@ def main() -> int:
     out = args.pop(0) if args and "/" in args[0] else tempfile.mkdtemp(prefix="tbrun-")
     only = args
     os.makedirs(out + "/logs", exist_ok=True)
-    suites = [s for s in sorted(glob.glob(ROOT + "/tests/*.py"))
-              if not os.path.basename(s).startswith("_")
-              and os.path.basename(s) not in ("run_all.py", "journey_kit.py", "journey_report.py")]
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    from ci_gate import suite_names
+    suites = [os.path.join(ROOT, "tests", name) for name in suite_names(kind)]
     if only:
         suites = [s for s in suites if any(o in s for o in only)]
-    if kind:
-        def uses_browser(path):
-            src = open(path, errors="replace").read()
-            return "playwright" in src or "journey_kit" in src
-        suites = [s for s in suites if uses_browser(s) == (kind == "browser")]
     tmp = scratch_dir()
     base_dir = out + "/base"
     os.makedirs(base_dir + "/bin", exist_ok=True)

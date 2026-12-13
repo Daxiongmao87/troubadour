@@ -36,6 +36,36 @@ import os
 import re
 import sys
 from collections import Counter
+from pathlib import Path
+
+
+def suite_names(kind: str) -> list[str]:
+    """The runner and regression check must agree on the tested checkout."""
+    names = []
+    for path in sorted((Path(__file__).resolve().parents[1] / "tests").glob("*.py")):
+        if path.name.startswith(("_", ".")) or path.name in {"run_all.py", "journey_kit.py", "journey_report.py"}:
+            continue
+        if kind:
+            src = path.read_text(encoding="utf-8", errors="replace")
+            browser = "playwright" in src or "journey_kit" in src
+            if browser != (kind == "browser"):
+                continue
+        names.append(path.name)
+    return names
+
+
+def valid_result(item: dict) -> bool:
+    if not isinstance(item, dict):
+        return False
+    rc = item.get("rc")
+    if type(rc) is not int and rc != "TIMEOUT":
+        return False
+    if any(type(item.get(k)) is not int or item[k] < 0 for k in ("pass", "fail", "skip")):
+        return False
+    # The runner counts every FAIL line but stores distinct normalized names.
+    names = item.get("failed")
+    return (isinstance(names, list) and all(isinstance(name, str) and name.strip() for name in names)
+            and len(names) <= item["fail"] and bool(names) == bool(item["fail"]))
 
 
 def load(path: str) -> dict:
@@ -142,15 +172,26 @@ def main(argv: list[str]) -> int:
         if not os.path.exists(path):
             print(f"::error::no {kind} results at {path}: the tests job did not finish")
             return 2
-        runs[kind] = load(path)
+        try:
+            report = runs[kind] = load(path)
+        except (ValueError, OSError):
+            print(f"::error::unreadable {kind} results")
+            return 2
         if a.sha:
-            report = runs[kind]
-            if (report.get("sha") != a.sha or report.get("kind") != kind
-                    or not isinstance(report.get("suites"), dict) or not report["suites"]
-                    or any(not isinstance(item, dict) or "rc" not in item
-                           for item in report["suites"].values())):
-                print(f"::error::empty or mismatched {kind} results for this checkout")
+            if (not isinstance(report, dict) or report.get("sha") != a.sha
+                    or report.get("kind") != kind or not isinstance(report.get("suites"), dict)):
+                print(f"::error::mismatched {kind} results for this checkout")
                 return 2
+            expected = set(suite_names(kind))
+            actual = set(report["suites"])
+            if not expected or actual != expected:
+                print(f"::error::{kind} suite mismatch: missing {sorted(expected - actual)!r}, "
+                      f"unexpected {sorted(actual - expected)!r}")
+                return 2
+            for name, item in report["suites"].items():
+                if not valid_result(item):
+                    print(f"::error::invalid {kind} result for {name!r}")
+                    return 2
     bandit = None
     if a.bandit is not None:
         if not os.path.exists(a.bandit):

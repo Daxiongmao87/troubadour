@@ -144,16 +144,40 @@ def test_evidence():
                                ("TIMEOUT", (1, 0, 0), "inconclusive"), (0, (2, 1, 0), "fail")]:
         check(f"{rc} {counts} is {status}", run_all.attempt_result(rc, counts)["status"] == status)
     sha = "a" * 40
-    for patch, expected in [({}, 0), ({"sha": "b" * 40}, 2), ({"kind": "browser"}, 2),
-                            ({"suites": {}}, 2)]:
-        report = dict({"sha": sha, "kind": "fast", "suites": {"green.py": suite()}}, **patch)
-        path = TMP / "report.json"
-        path.write_text(json.dumps(report))
-        baseline = TMP / "clean.json"
-        baseline.write_text("{}")
-        with redirect_stdout(io.StringIO()):
-            rc = ci_gate.main([str(baseline), "--fast", str(path), "--sha", sha])
-        check(f"bound report with {patch} returns {expected}", rc == expected)
+    baseline = TMP / "clean.json"
+    baseline.write_text("{}")
+    for kind in ("fast", "browser"):
+        complete = {name: suite() for name in ci_gate.suite_names(kind)}
+        first = next(iter(complete))
+
+        def assert_report(label, patch, expected):
+            report = dict({"sha": sha, "kind": kind, "suites": complete}, **patch)
+            path = TMP / "report.json"
+            path.write_text(json.dumps(report))
+            with redirect_stdout(io.StringIO()):
+                rc = ci_gate.main([str(baseline), "--" + kind, str(path), "--sha", sha])
+            check(f"{kind} {label} returns {expected}", rc == expected)
+
+        assert_report("complete group", {}, 0)
+        assert_report("wrong commit", {"sha": "b" * 40}, 2)
+        assert_report("wrong group", {"kind": "other"}, 2)
+        assert_report("empty", {"suites": {}}, 2)
+        assert_report("invented suite", {"suites": {"invented.py": suite()}}, 2)
+        assert_report("extra suite", {"suites": {**complete, "extra.py": suite()}}, 2)
+        missing = complete.copy()
+        missing.pop(first)
+        assert_report("missing suite", {"suites": missing}, 2)
+        for label, item in [
+            ("exit only", {"rc": 0}), ("missing exit", {k: v for k, v in suite().items() if k != "rc"}),
+            ("boolean exit", suite(False)), ("bad exit", suite("0")),
+            ("negative pass count", suite(passed=-1)), ("float skip", dict(suite(), skip=0.5)),
+            ("boolean fail", dict(suite(), fail=True)), ("missing failure list", {k: v for k, v in suite().items() if k != "failed"}),
+            ("bad names", suite(1, 0, [None])), ("inconsistent count", dict(suite(), failed=["bad"])),
+        ]:
+            assert_report(label, {"suites": {**complete, first: item}}, 2)
+        assert_report("timeout", {"suites": {**complete, first: suite("TIMEOUT")}}, 1)
+        assert_report("duplicate failure lines", {"suites": {
+            **complete, first: dict(suite(1, 0, ["same"]), fail=2)}}, 1)
 
 
 def test_committed_baseline() -> None:
