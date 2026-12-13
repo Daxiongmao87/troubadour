@@ -23,7 +23,6 @@ import android.webkit.ServiceWorkerController;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
-import android.webkit.WebMessage;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -535,9 +534,12 @@ public class MainActivity extends Activity {
                     profile.put("lowRam", manager.isLowRamDevice());
                     profile.put("memoryClassMb", manager.getMemoryClass());
                 }
-                Uri target = Uri.parse(Instance.server(MainActivity.this)).buildUpon()
-                        .path("").clearQuery().fragment(null).build();
-                web.postWebMessage(new WebMessage("tb-device:" + new JSONObject(profile)), target);
+                // Check again in the page in case navigation won the race.
+                Uri page = Uri.parse(current);
+                String origin = page.getScheme() + "://" + page.getEncodedAuthority();
+                web.evaluateJavascript("if (location.origin === " + JSONObject.quote(origin)
+                        + " && typeof window.__troubadourDeviceProfile === 'function') {"
+                        + "window.__troubadourDeviceProfile(" + new JSONObject(profile) + ");}", null);
             });
         }
 

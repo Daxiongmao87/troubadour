@@ -162,6 +162,17 @@ def main() -> int:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             try:
+                probe = browser.new_page()
+                probe.evaluate("window.TroubadourApp = {requestDeviceProfile() {}}")
+                probe.add_script_tag(path=str(ROOT / "web" / "updates.js"))
+                probe.evaluate("""window.dispatchEvent(new MessageEvent('message', {
+                    origin:'https://other.invalid', data:'tb-device:{"sdk":12,"abis":["x86"]}'}))""")
+                check("unrelated message cannot set device profile", probe.evaluate("_apkDevice === null"))
+                probe.evaluate("window.__troubadourDeviceProfile({sdk:34, abis:['arm64-v8a']})")
+                check("shell can deliver profile once", probe.evaluate(
+                    "_apkDevice.sdk === 34 && !window.__troubadourDeviceProfile"))
+                probe.close()
+
                 # 1. Installed build differs from the published one -> offer it.
                 c1, p1 = open_ctx(browser, route_same_build=False)
                 ind = p1.locator(app_sel)

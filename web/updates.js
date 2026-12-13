@@ -123,21 +123,16 @@ function compareApkUpdate(info) {
    the server or use it to replace the installer's verification. */
 let _apkDevice = null;
 if (typeof window.TroubadourApp?.requestDeviceProfile === 'function') {
-  const receiveProfile = (event) => {
-    if (event.source || typeof event.data !== 'string' || !event.data.startsWith('tb-device:')) return;
-    try {
-      const profile = JSON.parse(event.data.slice('tb-device:'.length));
-      if (!Number.isInteger(profile.sdk) || !Array.isArray(profile.abis)) return;
-      _apkDevice = profile;
-      window.removeEventListener('message', receiveProfile);
-      if (_updState.androidInfo) _applyIndicatorDom();
-      const settings = document.querySelector('.settings-android');
-      if (settings) settings.replaceWith(androidSettingsGroup());
-    } catch (e) { /* malformed profile: leave compatibility unknown */ }
+  window.__troubadourDeviceProfile = (profile) => {
+    if (!Number.isInteger(profile?.sdk) || !Array.isArray(profile.abis)) return;
+    _apkDevice = profile;
+    delete window.__troubadourDeviceProfile;
+    if (_updState.androidInfo) _applyIndicatorDom();
+    const settings = document.querySelector('.settings-android');
+    if (settings) settings.replaceWith(androidSettingsGroup());
   };
-  window.addEventListener('message', receiveProfile);
   try { window.TroubadourApp.requestDeviceProfile(); } catch (e) {
-    window.removeEventListener('message', receiveProfile);
+    delete window.__troubadourDeviceProfile;
   }
 }
 
