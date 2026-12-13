@@ -35,6 +35,23 @@ _ASK = {"type": "function", "function": {
 NAMES = {"project.ask_manager", "project.brief.write", "project.init"} | work_cycle_tools.NAMES
 
 
+def safe_question_call(call, cfg):
+    """Only persist and replay schema fields from a manager question."""
+    from server.project_periodic import _safe
+    try:
+        args = json.loads(call["arguments"])
+    except (ValueError, TypeError, RecursionError):
+        args = None
+    if not isinstance(args, dict):
+        return {**call, "arguments": "null"}
+    clean = {}
+    if isinstance(args.get("question"), str):
+        clean["question"] = _safe(args["question"], cfg)
+    if type(args.get("wait")) is bool:
+        clean["wait"] = args["wait"]
+    return {**call, "arguments": json.dumps(clean)}
+
+
 def schemas(cfg, projects_enabled):
     """Offer brief & TODO report tools to workers; refresh & cycle tools to managers."""
     if cfg.get("_project"):

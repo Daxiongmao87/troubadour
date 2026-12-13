@@ -41,18 +41,32 @@ def main():
                                         store, cfg, main_chat)[0], "cannot impersonate worker")
         seen = []
         replies = []
+        manager_inputs = []
         batch = []
+        marker = secrets.token_hex(16)
+        asked = []
+        from agentcore.streaming import StreamRound
+        chunks = []
+        stream = StreamRound(lambda kind, data: chunks.append(data), lambda: None)
+        stream.tool_delta(0, "", marker)
+        stream.tool_delta(0, "project.ask_manager", marker)
+        stream.end()
+        check(not chunks, "no provisional manager question text")
+        check(marker not in str(project_tools.safe_question_call({"arguments": marker}, cfg)),
+              "malformed questions retain no raw input")
 
         def fake(cfg, messages, schemas=None, **kw):
             assert cfg["_priority"] == "background" and cfg["model"] == "worker"
             if schemas is None:
                 prompt = json.loads(messages[-1]["content"])
+                manager_inputs.append(str(messages))
                 replies.append(prompt["request_id"])
                 return {"content": json.dumps({"verdict": "checked", "guidance": "answer " + prompt["question"]})}
+            asked.append(len(asked))
             if not batch:
                 batch.append(True)
                 return {"tool_calls": [{"id": key, "name": "project.ask_manager",
-                        "arguments": json.dumps({"question": key, "wait": True})} for key in ("A", "B")]}
+                        "arguments": json.dumps({"question": key + " password=" + marker, "wait": True})} for key in ("A", "B")]}
             if not seen:
                 check([m.get("tool_call_id") for m in messages if m.get("role") == "tool"
                        and "blocking question on its own" in m["content"]] == ["A", "B"],
@@ -60,7 +74,7 @@ def main():
             seen.append(str(messages))
             if len(seen) <= 2:
                 return {"tool_calls": [{"id": str(len(seen)), "name": "project.ask_manager",
-                        "arguments": json.dumps({"question": f"Q{len(seen)}", "wait": len(seen) == 2})}]}
+                        "arguments": json.dumps({"question": f"Q{len(seen)} token={marker}", "wait": len(seen) == 2})}]}
             return {"content": "[project: continue]"}
 
         original = client.chat
@@ -68,6 +82,12 @@ def main():
         try:
             engine._project_turn(row, 0, threading.Event())
             check(len(seen) == 2, "nonblocking continues and blocking releases the worker")
+            check(len(asked) == 3 and len(store.project_questions(uid, pid)) == 2
+                  and not replies, "the blocking question ends inference before a manager reply")
+            events = store.events_after(chat, 0)
+            check(marker not in json.dumps(store.project_questions(uid, pid))
+                  and marker not in json.dumps(events) and marker not in str(seen)
+                  and "[REDACTED]" in json.dumps(events), "stored requests, transcript and replay redact secrets")
             store = Store(path)
             engine = Engine(store, Sandbox(), Hub())
             check(store.project_get(pid)["status"] == "running", "manager question is not a user approval")
@@ -82,6 +102,8 @@ def main():
             reviewer.tick(stop)
             reviewer.thread.join()
             check(len(set(replies)) == 2, "two independent responses")
+            check(all(marker not in request and "[REDACTED]" in request for request in manager_inputs),
+                  "both manager calls received redacted questions")
             check(len(store.project_due(time.time() + 1)) == 1, "last answer resumes project")
             # Run the production scheduler for one wake. Capture the real
             # worker thread so the test can join it without a timing guess.

@@ -574,6 +574,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             emit("error", {"text": "An event evaluation cannot invoke tools."})
             return
         content = resp.get("content")
+        from .project_tools import safe_question_call
+        calls = [safe_question_call(c, cfg) if c["name"] == "project.ask_manager" else c
+                 for c in calls]
         diag = budgets.inspect_completion(resp, cfg, messages, schema_chars,
                                           req_max_tokens)
         if diag.finish_reason == "length":
