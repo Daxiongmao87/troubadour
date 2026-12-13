@@ -33,6 +33,11 @@ class SchemaMixin:
                 role TEXT NOT NULL DEFAULT 'member',
                 created_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS extension_control (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                safe INTEGER NOT NULL,
+                generation INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS extension_packages (
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,

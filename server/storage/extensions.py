@@ -1,12 +1,15 @@
 """Account-owned inert packages. Staging has no activation or approval side effects."""
 from agentcore.extension_sdk import PackageError, inspect_package
 
+from .. import config
 from .base import _rolls_back
 
 
 class ExtensionsMixin:
     @_rolls_back
     def extension_import(self, user_id, data):
+        if config.EXTENSIONS_DISABLED or self.extension_state(user_id)[0]:
+            raise PackageError("EXTENSIONS_SUSPENDED")
         meta = inspect_package(data)
         self._conn.execute(
             "INSERT INTO extension_packages(user_id, name, version, digest, data) VALUES(?,?,?,?,?) "
@@ -38,3 +41,17 @@ class ExtensionsMixin:
                 raise PackageError("Stored package digest mismatch")
             versions.append(meta)
         return versions
+
+    def extension_state(self, user_id):
+        row = self._conn.execute(
+            "SELECT safe, generation FROM extension_control WHERE user_id=?", (user_id,)
+        ).fetchone()
+        return (bool(row["safe"]), row["generation"]) if row else (False, 0)
+
+    @_rolls_back
+    def extension_set_safe(self, user_id, enabled):
+        self._conn.execute(
+            "INSERT INTO extension_control(user_id, safe, generation) VALUES(?,?,1) "
+            "ON CONFLICT(user_id) DO UPDATE SET safe=excluded.safe, generation=generation+1 "
+            "WHERE safe != excluded.safe", (user_id, int(enabled)))
+        self._conn.commit()

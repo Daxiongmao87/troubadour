@@ -9,7 +9,10 @@ fix bumps the patch.
 ### Extension development
 
 - **Package SDK (#170).** Validate text packages and keep immutable versions
-  per account. No execution or activation. Minor.
+  per account. No automatic activation. Minor.
+- **Isolated extension tests (#169, #170).** Verify approved account tools
+  in a disposable worker with persistent suspension and cancellation.
+  No new chat tools. Minor.
 
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the

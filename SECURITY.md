@@ -138,3 +138,14 @@ declarations are requests. The digest identifies content and does not
 prove provenance. Keep the API private until worker isolation, resource
 enforcement and emergency shutdown are verified. Package parsing and
 inventory use server memory and database space.
+
+The internal extension dispatcher needs a trusted local image with no
+embedded credentials or untrusted entrypoint dependencies. It rejects
+mounts, runs without network access beyond loopback and receives no
+desktop files or host service credentials. Treat returned JSON as data.
+The Docker daemon, host kernel, selected image and approval callback
+remain trusted. Resource enforcement depends on working Linux cgroups.
+A daemon outage can prevent confirmation of container removal. A server
+crash loses its in-memory worker list. Review remaining containers before
+resuming after a crash. Suspension cannot undo a committed external effect.
+There is no public execution endpoint or privileged capability broker.
