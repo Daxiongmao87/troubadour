@@ -200,6 +200,13 @@ publishes each sandbox's desktop on loopback only. It is still a tool for a
 trusted network: see [SECURITY.md](SECURITY.md) for the threat model, what is
 and is not protected, and a hardening checklist.
 
+### Media uploads
+
+Rebuild the sandbox image for FFmpeg before uploading media. Resume a
+paused sandbox first. Set `TROUBADOUR_MAX_UPLOAD_MB` to cap input size and
+`TROUBADOUR_MAX_MEDIA_SECONDS` to cap decoded duration. Both default to
+zero for unlimited uploads. See [storage details](docs/architecture.md).
+
 ## Development
 
 ```sh

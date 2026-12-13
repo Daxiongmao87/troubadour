@@ -65,7 +65,7 @@ Canonical audit and policy for model generation budgets, execution limits, and
 | `server/config.py`, `agentcore/client.py` | `TROUBADOUR_BACKGROUND_IDLE_S` (`1800`), `BACKGROUND_RETRIES` (`4`), `ENDPOINT_COOLDOWN_*` | Transport (dead-peer detection) | Nobody is watching a background call, so a connection that has gone silent is the only thing that would otherwise hold a job forever. These bound silence and retry transient failures; they never bound how long a model may work. Interactive calls have no timeout (`TROUBADOUR_LLM_TIMEOUT_S`, default `0`): Stop ends them. |
 | `server/config.py` | `RESEARCH_PAGE_MAX_KB` (`1024`), `RESEARCH_ALLOW_PRIVATE` | Security | SSRF and memory-bomb defense on pages the server fetches for the Feed; the model sees the page up to that bound. |
 | `server/config.py` | `LOGIN_MAX_FAILURES`, `LOGIN_WINDOW_S`, `SESSION_TTL_S` | Security | Credential-guessing throttle and session lifetime. |
-| `server/config.py` | `TROUBADOUR_SANDBOX_MEMORY/CPUS/PIDS/CPU_SHARES/RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB`, `TROUBADOUR_MAX_UPLOAD_MB`, `TROUBADOUR_IMAGE_TURNS`, `TROUBADOUR_LLM_TIMEOUT_S`, `TROUBADOUR_WARM_*`, `TROUBADOUR_RESEARCH_TOPICS/FETCH_MAX/IMAGES_MAX`, `TROUBADOUR_DESKTOP_IDLE_S` | Operator opt-in | All default to "no limit". An operator who has a real constraint on their host sets one; nothing is imposed by default. |
+| `server/config.py` | `TROUBADOUR_SANDBOX_MEMORY/CPUS/PIDS/CPU_SHARES/RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB`, `TROUBADOUR_MAX_UPLOAD_MB`, `TROUBADOUR_MAX_MEDIA_SECONDS`, `TROUBADOUR_IMAGE_TURNS`, `TROUBADOUR_LLM_TIMEOUT_S`, `TROUBADOUR_WARM_*`, `TROUBADOUR_RESEARCH_TOPICS/FETCH_MAX/IMAGES_MAX`, `TROUBADOUR_DESKTOP_IDLE_S` | Operator opt-in | All default to "no limit". An operator who has a real constraint on their host sets one; nothing is imposed by default. |
 | `sandboxctl/manager.py` | `--shm-size=1g` | Technical | Chromium crashes on the container default 64 MB `/dev/shm`. |
 | `server/storage/base.py` | `MAX_TITLE`, `MAX_SETTING` | Storage hygiene | Field-length bounds on titles and settings rows. |
 
@@ -99,6 +99,7 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 | `TROUBADOUR_SANDBOX_MEMORY`, `TROUBADOUR_SANDBOX_CPUS`, `TROUBADOUR_SANDBOX_PIDS`, `TROUBADOUR_SANDBOX_CPU_SHARES` | none | opt-in | An operator with a shared host sets them; the product imposes none. |
 | `TROUBADOUR_SANDBOX_RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB` | 0 | opt-in | Admission checks an operator turns on for their host. |
 | `TROUBADOUR_SANDBOX_IDLE_S` | 1800 | cadence | Used only in `elastic` mode (the owner's choice to stop idle containers); `always-on` ignores it. |
+| `TROUBADOUR_MAX_MEDIA_SECONDS` | 0 | opt-in | Check decoded duration before indexing an upload. Zero disables the ceiling. |
 | `TROUBADOUR_MAX_UPLOAD_MB` | 0 | opt-in | No cap unless the operator sets one. |
 | `TROUBADOUR_IMAGE_TURNS` | 0 | opt-in | 0 sends every picture-bearing turn. |
 | `TROUBADOUR_LLM_TIMEOUT_S` | 0 | opt-in | 0 waits for the model; Stop ends the call. |
