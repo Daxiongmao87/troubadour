@@ -135,8 +135,35 @@ returning a frame. The vision encoder uses the same JPEG conversion as
 sandbox images. Chat history records the node ID and native dimensions.
 The model sees a separate image with an untrusted-content label. The frame
 is absent from stored chat and audit results. Model responses may still
-describe visible information. The current node has no interactive input
-helper.
+describe visible information.
+
+### Attended Linux X11 sessions
+
+Install Tk and, in the Python environment used by the launcher,
+`python3 -m pip install mss==10.2.0 python-xlib==0.33`. Run the launcher
+in the foreground as the logged-in user with `TROUBADOUR_DESKTOP_PANEL=1`.
+The panel requires an active local X11 session that logind reports as
+unlocked, with the same user and display. XTEST and MIT-SHM must be
+available. A root process, remote session or XWayland cannot use this
+helper. The node checks the session again before input and capture.
+
+Choose a display listed by `env.list` when there are multiple outputs.
+Each request asks for confirmation on the local screen, including the
+follow-up capture for an action. Read the proposed coordinates or text.
+Deny the request if the intended window has changed. Moving or restacking
+a window can invalidate an observation. Pause or close the panel to stop.
+
+X11 uses root pixels for both capture and input. Text entry supports
+printable symbols mapped directly or with Shift on the active keyboard.
+The focused window must fit on the selected display. The helper refuses
+unmapped characters and leaves clipboard contents and keyboard maps alone.
+It does not handle key combinations or drag gestures.
+
+To exercise an isolated display, install Xvfb, xauth and the development
+requirements, then run `python tests/desktop/test_attended_x11.py` as an
+ordinary user. The fixture extracts a node package and uses HTTPS and WSS.
+It substitutes the logind state and local yes/no responses. Test physical
+lock transitions and real prompts separately on the intended desktop.
 
 ### Acting on an observed screen
 

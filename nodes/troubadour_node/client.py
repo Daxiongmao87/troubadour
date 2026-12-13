@@ -92,6 +92,7 @@ class NodeDaemon:
         self._paused = False
         self._local_pause = False
         self.screen_notice = None
+        self.attended = None
         self._cancels: dict[str, threading.Event] = {}
         self.last_close_code: int | None = None
         self.update_config = None
@@ -108,6 +109,12 @@ class NodeDaemon:
     def _paused(self, value):
         self._owner_paused = value
 
+    def capabilities(self):
+        caps = detect_capabilities()
+        if self.attended is not None:
+            caps.update(self.attended.capabilities())
+        return caps
+
     def _ws_url(self) -> str:
         if self.server_url.startswith("https://"):
             return "wss://" + self.server_url[8:] + "/ws/nodes"
@@ -123,7 +130,7 @@ class NodeDaemon:
                 "os": os_name,
                 "arch": arch,
                 "version": self.version,
-                "capabilities": detect_capabilities(),
+                "capabilities": self.capabilities(),
             },
             tls_verify=self.tls_verify,
         )
@@ -219,7 +226,24 @@ class NodeDaemon:
             if desktop and self.screen_notice:
                 if not self.screen_notice(method) or cancel_ev.is_set():
                     raise HandlerError("desktop session unavailable")
-            result = execute_rpc(method, params, eff, cancel_event=cancel_ev, stream_cb=_stream)
+            if desktop and self.attended is not None:
+                def check():
+                    with self._lock:
+                        if (self._ws is not ws or self._paused or self.stop_event.is_set()
+                                or cancel_ev.is_set() or not isinstance(server_perms, dict)
+                                or server_perms.get("desktop") is not True or eff.get("desktop") is not True
+                                or self._permissions.get("desktop") is not True
+                                or (method == "desktop.input" and (
+                                    server_perms.get("desktop_control") is not True
+                                    or eff.get("desktop_control") is not True
+                                    or self._permissions.get("desktop_control") is not True))):
+                            raise HandlerError("desktop request cancelled")
+                    if not self.screen_notice or not self.screen_notice(method):
+                        raise HandlerError("local panel unavailable")
+
+                result = self.attended.run(method, params, ws, check)
+            else:
+                result = execute_rpc(method, params, eff, cancel_event=cancel_ev, stream_cb=_stream)
             if desktop:
                 with self._lock:
                     if (self._ws is not ws or self._paused or cancel_ev.is_set()
@@ -260,7 +284,7 @@ class NodeDaemon:
                 "os": os_name,
                 "arch": arch,
                 "version": self.version,
-                "capabilities": detect_capabilities(),
+                "capabilities": self.capabilities(),
             })
 
             def _hb():
@@ -279,7 +303,7 @@ class NodeDaemon:
                     if self.stop_event.is_set() or ws.closed:
                         break
                     try:
-                        ws.send_json({"type": "heartbeat", "capabilities": detect_capabilities()})
+                        ws.send_json({"type": "heartbeat", "capabilities": self.capabilities()})
                     except Exception:
                         break
 

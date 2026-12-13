@@ -21,6 +21,12 @@ panel = SessionPanel(root, daemon)
 root.update()
 assert panel.notice("desktop.screenshot")
 assert "screenshot" in panel.status.get()
+root.update()
+geometry = root.winfo_geometry()
+assert panel.notice("desktop.input")
+root.update()
+assert root.winfo_geometry() == geometry
+print("PASS panel bounds stable between observation and input")
 root.withdraw()
 root.update()
 assert not panel.notice("desktop.input")
@@ -73,8 +79,10 @@ def capture(*args, **kwargs):
     return {"image_b64": "synthetic"}
 
 
-with patch("troubadour_node.client.execute_rpc", side_effect=capture):
+daemon.attended = None  # Exercise the legacy capture path even on X11.
+with patch("troubadour_node.client.execute_rpc", side_effect=capture) as rpc:
     daemon._run_rpc_worker(ws, "test", "desktop.screenshot", {}, {"desktop": True})
+rpc.assert_called_once()
 reply = ws.send_json.call_args.args[0]
 assert reply["ok"] is False and "result" not in reply and "synthetic" not in str(reply)
 print("PASS permission removal discards local result")
