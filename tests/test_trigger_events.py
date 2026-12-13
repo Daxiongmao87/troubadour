@@ -27,6 +27,23 @@ class Events(unittest.TestCase):
                       event_id=key, payload=data, policy=self.policy)
         return self.db.event_receive(**(params | opts))
 
+    def test_sample(self):
+        self.db.listener_add(self.uid, self.tid, {"mode": "sse", "url": "https://test.invalid/events"})
+        self.db.listener_log(self.tid, "disconnected", 60)
+        def sample():
+            return self.db.trigger_test(self.uid, self.tid, 'a' * 32, self.policy)
+        with self.assertRaises(StoreError):
+            self.db.trigger_test(self.uid, self.tid, 'a' * 32, IntakePolicy(1, 2, 3))
+        with ThreadPoolExecutor(4) as pool:
+            runs = list(pool.map(lambda _: sample(), range(4)))
+        self.assertEqual(len(set(runs)), 1)
+        self.assertGreater(self.db.trigger_list(self.uid)[0]["retry_at"], 0)
+        self.assertNotEqual(self.send('a' * 32), runs[0])
+        task = self.db.event_claim(self.uid)
+        self.assertEqual(task['data'], {'test': True})
+        self.assertEqual(task['prompt'], 'Assess release')
+        self.assertEqual(task['run_id'], runs[0])
+
     def test_duplicate_race(self):
         second = Store(self.path, migrate_only=True)
         with ThreadPoolExecutor(8) as pool:

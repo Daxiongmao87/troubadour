@@ -516,4 +516,5 @@ html.dark .card__more { color: var(--accent-ink); }
 .event-tasks__head h4 { margin: 0; }
 .event-task { flex-direction: column; gap: var(--s2); overflow-wrap: anywhere; }
 .event-task__info { font-size: var(--fs-sm); color: var(--muted); }
+.event-task__actions { flex-wrap: wrap; }
 .event-task__actions .btn { min-height: 44px; }

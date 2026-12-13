@@ -164,7 +164,23 @@ class TriggersMixin(ListenerMixin):
                 or not event_id.isprintable() or len(event_id.encode()) > policy.payload_bytes):
             raise StoreError("invalid event ID")
         data = _body(payload, policy, secret)
-        key, body = _digest(event_id), _digest(data)
+        return self._enqueue_event(row, _digest(event_id), data, policy, external=True)
+
+    @_rolls_back
+    def trigger_test(self, user_id, trigger_id, request_id, policy):
+        """An owner can test the evaluation, without impersonating a sender."""
+        row = self._trigger(user_id, trigger_id)
+        if not row["active"] or self.paused(user_id):
+            raise StoreError("trigger paused")
+        data = '{"test":true}'
+        if len(data.encode()) > policy.payload_bytes:
+            raise StoreError("test event exceeds the configured payload size")
+        # A source ID must be printable. A test can never consume its receipt.
+        return self._enqueue_event(row, _digest("\0" + request_id), data, policy, external=False)
+
+    def _enqueue_event(self, row, key, data, policy, *, external):
+        user_id, trigger_id = row["user_id"], row["id"]
+        body = _digest(data)
         db = self._conn
         prior = db.execute("SELECT run_id,body_hash FROM trigger_events "
                            "WHERE trigger_id=? AND event_hash=?", (trigger_id, key)).fetchone()
@@ -181,8 +197,9 @@ class TriggersMixin(ListenerMixin):
         if pending >= policy.pending or recent >= policy.per_minute:
             raise StoreError("event intake busy, retry with the same ID")
         db.execute("DELETE FROM trigger_intake WHERE user_id=? AND received<=?", (user_id, now - 60))
-        db.execute("UPDATE event_listeners SET failures=0,retry_at=0 WHERE trigger_id=?",
-                   (trigger_id,))
+        if external:
+            db.execute("UPDATE event_listeners SET failures=0,retry_at=0 WHERE trigger_id=?",
+                       (trigger_id,))
         db.execute("INSERT INTO trigger_intake VALUES(?,?)", (user_id, now))
         cur = db.execute("INSERT INTO trigger_events(user_id,trigger_id,event_hash,body_hash,"
                          "received,prompt,payload) VALUES(?,?,?,?,?,?,?)",
