@@ -296,8 +296,9 @@ on `main` and cut a new tag; an entry whose job reported a bad state no waiver c
 it reported and routes to the re-run, because `gh run rerun <run id>` reports `failure`, which an
 entry lifts, or `success`, which retires it. And the committed file has to describe the commit
 being published.
-The `release waiver review` check requires the repository owner named in
-`.github/CODEOWNERS` to approve changes to the `failures` array on the current PR head.
+The `release waiver review` check requires the repository owner from
+`GITHUB_REPOSITORY_OWNER` to approve changes to the `failures` array on the current PR head.
+The checker does not read `CODEOWNERS` or require approval on unrelated changes.
 Have another contributor open the PR. A new push needs fresh approval. The check runs
 again on review submission, edit or dismissal. Changes to other files or just the
 explanation need no owner approval. For any edit to the waiver file, including its
