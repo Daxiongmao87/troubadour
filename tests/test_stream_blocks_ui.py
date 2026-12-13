@@ -18,6 +18,9 @@ STEPS = [
 def seed(store, uid, chat_id):
     """Avoid the first-meeting turn consuming a scripted response."""
     store.claim_greeting(uid)
+    # Leave room for both scripted turns. A summary request between Stop
+    # and the next prompt would consume the fake tool response.
+    store.settings_put(uid, {"context_window": 32768})
 
 
 def main(width, theme, browser):
