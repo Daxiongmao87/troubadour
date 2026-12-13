@@ -96,7 +96,7 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 
 | Setting | Default | Kind | Evidence |
 |---|---|---|---|
-| `IntakePolicy.payload_bytes`, `pending`, `per_minute` | No deployment defaults | security | #57 and #166 require bounded event data, queues and admission rates. The trusted caller supplies positive budgets for each ID and body, queued plus running work, and arrivals per account in a rolling minute. Reject and allow retry without truncation or eviction. The scheduled channel serves one run per account at a time. |
+| `TROUBADOUR_EVENT_PAYLOAD_BYTES`, `TROUBADOUR_EVENT_PENDING`, `TROUBADOUR_EVENT_PER_MINUTE` | 0 disables local intake | security | #57 and #166 require bounded event data, queues and admission rates. The trusted caller supplies positive budgets for each ID and body, concurrent connections, queued plus running work, and arrivals per account in a rolling minute. Reject and allow retry without truncation or eviction. The scheduled channel serves one run per account at a time. |
 | `TROUBADOUR_SANDBOX_MEMORY`, `TROUBADOUR_SANDBOX_CPUS`, `TROUBADOUR_SANDBOX_PIDS`, `TROUBADOUR_SANDBOX_CPU_SHARES` | none | opt-in | An operator with a shared host sets them; the product imposes none. |
 | `TROUBADOUR_SANDBOX_RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB` | 0 | opt-in | Admission checks an operator turns on for their host. |
 | `TROUBADOUR_SANDBOX_IDLE_S` | 1800 | cadence | Used only in `elastic` mode (the owner's choice to stop idle containers); `always-on` ignores it. |

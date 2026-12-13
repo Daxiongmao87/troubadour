@@ -384,6 +384,9 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         # engine starts on its own (a scheduled task, a check-in, a project
         # report) yields to it. Subagents inherit this through the cfg.
         cfg["_priority"] = "user" if source == "user" else "background"
+        cfg["_event_task"] = source == "engine" and label == "Event task"
+        cfg["_live_trigger_chat"] = (source == "user" and getattr(self, "triggers", None) is not None
+                                     and not self._is_internal_chat(user_id, chat_id))
         if not cfg["base_url"] or not cfg["model"]:
             # #110 r6: the report runs before the main try/finally.
             self._fail_turn_before_loop(
@@ -798,6 +801,8 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         row = self.store.approvals_get(approval_id)
         if row is None or row["user_id"] != user_id:
             raise LookupError("approval not found")
+        if row["tool"] == "trigger.manage" and decision == "always":
+            raise StoreError("trigger changes require one-time approval")
         fresh_settings = row["tool"] == "settings.set" and row["class"] == "sensitive-write"
         capture = fresh_settings and row["args"].get("capture_key")
         if fresh_settings and decision == "always":

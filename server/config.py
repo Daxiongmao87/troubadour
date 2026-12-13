@@ -296,6 +296,9 @@ SANDBOX_ENV = {
 ENABLE_MESSAGE_ECHO = _env("TROUBADOUR_ENABLE_MESSAGE_ECHO", "true") == "true"
 
 #: When true, the cron runner thread starts with the app.
+EVENT_PAYLOAD_BYTES = int(_env("TROUBADOUR_EVENT_PAYLOAD_BYTES", "0"))
+EVENT_PENDING = int(_env("TROUBADOUR_EVENT_PENDING", "0"))
+EVENT_PER_MINUTE = int(_env("TROUBADOUR_EVENT_PER_MINUTE", "0"))
 CRON_ENABLED = _env("TROUBADOUR_CRON_ENABLED", "true") == "true"
 #: Seconds between cron runner passes.
 CRON_TICK_S = int(_env("TROUBADOUR_CRON_TICK_S", "30"))

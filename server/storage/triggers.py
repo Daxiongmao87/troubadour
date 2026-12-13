@@ -158,3 +158,11 @@ class TriggersMixin:
         if not cur.rowcount:
             raise StoreError("no active run")
         self._conn.commit()
+
+    def trigger_owners(self):
+        """Reopen listener sockets and recover due work after a restart."""
+        return dict(self._conn.execute(
+            "SELECT t.user_id, max(s.paused=0 AND t.active AND EXISTS(SELECT 1 FROM trigger_events e "
+            "WHERE e.user_id=t.user_id AND e.trigger_id=t.id AND e.status='queued')) "
+            "FROM triggers t JOIN settings s ON s.user_id=t.user_id "
+            "GROUP BY t.user_id"))

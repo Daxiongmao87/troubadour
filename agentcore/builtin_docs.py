@@ -265,6 +265,8 @@ def runtime_capabilities_snapshot(store=None, user_id: int | None = None,
             "registration_mode": cfg.REGISTRATION,
             "sandbox_mode": cfg.SANDBOX_MODE,
             "cron_enabled": bool(cfg.CRON_ENABLED),
+            "local_events_configured": all(getattr(cfg, key, 0) > 0 for key in
+                                           ("EVENT_PAYLOAD_BYTES", "EVENT_PENDING", "EVENT_PER_MINUTE")),
             "heartbeat_enabled": bool(cfg.HEARTBEAT_ENABLED),
             "nightly_enabled": bool(cfg.NIGHTLY_ENABLED),
             "project_enabled": bool(cfg.PROJECT_ENABLED),
