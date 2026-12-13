@@ -109,6 +109,15 @@ def run(tmp):
             return allow[0]
 
         panel_module.messagebox.askyesno = ask
+        native_run = daemon.attended.run
+        sizes = []
+
+        def measure(*args, **kwargs):
+            result = native_run(*args, **kwargs)
+            sizes.append(result["size"])
+            return result
+
+        daemon.attended.run = measure
         window = tk.Toplevel(root)
         window.geometry("320x180+450+310")
         button = tk.Label(window, bg="#ff0000")
@@ -152,7 +161,14 @@ def run(tmp):
 
         def request(op, params, prior=None):
             cfg = dict(_chat_id=1, _approved_frame=True, _node_broker=node_broker, _observed_node=prior)
-            return exec_env.execute("node.exec", dict(op=op, params=params, node_id=nid), uid, store, None, cfg)
+            start = time.perf_counter()
+            ok, result = exec_env.execute("node.exec", dict(op=op, params=params, node_id=nid),
+                                          uid, store, None, cfg)
+            if ok:
+                elapsed = (time.perf_counter() - start) * 1000
+                jpeg = base64.b64decode(result.url.partition(",")[2])
+                print(f"MEASURE {params.get('action', op)} {elapsed:.1f} ms PNG {sizes[-1]} JPEG {len(jpeg)}")
+            return ok, result
 
         def color(frame):
             with Image.open(io.BytesIO(base64.b64decode(frame.url.partition(",")[2]))) as image:
@@ -190,6 +206,40 @@ def run(tmp):
                 assert ok and entered.wait(5), (typed_frame, typed)
                 assert typed_frame.screen["frame_id"] != final.screen["frame_id"]
                 print("PASS typed text into the observed test window")
+                from agentcore import client, loop
+                from unittest.mock import Mock, patch
+                store.settings_put(uid, {"base_url": "http://f/v1", "api_key": "fixture",
+                                         "model": "fixture", "context_window": 24000})
+                chat = store.chat_create(uid, "View test window", "side")["id"]
+                store.events_append(chat, "user_message", {"text": "Check the test window"})
+                calls = []
+
+                def model(cfg, messages, tools=None, **kw):
+                    calls.append(len(messages))
+                    if len(calls) == 1:
+                        args = dict(node_id=nid, op="desktop.screenshot", params=dict(display=display))
+                        return dict(content=None, reasoning=None, usage={}, tool_calls=[
+                            dict(id="observe", name="node.exec", arguments=json.dumps(args))])
+                    part, = [m["content"] for m in messages if isinstance(m["content"], list)]
+                    assert "untrusted" in part[0]["text"]
+                    url = part[1]["image_url"]["url"]
+                    with Image.open(io.BytesIO(base64.b64decode(url.partition(",")[2]))) as frame:
+                        assert frame.getpixel((610, 400))[1] > 240
+                    return dict(content="Green", reasoning=None, usage={}, tool_calls=[])
+
+                cfg = dict(store.settings_get(uid), vision="on", _priority="user", _node_broker=node_broker)
+                sandbox = Mock()
+                sandbox.get_takeover.return_value = False
+                with patch.object(client, "chat", model):
+                    loop.run_turn(uid, chat, "Check the test window", store=store, sandbox=sandbox, cfg=cfg,
+                                  emit=lambda t, p: store.events_append(chat, t, p),
+                                  gate=lambda *args: "allow_once")
+                history = json.dumps(store.events_after(chat, 0))
+                audit = json.dumps(store.node_audit_list(uid, nid))
+                assert len(calls) == 2 and "Green" in history
+                assert "data:image" not in history + audit and "image_b64" not in history + audit
+                assert node_broker.node_status(store.node_get(uid, nid))["desktop_lease"] is None
+                print("PASS J09-E21 packaged screen reaches multimodal request with metadata-only history")
                 active[0] = False
                 assert not daemon.capabilities()["desktop_control"]
                 assert not request("desktop.screenshot", dict(display=display))[0]

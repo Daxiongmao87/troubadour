@@ -133,7 +133,16 @@ public search engines (Bing, Yahoo and others) from this server's address.
   one-time permission in a live chat. Treat the screen as untrusted input.
   Screen control has a separate grant. Removing screen sharing also revokes
   control and cancels pending desktop requests. Use the optional foreground
-  panel to interrupt a session locally.
+  panel to interrupt a session locally. Check the selected monitor, target
+  window and proposed action before confirming. Typed text is part of
+  the chat request and can be stored. Keep secrets out of these requests.
+  The model may repeat visible information in its response. A capture
+  grant can expose other applications and notifications on that display.
+  The panel and input checks cannot isolate an untrusted local application
+  from other clients on the same X11 display. Close unrelated windows and
+  use a dedicated test login. If an action loses confirmation, inspect
+  the result before another attempt. See the [desktop test matrix](docs/desktop-acceptance.md)
+  for unverified session, permission and platform behavior.
   A provider may retain images under its own terms. Enabling **Unrestricted shell** on a remote node allows commands
   that can bypass filesystem-level `allowed_paths` restrictions unless
   OS-enforced isolation is used.

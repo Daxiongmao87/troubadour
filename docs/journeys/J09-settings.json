@@ -221,6 +221,21 @@
    ]
   },
   {
+   "id": "J09-E21",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "grant an attended node view, deny a click, approve a click, then inspect the selected screen from a live chat",
+   "expected_before_capture": "the denied click leaves the window red, the approved click turns it green and the model receives the verified screen without storing image bytes in history or audit",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2"
+   ]
+  },
+  {
    "id": "J09-E11",
    "from": "J09-V01",
    "to": "J09-V01",
