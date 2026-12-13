@@ -93,6 +93,7 @@ def detect_capabilities() -> dict:
             or os_name == "windows"
         ),
         "desktop": has_desktop,
+        "desktop_control": False,
         "desktop_note": desktop_reason,
         # The node's own timing policy, advertised so the server can honour a
         # declared timeout up to here and refuse one beyond it at the moment of
@@ -475,7 +476,12 @@ def execute_rpc(method: str, params: dict, permissions: dict,
         if not caps.get("desktop"):
             raise HandlerError(f"desktop unavailable: {caps.get('desktop_note')}")
         if method == "desktop.screenshot":
-            return _capture_screenshot()
+            result = _capture_screenshot()
+            if cancel_event is not None and cancel_event.is_set():
+                raise HandlerError("screen sharing cancelled")
+            return result
+        if not perms.get("desktop_control"):
+            raise HandlerError("desktop control disabled on node")
         raise HandlerError(
             "desktop.input requires the interactive user-session helper with OS Accessibility consent")
 

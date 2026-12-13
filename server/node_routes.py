@@ -162,7 +162,7 @@ def nodes_update(node_id: int, body: dict, request: Request):
         return JSONResponse({"detail": str(exc)}, status_code=code)
     if updated["paused"]:
         node_broker.handle_user_interrupt(node_id, "paused by owner")
-    else:
+    elif body.get("paused") is False:
         node_broker.clear_user_interrupt(node_id)
     node_broker.push_permissions(node_id, updated["permissions"], updated["paused"])
     store.node_audit_add(

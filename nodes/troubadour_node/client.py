@@ -90,6 +90,8 @@ class NodeDaemon:
         self._ws: SimpleWSClient | None = None
         self._permissions: dict = {"sysinfo": True}
         self._paused = False
+        self._local_pause = False
+        self.screen_notice = None
         self._cancels: dict[str, threading.Event] = {}
         self.last_close_code: int | None = None
         self.update_config = None
@@ -97,6 +99,14 @@ class NodeDaemon:
         self.update_target = None
         self.update_error = None
         self.loaded_digest = None
+
+    @property
+    def _paused(self):
+        return self._owner_paused or self._local_pause
+
+    @_paused.setter
+    def _paused(self, value):
+        self._owner_paused = value
 
     def _ws_url(self) -> str:
         if self.server_url.startswith("https://"):
@@ -161,7 +171,7 @@ class NodeDaemon:
     def trigger_local_interrupt(self, reason: str = "interrupted by local user") -> None:
         """Immediately cancel every in-flight RPC and notify the server."""
         with self._lock:
-            self._paused = True
+            self._local_pause = True
             for ev in list(self._cancels.values()):
                 ev.set()
             ws = self._ws
@@ -171,12 +181,19 @@ class NodeDaemon:
             except Exception:
                 pass
 
+    def resume_local(self):
+        with self._lock:
+            self._local_pause = False
+            ws = self._ws
+        if ws is not None:
+            ws.send_json({"type": "user_resume"})
+
     def _run_rpc_worker(self, ws: SimpleWSClient, req_id: str, method: str,
                         params: dict, server_perms: dict | None) -> None:
         cancel_ev = threading.Event()
         with self._lock:
             self._cancels[req_id] = cancel_ev
-            paused = self._paused
+            paused = self._paused or ws is not self._ws or self.stop_event.is_set()
             local_perms = dict(self._permissions)
         if isinstance(server_perms, dict):
             # Defense in depth: only honor intersection of synced local & server permissions
@@ -198,7 +215,17 @@ class NodeDaemon:
                 except Exception:
                     pass
 
+            desktop = method in ("desktop.screenshot", "desktop.input")
+            if desktop and self.screen_notice:
+                if not self.screen_notice(method) or cancel_ev.is_set():
+                    raise HandlerError("desktop session unavailable")
             result = execute_rpc(method, params, eff, cancel_event=cancel_ev, stream_cb=_stream)
+            if desktop:
+                with self._lock:
+                    if (self._ws is not ws or self._paused or cancel_ev.is_set()
+                            or not self._permissions.get("desktop")
+                            or (method == "desktop.input" and not self._permissions.get("desktop_control"))):
+                        raise HandlerError("desktop request cancelled")
             ws.send_json({"type": "rpc_result", "id": req_id, "ok": True, "result": result})
         except Exception as exc:
             try:
@@ -265,6 +292,8 @@ class NodeDaemon:
                         if isinstance(frame.get("permissions"), dict):
                             self._permissions = dict(frame["permissions"])
                         self._paused = bool(frame.get("paused"))
+                    if self._local_pause:
+                        ws.send_json({"type": "user_interrupt"})
                     self.connected_event.set()
                 elif ftype == "policy_sync":
                     with self._lock:

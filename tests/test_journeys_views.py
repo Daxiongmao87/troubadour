@@ -528,6 +528,38 @@ def j09_e10(ctx):
     return pg.locator(".bubble").count() == 0, "nothing private after sign-out + back"
 
 
+@edge("J09-E20", vps=("d", "m"))
+def j09_e20(ctx):
+    from playwright.sync_api import expect
+    pg = ctx.page()
+    node = dict(id=42, name="Test laptop", os="linux", arch="x86_64", online=True,
+                status="online", permissions={}, capabilities=dict(desktop=True, desktop_control=True))
+    pg.context.route("**/api/nodes", lambda route: route.fulfill(json={"nodes": [node]}))
+    changes = []
+
+    def save(route):
+        changes.append(route.request.post_data_json["permissions"])
+        route.fulfill(json=node)
+
+    pg.context.route("**/api/nodes/42", save)
+    go(ctx, pg, "settings")
+    pg.locator(".node-perms summary").click()
+    view = pg.locator('[data-node-perm="desktop"]')
+    control = pg.locator('[data-node-perm="desktop_control"]')
+    assert "model provider" in pg.locator(".node-perms").inner_text()
+    expect(control).to_be_disabled()
+    view.check()
+    expect(control).to_be_enabled()
+    control.check()
+    expect(view).to_be_enabled()
+    ctx.shot(pg)
+    view.uncheck()
+    expect(view).to_be_enabled()
+    expect(control).to_be_disabled()
+    expect(control).not_to_be_checked()
+    return changes == [{"desktop": True}, {"desktop_control": True}, {"desktop": False}], "separate grants and withdrawal"
+
+
 @edge("J09-E11", vps=("d",))
 def j09_e11(ctx):
     import requests

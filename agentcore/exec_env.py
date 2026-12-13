@@ -60,7 +60,7 @@ def tool_class(name: str, args: dict) -> str:
     if name == "env.list":
         return "read"
     op = str((args or {}).get("op") or "").strip()
-    if op == "desktop.screenshot":
+    if op in ("desktop.screenshot", "desktop.input"):
         return "sensitive-write"
     return "read" if op in READ_OPS else "write"
 

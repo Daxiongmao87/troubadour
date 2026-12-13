@@ -17,7 +17,8 @@ const NODE_PERM_META = [
   ['shell_readonly', 'Read-only commands', 'Run allowlisted inspection commands (ls, cat, git status, etc.).'],
   ['shell', 'Unrestricted shell', 'Run arbitrary terminal commands on this machine.'],
   ['app_launch', 'Launch applications', 'Open local files or apps using the OS launcher.'],
-  ['desktop', 'Desktop interaction', 'Screenshots and user-session desktop access (exclusive lease).'],
+  ['desktop', 'Share screen', 'Each approved screenshot goes to your configured model provider. Turning this off also removes control.'],
+  ['desktop_control', 'Control screen', 'Allow input only while sharing. Requires an interactive helper and a desktop lease.'],
 ];
 
 /* Presence refresh (#84): /api/nodes is fetched once when the panel mounts,
@@ -305,6 +306,16 @@ function renderNodeRow(node, refresh) {
   shellWarn.hidden = !perms.shell;
 
   const permGrid = el('div', 'node-perm-grid');
+  let savingScreen = false;
+  const syncScreen = () => {
+    const view = permGrid.querySelector('[data-node-perm="desktop"]');
+    const control = permGrid.querySelector('[data-node-perm="desktop_control"]');
+    view.checked = !!perms.desktop;
+    view.disabled = savingScreen;
+    control.checked = !!perms.desktop && !!perms.desktop_control;
+    control.disabled = savingScreen || !perms.desktop
+      || (!control.checked && node.capabilities?.desktop_control !== true);
+  };
   NODE_PERM_META.forEach(([key, label, hint]) => {
     const row = el('label', 'node-perm-row');
     const cb = el('input');
@@ -312,14 +323,20 @@ function renderNodeRow(node, refresh) {
     cb.checked = !!perms[key];
     cb.dataset.nodePerm = key;
     cb.onchange = async () => {
+      const screen = key === 'desktop' || key === 'desktop_control';
       const prev = !!perms[key];
       perms[key] = cb.checked;
+      if (screen) {
+        savingScreen = true;
+        syncScreen();
+      }
       if (key === 'shell') shellWarn.hidden = !cb.checked;
       try {
         await api(`/api/nodes/${node.id}`, {
           method: 'PATCH',
           body: { permissions: { [key]: cb.checked } },
         });
+        if (key === 'desktop' && !cb.checked) perms.desktop_control = false;
         toast(`${label} ${cb.checked ? 'enabled' : 'disabled'}`);
       } catch (e) {
         perms[key] = prev;
@@ -327,12 +344,21 @@ function renderNodeRow(node, refresh) {
         if (key === 'shell') shellWarn.hidden = !prev;
         toast(String(e.message || e), { error: true });
       }
+      if (screen) {
+        savingScreen = false;
+        syncScreen();
+      }
     };
     const m = el('div', 'g__main');
     m.append(el('div', null, label), el('div', 'field__hint', hint));
     row.append(cb, m);
     permGrid.appendChild(row);
   });
+
+  syncScreen();
+  if (node.capabilities?.desktop_control !== true) {
+    permGrid.appendChild(el('p', 'field__hint', 'Control unavailable. This node has no active input helper.'));
+  }
 
   const pathsWrap = el('div', 'node-paths');
   pathsWrap.appendChild(el('label', 'field__hint',

@@ -121,6 +121,9 @@ public search engines (Bing, Yahoo and others) from this server's address.
   (`sysinfo` only) and are enforced both server-side and node-side with audit
   logging. Sharing a node screenshot with the model provider requires
   one-time permission in a live chat. Treat the screen as untrusted input.
+  Screen control has a separate grant. Removing screen sharing also revokes
+  control and cancels pending desktop requests. Use the optional foreground
+  panel to interrupt a session locally.
   A provider may retain images under its own terms. Enabling **Unrestricted shell** on a remote node allows commands
   that can bypass filesystem-level `allowed_paths` restrictions unless
   OS-enforced isolation is used.

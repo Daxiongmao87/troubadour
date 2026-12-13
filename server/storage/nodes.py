@@ -24,6 +24,7 @@ DEFAULT_NODE_PERMISSIONS = {
     "shell": False,
     "app_launch": False,
     "desktop": False,
+    "desktop_control": False,
     "allowed_paths": [],
     "max_concurrent": 2,
 }
@@ -37,6 +38,7 @@ NODE_PERMISSION_BOOLS = (
     "shell",
     "app_launch",
     "desktop",
+    "desktop_control",
 )
 
 #: Enrollment codes expire after 10 minutes; device credentials default to 90 days.
@@ -61,6 +63,10 @@ def normalize_node_permissions(raw) -> dict:
     elif isinstance(raw, dict):
         data = raw
     out: dict = {k: bool(data.get(k, DEFAULT_NODE_PERMISSIONS[k])) for k in NODE_PERMISSION_BOOLS}
+    # A legacy view grant never implies control. Removing view also removes
+    # control so granting view again cannot silently restore input.
+    out["desktop"] = data.get("desktop") is True
+    out["desktop_control"] = out["desktop"] and data.get("desktop_control") is True
     paths_in = data.get("allowed_paths")
     paths: list[str] = []
     if isinstance(paths_in, list):
@@ -351,6 +357,8 @@ class NodesMixin:
                     if not isinstance(pin[k], bool):
                         raise StoreError(f"permission {k!r} must be true or false")
                     perms[k] = pin[k]
+            if pin.get("desktop_control") is True and not perms["desktop"]:
+                raise StoreError("enable screen sharing before granting control")
             if "allowed_paths" in pin:
                 if not isinstance(pin["allowed_paths"], list):
                     raise StoreError("allowed_paths must be a list of directory paths")
