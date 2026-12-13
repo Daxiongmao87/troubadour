@@ -107,6 +107,10 @@ def _project(events):
     pass exactly the events to project -- _replay does the gh #49
     windowing before calling this."""
     events = list(events)
+    # A card can follow any result. Only fold it into that result when a
+    # subsequent call in the same batch still needs adjacent tool rows.
+    last_call = {e["payload"]["round_id"]: i for i, e in enumerate(events)
+                 if e["type"] == "tool_call" and e["payload"].get("round_id")}
     answered = max((i for i, ev in enumerate(events)
                     if ev["type"] in ("assistant_message", "error")),
                    default=-1)
@@ -146,12 +150,14 @@ def _project(events):
             # #35: project stored cards back into model context (bounded to 4000 chars)
             # while never breaking assistant(tool_calls) -> tool adjacency.
             rendered = cards.format_card_for_replay(p)
-            if round_row and messages and messages[-1]["role"] == "tool" and pending_calls is None:
+            if (round_row and messages and messages[-1]["role"] == "tool"
+                    and pending_calls is None and last_call.get(round_id, -1) > i):
                 # Cards can follow a result before the next call in this batch.
                 messages[-1]["content"] += "\n" + rendered
             elif pending_calls is not None:
                 pending_cards.append(rendered)
             else:
+                round_id = round_row = None
                 messages.append({"role": "assistant", "content": rendered})
         elif t == "tool_call":
             if p.get("round_id"):

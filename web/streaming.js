@@ -2,7 +2,6 @@
 const liveBlocks = new Map();
 let streamPaintQueued = false;
 let streamClock = null;
-const MAX_STREAM_TEXT = 65536;
 
 function blocksFor(chatId) {
   if (!liveBlocks.has(chatId)) liveBlocks.set(chatId, { revision: 0, blocks: new Map() });
@@ -23,7 +22,13 @@ function streamFrame(event) {
       block.node?.remove();
       if (typeof detachStreamMachinery === 'function') detachStreamMachinery(oldId);
     }
-    current.blocks = new Map((p.blocks || []).map(block => [block.block_id, block]));
+    // A delayed reconnect snapshot must not resurrect prose owned by history.
+    const committed = new Set(state.events
+      .filter(row => row.chat_id === event.chat_id && row.type === 'assistant_progress')
+      .map(row => row.payload.block_id));
+    current.blocks = new Map((p.blocks || [])
+      .filter(block => !committed.has(block.block_id))
+      .map(block => [block.block_id, block]));
     current.revision = p.revision;
   } else {
     if (p.revision <= current.revision) return;
@@ -35,9 +40,7 @@ function streamFrame(event) {
       if (p.discard) forgetStreamBlock(current, p.block_id, { prune: true });
       else Object.assign(block, p, { ended: true });
     } else if (block) {
-      const expanded = block.text + (p.text || '');
-      block.text = expanded.slice(0, MAX_STREAM_TEXT);
-      block.truncated ||= expanded.length > MAX_STREAM_TEXT;
+      block.text += p.text || '';
     }
   }
   queueStreamPaint();

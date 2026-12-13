@@ -59,7 +59,11 @@ container per account.
    segments leave the turn open. Copy on the final reply includes them in
    order and excludes reasoning and tool output. A user message (including
    an engine note), completed reply, error or interruption starts a new
-   copy range, matching the history projection.
+   copy range, matching the history projection. Mid-batch cards accompany
+   their tool result to keep the batch contiguous. Cards after the last
+   result remain separate in replay. The server and browser retain full
+   live text until settlement. Memory use scales with unfinished blocks.
+   Reconnect snapshots cannot reinsert committed progress into live text.
 6. Two kinds of frame never enter the log at all (`engine._TRANSIENT`): stream
    deltas and queue frames, which are pure paint, and the two "something
    changed" notices -- `identity_updated` and `chat_renamed`. Because they are

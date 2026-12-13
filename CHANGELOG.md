@@ -18,6 +18,9 @@ fix bumps the patch.
   timeout and its digest is no longer dropped; orphaned run rows are closed
   `interrupted` once at startup instead of by an age threshold. Interest watches are
   all checked each pass (the first three used to starve the rest). Minor.
+- **Live reply truncation (#188, #189).** Long replies retain their ending
+  during streaming and reconnect. Chat keeps explanations between tool
+  calls and includes them when copying the final reply. Patch.
 - **Arbitrary caps on projects, tool output and the sandbox.** A project worker's stint no
   longer ends on a turn or character budget, project checks no longer back off, and there is
   no concurrency semaphore or report cap. Tool results, subagent answers, `web.read` pages and
@@ -224,8 +227,6 @@ fix bumps the patch.
   It now reports the version in its package's `instance.json`, which the server
   stamps from `pyproject.toml`; `VERSION` is only the fallback for a checkout run
   (`tests/test_node_version.py`). Patch.
-- Chat now keeps explanations between tool calls through refresh and
-  reconnect. Copy on the final reply includes the earlier text (#188, #189).
 - **A desktop auto-frame no longer tells the model the user sees it (`#5`):**
   the harness caption on an auto-attached frame (`agentcore/loop.py`)
   claimed "the user sees this same frame in their UI" even when the frame
