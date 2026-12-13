@@ -283,9 +283,11 @@ def chats_list(request: Request, include_internal: int = 0):
 
 
 @router.post("/chats/{chat_id}/read")
-def chat_mark_read(chat_id: int, request: Request):
+def chat_mark_read(chat_id: int, request: Request, through: int | None = None):
     user = user_from_request(request)
-    ts = store.chat_mark_read(user["id"], chat_id)
+    if through is not None and not 0 < through <= 2**63 - 1:
+        return _err(400, "expected a positive SQLite event sequence")
+    ts = store.chat_mark_read(user["id"], chat_id, through=through)
     if ts is None:
         return _err(404, "chat not found")
     return {"ok": True, "last_read_at": ts}
