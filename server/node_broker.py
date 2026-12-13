@@ -370,6 +370,7 @@ class NodeBroker:
             conn = self._conns.get(nid)
             desktop_holder = self._desktop_lease.get(nid)
             holders = sorted(self._reservations.get(nid, set()))
+            release_busy = any(item["node_id"] == nid for item in self._pending.values())
         if node_row.get("revoked_at"):
             status = "revoked"
         elif conn is None:
@@ -388,6 +389,7 @@ class NodeBroker:
             **node_row,
             "status": status,
             "release": conn.get("offer") if conn else None,
+            "release_busy": release_busy,
             "update": update,
             "update_policy": policy,
             "online": conn is not None,

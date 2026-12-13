@@ -98,16 +98,31 @@ function nodesSettingsGroup() {
   /* Bumped on every full list rebuild so an in-flight presence refresh can
      tell its data is stale and drop it instead of patching a rebuilt list. */
   let listSeq = 0;
+  const batch = el('button', 'btn btn--sm btn--primary', 'Update all eligible nodes');
+  batch.type = 'button';
+  batch.hidden = true;
+  const candidates = () => Array.from(listWrap.querySelectorAll('[data-node-action="update"]'))
+    .filter(button => !button.hidden && !button.disabled);
+  const showBatch = () => { batch.hidden = candidates().length < 2; };
+  batch.onclick = () => {
+    // Snapshot the displayed offers. Each card submits its own digest now
+    // and retains its own progress, reconnect result or rejection message.
+    candidates().forEach(button => button.click());
+  };
+  listWrap.addEventListener('releasechange', showBatch);
   listWrap.addEventListener('releasecommitted', () => { listSeq += 1; });
 
   const loadNodes = async () => {
-    listSeq += 1;
+    const seq = ++listSeq;
+    batch.hidden = true;
     listWrap.textContent = '';
     let nodes = [];
     try {
       const res = await api('/api/nodes');
+      if (seq !== listSeq) return;
       nodes = Array.isArray(res.nodes) ? res.nodes : [];
     } catch (e) {
+      if (seq !== listSeq) return;
       listWrap.appendChild(el('p', 'field__hint', 'Could not load nodes: ' + String(e.message || e)));
       return;
     }
@@ -117,6 +132,7 @@ function nodesSettingsGroup() {
       return;
     }
     nodes.forEach((n) => listWrap.appendChild(renderNodeRow(n, loadNodes)));
+    showBatch();
   };
 
   /* Presence refresh (#84). A full rebuild would reset expanded cards,
@@ -170,7 +186,7 @@ function nodesSettingsGroup() {
       if (seq !== listSeq || !g.isConnected) return;
       const nodes = Array.isArray(res.nodes) ? res.nodes : [];
       if (!applyPresence(nodes)) await loadNodes();
-    } catch (e) { markPresenceStale(); }
+    } catch (e) { if (seq === listSeq) markPresenceStale(); }
   };
   const startPresencePoll = () => {
     if (presenceTimer !== null || !groupVisible || document.hidden) return;
@@ -219,7 +235,7 @@ function nodesSettingsGroup() {
     'Presence refreshes every ' + (NODE_PRESENCE_POLL_MS / 1000)
     + ' seconds while this section is visible. If a refresh fails, statuses '
     + 'show as Status unavailable instead of the last known value.');
-  g.append(dlCard, pairCard, listWrap, presenceHint);
+  g.append(dlCard, pairCard, batch, listWrap, presenceHint);
   loadNodes();
   return g;
 }
@@ -411,6 +427,7 @@ function nodeReleasePanel(node) {
   panel.append(status, notes, progress, install, label, error);
   let current = node;
   let sending = false;
+  const changed = () => panel.dispatchEvent(new Event('releasechange', { bubbles: true }));
   panel.paint = (n) => {
     if (sending) return;
     current = n;
@@ -424,7 +441,8 @@ function nodeReleasePanel(node) {
     const offer = n?.release;
     const job = n?.update;
     const running = job?.phase === 'installing';
-    const eligible = n?.online && offer?.state === 'available' && n.status === 'online' && !running;
+    const busy = n?.desktop_lease || n?.reservations?.length || n?.release_busy;
+    const eligible = !busy && n?.online && offer?.state === 'available' && n.status === 'online' && !running;
     const msg = [];
     auto.checked = !!n?.update_policy?.automatic;
     auto.disabled = !n || running;
@@ -437,6 +455,7 @@ function nodeReleasePanel(node) {
       if (job?.phase === 'failed') msg.push(`Update to ${job.version} failed. Check the node and retry.`);
       if (!n.online) msg.push('Offline. Reconnect to check for updates.');
       else if (n.status === 'paused') msg.push('Paused. Resume before updating.');
+      else if (busy && offer?.state === 'available') msg.push('Busy. Wait for current work to finish.');
       else if (eligible) msg.push(`Installed ${n.version} · Version ${offer.version} available`);
       else if (offer?.state === 'current') msg.push(`Version ${n.version} is current.`);
       else if (offer?.state === 'incompatible') msg.push('Release incompatible or signature invalid.');
@@ -453,10 +472,12 @@ function nodeReleasePanel(node) {
     text.textContent = eligible ? offer.notes : '';
     install.hidden = !eligible;
     install.textContent = job?.phase === 'failed' ? 'Retry update' : 'Update';
+    changed();
   };
   auto.onchange = async () => {
     sending = true;
     install.disabled = true;
+    changed();
     auto.disabled = true;
     error.textContent = '';
     try {
@@ -473,12 +494,14 @@ function nodeReleasePanel(node) {
     } finally {
       sending = false;
       install.disabled = false;
+      changed();
     }
   };
   install.onclick = async () => {
     if (sending || !current || install.hidden) return;
     sending = true;
     install.disabled = true;
+    changed();
     auto.disabled = true;
     error.textContent = '';
     try {
@@ -493,6 +516,7 @@ function nodeReleasePanel(node) {
       auto.disabled = false;
     } finally {
       install.disabled = false;
+      changed();
       sending = false;
     }
   };

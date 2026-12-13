@@ -78,6 +78,12 @@ update. Let it finish and retry. A paused node must resume first. An offline
 device must reconnect. Older nodes require a manual package replacement.
 An incompatible release or invalid signature needs operator attention.
 
+When multiple devices are eligible, **Update all eligible nodes** submits
+the displayed releases together. Each device reports its own result. If a
+device becomes busy or its offer changes, the server rejects that request.
+Other devices can finish independently. Check the affected card and retry
+when the device is idle.
+
 Only the signed-in device owner can request the exact advertised digest.
 The server stops assigning work before handing off on the authenticated
 WebSocket. The client disconnects, verifies the release again, tests the
