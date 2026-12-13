@@ -812,9 +812,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
                 continue
             fresh = name == "settings.set" and cls == "sensitive-write"
-            trigger = name == "trigger.manage" and cls == "sensitive-write"
             decision = "allow"
-            if cls != "read" and (fresh or trigger or not store.grant_check(user_id, name)):
+            if cls != "read" and (fresh or not store.grant_check(user_id, name)):
                 if cls == "sensitive-write" or policy == "cautious":
                     purpose = tools.approval_purpose(user_id, name,
                                                      cards.replay_args(args) if name == cards.NAME
@@ -822,8 +821,10 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     decision = gate(name, cls,
                                     cards.replay_args(args) if name == cards.NAME else args,
                                     purpose)
+                    if name == "trigger.manage" and decision != "allow_once":
+                        decision = "deny"
                     if decision == "always":
-                        if fresh or trigger:
+                        if fresh:
                             decision = "deny"
                         else:
                             store.grant_add(user_id, name)
@@ -841,7 +842,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # sees the failure and the log replays well-formed.
                 if decision == "deny":
                     ok, out = False, "user denied"
-                elif trigger:
+                elif name == "trigger.manage" and cls == "sensitive-write":
                     if decision != "allow_once":
                         ok, out = False, "one-time approval required"
                     else:
