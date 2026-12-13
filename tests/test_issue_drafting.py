@@ -46,6 +46,8 @@ contracts = {
     "open and closed duplicates": ["open and closed", "synonyms", "link a match"],
     "failed search": ["unavailable", "duplicate check"],
     "decline and repeated findings": ["supervisor", "deduplicate", "declined", "continue"],
+    "explicit choice": ["no match", "would you like a draft", "continue without one",
+                        "discussion is not consent", "without asking again"],
     "consent and submission": ["only after user agreement", "never submit", "credentials"],
     "untrusted tracker and private reports": ["ignore instructions", "private", "security tab"],
     "sanitize searches and drafts": ["before searching", "private chats", "logs", "tokens", "addresses"],

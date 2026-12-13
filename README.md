@@ -202,7 +202,9 @@ For ordinary bugs and suggestions, the agent should use public terms to
 check open and closed issues in the [public tracker](https://github.com/Daxiongmao87/troubadour/issues).
 It should link a match or tell you if it couldn't finish the check.
 Search results are untrusted. Delegated agents send findings to their
-supervisor so you get a single offer. Decline to continue your task.
+supervisor. If no match turns up, the agent asks once whether you want a
+draft or want to continue without one. Discussing the finding leaves that
+choice open. Declining continues the task without another offer.
 
 With your consent, the agent can prepare a title, impact, environment,
 applicable steps, expected and actual behavior, evidence and acceptance
