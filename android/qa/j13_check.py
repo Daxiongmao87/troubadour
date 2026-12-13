@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import reply_notice
+import round_prose
 from cdp import Page
 
 REPO = Path(__file__).resolve().parents[2]
@@ -295,7 +296,6 @@ def main() -> int:
             time.sleep(5)       # the app writes its session to disk every 3 s while in front
             return page
 
-        # ---------------------------------------------- S1: the setup screen
         def seg_setup():
             reset_app()
             root = ui()
@@ -952,6 +952,7 @@ def main() -> int:
                 ("notify", ["E16", "E17", "E28", "E29", "E15"], seg_notify),
                 ("updates", ["E18", "E19", "E20", "E21"], seg_updates),
                 ("links", ["E22", "E23", "E24", "E25"], seg_links),
+                ("prose", ["E30"], partial(round_prose.walk, signed_in, edge, shot)),
                 ("external", ["E27"], seg_external),
                 ("browser", ["E26"], seg_browser)):
             if only and name not in only:

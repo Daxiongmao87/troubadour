@@ -1,8 +1,13 @@
 """Mixed model responses survive the live-to-history transition (#189)."""
 from pathlib import Path
+import sys
 
 from journey_kit import Env
 from playwright.sync_api import sync_playwright
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "android" / "qa"))
+from round_prose import PROBE  # noqa: E402
 
 
 def seed(store, uid, chat):
@@ -47,6 +52,9 @@ def run(browser, width, dark):
         inspect("live")
         page.reload()
         inspect("history")
+        result = page.evaluate(PROBE)
+        assert len(result) == 4 and all(result.values()), result
+        print("PASS", width, dark, "J13-E30 browser probe", result)
     finally:
         ctx.close()
         env.stop()
