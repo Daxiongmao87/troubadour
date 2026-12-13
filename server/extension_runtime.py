@@ -31,6 +31,7 @@ class Runtime:
         self._authorize = authorize
         self._lock = threading.RLock()
         self._active = {}
+        self._changing = set()
 
     def status(self, uid):
         with self._lock:
@@ -43,6 +44,17 @@ class Runtime:
             }
 
     def set_safe(self, uid, enabled, *, expected=None):
+        with self._lock:
+            if uid in self._changing:
+                raise Suspended("Extension transition in progress. Check status again.")
+            self._changing.add(uid)
+        try:
+            return self._change(uid, enabled, expected)
+        finally:
+            with self._lock:
+                self._changing.discard(uid)
+
+    def _change(self, uid, enabled, expected):
         if type(enabled) is not bool:
             raise ValueError("Expected a boolean")
         with self._lock:

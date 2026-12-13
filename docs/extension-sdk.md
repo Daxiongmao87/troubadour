@@ -93,6 +93,12 @@ survives that restart.
 
 ## Account recovery
 
+Overlapping pause or resume requests for the same account are rejected
+while cancellation is in progress. After an unconfirmed cancellation,
+choose **Retry** to read the status and **Check progress** while a worker
+is active. A prior extension result in the activity details is labelled
+**Saved extension output**. Expanding it never runs the tool again.
+
 Use **Pause extensions** below the chat box or in **Settings → Extensions**.
 The switch belongs to the application. It works without a model response.
 Use **Check progress** if a worker is still stopping. A network error leaves

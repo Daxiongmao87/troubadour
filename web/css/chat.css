@@ -223,6 +223,7 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
 .tool__head .copybtn { padding: 0 var(--s2); height: 22px; font-family: var(--font); font-size: var(--fs-xs); }
 .tool__body { padding: var(--s2) var(--s3); font: var(--fs-sm)/1.55 var(--mono); color: var(--muted);
   white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.extension-history { padding: var(--s1h) var(--s2h); font-size: var(--fs-sm); color: var(--muted); }
 .tool__more { padding: 0 var(--s3) var(--s2); }
 .tool__more summary { cursor: pointer; color: var(--muted); font-size: var(--fs-xs);
   user-select: none; font-weight: 600; }

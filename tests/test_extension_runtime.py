@@ -141,3 +141,40 @@ if __name__ == "__main__":
         )
         assert restarted.lease(a, digest) != lease
         print("PASS explicit resume issues fresh lease")
+
+        class FailingCancellation(Worker):
+            def __init__(self):
+                super().__init__()
+                self.started = threading.Event()
+                self.finish = threading.Event()
+
+            def cancel(self):
+                if self.started.is_set():
+                    return
+                self.started.set()
+                self.finish.wait()
+                raise RuntimeError("cancellation failed")
+
+        worker = FailingCancellation()
+        lease = runtime.lease(a, digest)
+        with ThreadPoolExecutor(2) as pool:
+            call = pool.submit(runtime.invoke, a, digest, lease, {})
+            try:
+                assert worker.entered.wait(10)
+                pause = pool.submit(runtime.set_safe, a, True)
+                assert worker.started.wait(10)
+                generation = runtime.status(a)["generation"]
+                rejects(Suspended, lambda: runtime.set_safe(a, True), "overlapping pause cannot report success")
+                assert runtime.status(a)["generation"] == generation
+                assert runtime.lease(b, other)
+                worker.finish.set()
+                rejects(Suspended, pause.result, "failed cancellation reported")
+                assert runtime.status(a)["safe"] and runtime.status(a)["active"] == 1
+                rejects(Suspended, lambda: runtime.set_safe(a, False), "cannot resume a still-running worker")
+            finally:
+                worker.finish.set()
+                worker.interrupted.set()
+            rejects(Suspended, call.result, "late completion remains suspended")
+        assert not runtime.status(a)["active"]
+        assert not runtime.set_safe(a, False)["safe"]
+        print("PASS explicit recovery after the worker exits")

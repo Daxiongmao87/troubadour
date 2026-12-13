@@ -45,7 +45,7 @@
    "from": "J09-V01",
    "to": "J09-V01",
    "trigger": "Open Manage in paused chat, then resume in Settings",
-   "expected_before_capture": "The Extensions section is visible and explicit resumption restores the pause action.",
+   "expected_before_capture": "The Extensions section offers progress while workers stop and explicit resumption restores the pause action after exit.",
    "oracle": [
     "structural",
     "pixel"
