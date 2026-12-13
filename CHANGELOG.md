@@ -165,6 +165,8 @@ fix bumps the patch.
   builds a test-only APK and walks every J13 edge on an Android 14 emulator for
   pull requests that touch the app, the web UI or the Android build; the job
   summary lists each edge's verdict and a failed or unreached edge fails it.
+  J13-E26 now rejects a Chrome link covered by a bottom tab and continues
+  scrolling. The setup check waits for the address field. Test only.
   New edge J13-E27: an external `https://` link tapped in a chat opens in the
   system browser while the app stays on the chat, with no file preview.
 
