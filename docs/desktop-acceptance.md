@@ -55,6 +55,22 @@ They exclude human and inference latency. The two runs do not establish
 a latency target. Compare identical content on the managed sandbox and
 on LAN and WAN connections before choosing performance defaults.
 
+## Foreground upgrade and shutdown
+
+A separate integration run combined the foreground panel with the
+[signed updater and service changes](https://github.com/Daxiongmao87/troubadour/pull/281).
+A private Xvfb display showed the panel on 1.1.0, after a manual update to
+1.1.1 and after an automatic update to 1.1.2. The process restarted for
+each version. The node kept its enrollment and reconnected over WSS.
+The test used a temporary profile and signing key. It did not approve
+screen access or install a startup service.
+
+On Linux, run `xvfb-run -a python tests/desktop/test_node_panel.py` to
+check local stop and idle process termination. The child sends itself
+SIGTERM after the window appears. It needs no desktop input or server
+traffic to exit. The panel checks the worker at the interpreter's Tk
+thread polling interval so an idle window can handle Python signals.
+
 ## Physical acceptance checklist
 
 1. Use an approved test login on each platform. Pair the installed package

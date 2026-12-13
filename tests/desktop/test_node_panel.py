@@ -135,3 +135,12 @@ with patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0"}), \
     assert degraded_panel._point_guard is False
     degraded_root.destroy()
 print("PASS missing Wayland dependencies degrade panel capability")
+
+# The native Tk loop must also let Python handle termination while no
+# mouse, keyboard or network event is arriving.
+if sys.platform.startswith("linux"):
+    import subprocess
+    from troubadour_node.ws_proto import SimpleWSClient
+    subprocess.run([sys.executable, str(Path(__file__).with_name("idle_panel.py"))],
+                   check=True, timeout=SimpleWSClient("wss://localhost").timeout)
+    print("PASS idle panel responds to SIGTERM and stops its worker")
