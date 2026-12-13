@@ -126,6 +126,14 @@ jobs:
           name: logs-browser
           path: ${{ runner.temp }}/run-browser/logs
           retention-days: 7
+      - name: Keep the unread and read sidebar screenshots for review (#146)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reply-badges
+          path: shots/reply-cursor/*.png
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Keep the update UI screenshots for review (#43)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
