@@ -191,9 +191,8 @@ jobs:
         run: |
           baseline=base/.github/ci-baseline.json
           if [ ! -f "$baseline" ]; then
-            # Only the pull request that adds the file meets this: its base has none yet.
-            echo "::warning::the base branch has no .github/ci-baseline.json yet; using this pull request's copy"
-            baseline=.github/ci-baseline.json
+            echo "::error::Missing base branch .github/ci-baseline.json. Cannot compare failures."
+            exit 2
           fi
           [ -z "$FAST" ] || printf '%s' "$FAST" > "$RUNNER_TEMP/fast.json"
           [ -z "$BROWSER" ] || printf '%s' "$BROWSER" > "$RUNNER_TEMP/browser.json"

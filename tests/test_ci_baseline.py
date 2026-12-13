@@ -1,0 +1,56 @@
+"""Exercise the final CI step with different base and PR baselines (#141)."""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import textwrap
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    step = workflow.split("      - name: No failure that main does not have\n", 1)[1]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      - ", 1)[0])
+    sha = "a" * 40
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        shutil.copy(ROOT / "scripts/ci_gate.py", work / "scripts")
+        (work / "bandit.json").write_text('{"results":[]}')
+        base = work / "base/.github/ci-baseline.json"
+        proposed = work / ".github/ci-baseline.json"
+        for path in (base, proposed):
+            path.parent.mkdir(parents=True)
+        clean = {"suites": {}, "bandit": {}}
+        known = {"suites": {"test_example.py": {"failed": ["(exited non-zero)", "regression"], "min_pass": 1}},
+                 "bandit": {}}
+
+        def report(kind, failing):
+            row = {"pass": 1, "rc": int(failing), "fail": int(failing), "skip": 0,
+                   "failed": ["regression"] if failing else []}
+            return json.dumps({"kind": kind, "sha": sha, "suites": {"test_example.py": row}})
+
+        for label, before, after, failing, expected in (
+            ("base rejects a new failure despite a widened PR list", clean, known, True, 1),
+            ("base accepts a known failure", known, known, True, 0),
+            ("a fixed suite can leave the list", known, clean, False, 0),
+            ("an absent base cannot select the PR list", None, known, True, 2),
+        ):
+            if before is None:
+                base.unlink()
+            else:
+                base.write_text(json.dumps(before))
+            proposed.write_text(json.dumps(after))
+            env = dict(PATH=os.environ["PATH"], GITHUB_SHA=sha, RUNNER_TEMP=tmp,
+                       FAST=report("fast", failing), BROWSER=report("browser", False))
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=tmp,
+                                    env=env, capture_output=True, text=True)
+            assert result.returncode == expected, (label, result.stdout, result.stderr)
+            print("PASS", label)
+
+
+if __name__ == "__main__":
+    main()
