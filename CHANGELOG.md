@@ -13,6 +13,10 @@ fix bumps the patch.
   recordings with one and two workers. Documentation only. No version bump.
 ### Extension development
 
+- **Live account tools (#171).** Enable an approved package version through
+  the account API. The next inference sees the new tool set. Revocation
+  invalidates old calls and cancels the removed worker. Minor.
+
 - **Extension Safe Mode (#169).** Pause from chat and resume in Settings
   across the account, including in the Android web interface. Overlapping
   changes are rejected while workers stop. Minor.

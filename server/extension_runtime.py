@@ -68,6 +68,11 @@ class Runtime:
             active = list(self._active.get(uid, ())) if enabled else []
         # Release the lock so other accounts can continue and late completions
         # can observe the generation change while cancellation is in progress.
+        self._cancel(active)
+        return self.status(uid)
+
+    @staticmethod
+    def _cancel(active):
         failures = []
         for worker in active:
             try:
@@ -76,7 +81,6 @@ class Runtime:
                 failures.append(exc)
         if failures:
             raise Suspended("Worker cancellation unconfirmed") from failures[0]
-        return self.status(uid)
 
     def lease(self, uid, digest):
         with self._lock:
@@ -108,12 +112,12 @@ class Runtime:
         with self._lock:
             self._check(uid, digest, lease)
             worker = self._factory()
-            self._active.setdefault(uid, set()).add(worker)
+            self._active.setdefault(uid, {})[worker] = lease
         try:
             result = worker.run(json.loads(data), meta, value)
         finally:
             with self._lock:
-                self._active[uid].remove(worker)
+                del self._active[uid][worker]
                 if not self._active[uid]:
                     del self._active[uid]
                 self._check(uid, digest, lease)

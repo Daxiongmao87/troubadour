@@ -334,8 +334,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # gh #58: the tool schemas ride every real request while
     # _context_chars only sees system + history; charge them with the
     # same number in the estimate and in the calibration sample.
-    schemas = tools.schemas_for(cfg)
-    schema_chars = len(json.dumps(schemas)) if schemas else 0
+    cfg["_extension_uid"] = user_id
+    schemas = None
+    tools_elided = False
     # gh #58: the reactive fold runs at most once per turn; a second
     # context-length failure raises exactly as the pre-#58 code did.
     ctx_recovery_used = False
@@ -361,6 +362,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 emit("assistant_partial", {"text": "".join(partial_parts)})
             emit("assistant_message", {"text": "Stopped.", "harness": True})
             return
+        if not tools_elided and (schemas is None or cfg.get("_extension_broker") is not None):
+            schemas = tools.schemas_for(cfg)
+            schema_chars = len(json.dumps(schemas)) if schemas else 0
         if not depth and cfg.get("compact_enabled", True):
             # gh #58: the gate #49 never had. Every tool round appends
             # to this array and re-sends it, so the size check lives
@@ -391,6 +395,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # estimate or the calibration after that would bill
                 # bytes the endpoint never saw.
                 schemas = []
+                tools_elided = True
+                cfg.pop("_extension_leases", None)
                 schema_chars = 0
             for kind in kinds:
                 if kind not in fit_told:

@@ -30,6 +30,14 @@ account. They expose status and suspension through `/api/extensions/safe`.
 Resumption requires the generation displayed to that user. The web service
 worker and Android API cache both bypass these requests.
 
+The per-server broker in `server/extension_broker.py` maps a user and
+package ID to one approved immutable digest. Each inference round
+rebuilds the granted tool schemas before token accounting. If fitting
+removes tools, leases are dropped too. Calls recheck the account,
+digest and generation before dispatch and before accepting output.
+The ordinary chat approval gate still applies. A grant change invalidates
+other outstanding leases on that account, including unrelated calls.
+
 ## Modules
 
 | Path | Owns |

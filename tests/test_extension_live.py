@@ -1,0 +1,82 @@
+"""Refresh grants during a real tool loop without restarting the engine."""
+import json
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_extension_runtime import MANIFEST, install, rejects
+
+from agentcore import client, loop
+from server.db import Store
+from server.extension_broker import Broker
+from server.extension_runtime import Denied, Suspended
+
+
+class Echo:
+    def run(self, files, meta, value):
+        return value
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    store = Store(str(Path(tmp) / "state.db"))
+    uid = store.create_user("a@example.test", "fixture")
+    other = store.create_user("b@example.test", "fixture")
+    digest = install(store, uid)
+    new = install(store, uid, manifest=MANIFEST.replace("1.0.0", "1.0.1"))
+    factory = Echo
+    if len(sys.argv) == 3 and sys.argv[1] == "--live-image":
+        from server.extension_worker import DockerWorker
+
+        def factory():
+            return DockerWorker(sys.argv[2], 1024)
+
+        print("Using a real Docker worker")
+    broker = Broker(store, factory)
+    rejects(Denied, lambda: broker.grant(other, digest, True, 0), "reject cross-account grants")
+    assert not broker.available(uid)
+    broker.grant(uid, digest, True, 0)
+    name, lease = next(iter(broker.available(uid).items()))
+    assert broker.invoke(uid, digest, lease, {"ok": True}) == {"ok": True}
+    assert not broker.available(other)
+    print("PASS account-specific exact digest grants")
+    rejects(Denied, lambda: broker.invoke(uid, new, broker.lease(uid, new), {}), "update needs a new grant")
+    rejects(Suspended, lambda: broker.grant(uid, new, True, 0), "stale activation refused")
+    broker.set_safe(uid, True)
+    assert not broker.available(uid)
+    rejects(Suspended, lambda: broker.grant(uid, digest, True, 2), "cannot enable when suspended")
+    broker.set_safe(uid, False)
+    rejects(Suspended, lambda: broker.invoke(uid, digest, lease, {}), "old call refused after resume")
+    broker.grant(uid, digest, False, broker.status(uid)["generation"])
+    assert not broker.available(uid)
+
+    cid = store.chat_create(uid, "live")["id"]
+    store.events_append(cid, "user_message", {"text": "inspect"})
+    seen = []
+
+    def chat(cfg, messages, schemas, **kwargs):
+        seen.append([s["function"]["name"] for s in schemas if s["function"]["name"].startswith("ext_")])
+        if len(seen) == 1:
+            broker.grant(uid, digest, True, broker.status(uid)["generation"])
+            tool = "chat.list"
+        elif len(seen) == 2:
+            tool = name
+        elif len(seen) == 3:
+            assert "hello" in messages[-1]["content"]
+            broker.grant(uid, digest, False, broker.status(uid)["generation"])
+            tool = name
+        else:
+            assert "EXTENSIONS_SUSPENDED" in messages[-1]["content"]
+            return {"content": "Done"}
+        args = {"value": "hello"} if tool == name else {}
+        return {"content": "", "tool_calls": [{"name": tool, "id": str(len(seen)), "arguments": json.dumps(args)}]}
+
+    with patch.object(client, "chat", chat):
+        loop.run_turn(uid, cid, "inspect", store=store, sandbox=Mock(get_takeover=lambda _: False),
+                      cfg=dict(store.settings_get(uid), _extension_broker=broker, context_window=32768),
+                      emit=lambda t, p: store.events_append(cid, t, p), gate=lambda *args: "allow_once")
+    assert seen == [[], [name], [name], []], seen
+    events = store.events_after(cid, 0)
+    assert [e["payload"]["ok"] for e in events if e["type"] == "tool_result"] == [True, True, False]
+    print("PASS hot activation, dispatch and mid-inference revoke with paired results")

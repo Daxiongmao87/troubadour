@@ -5,11 +5,13 @@ from sandboxctl.manager import SandboxManager
 
 from . import config
 from .db import Store
+from .extension_broker import configured_broker
 from .vault import Vault
 
 config.ensure_paths()
 
 store = Store(config.DB_PATH)
+extension_broker = configured_broker(store)
 manager = SandboxManager(
     image=config.SANDBOX_IMAGE,
     root=config.SANDBOX_ROOT,
@@ -49,3 +51,4 @@ node_broker = NodeBroker(store=store)
 hub = Hub()
 vault = Vault(config.VAULT_PATH, legacy_owner=config.VAULT_LEGACY_OWNER)
 engine = Engine(store=store, manager=manager, hub=hub, vault=vault)
+engine.extension_broker = extension_broker
