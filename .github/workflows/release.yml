@@ -177,11 +177,11 @@ jobs:
     needs: gate
     if: github.event_name == 'push' && needs.gate.result == 'success'
     runs-on: ubuntu-24.04
-    # Publishing is the only write in this workflow, and it is the only grant
-    # this job holds: the gate above ran on a read-only token, and the artifact
-    # below is built and verified from the commit the gate accepted.
+    # Only this gated tag job can sign the checksum file and publish assets.
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       COMMIT: ${{ needs.gate.outputs.commit }}
@@ -205,6 +205,17 @@ jobs:
         with:
           version: ${{ env.VERSION }}
           commit: ${{ env.COMMIT }}
+      - name: Sign the checksum manifest
+        id: manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/SHA256SUMS
+      - name: Include the signed provenance bundle
+        env:
+          BUNDLE: ${{ steps.manifest.outputs.bundle-path }}
+        run: |
+          test -s "$BUNDLE"
+          cp "$BUNDLE" dist/release.sigstore.json
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -234,7 +245,15 @@ jobs:
             --title "Troubadour $GITHUB_REF_NAME" --notes-file notes.md dist/*
           # What GitHub now holds is what was verified.
           gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/published"
-          (cd "$RUNNER_TEMP/published" && sha256sum -c SHA256SUMS)
+          cmp dist/SHA256SUMS "$RUNNER_TEMP/published/SHA256SUMS"
+          (
+            cd "$RUNNER_TEMP/published"
+            gh attestation verify SHA256SUMS --bundle release.sigstore.json \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$GITHUB_REF_NAME" --source-digest "$COMMIT"
+            sha256sum -c SHA256SUMS
+          )
           gh release edit "$GITHUB_REF_NAME" --draft=false
 
       - name: Report publication outcome

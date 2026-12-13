@@ -41,6 +41,9 @@ fix bumps the patch.
   before publishing. Security checks cannot be waived. See
   [release recovery](CONTRIBUTING.md) and the [wait budgets](docs/generation-caps.md).
   No version change on its own (`ci`).
+- **Signed release checksums (#149).** The tag job attaches a signed
+  provenance bundle for the checksum manifest and verifies the downloaded
+  draft against the gated commit before publication. CI only. No version bump.
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
   cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
   behaviour or verified technical dependency, defaults to no limit and never drops completed work.

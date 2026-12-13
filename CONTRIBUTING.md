@@ -365,7 +365,29 @@ Maintainers:
   attached. Before creating it, the job re-reads the tag's remote target and requires it to be
   the commit the gate accepted (`gh release create --target` then pins the release to that SHA),
   so a tag force-pushed while the gate waited is refused rather than published.
-  Its dry run does the same build and verification on any pull request that changes the release
+  The gated tag job also uses GitHub's signing identity to attest the checksum
+  manifest. Only that job has `id-token: write` and `attestations: write`.
+  The signed bundle is attached as `release.sigstore.json`. The draft stays
+  unpublished if the downloaded manifest differs from the build, if signature
+  verification fails, or if an asset fails its checksum. Signing the bundle
+  can create a public attestation even when publication later fails.
+
+  To check a release from this workflow, put its files in an empty directory.
+  Set `TAG` to the expected tag and `COMMIT` to the independently verified
+  full commit ID of that tag. Use a GitHub CLI with the
+  [attestation verification options](https://cli.github.com/manual/gh_attestation_verify)
+  below. Only use the files named in the verified manifest.
+
+  ```sh
+  gh attestation verify SHA256SUMS --bundle release.sigstore.json \
+    --repo Daxiongmao87/troubadour \
+    --signer-workflow Daxiongmao87/troubadour/.github/workflows/release.yml \
+    --source-ref "refs/tags/${TAG:?}" --source-digest "${COMMIT:?}" &&
+    sha256sum -c SHA256SUMS
+  ```
+
+  The dry run skips signing. It does the same build and checksum verification
+  on any pull request that changes the release
   path (`.github/actions/release-build/action.yml`, the gate or the accepted-failures list), or
   when run by hand from the Actions tab, and keeps the files as a workflow artifact; it also
   checks the gate's inputs - that every `REQUIRED_WORKFLOWS` name is a real workflow, resolved
