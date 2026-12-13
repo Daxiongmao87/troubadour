@@ -757,6 +757,7 @@ async function drawSettings(root) {
     idPrefix: 'set-ticker',
     enabled: !!s.scrolling_headlines,
     chars: s.scrolling_headlines_chars,
+    days: s.scrolling_headlines_days,
   }));
   const fcField = el('div', 'field');
   const fcSw = el('label', 'switch');
@@ -764,7 +765,7 @@ async function drawSettings(root) {
   fcCb.type = 'checkbox';
   fcCb.id = 'set-show-feed-count';
   fcCb.checked = s.show_feed_count !== false;
-  fcSw.append(fcCb, el('span', null, 'Show new Feed item count'));
+  fcSw.append(fcCb, el('span', 'toggle'), el('span', 'switch__label', 'Show new Feed item count'));
   fcField.append(fcSw, el('div', 'field__hint',
     'Show the unread count badge on the Feed navigation icon. Hiding it does not disable the Feed or notifications.'));
   fcCb.onchange = async () => {

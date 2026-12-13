@@ -84,6 +84,7 @@ class SchemaMixin:
                 subagent_concurrency INTEGER NOT NULL DEFAULT 0,
                 scrolling_headlines INTEGER NOT NULL DEFAULT 0,
                 scrolling_headlines_chars INTEGER NOT NULL DEFAULT 0,
+                scrolling_headlines_days INTEGER,
                 show_feed_count INTEGER NOT NULL DEFAULT 1,
                 notification_prefs TEXT NOT NULL DEFAULT '',
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -630,6 +631,7 @@ class SchemaMixin:
             "INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE settings ADD COLUMN scrolling_headlines_chars "
             "INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE settings ADD COLUMN scrolling_headlines_days INTEGER",
             "ALTER TABLE settings ADD COLUMN show_feed_count "
             "INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE settings ADD COLUMN notification_prefs "

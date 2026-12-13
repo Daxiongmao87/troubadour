@@ -215,6 +215,21 @@
     "P1",
     "P3"
    ]
+  },
+  {
+   "id": "J05-E14",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "Toggle the Feed badge, set a seven-day ticker window, let a post expire and select a wrapped headline",
+   "expected_before_capture": "The visible switch changes independently. Expired articles keep their unread count. The ticker loops without duplicate keyboard stops, stays still with reduced motion and opens the selected row.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
   }
  ]
 }

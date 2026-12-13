@@ -628,6 +628,33 @@ def j05_e13(ctx):
     return ok, f"tmap={tmap}"
 
 
+@edge("J05-E14", vps=("d", "m"))
+def j05_e14(ctx):
+    # The theme belongs to the shell. Sandboxed frames cannot use storage.
+    pg = ctx.page(init="if (self === top) localStorage.setItem('tb-theme','dark')" if ctx.vp == "d" else "")
+    go(ctx, pg, "settings")
+    count = pg.get_by_role("checkbox", name="Show new Feed item count")
+    track = count.locator("..").locator(".toggle")
+    track.scroll_into_view_if_needed()
+    assert track.is_visible()
+    initial = count.is_checked()
+    try:
+        count.locator("..").click()
+        pg.wait_for_function("(v) => state.user.show_feed_count === v", arg=not initial)
+        days = pg.locator("#set-ticker-days")
+        days.fill("7")
+        days.dispatch_event("change")
+        pg.wait_for_function("() => state.user.scrolling_headlines_days === 7")
+        ctx.shot(pg)
+        ok = track.is_visible() and count.is_checked() != initial and days.input_value() == "7"
+        return ok and not pg.errors, f"switch={count.is_checked()}, days={days.input_value()}, errors={pg.errors}"
+    finally:
+        pg.evaluate("setFeedTickerConfig({scrolling_headlines_days:null})")
+        if count.is_checked() != initial:
+            count.locator("..").click()
+            pg.wait_for_function("(v) => state.user.show_feed_count === v", arg=initial)
+
+
 # --- J07: Stakeholder review modal, briefing, archive & restore --------------
 
 @edge("J07-E09", vps=("d", "m"))

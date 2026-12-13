@@ -29,6 +29,7 @@ async function setFeedTickerConfig(patch) {
     body.scrolling_headlines = !!patch.scrolling_headlines;
   if (Object.prototype.hasOwnProperty.call(patch, 'scrolling_headlines_chars'))
     body.scrolling_headlines_chars = patch.scrolling_headlines_chars;
+  if ('scrolling_headlines_days' in patch) body.scrolling_headlines_days = patch.scrolling_headlines_days;
   await api('/api/settings', { method: 'PUT', body });
   if (!state.user) return;
   if (Object.prototype.hasOwnProperty.call(body, 'scrolling_headlines')) {
@@ -38,6 +39,7 @@ async function setFeedTickerConfig(patch) {
   if (Object.prototype.hasOwnProperty.call(body, 'scrolling_headlines_chars')) {
     state.user.scrolling_headlines_chars = Number(body.scrolling_headlines_chars) || 0;
   }
+  if ('scrolling_headlines_days' in body) state.user.scrolling_headlines_days = body.scrolling_headlines_days;
   await refreshFeedBadge();
 }
 
@@ -103,7 +105,36 @@ function buildTickerControls(opts = {}) {
     }
   };
   lenWrap.append(lenLab, lenIn);
-  row.append(sw, lenWrap);
+  const age = el('div', 'feed-ticker-prefs__len');
+  const label = el('label', null, 'Show headlines from the last (days)');
+  const days = el('input');
+  label.htmlFor = days.id = `${prefix}-days`;
+  days.type = 'number';
+  days.inputMode = 'numeric';
+  days.min = days.step = '1';
+  days.placeholder = 'Unlimited';
+  let saved = opts.days ?? state.user?.scrolling_headlines_days ?? '';
+  days.value = saved;
+  days.onchange = async () => {
+    const value = days.value === '' ? null : Number(days.value);
+    if (!days.validity.valid || (value !== null && !Number.isSafeInteger(value))) {
+      days.value = saved;
+      toast('Enter a positive whole number of days or leave blank.', { error: true });
+      return;
+    }
+    days.disabled = true;
+    try {
+      await setFeedTickerConfig({ scrolling_headlines_days: value });
+      saved = value ?? '';
+    } catch (error) {
+      days.value = saved;
+      toast(String(error.message || error), { error: true });
+    } finally {
+      days.disabled = false;
+    }
+  };
+  age.append(label, days);
+  row.append(sw, lenWrap, age);
   wrap.appendChild(row);
   if (!opts.compact) {
     wrap.appendChild(el('div', 'field__hint',
@@ -130,19 +161,47 @@ function animateHeadlines(strip, scroller, pause) {
   let previous = 0;
   let position = scroller.scrollLeft;
   let lastScroll = scroller.scrollLeft;
-  let direction = 1;
+  const list = scroller.firstElementChild;
+  let copy;
+  let period = 0;
+  const resize = () => {
+    // Measure the original items without the extra separator at the join.
+    const width = list.lastElementChild.getBoundingClientRect().right
+      - list.firstElementChild.getBoundingClientRect().left;
+    const loop = !reduceTickerMotion.matches && width > scroller.clientWidth;
+    scroller.classList.toggle('looping', loop);
+    if (loop && !copy) {
+      copy = list.cloneNode(true);
+      copy.setAttribute('aria-hidden', 'true');
+      // Pointer targets only. Keyboard and screen readers use the originals.
+      copy.querySelectorAll('button').forEach((button, index) => {
+        const item = el('span', 'feed-ticker__copy');
+        item.title = button.title;
+        item.append(...button.childNodes);
+        item.onclick = () => list.children[index].firstElementChild.click();
+        button.replaceWith(item);
+      });
+      scroller.appendChild(copy);
+    } else if (!loop && copy) {
+      copy.remove();
+      copy = null;
+    }
+    period = loop ? list.getBoundingClientRect().width : 0;
+  };
+  const observer = new ResizeObserver(resize);
+  observer.observe(scroller);
+  observer.observe(list);
   let frame = 0;
   const tick = stamp => {
     frame = 0;
     if (!strip.isConnected) return;
-    const max = scroller.scrollWidth - scroller.clientWidth;
+
     const dt = previous ? Math.min(.1, (stamp - previous) / 1000) : 0;
     previous = stamp;
     if (!document.hidden && !pause && !reduceTickerMotion.matches
-        && !strip.matches(':hover, :focus-within') && max > 0) {
+        && !strip.matches(':hover, :focus-within') && period > 0) {
       if (Math.abs(scroller.scrollLeft - lastScroll) > 2) position = scroller.scrollLeft;
-      position = Math.max(0, Math.min(max, position + direction * dt * TICKER_SPEED));
-      if (position === 0 || position === max) direction = position === 0 ? 1 : -1;
+      position = (position + dt * TICKER_SPEED) % period;
       scroller.scrollLeft = position;
       lastScroll = scroller.scrollLeft;
     }
@@ -153,7 +212,11 @@ function animateHeadlines(strip, scroller, pause) {
       reduceTickerMotion.removeEventListener('change', onMotion);
       return;
     }
-    if (reduceTickerMotion.matches) cancelAnimationFrame(frame);
+    resize();
+    if (reduceTickerMotion.matches) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
     else if (!frame) frame = requestAnimationFrame(tick);
   };
   reduceTickerMotion.addEventListener('change', onMotion);
@@ -161,17 +224,38 @@ function animateHeadlines(strip, scroller, pause) {
   return {
     setPause(stopped) { pause = stopped; },
     dispose() {
+      observer.disconnect();
       cancelAnimationFrame(frame);
       reduceTickerMotion.removeEventListener('change', onMotion);
     },
   };
 }
 
+// Feed timestamps are Unix seconds. Source dates are UTC dates or zoned ISO instants.
+function tickerEligible(row, days, now) {
+  if (row.seen_at != null || row.dismissed_at != null) return false;
+  if (!days || row.kind !== 'post' || row.actionable) return true;
+  const created = Number.isFinite(row.created_at) ? row.created_at * 1000 : NaN;
+  let published = NaN;
+  for (const source of row.sources || []) {
+    const date = source?.published || '';
+    if (!/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d))?$/.test(date)) continue;
+    const stamp = Date.parse(date);
+    if (!Number.isFinite(stamp) || stamp > now || stamp > created) continue;
+    if (new Date(date.slice(0, 10)).toISOString().slice(0, 10) !== date.slice(0, 10)) continue;
+    if (!Number.isFinite(published) || stamp > published) published = stamp;
+  }
+  const time = Number.isFinite(published) ? published : created;
+  return time <= now && now - time <= days * 86400000;
+}
+
 /** Reconcile unread rows without replacing a focused, unchanged headline. */
 function paintFeedTicker(rows) {
   const old = $('.feed-ticker');
   const header = $('.main > .header');
-  const unread = feedTickerEnabled() ? rows.filter(row => !row.seen_at && !row.dismissed_at) : [];
+  const now = Date.now();
+  const unread = feedTickerEnabled()
+    ? rows.filter(row => tickerEligible(row, state.user.scrolling_headlines_days, now)) : [];
   if (!unread.length || !header) {
     old?.disposeTicker?.();
     old?.remove();
@@ -223,6 +307,7 @@ function paintFeedTicker(rows) {
   old?.disposeTicker?.();
   old?.remove();
   header.after(strip);
+  const stopped = old?.querySelector('.feed-ticker__pause')?.getAttribute('aria-pressed') === 'true';
   const motion = animateHeadlines(strip, scroller, false);
   strip.disposeTicker = motion.dispose;
   pause.onclick = () => {
@@ -232,5 +317,6 @@ function paintFeedTicker(rows) {
     pause.setAttribute('aria-label', `${pause.textContent} scrolling headlines`);
     motion.setPause(value);
   };
+  if (stopped) pause.click();
   if (focusId) list.querySelector(`[data-feed-id="${focusId}"]`)?.focus();
 }
