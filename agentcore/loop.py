@@ -336,9 +336,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # an endpoint rejection tightens it, because that endpoint has just
     # measured what the estimate could not.
     fit_slack = 1.0
-    # gh #62: one transcript line per kind of loss per turn, not one per
-    # round -- a long tool loop trims again and again and must not say so
-    # again and again.
+    # gh #62: report each kind of context loss once per turn.
     fit_told: set = set()
     emit, begin, arm = project_hooks(emit, cfg, depth, messages)
 
