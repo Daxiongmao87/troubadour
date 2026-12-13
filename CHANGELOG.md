@@ -292,6 +292,8 @@ fix bumps the patch.
   history.
 
 ### Documentation
+- **Pull request evidence (#182).** CI checks the issue links and evidence
+  block on edits and pushes. Minor.
 - Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard
   library only, also run by the pre-commit hook) fails a change whose relative
   links or `#anchors` do not resolve, whose docs name a repository path that
