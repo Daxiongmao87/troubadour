@@ -117,7 +117,9 @@ SUBMITS.clear()
 
 
 def scripted_turn(user_id, chat_id, text, source="engine", label=None, **kw):
-    store.events_append(chat_id, "user_message", {"text": text, "source": source})
+    # Preserve the exact submission metadata used to identify this run.
+    store.events_append(chat_id, "user_message", {"text": text, "source": source,
+                                                  "label": label, "note": kw["note"]})
     store.events_append(chat_id, "assistant_message", {"text": "Build is green. [verified]"})
 
 
