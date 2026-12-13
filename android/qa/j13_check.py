@@ -279,7 +279,7 @@ def main() -> int:
             adb("shell", "am", "force-stop", PKG)
             adb("shell", "pm", "clear", PKG)
             adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
-            result = adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
+            result = adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
             if not wait(lambda: setup_ready(PKG, resumed(), on_setup)):
                 raise AssertionError(f"setup unavailable, foreground={resumed()}, launch={result}")
 
