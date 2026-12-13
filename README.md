@@ -135,7 +135,9 @@ enter the ID manually. **Test and connect** requests a structured tool call
 without executing it. Context size and vision support are reported only when
 discovered. If a local provider is blocked, the operator must explicitly
 allow its hostname in `TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS` on the server.
-Localhost means the server itself. Finish or skip personalization. Sign in
+Localhost means the server itself. Finish or skip personalization. If a memory write
+fails, retry with the same values. Completed entries are kept and setup
+stays open until the remaining entry saves. Sign in
 again to resume interrupted setup without another code. The owner can enable
 invitations in Settings after setup.
 

@@ -38,6 +38,8 @@ _ACCOUNT_ERRORS = (
     "this invite link has expired",
     "this server accepts owner invites only",
     "enter an address, key and model as text",
+    "profile fields must be text",
+    "could not save your profile, retry to finish setup",
     "enter the full API key or leave it empty",
     "enter the API base URL without credentials, query or fragment",
     "cannot resolve the model address",
@@ -207,7 +209,8 @@ def setup_continue(step: str, body: dict, request: Request):
             name = body.get("agent_name", "")
             if not isinstance(name, str):
                 return _err(400, "enter a name or skip this step")
-            store.settings_put(uid, {"agent_name": name} if name.strip() else {}, _setup="profile")
+            store.settings_put(uid, {"agent_name": name} if name.strip() else {},
+                               _setup="profile", _profile=body)
             return {"ok": True}
     except StoreError as exc:
         return _err_or_raise(exc, 400)

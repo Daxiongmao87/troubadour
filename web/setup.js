@@ -99,18 +99,6 @@ function renderOwnerSetup(step, capabilities = null) {
     ? 'Waiting for a tool call from your provider. Reload to retry without recreating your account.'
     : 'Saving your setup…', async () => {
     const body = skip ? {} : values();
-    if (step === 'profile' && !skip) {
-      for (const [key, file] of [['identity', 'IDENTITY'], ['preferences', 'USER']]) {
-        const text = body[key].trim();
-        if (!text) continue;
-        const path = '/api/memory/' + file;
-        const prev = await api(path);
-        if (!prev.text.trimEnd().endsWith('\n' + text)) {
-          await api(path, { method: 'PUT', body: { text: prev.text.trimEnd() + '\n\n' + text + '\n' } });
-        }
-        delete body[key];
-      }
-    }
     const info = await api('/api/setup/' + step, { body });
     state.user = await api('/api/me');
     if (state.user.setup_step) return renderOwnerSetup(state.user.setup_step, step === 'model' ? info : null);

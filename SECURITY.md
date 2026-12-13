@@ -94,7 +94,10 @@ public search engines (Bing, Yahoo and others) from this server's address.
   again at request time, with HTTP redirects disabled for all accounts). To
   connect to a specific local/LAN model host, allowlist it explicitly in host
   configuration (`TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS=127.0.0.1,...`). The
-  owner may opt in to share their configured endpoint read-only with invited
+  hostname form trusts that name and its DNS answers. For a fixed private
+  destination, list the address instead. Setup resolves and pins the address
+  for each probe and does not follow redirects during discovery, chat or
+  capability lookup. The owner may opt in to share their configured endpoint read-only with invited
   members; sharing never exposes the owner's URL, API key, or model name to
   members.
 - **No TLS and no rate limit on the whole API.** Terminate TLS at a reverse

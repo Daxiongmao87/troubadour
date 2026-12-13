@@ -142,8 +142,9 @@ def journey(browser, address, tmp, width, theme):
         verify(me["is_owner"] and not me["setup_step"], "completed setup")
         if width != 375:
             verify(me["agent_name"] == "Juniper", "agent name saved")
-            verify("Short answers." in page.request.get(base + "/api/memory/USER").json()["text"],
-                   "preferences saved")
+            for file, value in (("USER", "Short answers."), ("IDENTITY", "I help with notes.")):
+                saved = page.request.get(base + "/api/memory/" + file).json()["text"]
+                verify(saved.count(value) == 1, file + " saved once")
         verify(page.request.post(base + "/api/setup/model", data={}).status == 403, "setup closed")
     finally:
         page.close()

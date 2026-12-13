@@ -120,7 +120,7 @@ class SettingsMixin:
         return bool(row and row["paused"])
 
     @_rolls_back
-    def settings_put(self, user_id, fields, *, _setup=None):
+    def settings_put(self, user_id, fields, *, _setup=None, _profile=None):
         """Update only keys present in ``fields``; "" clears a value.
 
         An api_key that looks like the GET display mask (leading ****,
@@ -294,6 +294,8 @@ class SettingsMixin:
                  1 if vals.get("show_feed_count", True) else 0,
                  vals["agent_name"], vals["agent_avatar"],
                  user_id))
+            if _setup == "profile" and _profile:
+                self._setup_memory(user_id, _profile)
             self._conn.commit()
 
     @_rolls_back
