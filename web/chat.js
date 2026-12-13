@@ -224,10 +224,11 @@ function drawChat(root) {
   box.append(clip, mic, ta, send, fileIn);
   ta.oninput = () => { grow(); refreshSend(); };
   refreshSend();
-  const footer = el('div', 'composer__footer');
-  footer.append(el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'), extensionControl(false));
-  cInner.append(tray, panel, box, footer);
+  cInner.append(tray, panel, box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'));
   comp.appendChild(cInner);
+  const footer = el('div', 'composer__footer');
+  footer.append(cInner.querySelector('.composer__hint'), extensionControl(false));
+  cInner.appendChild(footer);
   chat.append(scroll, pill, comp);
   root.textContent = '';
   root.appendChild(chat);
