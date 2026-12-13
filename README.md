@@ -27,7 +27,9 @@ network except the calls you configure.
   is exposed to the network), and you can switch sessions or click *Take
   control* at any time.
 - **Managed projects with work cycles and dynamic validation.** Long-running
-  projects reject stale reports and decisions, preserving evidence. They
+  projects reject stale reports and decisions, preserving evidence. Managers
+  can split unstarted work, change dependencies or retire unused tasks. Open
+  **Plan revisions** in the work cycle to see why the plan changed. Projects
   support persisted dependency-aware TODO cycles (`project.cycle`,
   `project.todo_report`) with dynamic evidence-based validation (`local`,
   `holistic`, `scope`, `security`, `journey_map`, custom categories, and

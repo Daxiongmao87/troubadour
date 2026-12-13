@@ -23,6 +23,7 @@ Enforces:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 
@@ -183,6 +184,45 @@ class WorkCyclesMixin:
             raise StoreError("stakeholder_request and scope are required")
 
         # Validate DAG keys, dependencies, criteria, and 5-category validation plans first.
+        parsed_todos = self._parse_tasks(todos)
+        keys = [td["key"] for td in parsed_todos]
+        self._validate_graph(parsed_todos)
+
+        now = time.time()
+        with self._lock:
+            last_num = self._conn.execute(
+                "SELECT COALESCE(MAX(cycle_num), 0) FROM project_cycles WHERE project_id = ?",
+                (pid,),
+            ).fetchone()[0]
+            cycle_num = int(last_num) + 1
+            cur = self._conn.execute(
+                "INSERT INTO project_cycles (project_id, cycle_num, stakeholder_request, "
+                "scope, constraints_json, deliverables_json, plan_summary, final_criteria_json, "
+                "status, revision, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?)",
+                (pid, cycle_num, req_text, scope_text,
+                 json.dumps([str(c) for c in (constraints or [])]),
+                 json.dumps([str(d) for d in (deliverables or [])]),
+                 str(plan_summary or ""),
+                 json.dumps(_norm_criteria(final_criteria or [])),
+                 now, now),
+            )
+            cycle_id = cur.lastrowid
+            for td in parsed_todos:
+                init_state = "ready" if not td["dependencies"] else "pending"
+                self._insert_task(pid, cycle_id, td, init_state, now, 1)
+            self._conn.execute(
+                "INSERT INTO project_plan_revisions (project_id, cycle_id, revision, actor, "
+                "rationale, diff_json, stakeholder_authorized, created_at) "
+                "VALUES (?, ?, 1, ?, ?, ?, 0, ?)",
+                (pid, cycle_id, actor, str(rationale),
+                 json.dumps({"event": "cycle_created", "todos": keys}), now),
+            )
+            self._conn.commit()
+        return self.cycle_get(cycle_id)
+
+    @staticmethod
+    def _parse_tasks(todos):
         keys: list[str] = []
         parsed_todos: list[dict] = []
         for idx, t in enumerate(todos, 1):
@@ -208,66 +248,140 @@ class WorkCyclesMixin:
                 "validation_plan": vplan,
             })
 
-        key_set = set(keys)
+        return parsed_todos
+
+    def _validate_graph(self, parsed_todos):
+        key_set = {t["key"] for t in parsed_todos}
         for td in parsed_todos:
             bad = [d for d in td["dependencies"] if d not in key_set or d == td["key"]]
             if bad:
                 raise StoreError(f"todo {td['key']!r} has invalid dependencies: {bad}")
         self._assert_acyclic(parsed_todos)
 
-        now = time.time()
-        with self._lock:
-            last_num = self._conn.execute(
-                "SELECT COALESCE(MAX(cycle_num), 0) FROM project_cycles WHERE project_id = ?",
-                (pid,),
-            ).fetchone()[0]
-            cycle_num = int(last_num) + 1
-            cur = self._conn.execute(
-                "INSERT INTO project_cycles (project_id, cycle_num, stakeholder_request, "
-                "scope, constraints_json, deliverables_json, plan_summary, final_criteria_json, "
-                "status, revision, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?)",
-                (pid, cycle_num, req_text, scope_text,
-                 json.dumps([str(c) for c in (constraints or [])]),
-                 json.dumps([str(d) for d in (deliverables or [])]),
-                 str(plan_summary or ""),
-                 json.dumps(_norm_criteria(final_criteria or [])),
-                 now, now),
-            )
-            cycle_id = cur.lastrowid
-            for td in parsed_todos:
-                init_state = "ready" if not td["dependencies"] else "pending"
-                tcur = self._conn.execute(
-                    "INSERT INTO project_todos (project_id, cycle_id, key, title, assignment, "
-                    "dependencies_json, acceptance_criteria_json, validation_plan_json, state, "
-                    "attempts, evidence_json, review_history_json, criteria_version, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '[]', '[]', 1, ?, ?)",
-                    (pid, cycle_id, td["key"], td["title"], td["assignment"],
-                     json.dumps(td["dependencies"]),
-                     json.dumps(td["acceptance_criteria"]),
-                     json.dumps(td["validation_plan"]),
-                     init_state, now, now),
-                )
-                todo_id = tcur.lastrowid
-                for vp in td["validation_plan"]:
-                    self._conn.execute(
-                        "INSERT INTO project_validations (project_id, cycle_id, todo_id, category, "
-                        "condition_text, method_text, required_evidence, threshold_text, journey_refs_json, "
-                        "status, na_reason, evidence_refs_json, revision) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 1)",
-                        (pid, cycle_id, todo_id, vp["category"], vp["condition_text"],
-                         vp["method_text"], vp["required_evidence"], vp["threshold_text"],
-                         json.dumps(vp["journey_refs"]), vp["status"], vp["na_reason"]),
-                    )
+    def _insert_task(self, pid, cycle_id, td, init_state, now, revision):
+        tcur = self._conn.execute(
+            "INSERT INTO project_todos (project_id, cycle_id, key, title, assignment, "
+            "dependencies_json, acceptance_criteria_json, validation_plan_json, state, "
+            "attempts, evidence_json, review_history_json, criteria_version, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '[]', '[]', 1, ?, ?)",
+            (pid, cycle_id, td["key"], td["title"], td["assignment"],
+             json.dumps(td["dependencies"]),
+             json.dumps(td["acceptance_criteria"]),
+             json.dumps(td["validation_plan"]),
+             init_state, now, now),
+        )
+        todo_id = tcur.lastrowid
+        for vp in td["validation_plan"]:
             self._conn.execute(
-                "INSERT INTO project_plan_revisions (project_id, cycle_id, revision, actor, "
-                "rationale, diff_json, stakeholder_authorized, created_at) "
-                "VALUES (?, ?, 1, ?, ?, ?, 0, ?)",
-                (pid, cycle_id, actor, str(rationale),
-                 json.dumps({"event": "cycle_created", "todos": keys}), now),
+                "INSERT INTO project_validations (project_id, cycle_id, todo_id, category, "
+                "condition_text, method_text, required_evidence, threshold_text, journey_refs_json, "
+                "status, na_reason, evidence_refs_json, revision) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)",
+                (pid, cycle_id, todo_id, vp["category"], vp["condition_text"],
+                 vp["method_text"], vp["required_evidence"], vp["threshold_text"],
+                 json.dumps(vp["journey_refs"]), vp["status"], vp["na_reason"], revision),
             )
-            self._conn.commit()
-        return self.cycle_get(cycle_id)
+
+    @staticmethod
+    def cycle_revision(cycle):
+        """Bind edits to the reviewed graph, including runtime task changes."""
+        return hashlib.sha256(json.dumps(cycle, sort_keys=True).encode()).hexdigest()
+
+    @_rolls_back
+    def cycle_replan(self, project_id, expected, todos, drop, rationale):
+        """Apply one manager edit to unstarted work, retaining the original rows."""
+        cycle = self.cycle_latest(project_id)
+        if not cycle or cycle["status"] not in ("active", "remediation", "planning"):
+            raise StoreError("replanning requires an active cycle")
+        if expected != self.cycle_revision(cycle):
+            raise StoreError("stale graph, inspect project.cycle status before replanning")
+        if not isinstance(rationale, str) or not rationale.strip():
+            raise StoreError("replanning requires a rationale")
+        if not isinstance(todos, list) or not isinstance(drop, list):
+            raise StoreError("todos and drop must be arrays")
+        existing = {t["key"]: t for t in cycle["todos"]}
+        active = {k: t for k, t in existing.items() if t["state"] != "cancelled"}
+        accepted = {k for k, t in active.items() if t["state"] == "accepted"}
+        added, changed, removed = {}, {}, []
+
+        def editable(key):
+            task = active.get(key)
+            if not task or task["state"] not in ("ready", "pending") or task["attempts"]:
+                raise StoreError(f"only unstarted tasks can be changed or dropped: {key!r}")
+            return task
+
+        for key in drop:
+            if not isinstance(key, str) or key in removed:
+                raise StoreError("drop requires distinct task keys")
+            task = editable(key)
+            if any(c["origin"] == "owner" for c in task["acceptance_criteria"]):
+                raise StoreError("cannot drop a stakeholder requirement")
+            removed.append(key)
+            del active[key]
+
+        seen = set(removed)
+        for item in todos:
+            if not isinstance(item, dict) or not isinstance(item.get("key"), str):
+                raise StoreError("each graph edit requires a task key")
+            key = item["key"].strip()
+            if not key or key in seen:
+                raise StoreError("duplicate or empty graph edit key")
+            seen.add(key)
+            if "depends_on" in item and "dependencies" in item:
+                raise StoreError("specify dependencies once")
+            deps = item.get("dependencies", item.get("depends_on", []))
+            if not isinstance(deps, list) or any(not isinstance(d, str) or not d.strip() for d in deps):
+                raise StoreError("dependencies must be an array of task keys")
+            if key not in existing:
+                if set(item) - {"key", "title", "assignment", "dependencies", "depends_on",
+                                "acceptance_criteria", "validation_plan"}:
+                    raise StoreError("new tasks require plan fields only")
+                added[key] = self._parse_tasks([item])[0]
+                active[key] = added[key]
+                continue
+            task = editable(key)
+            if set(item) - {"key", "dependencies", "depends_on", "assignment"}:
+                raise StoreError("existing tasks allow only assignment and dependency edits")
+            before = {k: task[k] for k in ("assignment", "dependencies")}
+            after = before.copy()
+            if "assignment" in item:
+                if not isinstance(item["assignment"], str) or not item["assignment"].strip():
+                    raise StoreError("assignment must be nonempty text")
+                after["assignment"] = item["assignment"].strip()
+            if "dependencies" in item or "depends_on" in item:
+                after["dependencies"] = [d.strip() for d in deps]
+            if before != after:
+                changed[key] = {"before": before, "after": after}
+                active[key] = {**task, **after}
+
+        if not active or not (added or removed or changed):
+            raise StoreError("a graph revision needs a change and at least one active task")
+        self._validate_graph(list(active.values()))
+        now, cid, version = time.time(), cycle["id"], cycle["revision"] + 1
+        for key in removed:
+            self._conn.execute("UPDATE project_todos SET state = 'cancelled', updated_at = ? WHERE id = ?",
+                               (now, existing[key]["id"]))
+        for key in changed:
+            task = active[key]
+            state = "ready" if accepted.issuperset(task["dependencies"]) else "pending"
+            self._conn.execute(
+                "UPDATE project_todos SET assignment = ?, dependencies_json = ?, state = ?, "
+                "updated_at = ? WHERE id = ?",
+                (task["assignment"], json.dumps(task["dependencies"]), state, now, task["id"]))
+        for task in added.values():
+            state = "ready" if accepted.issuperset(task["dependencies"]) else "pending"
+            self._insert_task(project_id, cid, task, state, now, version)
+        diff = {"event": "graph_revised", "added": added, "changed": changed, "dropped": removed}
+        self._conn.execute(
+            "INSERT INTO project_plan_revisions (project_id, cycle_id, revision, actor, rationale, "
+            "diff_json, stakeholder_authorized, created_at) VALUES (?, ?, ?, 'manager', ?, ?, 0, ?)",
+            (project_id, cid, version, rationale.strip(), json.dumps(diff), now))
+        self._conn.execute(
+            "UPDATE project_cycles SET revision = ?, final_review_json = NULL, updated_at = ? WHERE id = ?",
+            (version, now, cid))
+        updated = self.cycle_get(cid)
+        self._conn.commit()
+        return updated
 
     @staticmethod
     def _assert_acyclic(todos: list[dict]) -> None:
