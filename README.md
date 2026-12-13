@@ -170,6 +170,27 @@ TROUBADOUR_BIND=127.0.0.1
 TROUBADOUR_REGISTRATION=closed        # or keep it open on a trusted LAN
 ```
 
+### Manage an existing service
+
+For a system unit named `troubadour.service`, use the checkout's
+`scripts/troubadour` command from an account authorized to manage it.
+The wrapper does not install a service or request elevated privileges
+on your behalf. The host's normal systemd authorization applies.
+
+| Command | Effect |
+| --- | --- |
+| `scripts/troubadour status` | Show systemd state and recent journal entries. |
+| `scripts/troubadour logs` | Read the unit journal. Add `--follow` for new entries. |
+| `scripts/troubadour start` | Start the configured server. |
+| `scripts/troubadour stop` | Stop the server. Active turns can be interrupted. |
+| `scripts/troubadour restart` | Stop and start the service, or start it if inactive. |
+| `scripts/troubadour doctor` | Check host prerequisites as above. A running server can occupy the checked port. |
+
+The caller gets the underlying command's exit status. If the unit is
+missing, check its installation and name. For a custom unit use the
+system tools directly. Review journal output for private data before
+sharing it. This wrapper does not update, remove or back up the instance.
+
 A minimal systemd unit:
 
 ```ini
