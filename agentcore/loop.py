@@ -350,7 +350,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # that attaches a desktop frame is the tool round below, so a turn
     # with no desktop call sends no frame -- which is the invariant:
     # a turn that never called a desktop tool never carries a frame.
-    shot_idx = None
+    shot_idx = observed_node = None
     takeover_notified = False
     img_stripped = False
     # gh #75: the subagent endpoint is retried on the main model at
@@ -779,6 +779,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                                          else c["arguments"])}}
                              for c in calls]})
         recovered = None
+        prior_node, observed_node = observed_node, None
         for index, c in enumerate(calls):
             name = c["name"]
             block_id = blocks.id(index)
@@ -825,6 +826,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     frame_error = "No frame taken. Select a vision-capable model and enable vision."
                 elif depth or cfg.get("_priority") != "user" or cfg.get("_project"):
                     frame_error = "Request a screen view in a live user chat."
+                elif str(args.get("op", "")).strip() == "desktop.input":
+                    if len(calls) != 1 or prior_node is None or shot_idx is None:
+                        frame_error = "Observe this desktop first, then request one action."
             decision = "allow"
             if not frame_error and cls != "read" and (fresh or frame or not store.grant_check(user_id, name)):
                 if cls == "sensitive-write" or policy == "cautious":
@@ -885,7 +889,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 else:
                     ok, out = tools.execute(user_id, name, args,
                                             store, sandbox,
-                                            dict(cfg, _approved_frame=True) if frame else cfg,
+                                            dict(cfg, _approved_frame=True, _observed_node=prior_node) if frame else cfg,
                                             chat_id)
             except Exception as exc:  # noqa: BLE001
                 ok, out = False, f"no result: {exc!r}"
@@ -927,6 +931,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             messages.append({"role": "tool", "tool_call_id": c["id"],
                              "content": f"ok={ok} {out}"})
             if ok and isinstance(out, node_frame.Frame):
+                observed_node = out if len(calls) == 1 else None
                 shot_idx = out.attach(messages, shot_idx)
                 emit("status", {"text": f"Attached a screen from node {out.node_id} to the model request."})
                 continue

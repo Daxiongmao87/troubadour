@@ -38,7 +38,11 @@ SCHEMAS = [
             # rest (#296: the number was inert, and nothing said so).
             "description": ("Run one op on an authorized remote node "
                             "(sysinfo/fs/file/shell/app/desktop); params.timeout is the "
-                            "seconds it gets, up to env.list timeouts.max_timeout_s."),
+                            "seconds it gets, up to env.list timeouts.max_timeout_s. "
+                            "desktop.screenshot takes optional display; after observing "
+                            "a control-enabled node, send one desktop.input {frame_id, "
+                            "action:'click', x, y} (preview pixels) or {frame_id, "
+                            "action:'type', text} next."),
             "parameters": {
                 "type": "object",
                 "required": ["node_id", "op"],
@@ -201,17 +205,26 @@ def execute(name: str, args: dict, user_id: int, store, sandbox, cfg: dict) -> t
     try:
         env = resolve_environment(user_id, nid, store, sandbox, broker)
         assert isinstance(env, RemoteNodeEnv)
-        if op == "desktop.screenshot":
+        if op in ("desktop.screenshot", "desktop.input"):
             if (env.node_row.get("capabilities") or {}).get("desktop") is False:
                 return False, "Desktop is not supported on the selected node."
             if not cfg.get("_approved_frame"):
                 return False, "Screen sharing requires one-time approval in a live chat."
             if broker is None:
                 return False, "remote node broker is not active"
+            params = a.get("params", {})
+            if op == "desktop.input":
+                prior = cfg.get("_observed_node")
+                if not isinstance(prior, node_frame.Frame):
+                    return False, "Inspect this desktop first in a separate request."
+                params = prior.command(nid, params)
+            elif (not isinstance(params, dict) or set(params) - {"display"}
+                  or ("display" in params and (not isinstance(params["display"], str) or not params["display"]))):
+                return False, "Select one display by name."
             holder = f"chat:{cfg['_chat_id']}"
             broker.reserve_node(user_id, nid, holder, desktop=True)
             try:
-                return True, env.run(op, {}, cancel_event=cancel_ev, holder=holder)
+                return True, env.run(op, params, cancel_event=cancel_ev, holder=holder)
             finally:
                 broker.release_node(nid, holder)
         res = env.run(op, a.get("params") or {}, cancel_event=cancel_ev, holder=holder)
