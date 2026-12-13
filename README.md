@@ -47,11 +47,12 @@ network except the calls you configure.
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`).** Connect
   your own Windows, macOS, and Linux machines from **Settings → Nodes** without
   SSH, inbound ports, or VPN configuration. Instance-branded packages carry
-  only the server endpoint (zero credentials), pair once through your browser
+  the server endpoint and optional public update key (zero credentials), pair once through your browser
   (`/#enroll=<code>`), store a revocable device token in OS credential storage,
   support optional `systemd`/`launchd`/Windows startup services, and expose
   least-privilege, audited capabilities (`env.list`, `node.exec`) with
   exclusive desktop leases and immediate local interruption.
+  See [signed Python node updates](docs/node-updates.md) for provisioning and recovery.
 - **Built-in offline Troubadour documentation skill (`troubadour-docs`).**
   Shipped automatically with every installation and available offline without
   user setup: indexes the canonical docs on disk with targeted section lookup
