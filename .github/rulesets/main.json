@@ -23,6 +23,7 @@
         "strict_required_status_checks_policy": false,
         "required_status_checks": [
           { "context": "CI no new failures" },
+          { "context": "release waiver review" },
           { "context": "lint" },
           { "context": "docs" },
           { "context": "secrets" },
