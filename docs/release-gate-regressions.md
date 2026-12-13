@@ -25,3 +25,22 @@ the tagged-commit assertion, then passed all 60 after restoring the argument.
 The publish rehearsal uses a local stand-in for the GitHub CLI. It runs the
 notes and publish blocks for stable and moved lightweight and annotated tags.
 It does not verify the transfer of outputs between jobs on a hosted runner.
+
+## Archive startup in the dry run (#153)
+
+After the shared build verifies the checksums and compares the archive with
+the Git commit, the read-only dry run uses the server dependency environment
+to run `scripts/release_smoke.py` against that archive. Only run this check
+with a trusted build. It executes the packaged application.
+
+Two fresh processes start on loopback with the same temporary database and
+an empty executable search directory. Each checks the database, compares the
+home response with the packaged page, verifies a fresh session and then ages
+its test session to check expiry. A private model endpoint must be rejected
+by default. The second process must find the account created by the first.
+The temporary directory is removed on exit.
+
+This covers application restart on the dry-run runner. Clean VM installation,
+host reboot, model and desktop operation, interruption recovery, version upgrade
+and rollback still require separate tests. The tag publisher does not execute
+the archive in its privileged job.

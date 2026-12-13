@@ -504,6 +504,13 @@ def main() -> int:
     check("the shared action builds with release_artifacts.py and verifies the sums and archive",
           "scripts/release_artifacts.py dist" in action and "sha256sum -c SHA256SUMS" in action
           and "git archive --format=tar.gz" in action)
+    smoke = 'scripts/release_smoke.py'
+    check("the verified archive runs in the read-only dry run before upload",
+          smoke in dry and smoke not in release and smoke not in action
+          and dry.index("uses: ./.github/actions/release-build") < dry.index(smoke)
+          < dry.index("uses: actions/upload-artifact")
+          and '      - scripts/release_smoke.py\n' in text
+          and '"$RUNNER_TEMP/venv/bin/python" -I scripts/release_smoke.py "dist/troubadour-$VERSION.tar.gz"' in dry)
     scripts = run_blocks(action) + run_blocks(text)
     check("no run script interpolates an expression; values arrive through the environment",
           scripts and not any("${{" in block for block in scripts), f"{len(scripts)} scripts")
