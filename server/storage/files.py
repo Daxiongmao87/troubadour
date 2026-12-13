@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .. import config
 
+from .extensions import ExtensionsMixin
 from .base import (
     MEMORY_NAMES,
     StoreError,
@@ -18,7 +19,7 @@ from .base import (
 )
 
 
-class FilesMixin:
+class FilesMixin(ExtensionsMixin):
     """Everything stored as a file under an account's sandbox directory, plus its index rows."""
 
     # -- artifacts ----------------------------------------------------------------------

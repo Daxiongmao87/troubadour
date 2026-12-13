@@ -14,6 +14,13 @@ container per account.
                               └── HTTPS ──► your OpenAI-compatible endpoint
 ```
 
+## Extension packages
+
+The [package SDK](extension-sdk.md) validates manifests without importing
+extension code. The server stores canonical package bytes and their digest
+in SQLite under account, ID and version. Concurrent conflicting imports
+cannot replace an existing version. Staging confers no execution rights.
+
 ## Modules
 
 | Path | Owns |
@@ -270,13 +277,6 @@ Android's native `PackageInstaller` system confirmation dialog. Supported
 Android mobile browsers show an independent **Get the Android app** promotion
 glyph with session dismissal and persistent dismissal (resettable in
 **Settings → Android app**).
-
-## Extension packages
-
-The [package SDK](extension-sdk.md) validates manifests without importing
-extension code. The server stores canonical package bytes and their digest
-in SQLite under account, ID and version. Concurrent conflicting imports
-cannot replace an existing version. Staging confers no execution rights.
 
 ## Server updates
 

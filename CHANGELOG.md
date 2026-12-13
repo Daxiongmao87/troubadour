@@ -6,6 +6,11 @@ fix bumps the patch.
 
 ## [Unreleased]
 
+### Extension development
+
+- **Package SDK (#170).** Validate text packages and keep immutable versions
+  per account. No execution or activation. Minor.
+
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
@@ -27,11 +32,6 @@ fix bumps the patch.
   cap, the image-turn window, the interactive LLM timeout, the warm-start limits and the
   Feed research caps now default to "no limit" and apply only when an operator sets them
   (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
-
-### Extension development
-
-- **Package SDK (#170).** Validate text packages and keep immutable versions
-  per account. No execution or activation. Minor.
 
 ### Added
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request

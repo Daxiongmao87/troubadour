@@ -27,16 +27,6 @@ Troubadour is designed for **one household or team on a network they trust**.
 **Not** in scope: an anonymous visitor on the public internet, a hostile account
 holder on the same server, and a compromised host.
 
-## Staged extension packages
-
-Only trusted server code can call the [registry](docs/extension-sdk.md).
-Packages stay in account-scoped database rows. The registry never extracts
-files, imports Python, installs dependencies or dispatches tools. Manifest
-declarations are requests. The digest identifies content and does not
-prove provenance. Keep the API private until worker isolation, resource
-enforcement and emergency shutdown are verified. Package parsing and
-inventory use server memory and database space.
-
 ## Feed research
 
 If you configure `TROUBADOUR_SEARCH_URL`, the server fetches pages that search
@@ -138,3 +128,13 @@ checks, headers, throttles and cookie flags, and `tests/test_vault_scope.py`,
 `tests/test_tool_safety.py` and `tests/test_account_hygiene.py` pin account
 scoping and tool safety. The repository history was scanned for credentials
 (gitleaks and pattern searches) before publication.
+
+## Staged extension packages
+
+Only trusted server code can call the [registry](docs/extension-sdk.md).
+Packages stay in account-scoped database rows. The registry never extracts
+files, imports Python, installs dependencies or dispatches tools. Manifest
+declarations are requests. The digest identifies content and does not
+prove provenance. Keep the API private until worker isolation, resource
+enforcement and emergency shutdown are verified. Package parsing and
+inventory use server memory and database space.

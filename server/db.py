@@ -37,7 +37,6 @@ from .storage.card_templates import CardTemplatesMixin
 from .storage.cards import CardsMixin
 from .storage.chats import ChatsMixin
 from .storage.feed import FeedMixin
-from .storage.extensions import ExtensionsMixin
 from .storage.files import FilesMixin
 from .storage.interests import InterestsMixin
 from .storage.invites import InvitesMixin
@@ -53,7 +52,7 @@ from .storage.work_cycles import WorkCyclesMixin
 
 class Store(SchemaMixin, AccountsMixin, InvitesMixin, SettingsMixin, ChatsMixin,
             InterestsMixin, PlanningMixin, FeedMixin, ScheduleMixin,
-            ProjectsMixin, WorkCyclesMixin, FilesMixin, ExtensionsMixin, CardTemplatesMixin,
+            ProjectsMixin, WorkCyclesMixin, FilesMixin, CardTemplatesMixin,
             CardsMixin, NodesMixin, ApprovalsMixin, ReplyMixin):
     """Owns all persistent state for the Troubadour server."""
 
