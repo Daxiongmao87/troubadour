@@ -169,8 +169,6 @@ fix bumps the patch.
   system browser while the app stays on the chat, with no file preview.
 
 ### Fixed
-- Workers waiting for a busy model during a chat keep their place when a
-  request slot opens. New chat requests still go first (#143).
 - **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
 - **An agent-driven name or avatar change now reaches every open surface
   (`#65`):** `identity_updated` was published only to the socket subscribed to
@@ -273,6 +271,8 @@ fix bumps the patch.
   (`architecture.input_modalities` or `modality`, `supports_vision`,
   `capabilities`); a model listed as text only gets the "cannot see" prompt
   from its first request. Vision `on` and `off` are never changed by either.
+- Workers waiting for a busy model during a chat keep their place when a
+  request slot opens. New chat requests still go first (#143).
 - **A tool call written as plain text no longer ends the turn (`#21`):** the
   agent gets one resend that carries its own text and a note naming the
   mistake, and the note is stored as a kept engine row so later turns know the
