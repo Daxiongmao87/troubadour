@@ -575,6 +575,8 @@ fix bumps the patch.
   `docs/spikes/openui/` compares streamed and complete responses. It does not
   change the shipped app or its dependencies. No version change (`docs`).
 ### Event tasks
+- **Event tasks in Settings (#167).** Check local delivery, see the most
+  recent run, pause or resume tasks and delete a trigger. Minor.
 - **Event storage (#166).** The server can record and deduplicate scoped
   trigger deliveries across restarts. This adds storage only. No new
   network endpoint or background task is active.

@@ -272,3 +272,17 @@ class TriggersMixin(ListenerMixin):
             "WHERE e.user_id=t.user_id AND e.trigger_id=t.id AND e.status='queued')) "
             "FROM triggers t JOIN settings s ON s.user_id=t.user_id "
             "GROUP BY t.user_id"))
+
+    def trigger_status(self, user_id):
+        rows = self._conn.execute("""
+            SELECT t.id,t.prompt,t.active,
+                max(e.received) AS last_event,
+                count(CASE WHEN e.status='queued' THEN 1 END) AS queued,
+                count(CASE WHEN e.status IN ('failed','interrupted') THEN 1 END) AS failures,
+                (SELECT r.status FROM trigger_events r
+                 WHERE r.trigger_id=t.id AND r.status!='queued'
+                 ORDER BY r.run_id DESC LIMIT 1) AS last_status,
+                max(CASE WHEN e.status!='queued' THEN e.run_id END) AS last_run
+            FROM triggers t LEFT JOIN trigger_events e ON t.id=e.trigger_id
+            WHERE t.user_id=? GROUP BY t.id ORDER BY t.id""", (user_id,))
+        return {"paused": self.paused(user_id), "items": [dict(r) for r in rows]}

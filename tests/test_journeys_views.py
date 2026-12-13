@@ -388,6 +388,7 @@ def j07_e08(ctx):
 
 not_run({"J07-E01": "cron form validation: tests/test_manage_wiring_pixel.py + test_cron_audit.py",
          "J07-E02": "run-now/history: tests/test_cron_audit.py",
+         "J07-E14": "event task controls and status: tests/test_trigger_settings.py",
          "J07-E13": "approval, CLI and notification verdicts: tests/test_trigger_cli.py",
          "J07-E03": "pause/resume: tests/test_cron_audit.py"})
 

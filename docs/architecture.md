@@ -294,6 +294,21 @@ Existing containers need the new `scripts/troubadour` executable installed
 at `/usr/local/bin/troubadour`. The server and sandbox share the Linux
 `/config` volume. No TCP listener or web session is involved.
 
+### Manage event tasks
+
+Open Settings → Agent → Event tasks below Scheduled. Refresh to see the
+local listener status, latest receipt time, queue count, last run ID and
+outcome, and the number of failed or interrupted runs. Listener status
+reflects the server socket. It cannot prove a separate sending script is
+running. Pausing a task stops new receipts and claims. Resume keeps queued
+work. Deleting revokes the capability and erases queued events and run
+receipts. A running turn can finish and its internal chat remains.
+The event history panel shows no payloads or capability values.
+
+The proactive setting governs whether the model's notification request
+is accepted. Quiet hours hold notifications until the end of the window.
+The Android notification poll applies the Scheduled updates preference.
+
 ### Register a local source
 
 In a live chat, ask "Create an event trigger to assess incoming release

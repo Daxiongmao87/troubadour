@@ -224,6 +224,20 @@
    "personas": [
     "P1"
    ]
+  },
+  {
+   "id": "J07-E13",
+   "from": "J07-V07",
+   "to": "J07-V07",
+   "trigger": "Open Settings, check a failed event task, pause, resume, cancel deletion, then confirm deletion",
+   "expected_before_capture": "The listener and last run are visible. Changes persist for this account only. Notification settings and quiet hours govern event delivery.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
   }
  ]
 }
