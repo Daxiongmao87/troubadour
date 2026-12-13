@@ -116,9 +116,9 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 | `TROUBADOUR_ENDPOINT_COOLDOWN_S`, `TROUBADOUR_ENDPOINT_COOLDOWN_MAX_S` | 60 / 1800 | pacing | Stops background work hammering an endpoint that answers nothing; resumes by itself. |
 | `TROUBADOUR_CRON_TICK_S`, `TROUBADOUR_HEARTBEAT_TICK_S`, `TROUBADOUR_PROJECT_TICK_S` | 30 / 1800 / 15 | cadence | How often a scheduler looks for due work. |
 | `TROUBADOUR_FEED_REFRESH_S`, `TROUBADOUR_FEED_RETRY_S`, `TROUBADOUR_FEED_NOTIFY_BATCH_S` | 14400 / 1800 / 120 | cadence | When the Feed researches, retries a failed pass, and groups notifications. |
-| `docs/spikes/openui/registry.mjs` | 100,000 source bytes, 48 non-root components, 24 delimiters, v1 field maxima | compatibility | Isolated prototype for untrusted model output. Mirrors `agentcore/cards.py` structural budgets and `web/cards.schema.json` field maxima. `registry.test.mjs` checks exact and over-boundary source, component, text, link and chart inputs against those sources. The 120-point plotting reduction is not an input limit. |
 | `TROUBADOUR_FEED_MAX_PAGE` | 500 | security | Bounds what one `?limit=` request may demand; the whole feed stays reachable through the `before` cursor. |
 | `TROUBADOUR_LOGIN_MAX_FAILURES`, `TROUBADOUR_LOGIN_WINDOW_S` | 8 / 600 | security | Credential-guessing throttle on one (client, email). |
+| `docs/spikes/openui/registry.mjs` | 100,000 source bytes, 48 non-root components, 24 delimiters, v1 field maxima | compatibility | Isolated prototype for untrusted model output. Mirrors `agentcore/cards.py` structural budgets and `web/cards.schema.json` field maxima. `registry.test.mjs` checks exact and over-boundary source, component, text, link and chart inputs against those sources. The 120-point plotting reduction is not an input limit. |
 | `TROUBADOUR_SESSION_TTL_S` | 604800 | security | Session cookie lifetime; a day signed users out mid-use. |
 | `TROUBADOUR_WATCH_TTL_S` | 0 | opt-in | A page watch the owner made lasts until retired. |
 | `TROUBADOUR_UPDATE_CHECK_TTL_S` | 3600 | cadence | How often the release check hits GitHub (rate limits). |
