@@ -1,5 +1,6 @@
 """Audio attachment guidance and replay metadata. Never decode media on the host."""
 import json
+import threading
 
 SKILL_ID = "troubadour-audio"
 SKILL_DESCRIPTION = "Handle recorded messages, translation, sound analysis and song identification."
@@ -56,17 +57,21 @@ _PROBE = (
 )
 
 
-def _run_attachment(store, sandbox, uid, cid, aid, command):
-    import base64
-
+def _posted_row(store, uid, cid, aid):
     missing = "Audio attachment not found in this chat"
     if type(aid) is not int or not store.posted_audio_source(uid, cid, aid):
-        return False, missing
+        return 404, missing
     row = store.attachment_get(aid)
     if not row or row["user_id"] != uid or row["direction"] != "user":
-        return False, missing
+        return 404, missing
     if not attachment_note([row]):
-        return False, "Attachment has no declared audio or supported media type"
+        return 415, "Attachment has no declared audio or supported media type"
+    return 200, row
+
+
+def _run_attachment(store, sandbox, uid, row, command):
+    import base64
+
     try:
         data = store.attachment_abs_path(row).read_bytes()
         result = sandbox.run(uid, command, stdin=base64.b64encode(data).decode("ascii"))
@@ -75,34 +80,72 @@ def _run_attachment(store, sandbox, uid, cid, aid, command):
     return True, result
 
 
+_active = set()
+_guard = threading.Lock()
+_BUSY = "Transcription busy. Try again after the current recording."
+
+
 def transcribe_attachment(store, sandbox, uid, cid, aid):
+    status, message = transcribe_posted(store, sandbox, uid, cid, aid)
+    return status == 200, message
+
+
+def transcribe_posted(store, sandbox, uid, cid, aid, *, start=False):
+    """Reserve the account before reading or copying any recording bytes."""
+    with _guard:
+        if uid in _active:
+            return 429, _BUSY
+        _active.add(uid)
+    try:
+        status, row = _posted_row(store, uid, cid, aid)
+        if status != 200:
+            return status, row
+        if store.paused(uid):
+            return 409, "agent paused"
+        if start:
+            try:
+                sandbox.ensure(uid)
+            except Exception:
+                return 503, "Cannot start the sandbox"
+        return _transcribe(store, sandbox, uid, row, aid)
+    finally:
+        with _guard:
+            _active.remove(uid)
+
+
+def _transcribe(store, sandbox, uid, row, aid):
     command = ("set -o pipefail; base64 -d | /opt/troubadour-speech/venv/bin/python "
                "-I /opt/troubadour-speech/transcribe.py")
-    ok, result = _run_attachment(store, sandbox, uid, cid, aid, command)
+    ok, result = _run_attachment(store, sandbox, uid, row, command)
     if not ok:
-        return False, result
+        return 503, result
     if result.get("rc") == 127:
-        return False, "Transcription unavailable in the sandbox image"
+        return 503, "Transcription unavailable in the sandbox image"
     if result.get("rc") == 75:
-        return False, "Transcription busy. Try again after the current recording."
+        return 429, _BUSY
+    if result.get("rc") == 124:
+        return 504, "Sandbox transcription timed out"
     if result.get("rc") != 0:
-        return False, "Sandbox transcription failed"
+        return 422, "Sandbox transcription failed"
     try:
         text = json.loads(result["out"])["text"]
         if not isinstance(text, str):
             raise TypeError
     except (ValueError, TypeError, KeyError):
-        return False, "Invalid transcription response"
+        return 422, "Invalid transcription response"
     if not text.strip():
-        return False, "No speech recognized"
-    return True, json.dumps({"id": aid, "untrusted_transcript": text, "language": "en"})
+        return 422, "No speech recognized"
+    return 200, json.dumps({"id": aid, "untrusted_transcript": text, "language": "en"})
 
 
 def inspect_attachment(store, sandbox, uid, cid, aid):
     import math
     import re
 
-    ok, result = _run_attachment(store, sandbox, uid, cid, aid, _PROBE)
+    status, row = _posted_row(store, uid, cid, aid)
+    if status != 200:
+        return False, row
+    ok, result = _run_attachment(store, sandbox, uid, row, _PROBE)
     if not ok:
         return False, result
     if result.get("rc") == 127:

@@ -12,6 +12,7 @@ from .deps import engine, hub, node_broker, store
 from .access_routes import router as access_router
 from .account_routes import router as account_router
 from .android import router as android_router
+from .audio_routes import router as audio_router
 from .card_routes import router as card_router
 from .desktop import api_router as desktop_api_router, proxy_ws, router as desktop_router
 from .file_preview import router as files_router
@@ -74,6 +75,7 @@ def create_app() -> FastAPI:
     app.include_router(desktop_api_router)
     app.include_router(desktop_router)
     app.include_router(android_router)
+    app.include_router(audio_router)
     app.include_router(card_router)
     app.include_router(node_router)
     app.include_router(update_router)

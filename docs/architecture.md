@@ -104,6 +104,14 @@ Image builds verify the k2-fsa archive checksum and install only the model
 files and license. Wheel hashes cover CPython 3.11 Linux amd64 and arm64.
 Rebuild the sandbox image to add this tool to an existing installation.
 
+For a direct transcript, POST to
+`/api/chats/{chat_id}/attachments/{attachment_id}/transcribe` with the
+account session. This starts the account sandbox on demand. It returns
+`id`, `language` and `untrusted_transcript` with no-store caching and does
+not send text to a model. Drafts and other accounts return 404, pause
+returns 409, concurrent work returns 429 and a missing runtime returns 503.
+The endpoint and agent tool share admission before loading any bytes.
+
 One worker per account acquires a nonblocking file lock in the container's
 writable layer. The existing sandbox CPU and memory settings and command
 timeout apply. Long recordings may fail. Rejected requests are not queued.
