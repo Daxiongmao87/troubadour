@@ -266,6 +266,18 @@ def main() -> int:
     check("and the token never appears in the log", secret not in proc.stdout,
           proc.stdout[-160:])
 
+    server, api_base = serve(green_api())
+    try:
+        proc = subprocess.run(gate_command(api_base), capture_output=True, text=True,
+                              env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": secret,
+                                   "GITHUB_STEP_SUMMARY": str(summary)})
+        check("GH_TOKEN supplies the header when GITHUB_TOKEN is empty",
+              proc.returncode == 0 and f"Bearer {secret}" in server.auth
+              and secret not in proc.stdout, proc.returncode)
+    finally:
+        server.shutdown()
+        server.server_close()
+
     # --- push_jobs: the shapes the parser must not silently misread ----------
     check("a second `name:` closes the block it was in instead of overwriting the job before it",
           gate_mod.push_jobs(["jobs:", "  a:", "    name: first",
@@ -293,7 +305,9 @@ def main() -> int:
     # operator down the revert-and-re-tag route over a self-healing blip.
     server, api_base = serve(green_api(), handler=RudeHandler)
     try:
-        proc = subprocess.run(gate_command(api_base), capture_output=True, text=True)
+        proc = subprocess.run(gate_command(api_base), capture_output=True, text=True,
+                              env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": "",
+                                   "GITHUB_STEP_SUMMARY": str(summary)})
     finally:
         server.shutdown()
         server.server_close()

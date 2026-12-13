@@ -258,12 +258,11 @@ def main() -> int:
     both.runs[0].update(conclusion="failure")
     both.runs[1].update(conclusion="failure")
     fail_job(both, 110, "tests (no browser)")
-    fail_job(both, 120, "static analysis")
-    both.checks.append(job("tests (no browser)", 120, conclusion="failure"))   # Security, same name
-    both.checks.append(job("static analysis", 110, conclusion="failure"))      # CI, same name
-    pair = [{**entry, "check": c, "workflow": w} for c, w in
-            (("tests (no browser)", "CI"), ("static analysis", "Security"),
-             ("static analysis", "CI"), ("tests (no browser)", "Security"))]
+    both.checks.append(job("tests (browser)", 120, conclusion="failure"))
+    both.checks.append(job("tests (no browser)", 120, conclusion="failure"))
+    fail_job(both, 110, "tests (browser)")
+    pair = [{**entry, "check": c, "workflow": w}
+            for c in ("tests (browser)", "tests (no browser)") for w in ("CI", "Security")]
     blocked = gate_mod.run_gate(both, REPO, SHA, ["CI", "Security"], pair, 0, 0, say=QUIET, workflow_dir=None)
     check("the same job name in two workflows is two decisions, both recorded and both used",
           not blocked.blocked and len(blocked.accepted) == 4 and not blocked.stale,
@@ -438,11 +437,12 @@ def main() -> int:
     blocked = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [], 60, 20,
                                 sleep=clock.sleep, clock=clock.now, say=lines.append,
                                 workflow_dir=gate_mod.WORKFLOWS_DIR)
+    check("one workflow catalog read across polls", sum(path.endswith("/actions/workflows") for path, _ in api.calls) == 1)
     checks_that_waited = [ln for ln in lines if "waiting" in ln and "CI: queued" in ln]
     check("every poll says what is still unfinished", len(checks_that_waited) > 2, checks_that_waited[:2])
     re_reading = [ln for ln in lines if "re-reading in" in ln]
     check("every poll says how long is left and names the bound it counts down",
-          all("of the 60 minutes wait left" in ln and "RELEASE_GATE_WAIT_MINUTES" in ln
+          re_reading and all("of the 60 minutes wait left" in ln and "RELEASE_GATE_WAIT_MINUTES" in ln
               for ln in re_reading), re_reading[:2])
     check("the wait says where both knobs are set, once",
           any("RELEASE_GATE_INTERVAL_SECONDS" in ln and "docs/generation-caps.md" in ln

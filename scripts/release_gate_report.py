@@ -228,7 +228,7 @@ def report(gate: "Gate", repo: str, sha: str, workflows: list[str]) -> int:
                 tail = f"\n\n{RECOVERY_SUMMARY}"
                 if defect_refusals:
                     tail += f"\n\n{RECOVERY_SUMMARY_MIXED_NOTE}"
-        with open(path, "a") as fh:
+        with open(path, "a", encoding="utf-8") as fh:
             fh.write(f"\n## Release gate for {sha}\n\n{verdict}.\n\n"
                      + "\n".join(rows) + tail + "\n")
     return 1 if refused else 0

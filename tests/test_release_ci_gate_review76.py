@@ -1,16 +1,7 @@
 """The rules the second review of #76 found unpinned, each checked until it bites.
 
-This suite is the regression half of the review round, and each check names the
-rule it now pins. Every rule was demonstrated red before the fix that pins it,
-and the proof is scoped to what was actually run: the round 8 and 9 rules have
-one reverted change each in `evidence/round11/mutations/` (the log names the
-checks that went red and the exit code), the round-5 rules in
-`evidence/round5/mutation-battery.txt`, and the earlier rounds in the round-2
-to round-7 evidence folders - the `test-10`/`test-11` before/after captures
-named in the round-8 report are no longer in that folder, and the batteries are
-the durable form of that proof. It shares `tests/_releasegate_kit.py` with
-`test_release_ci_gate.py` and stays a file of its own because that file is at
-the 1000-line limit the repository keeps (`tests/test_file_sizes.py`).
+The regression assertions below share fixtures with test_release_ci_gate.py
+through _releasegate_kit.py. Earlier mutation logs were local to their runs.
 
 What it pins, and why each one was a hole:
 
@@ -116,15 +107,9 @@ def main() -> int:
             reported.update(conclusion="skipped")
     result = gate_mod.run_gate(api, REPO, SHA, ["CI", "Security"], [CI_ENTRY], 0, 1,
                                say=QUIET, workflow_dir=WORKFLOWS)
-    # Round 9: a skipped job is no longer a blocker of the commit - nothing
-    # published and a re-run skips it again - it is a defect of the gate's inputs
-    # and refuses on the fix-or-revert-and-re-tag tail instead.
-    check("a waived failure run is still asked which push jobs ran, and a skipped one "
-          "refuses as a defect",
-          any('job "CI ok" was skipped' in d for d in result.defects)
-          and not any("tests (no browser)" in d for d in result.defects)
-          and not any("CI ok" in b for b in result.blocked),
-          (result.defects, result.blocked, result.accepted))
+    check("a failed prerequisite leaves the downstream skip blocking the commit",
+          any('job "CI ok" was skipped' in d for d in result.blocked)
+          and not result.defects, (result.defects, result.blocked))
     check("and the waived job is still recorded as accepted beside the blocker",
           any("tests (no browser)" in a for a in result.accepted), result.accepted)
 
@@ -715,6 +700,10 @@ def main() -> int:
           result.blocked and not result.accepted and not result.waived,
           (result.blocked, result.accepted, result.waived))
 
+    check("a failed job on a cancelled run needs a rerun, not a new waiver",
+          not result.stale and any("cancelled" in row and "gh run rerun 11" in row
+                                   for row in result.blocked), (result.stale, result.blocked))
+
     # --- round 13: a run without a check-suite id is refused, not trusted ----
     # `(c.get("check_suite") or {}).get("id") == run.get("check_suite_id")` is
     # true when both are missing: a run the API answers without
@@ -734,7 +723,7 @@ def main() -> int:
     # A skipped job on a run that concluded failure was skipped because a `needs`
     # did not pass - there is no `if:` to hunt for - and on a run that concluded
     # success a skip really is a waiver the known-failures file cannot lift. Both
-    # refuse as a defect of the gate's inputs (nothing published), but they send
+    # refuse publication, but they send
     # the operator to different facts.
     api = green_api()
     api.runs[0].update(conclusion="failure")
@@ -747,8 +736,8 @@ def main() -> int:
     check("a skipped job of a run that concluded failure refuses with the `needs` "
           "wording, not the `if:` one",
           any('job "CI ok" was skipped' in d and "needs" in d
-              and "if:" not in d.split("was skipped")[0] for d in result.defects),
-          result.defects)
+              and "if:" not in d.split("was skipped")[0] for d in result.blocked) and not result.defects,
+          (result.blocked, result.defects))
     api = green_api()
     for c in api.checks:
         if c["check_suite"]["id"] == 110 and c["name"] == "CI ok":

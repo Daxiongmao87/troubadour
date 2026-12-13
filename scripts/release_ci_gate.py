@@ -228,7 +228,7 @@ def parse_workflows(spec: str) -> list[str]:
     return [name.strip() for name in spec.split(",") if name.strip()]
 
 
-def _classify_failing(bad: list[dict], workflow: str, run_id: object, url: str,
+def _classify_failing(bad: list[dict], workflow: str,
                       allowances: list[dict], used: set, gate: "Gate"
                       ) -> list[tuple[str, list[dict]]]:
     """Split a run's jobs that did not pass into waived and still blocking.
@@ -268,7 +268,8 @@ def describe(entry: dict, workflow: str, check_name: str) -> str:
 
 
 def evaluate(fetch, repo: str, sha: str, workflows: list[str],
-             allowances: list[dict], workflow_dir: str | None) -> Gate:
+             allowances: list[dict], workflow_dir: str | None,
+             catalog: list[dict] | None = None) -> Gate:
     """One pass over the API: what is green, what is red, what is not known yet.
 
     `workflow_dir` is where the job-coverage expectation lives, and it has no
@@ -310,8 +311,12 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             if held is None or (c.get("id") or 0) > (held.get("id") or 0):
                 newest[key] = c
         checks = list(newest.values())
-        workflows_listed = paged(fetch, f"/repos/{repo}/actions/workflows", {},
-                                 key="workflows")
+        # Freeze the name lookup for this gate invocation only. Never cache
+        # a partial read, and always refresh the run and check conclusions.
+        workflows_listed = [] if catalog is None else catalog
+        if not workflows_listed:
+            workflows_listed.extend(paged(fetch, f"/repos/{repo}/actions/workflows", {},
+                                          key="workflows"))
     except ApiError as exc:
         if exc.retry_after:
             gate.wait_hint = max(gate.wait_hint, exc.retry_after)
@@ -463,14 +468,16 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
         # accepted. The question is asked before that verdict, not only inside a
         # run that concluded `success`. The two gap lists route differently
         # (review round 9): a job that never reported can be answered by a re-run
-        # and stays a blocker of the commit, while a job reported `skipped` is
-        # skipped again on every re-run of the same commit, so it refuses as a
-        # defect of the tag's own inputs with the revert-and-re-tag tail.
+        # and stays a blocker of the commit. A skipped job may have a
+        # failed prerequisite. Only a successful run rules that out.
         gate.defects += job_expectation_problems(workflow_dir, name, run_id)
         never, skipped = job_gaps(workflow_dir, name, run_id, url, jobs, sha,
                                   run.get("conclusion"))
         gate.blocked += never
-        gate.defects += skipped
+        if run.get("conclusion") == "success":
+            gate.defects += skipped
+        else:
+            gate.blocked += skipped
         bad = [c for c in jobs if job_blocking(c)]
         if run.get("conclusion") == "success":
             # The conclusion is the whole pass condition, so what the run did
@@ -482,7 +489,7 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             if not bad:
                 gate.lines.append(f"{clean(name)}: success (run {run_id}, {url})")
                 continue
-            left = _classify_failing(bad, name, run_id, url, allowances, used, gate)
+            left = _classify_failing(bad, name, allowances, used, gate)
             for check_name, failing in left:
                 states = sorted({job_state(c) for c in failing})
                 gate.blocked.append(f'{clean(name)}: job "{check_name}" {", ".join(states)} '
@@ -507,7 +514,7 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             gate.blocked.append(f"{clean(name)}: run {run_id} concluded "
                                 f"{clean(run.get('conclusion'))} ({url}) {said}")
             continue
-        left = _classify_failing(bad, name, run_id, url, allowances, used, gate)
+        left = _classify_failing(bad, name, allowances, used, gate)
         for check_name, failing in left:
             states = sorted({job_state(c) for c in failing})
             gate.blocked.append(f'{clean(name)}: job "{check_name}" {", ".join(states)} '
@@ -556,8 +563,10 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
     absent_deadline = started + absent_minutes * 60.0
     polls = 0
     announced = False
+    catalog = []
     while True:
-        gate = evaluate(fetch, repo, sha, workflows, allowances, workflow_dir=workflow_dir)
+        gate = evaluate(fetch, repo, sha, workflows, allowances, workflow_dir=workflow_dir,
+                        catalog=catalog)
         if gate.blocked or not gate.pending:
             return qualify_unwaited(gate)
         if gate.defects or gate.stale:
@@ -673,10 +682,10 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         """
         print(f"{'BAD INPUT' if label == 'bad input' else label.upper()}: {problem}")
         if os.environ.get("GITHUB_ACTIONS") == "true":
-            print(annotate("error", problem))
+            print(annotate("error", f"{label} {problem}" if label != "bad input" else problem))
         path = os.environ.get("GITHUB_STEP_SUMMARY")
         if path:
-            with open(path, "a") as fh:
+            with open(path, "a", encoding="utf-8") as fh:
                 fh.write(f"\n## {heading}\n\n"
                          f"- **{label}** {md_escape(problem)}; this is a defect of the gate, "
                          f"not a verdict on the commit\n")
@@ -687,29 +696,28 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         if not names:
             return bad_input(f"--workflows {args.workflows!r} names nothing; refusing without "
                              f"a gate")
-        if args.lint_required:
-            # One parser of "which workflow is named X": the dry run resolves its
-            # names through this lookup instead of a shell grep, which had its own
-            # quoting and extension rules and could disagree with the gate.
-            unresolved = [n for n in names if _workflow_file(WORKFLOWS_DIR, n) is None]
-            if unresolved:
-                return bad_input("no workflow in .github/workflows is named "
-                                 + ", ".join(repr(n) for n in unresolved)
-                                 + "; update REQUIRED_WORKFLOWS in release.yml")
-            # A required name is identified by its display name, so a second file
-            # claiming one is a collision the gate would resolve silently - the
-            # newest run of either judging the requirement, the expectation coming
-            # from whichever file sorts first. The dry run refuses it here, where
-            # a pull request can still fix it (review round 9).
-            claims = name_claims(WORKFLOWS_DIR)
-            duplicated = {n: claims.get(n, []) for n in names if len(claims.get(n, [])) > 1}
-            if duplicated:
-                return bad_input("more than one workflow file in .github/workflows is named "
-                                 + "; ".join(f"{n} ({', '.join(files)})"
-                                             for n, files in sorted(duplicated.items()))
-                                 + "; the gate would read whichever it found first, so a "
-                                   "green run of one could stand for the red run of the "
-                                   "other - rename or delete one")
+        # One parser of "which workflow is named X": the dry run resolves its
+        # names through this lookup instead of a shell grep, which had its own
+        # quoting and extension rules and could disagree with the gate.
+        unresolved = [n for n in names if _workflow_file(WORKFLOWS_DIR, n) is None]
+        if unresolved:
+            return bad_input("no workflow in .github/workflows is named "
+                             + ", ".join(repr(n) for n in unresolved)
+                             + "; update REQUIRED_WORKFLOWS in release.yml")
+        # A required name is identified by its display name, so a second file
+        # claiming one is a collision the gate would resolve silently - the
+        # newest run of either judging the requirement, the expectation coming
+        # from whichever file sorts first. The dry run refuses it here, where
+        # a pull request can still fix it (review round 9).
+        claims = name_claims(WORKFLOWS_DIR)
+        duplicated = {n: claims.get(n, []) for n in names if len(claims.get(n, [])) > 1}
+        if duplicated:
+            return bad_input("more than one workflow file in .github/workflows is named "
+                             + "; ".join(f"{n} ({', '.join(files)})"
+                                         for n, files in sorted(duplicated.items()))
+                             + "; the gate would read whichever it found first, so a "
+                               "green run of one could stand for the red run of the "
+                               "other - rename or delete one")
         for name in names:
             print(name)
         return 0
@@ -827,7 +835,7 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         # starts at the verb: composing a full sentence here used to render the
         # same statement three times in the one row an operator reads to learn
         # that the gate itself broke (review round 13).
-        return bad_input(f"failed before it reached a verdict "
+        return bad_input(f"before it reached a verdict "
                          f"({type(exc).__name__}: {exc}); nothing was published "
                          f"(CONTRIBUTING.md, gate defects)", label="the gate failed",
                          heading="Release gate failure")
