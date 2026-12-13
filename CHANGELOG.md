@@ -260,6 +260,10 @@ fix bumps the patch.
   configured and then fail every request with a 500. The test LLM stub
   (`scripts/fake_llm.py`) gets the same switch, since the e2e and browser
   suites talk to it.
+- **Android streaming (#158).** WebView 83 can parse the streaming module.
+  Keep the complete live preview as in #209. The Android resource report
+  compares cold launches, app memory and desktop connections on three
+  emulator images.
 - **Vision `auto` learns when the model cannot see (`#6`):** after an endpoint
   refuses images, the rest of the turn attaches no frame (a second desktop
   action used to attach one, get refused again and fail the turn). A refusal
@@ -292,9 +296,6 @@ fix bumps the patch.
   `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
   the two inert fixture-password findings left in this change's own commit
   history.
-- **Android streaming (#158).** Keep the streaming module readable on WebView
-  83 and preserve the entire live preview as in #209. The Android resource report compares cold launches, app memory and
-  desktop connections on three emulator images.
 
 ### Documentation
 - Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard
