@@ -236,8 +236,11 @@ def main() -> int:
                                   "      - .github/actions/release-build/**\n",
                                   "      - scripts/release_artifacts.py\n",
                                   "  workflow_dispatch:\n")))
+    gate_executed = "\n".join(
+        "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("#"))
+        for block in run_blocks(gate))
     check("the tag release still checks main, CI and the checksums GitHub holds",
-          "git merge-base --is-ancestor" in gate and "scripts/release_ci_gate.py" in gate
+          "git merge-base --is-ancestor" in gate_executed and "scripts/release_ci_gate.py" in gate_executed
           and "gh release download" in release and "--draft --verify-tag" in release)
     # Round 13: the tag is a mutable ref. The gate audits one SHA (steps.main),
     # but `gh release create "$GITHUB_REF_NAME"` resolved the name again at
@@ -265,9 +268,6 @@ def main() -> int:
     # Round 13: the notes value comes from CHANGELOG.md, so a fixed heredoc
     # delimiter could occur inside it - GitHub's guidance is a delimiter that
     # cannot appear on a line of the value, i.e. a runtime-unique one.
-    gate_executed = "\n".join(
-        "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("#"))
-        for block in run_blocks(gate))
     check("the notes output uses a runtime-unique delimiter, not a fixed one",
           "notes<<$delim" in gate_executed and 'echo "$delim"' in gate_executed
           and "notes<<GATE_NOTES" not in text
@@ -339,7 +339,7 @@ def main() -> int:
     # the only one that builds, wired to the gate across the job boundary
     # (review round 13).
     check("the gate job runs the gate and builds or publishes nothing itself",
-          "python3 scripts/release_ci_gate.py" in gate
+          "python3 scripts/release_ci_gate.py" in gate_executed
           and "release-build" not in gate and "gh release" not in gate,
           "a build or publish step in the gate job would run before the audit")
     check("and the publish job is the only one that builds, waiting on the gate "
@@ -348,8 +348,8 @@ def main() -> int:
           and "needs: gate" in release and "needs: gate" not in gate,
           "the dry run builds too, on its own pull-request path")
     check("the gate is asked about the tagged commit, not about the branch head",
-          '--sha "$COMMIT"' in gate and "--sha HEAD" not in text
-          and "$GITHUB_SHA" not in text, "--sha" in gate)
+          '--sha "$COMMIT"' in gate_executed and "--sha HEAD" not in text
+          and "$GITHUB_SHA" not in text, "--sha" in gate_executed)
     check("the known-failures file it honours is the tagged commit's own copy",
           "github.workspace }}/.github/release-known-failures.json" in gate)
     # The gate reads GITHUB_TOKEN, then GH_TOKEN (scripts/release_ci_gate.py, main()).
