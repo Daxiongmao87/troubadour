@@ -94,6 +94,22 @@ omits tags, stderr and any missing duration. No filename enters the command.
 Each inspection reads the upload and its base64 representation into memory.
 An older sandbox without FFprobe reports that the tool is unavailable.
 
+The `audio.transcribe` tool uses the same posted-file check and stdin
+transport. It follows write approval policy because the transcript returns
+to the configured model. FFmpeg decodes the first audio track to 16 kHz
+mono PCM. The CPU worker processes consecutive blocks through sherpa-onnx
+2.0.4 and [Moonshine Tiny English](https://huggingface.co/UsefulSensors/moonshine-tiny).
+The model's MIT license is installed at `/opt/troubadour-speech/model/LICENSE`.
+Image builds verify the k2-fsa archive checksum and install only the model
+files and license. Wheel hashes cover CPython 3.11 Linux amd64 and arm64.
+Rebuild the sandbox image to add this tool to an existing installation.
+
+One worker per account acquires a nonblocking file lock in the container's
+writable layer. The existing sandbox CPU and memory settings and command
+timeout apply. Long recordings may fail. Rejected requests are not queued.
+Digital silence yields no transcript. There is no voice activity detector,
+speaker separation, language detection or song recognition.
+
 ## The sandbox
 
 Each account has a single container `troubadour-<user id>` built from

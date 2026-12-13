@@ -226,7 +226,7 @@
    "from": "J03-V08",
    "to": "J03-V02",
    "trigger": "send with an image or recorded attachment",
-   "expected_before_capture": "image preview opens in a lightbox and Esc closes it. Recorded attachments retain sandbox references with or without typed instructions.",
+   "expected_before_capture": "image preview opens in a lightbox and Esc closes it. Recorded attachments retain sandbox references with or without typed instructions. English transcription returns untrusted text and preserves the recording.",
    "oracle": [
     "structural",
     "pixel"

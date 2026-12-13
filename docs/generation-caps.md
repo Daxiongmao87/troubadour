@@ -99,6 +99,8 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 | `TROUBADOUR_SANDBOX_MEMORY`, `TROUBADOUR_SANDBOX_CPUS`, `TROUBADOUR_SANDBOX_PIDS`, `TROUBADOUR_SANDBOX_CPU_SHARES` | none | opt-in | An operator with a shared host sets them; the product imposes none. |
 | `TROUBADOUR_SANDBOX_RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB` | 0 | opt-in | Admission checks an operator turns on for their host. |
 | `TROUBADOUR_SANDBOX_IDLE_S` | 1800 | cadence | Used only in `elastic` mode (the owner's choice to stop idle containers); `always-on` ignores it. |
+| Speech worker lock | 1 per sandbox | technical | #160 requires bounded concurrency. Moonshine peak RSS reached 296 MiB per worker. Median latency increased from 4.31 to 5.58 seconds with two workers on the six-clip CPU probe in #247. Busy calls return an explicit error. |
+| Speech `BLOCK` | 16 s plus up to 1 s lookahead | cadence | The longest English sample in #247 ran just under 17 s. Keep that sample together, stream longer input in consecutive blocks and include the final partial block. |
 | `TROUBADOUR_MAX_UPLOAD_MB` | 0 | opt-in | No cap unless the operator sets one. |
 | `TROUBADOUR_IMAGE_TURNS` | 0 | opt-in | 0 sends every picture-bearing turn. |
 | `TROUBADOUR_LLM_TIMEOUT_S` | 0 | opt-in | 0 waits for the model; Stop ends the call. |

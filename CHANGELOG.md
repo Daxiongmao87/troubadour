@@ -10,6 +10,8 @@ fix bumps the patch.
 - **Recorded attachments (#161).** Include a sandbox file reference on
   audio-only and mixed turns and provide built-in audio guidance.
   Inspect posted audio tracks with FFprobe in the sandbox. Minor.
+  Transcribe English speech locally with Moonshine Tiny in the updated
+  sandbox image. The configured model receives the transcript. Minor.
 
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
