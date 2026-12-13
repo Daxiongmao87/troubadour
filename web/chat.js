@@ -172,6 +172,8 @@ function drawChat(root) {
      engine's queue is refetched below and owns the rest. */
   state.queued = state.queued.filter((e) => e.sending || e.failed || e.offline);
   const qcid = state.chatId;
+  const reply = state.replyTarget;
+  state.replyTarget = null;
   const evidenceSeq = state.evidenceSeq;
   state.evidenceSeq = null;
   Promise.all([fetchEvents(),
@@ -188,7 +190,10 @@ function drawChat(root) {
         try { sessionStorage.removeItem('tb-cs-' + qcid); } catch (e) { /* ignore */ }
       }
       renderChat(() => {
-        const target = evidenceSeq && inner.querySelector(`[data-event-seq="${evidenceSeq}"]`);
+        const replySeq = reply?.chatId === qcid && state.events.find(
+          e => e.chat_id === qcid && e.id === reply.eventId && e.type === 'assistant_message')?.seq;
+        const seq = replySeq || evidenceSeq;
+        const target = seq && inner.querySelector(`[data-event-seq="${seq}"]`);
         if (target) {
           target.scrollIntoView({ block: 'center' });
           target.tabIndex = -1;

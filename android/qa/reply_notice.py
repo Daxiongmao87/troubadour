@@ -83,7 +83,9 @@ def run(harness) -> None:
     time.sleep(2)
     run_job(harness["adb"], harness["pkg"])
     titles = notif_titles(harness["adb"])
-    edge("E28", titles.count(REPLY_TITLE) == 1, f"titles={titles}")
+    dump = harness["adb"]("shell", "dumpsys", "notification", "--noredact")
+    private = "Open Troubadour to read your reply." in dump and "Lima." not in dump
+    edge("E28", titles.count(REPLY_TITLE) == 1 and private, f"private={private} titles={titles}")
     harness["adb"]("shell", "cmd", "statusbar", "expand-notifications")
     time.sleep(2)
     harness["shot"]("E28_reply_notification")

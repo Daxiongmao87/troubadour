@@ -38,6 +38,7 @@ import java.util.Set;
 final class Notify {
     static final String PREFS = "notify";
     static final String COOKIE = "cookie";
+    private static final String AFTER_ID = "after_id";
     private static final String SINCE = "since";
     private static final String TOLD_SIGNIN = "told_signin";
     private static final String PREFS_JSON = "prefs_json";
@@ -161,11 +162,19 @@ final class Notify {
             Log.i(TAG, "check: no session saved yet (the app saves it when it is paused)");
             return;
         }
+        while (checkPage(c, server, cookie, p)) {
+            // Continue from the last committed delivery time and row ID.
+        }
+    }
+
+    private static boolean checkPage(Context c, String server, String cookie, SharedPreferences p) {
+        if (!server.equals(Instance.server(c)) || !cookie.equals(p.getString(COOKIE, null))) return false;
         double since = Double.longBitsToDouble(p.getLong(SINCE, 0L));
+        long afterId = p.getLong(AFTER_ID, 0L);
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(server
-                    + "/api/notifications?since=" + since).openConnection();
+                    + "/api/notifications?since=" + since + "&after_id=" + afterId).openConnection();
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Cookie", cookie);
@@ -177,70 +186,90 @@ final class Notify {
                             c.getString(R.string.signin_body), "chat", CH_FAILURES);
                     p.edit().putBoolean(TOLD_SIGNIN, true).apply();
                 }
-                return;
+                return false;
             }
-            if (code != 200) return;
+            if (code != 200) return false;
             JSONObject d;
             try (InputStream in = conn.getInputStream()) {
                 d = new JSONObject(Instance.readAll(in));
             }
-            p.edit().putLong(SINCE, Double.doubleToLongBits(d.getDouble("now")))
-                    .putBoolean(TOLD_SIGNIN, false).apply();
-            if (d.optBoolean("muted", false)) return;
-            JSONArray rawItems = d.getJSONArray("items");
-            JSONArray items = new JSONArray();
-            Set<String> seen = new HashSet<>();
-            for (int i = 0; i < rawItems.length(); i++) {
-                JSONObject it = rawItems.getJSONObject(i);
-                String cat = it.optString("category", "");
-                if (!isAllowedLocally(p, cat)) continue;
-                String target = it.optString("target", "");
-                if (target.isEmpty()) target = it.optString("view", "chat");
-                String key = cat + "\0" + it.optString("title", "") + "\0" + target;
-                if (!seen.add(key)) continue;
-                items.put(it);
+            if (!server.equals(Instance.server(c)) || !cookie.equals(p.getString(COOKIE, null))) return false;
+            boolean more = d.optBoolean("more", false);
+            double next = more ? d.getDouble("next_since") : d.getDouble("now");
+            long nextId = more ? d.getLong("after_id") : 0;
+            if (more && !(next > since || (next == since && nextId > afterId))) {
+                throw new IllegalStateException("notification cursor did not advance");
             }
-            Log.i(TAG, "check: " + items.length() + " new, app in front: " + MainActivity.foreground);
-            if (items.length() == 0 || MainActivity.foreground) return;
-            if (items.length() > MAX_SINGLE) {
-                String summaryTarget = "chat";
-                String firstView = items.getJSONObject(0).optString("view", "chat");
-                String firstChannel = normalizeChannel(
-                        items.getJSONObject(0).optString("channel_id", CH_FEED_ITEMS));
-                boolean sameView = true;
-                boolean sameChannel = true;
-                for (int i = 1; i < items.length(); i++) {
-                    JSONObject it = items.getJSONObject(i);
-                    if (!firstView.equals(it.optString("view", "chat"))) sameView = false;
-                    if (!firstChannel.equals(normalizeChannel(
-                            it.optString("channel_id", CH_FEED_ITEMS)))) sameChannel = false;
-                }
-                if (sameView && !firstView.isEmpty()) summaryTarget = firstView;
-                String summaryChannel = sameChannel ? firstChannel : CH_FEED_ITEMS;
-                post(c, 2, c.getString(R.string.more_title, items.length()),
-                        c.getString(R.string.more_body), summaryTarget, summaryChannel);
-                return;
-            }
-            for (int i = 0; i < items.length(); i++) {
-                JSONObject it = items.getJSONObject(i);
-                String target = it.optString("target", "");
-                if (target.isEmpty()) target = it.optString("view", "chat");
-                String channelId = normalizeChannel(it.optString("channel_id", CH_FEED_ITEMS));
-                post(c, 100 + it.getInt("id"), it.getString("title"),
-                        it.optString("body", ""), target, channelId);
-            }
+            if (!d.optBoolean("muted", false)) deliver(c, p, d);
+            if (!server.equals(Instance.server(c)) || !cookie.equals(p.getString(COOKIE, null))) return false;
+            boolean saved = p.edit().putLong(SINCE, Double.doubleToLongBits(next))
+                    .putLong(AFTER_ID, nextId).putBoolean(TOLD_SIGNIN, false).commit();
+            return saved && more;
         } catch (Exception e) {
             /* offline or the server is down: the next run tries again */
             Log.i(TAG, "check failed: " + e);
+            return false;
         } finally {
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static void deliver(Context c, SharedPreferences p, JSONObject d) throws Exception {
+        JSONArray rawItems = d.getJSONArray("items");
+        JSONArray items = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < rawItems.length(); i++) {
+            JSONObject it = rawItems.getJSONObject(i);
+            String cat = it.optString("category", "");
+            if (!isAllowedLocally(p, cat)) continue;
+            String target = it.optString("target", "");
+            if (target.isEmpty()) target = it.optString("view", "chat");
+            String key = cat + "\0" + it.optString("title", "") + "\0" + target;
+            if (!seen.add(key)) continue;
+            // The server already filtered read replies using this chat's
+            // acknowledged sequence. A foreground app may show another chat.
+            if ("chat_reply".equals(cat) && target.matches("chat/[0-9]+/[0-9]+")) {
+                post(c, 100 + it.getInt("id"), it.getString("title"),
+                        c.getString(R.string.reply_body), target, CH_CHAT_REPLY);
+            } else if (!MainActivity.foreground) {
+                items.put(it);
+            }
+        }
+        Log.i(TAG, "check: " + items.length() + " new, app in front: " + MainActivity.foreground);
+        if (items.length() == 0) return;
+        if (items.length() > MAX_SINGLE) {
+            String summaryTarget = "chat";
+            String firstView = items.getJSONObject(0).optString("view", "chat");
+            String firstChannel = normalizeChannel(
+                    items.getJSONObject(0).optString("channel_id", CH_FEED_ITEMS));
+            boolean sameView = true;
+            boolean sameChannel = true;
+            for (int i = 1; i < items.length(); i++) {
+                JSONObject it = items.getJSONObject(i);
+                if (!firstView.equals(it.optString("view", "chat"))) sameView = false;
+                if (!firstChannel.equals(normalizeChannel(
+                        it.optString("channel_id", CH_FEED_ITEMS)))) sameChannel = false;
+            }
+            if (sameView && !firstView.isEmpty()) summaryTarget = firstView;
+            String summaryChannel = sameChannel ? firstChannel : CH_FEED_ITEMS;
+            post(c, 2, c.getString(R.string.more_title, items.length()),
+                    c.getString(R.string.more_body), summaryTarget, summaryChannel);
+            return;
+        }
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.getJSONObject(i);
+            String target = it.optString("target", "");
+            if (target.isEmpty()) target = it.optString("view", "chat");
+            String channelId = normalizeChannel(it.optString("channel_id", CH_FEED_ITEMS));
+            post(c, 100 + it.getInt("id"), it.getString("title"),
+                    it.optString("body", ""), target, channelId);
         }
     }
 
     private static void post(Context c, int id, String title, String body,
                              String view, String channelId) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        if (nm == null) return;
+        if (nm == null) throw new IllegalStateException("Notification service unavailable");
         ensureChannels(c);
         String ch = normalizeChannel(channelId);
         Intent open = new Intent(c, MainActivity.class)
@@ -254,6 +283,7 @@ final class Notify {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .build());

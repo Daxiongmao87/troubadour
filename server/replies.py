@@ -45,9 +45,8 @@ REPLY_NOTICE_TITLE = "Reply ready"
 
 A fixed word, deliberately:
 
-* it carries no reply text of its own -- the body is the reply's first words and
-  the chat itself is one tap away, so a lock screen shows a preview, not a
-  message someone might not want read over their shoulder;
+* it carries no reply text of its own -- the notification API also substitutes
+  a generic body to keep the reply off the lock screen;
 * it makes our rows findable by one equality test, so "is this row a reply
   notice?" never depends on parsing prose (:func:`is_reply_notice`).
 
@@ -150,7 +149,7 @@ def notice_target(chat_id: int, event_id: int) -> str:
     """The deep link, and therefore the per-turn half of Android's dedup key.
 
     ``chat/<chat id>/<global event id>``: ``parseDeepLink`` (``web/android.js``)
-    reads ``chat`` plus the id and ignores the rest, so a tap opens exactly the
+    uses both chat and event IDs, so a tap opens exactly the
     right chat -- asserted against the shipped parser by
     ``tests/test_reply_notifications.py`` -- and the trailing element keeps two
     turns of one chat from sharing a key. That is the requirement "distinct turns

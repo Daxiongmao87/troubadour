@@ -358,8 +358,8 @@ def test_turn(store, uid: int, sess) -> None:
               and it["target"] == f"chat/{chat['id']}/{final['id']}"
               and it.get("ref_id") == final["id"],
               str([it.get("target"), it.get("ref_id"), final["id"]]))
-        check("the notice previews the reply",
-              it["body"] == "Lima.", str(it.get("body")))
+        check("the alert hides the reply",
+              it["body"] == "Open Troubadour to read your reply.", str(it.get("body")))
         check("one notice carries one chat_reply channel",
               it["channel_id"] == "tb_chat_reply", str(it.get("channel_id")))
         check("a reply notice never becomes a Feed item (#40/#61)",
@@ -388,6 +388,19 @@ def test_turn(store, uid: int, sess) -> None:
         check("two turns of one chat are two notifications, not one",
               len(got) == 2 and len({it["target"] for it in got}) == 2,
               str([it.get("ref_id") for it in got])[:120])
+        # Tie the delivery timestamps, then walk across the boundary.
+        tied = time.time() - 0.01
+        store._conn.execute("UPDATE feed_items SET deliver_at=? WHERE chat_id=? AND user_id=?",
+                            (tied, chat["id"], uid))
+        store._conn.commit()
+        page = sess.get(f"{BASE}/api/notifications", params={
+            "since": cursor, "after_id": 0, "limit": 1}, timeout=10).json()
+        check("cursor stops before the next tied row",
+              page.get("more") and page["next_since"] == tied and page["after_id"] == got[0]["id"])
+        page2 = sess.get(f"{BASE}/api/notifications", params={
+            "since": page["next_since"], "after_id": page["after_id"], "limit": 1}, timeout=10).json()
+        check("tied page resumes without repeating the first turn",
+              not page2["more"] and [x["target"] for x in page2["items"]] == [got[1]["target"]])
     guarded("turn: distinct turns of one chat both arrive", second_turn_same_chat)
 
     def tool_turn_not_double() -> None:
@@ -589,8 +602,8 @@ def test_deeplink_parser() -> None:
               proc.stderr.strip()[:160])
         return
     got = [json.loads(line) for line in proc.stdout.split() if line.strip()]
-    check("chat/<id>/<event id> opens that chat (the suffix is ignored)",
-          got[0] == {"view": "chat", "chatId": 12}, str(got[0]))
+    check("chat/<id>/<event id> addresses the exact reply",
+          got[0] == {"view": "chat", "chatId": 12, "eventId": 3456}, str(got[0]))
     check("the plain form still works",
           got[1] == {"view": "chat", "chatId": 12}, str(got[1]))
     # the trailing element is not a chat id, so a zero there changes nothing:
