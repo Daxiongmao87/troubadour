@@ -404,8 +404,10 @@ def worker_cycle_context(store, row: dict) -> str:
     cyc = store.cycle_latest(row["id"])
     if cyc is None:
         return ""
+    accepted = {t["key"] for t in cyc["todos"] if t["state"] == "accepted"}
     actionable = [t for t in cyc["todos"]
-                  if t["state"] in ("ready", "queued", "in_progress", "remediation")]
+                  if t["state"] in ("ready", "queued", "in_progress", "remediation")
+                  and accepted.issuperset(t["dependencies"])]
     if not actionable:
         return ""
     lines = [

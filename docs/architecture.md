@@ -172,7 +172,10 @@ account.
     response, reread the criteria and evidence before trying again. The
     task check, validation batch and transition share one write transaction.
     A failed manager check stays visible even when it prevents acceptance.
-    The engine enforces
+    Revising an accepted task's criteria or validation plan reopens the task
+    and its dependents. Active descendants wait for their inputs again.
+    Manager acceptance of the last missing input refreshes the child revision.
+    Independent tasks keep their evidence and state. The engine enforces
     anti-downgrade (failed/blocked checks cannot silently become N/A),
     stakeholder-origin criteria immutability, criteria-revision stale evidence
     invalidation, cascading downstream reopen on integration changes, per-TODO

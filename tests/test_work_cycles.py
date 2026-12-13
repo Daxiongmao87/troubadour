@@ -527,7 +527,65 @@ def main():
           n_rec == 1 and r_cyc2["todos"][0]["state"] == "ready",
           f"n={n_rec} state={r_cyc2['todos'][0]['state']}")
 
-    # 21. Owner scoping sanity: Bob cannot access Alice's cycle via project_get_for
+    # 21. An accepted input changes while a child is running. A sibling is unrelated.
+    fork = store.project_add(u1["id"], "Replanning", "Review inputs", time.time(),
+                             manager_chat_id=mgr_chat)
+    wce.plan_cycle(store, fork, scope="Graph", todos=[
+        {"key": key, "title": key, "assignment": "Implement " + key,
+         "depends_on": deps, "validation_plan": sw_plan,
+         "acceptance_criteria": [{"origin": "agent", "text": "Works as planned"}]}
+        for key, deps in (("root", []), ("child", ["root"]), ("leaf", ["child"]), ("other", []))
+    ])
+
+    def graph():
+        return {t["key"]: t for t in store.cycle_latest(fork["id"])["todos"]}
+
+    def finish(key):
+        ok, msg = wce.worker_report_todo(
+            store, eng, fork, key, deliverable_ref="git:verified",
+            validations=_passing_vals(sw_plan, state="git:verified"))
+        assert ok, msg
+        ok, msg = wce.manager_review_todo(store, eng, fork, mgr_chat, key, "accept")
+        assert ok, msg
+
+    finish("root")
+    finish("other")
+    finish("child")
+    store.todo_transition(graph()["leaf"]["id"], "in_progress")
+    prior = graph()
+    store.todo_revise(prior["root"]["id"], rationale="confirm existing checks", validation_plan=sw_plan)
+    check("repeating the plan alone preserves acceptance and downstream work",
+          graph()["root"]["state"] == "accepted" and graph()["leaf"] == prior["leaf"])
+    prior = graph()
+    store.todo_revise(prior["root"]["id"], rationale="require updated output format",
+                      acceptance_criteria=[{"origin": "agent", "text": "Supply new format"}],
+                      validation_plan=sw_plan)
+    changed = graph()
+    check("revising an accepted task invalidates it even if its validation plan is repeated",
+          changed["root"]["state"] == "remediation" and
+          all(v["status"] == "stale" for v in changed["root"]["validations"]))
+    check("only affected descendants lose readiness and acceptance",
+          changed["child"]["state"] == "remediation" and changed["leaf"]["state"] == "pending"
+          and changed["other"] == prior["other"])
+    ctx = wce.worker_cycle_context(store, fork)
+    check("worker receives only unblocked work", "- root [" in ctx and "- child [" not in ctx
+          and "- leaf [" not in ctx)
+    ok, _ = wce.worker_report_todo(store, eng, fork, "leaf",
+                                   expected_revision=wce.task_revision(prior["leaf"]))
+    check("old running child cannot submit after upstream revision", not ok and graph() == changed)
+    ok, _ = wce.worker_report_todo(store, eng, fork, "child",
+                                   expected_revision=wce.task_revision(changed["child"]))
+    check("current token cannot bypass an unaccepted dependency", not ok and graph() == changed)
+    if changed["root"]["state"] == "remediation":
+        wce.reconcile_on_boot(store)
+        check("restart preserves completed sibling and dependency wait", graph() == changed)
+        finish("root")
+        check("reaccepted input refreshes child token", graph()["child"] != changed["child"])
+        finish("child")
+        check("only the final dependency unlocks the leaf", graph()["leaf"]["state"] == "ready"
+              and graph()["other"] == prior["other"])
+
+    # 22. Owner scoping
     check("owner scoping blocks foreign user from Alice's project",
           store.project_get_for(u2["id"], proj["id"]) is None)
 
