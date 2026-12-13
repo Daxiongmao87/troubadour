@@ -410,9 +410,9 @@ class NodeBroker:
             conn = self._conns.get(node_id)
             if conn is None:
                 raise NodeError(f"remote node {node['name']!r} is offline")
+            ws = conn["ws"]
             if conn.get("draining"):
                 raise NodeError("Node updating")
-            ws = conn["ws"]
             req_id = uuid.uuid4().hex
             fut: concurrent.futures.Future = concurrent.futures.Future()
             self._pending[req_id] = {"node_id": node_id, "future": fut, "chunks": []}
