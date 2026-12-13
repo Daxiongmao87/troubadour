@@ -173,6 +173,12 @@ def run(tmp):
             assert child.poll() is None
             rejects(update)
             wait_for(lambda: (status()['release'] or {}).get('target') == target)
+            from server.node_broker import NodeError
+            with patch.object(node_broker, 'request_release', side_effect=NodeError('private diagnostic')):
+                denied = install(target)
+                assert denied.status_code == 409
+                assert 'private diagnostic' not in denied.text
+            print('PASS broker diagnostics stay out of owner responses')
             assert install('stale').status_code == 409
             node_broker.reserve_node(uid, node_id, 'project')
             assert install(target).status_code == 409

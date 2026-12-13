@@ -145,8 +145,9 @@ def install_node_release(node_id: int, body: dict, request: Request):
         if not isinstance(target, str):
             raise NodeError("Missing release digest")
         node_broker.request_release(uid, node_id, target)
-    except NodeError as exc:
-        return JSONResponse({"detail": str(exc)}, status_code=409)
+    except NodeError:
+        return JSONResponse({"detail": "Update unavailable. Check that the device is online, "
+                                       "idle and still offering this release."}, status_code=409)
     store.node_audit_add(uid, node_id, "node.release", "admin", True, "requested")
     return node_broker.node_status(node)
 
