@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "android" / "qa"))
-from browser_tap import tap_point  # noqa: E402
+from browser_tap import setup_ready, tap_point  # noqa: E402
 
 
 def check(label, value):
@@ -27,3 +27,10 @@ check("reject toolbar coordinates", tap_point(link, area, root) is None)
 link.set("bounds", "[0,0][0,0]")
 check("reject hidden links", tap_point(link, area, root) is None)
 check("a tab never blocks itself", tap_point(goal, area, root) == (541, 2268))
+
+pkg = "org.troubadour.app"
+check("launcher cannot receive setup input",
+      not setup_ready(pkg, "com.android.launcher3/.Launcher", lambda: True))
+check("exact package only", not setup_ready(pkg, pkg + ".other/.MainActivity", lambda: True))
+check("wait for the address field", not setup_ready(pkg, pkg + "/.MainActivity", lambda: False))
+check("foreground setup ready", setup_ready(pkg, pkg + "/.MainActivity", lambda: True))

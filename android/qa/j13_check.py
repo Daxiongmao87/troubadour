@@ -31,7 +31,7 @@ from urllib.parse import quote
 
 import reply_notice
 from cdp import Page
-from browser_tap import center, tap_point
+from browser_tap import center, setup_ready, tap_point
 
 REPO = Path(__file__).resolve().parents[2]
 APKDIR = Path(sys.argv[1]).resolve()
@@ -279,12 +279,13 @@ def main() -> int:
             adb("shell", "am", "force-stop", PKG)
             adb("shell", "pm", "clear", PKG)
             adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
-            launch()
+            result = adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
+            if not wait(lambda: setup_ready(PKG, resumed(), on_setup)):
+                raise AssertionError(f"setup unavailable, foreground={resumed()}, launch={result}")
 
         def signed_in():
             """First launch -> set up against server A -> signed in."""
             reset_app()
-            assert wait(on_setup), "the app did not open on the setup screen"
             assert connect_http(A), "could not connect to server A from setup"
             page = cdp()
             assert sign_in(page, env), "could not sign in"

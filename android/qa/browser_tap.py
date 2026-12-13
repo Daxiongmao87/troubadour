@@ -21,3 +21,8 @@ def tap_point(target, area, root):
             if left <= x < right and top <= y < bottom:
                 return None
     return x, y
+
+
+def setup_ready(package, activity, on_setup):
+    """Never send setup input to the launcher or another package."""
+    return activity.startswith(package + "/") and on_setup()
