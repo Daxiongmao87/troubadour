@@ -57,6 +57,12 @@ network except the calls you configure.
   user setup: indexes the canonical docs on disk with targeted section lookup
   (`docs.lookup`), source line anchors, untrusted-reference framing, and live
   runtime capability inspection.
+- **Reporting a Troubadour issue.** If your agent notices a problem, it can
+  check the [public tracker](https://github.com/Daxiongmao87/troubadour/issues)
+  for open and closed reports. It should tell you if it cannot check. You
+  can decline or ask for a draft. Check the text and link for private details
+  before opening GitHub. Only you submit the issue. Follow the
+  [private reporting policy](SECURITY.md) for suspected vulnerabilities.
 - **Web search built in.** The assistant searches the web and reads pages with
   its own `web.search` and `web.read` tools, and the *Feed* researches what is
   new in your interests, every post citing its source. It runs inside Troubadour

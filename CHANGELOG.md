@@ -77,6 +77,8 @@ fix bumps the patch.
   no longer reuse one), allocates it under a lock, and refuses to publish an APK over one a
   newer build already published (`tests/test_android_version.py`). Codes still start from the
   minutes since the epoch, so installed apps keep updating. Patch.
+- **Issue drafts (#44).** Agents can offer to draft a sanitized issue for
+  your review. You decide whether to file it on GitHub. Minor.
 - **Verified release files (troubadour-ops `#7`):** the *Release* workflow now publishes, beside
   the notes, a source archive built from the tagged commit, a CycloneDX SBOM of what a server
   installs, SLSA provenance and `SHA256SUMS` (`scripts/release_artifacts.py`,
