@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import socket
 import stat
 import subprocess
 import sys
@@ -51,17 +50,37 @@ def run(tmp):
     from server.deps import store
     from server import node_packages
 
-    listener = socket.socket()
-    listener.bind(('0.0.0.0', 0))
-    url = f'https://127.0.0.1:{listener.getsockname()[1]}'
-    server = uvicorn.Server(uvicorn.Config(app, lifespan='off', log_level='error',
-                                           ssl_keyfile=str(tls), ssl_certfile=str(cert)))
-    thread = threading.Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
+    async def fixture(scope, receive, send):
+        # Trust only the transport peer. Never expose the test account or
+        # enrollment API to other machines, even behind a forwarding proxy.
+        if (scope.get('client') or (None,))[0] != '127.0.0.1':
+            if scope['type'] == 'websocket':
+                await send({'type': 'websocket.close', 'code': 1008})
+            else:
+                await send({'type': 'http.response.start', 'status': 403, 'headers': []})
+                await send({'type': 'http.response.body', 'body': b''})
+            return
+        await app(scope, receive, send)
+
+    server = uvicorn.Server(uvicorn.Config(
+        fixture, host='0.0.0.0', port=0, proxy_headers=False, lifespan='off',
+        log_level='error', ssl_keyfile=str(tls), ssl_certfile=str(cert)))
+    thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
         while thread.is_alive() and not server.started:
             time.sleep(.05)
         assert server.started
+        url = f'https://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}'
+        import asyncio
+        responses = []
+        async def capture(message):
+            responses.append(message)
+        for kind in ('http', 'websocket'):
+            asyncio.run(fixture({'client': ('192.0.2.1', 1), 'type': kind,
+                                 'headers': [(b'x-forwarded-for', b'127.0.0.1')]}, None, capture))
+        assert responses[0]['status'] == 403 and responses[-1]['type'] == 'websocket.close'
+        print('PASS nonlocal HTTP and WebSocket peers denied despite forwarded headers')
         os_name, arch = detect_os_arch()
         platform = os_name + '-' + arch
         uid = store.create_user("test@example.org", os.urandom(16).hex())
@@ -167,7 +186,6 @@ def run(tmp):
     finally:
         server.should_exit = True
         thread.join()
-        listener.close()
 
 
 if __name__ == '__main__':
