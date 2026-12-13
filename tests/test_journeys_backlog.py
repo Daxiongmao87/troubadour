@@ -261,6 +261,14 @@ def seed_main(store, uid, main_chat):
         "deliverable_state": "git:audit-rev2", "objection": None, "objection_resolved": True,
     }, "submitted")
 
+    live = store.project_add(uid, "Live graph", "Inspect active tasks", now + 3600)
+    active = store.cycle_create(live["id"], stakeholder_request="Check graph", scope="Preview",
+                                todos=[{"key": k, "title": k, "assignment": "Inspect " + k,
+                                        "acceptance_criteria": [{"origin": "agent", "text": "Check output"}],
+                                        "validation_plan": _vp()} for k in ("Build", "Publish", "Verify")])
+    store.todo_transition(active["todos"][1]["id"], "blocked", blocked_reason="Awaiting approval")
+    seed_main.live_id = live["id"]
+    seed_main.build_id = active["todos"][0]["id"]
     seed_main.att_img_id = att_img["id"]
     seed_main.att_html_id = att_html["id"]
     seed_main.other_att_id = other_att["id"]
@@ -720,6 +728,9 @@ def j07_e10(ctx):
 
 @edge("J07-E11", vps=("d", "m"))
 def j07_e11(ctx):
+    # The app reconciles running tasks on boot, so start work after startup.
+    if ctx.env.store.todo_get(seed_main.build_id)["state"] == "ready":
+        ctx.env.store.todo_transition(seed_main.build_id, "in_progress")
     pg = ctx.page(dark=(ctx.vp == "m"))
     go(ctx, pg, "projects")
     row = pg.locator(f'.list-item[data-id="{seed_main.proj_id}"]')
@@ -735,8 +746,16 @@ def j07_e11(ctx):
     ctx.shot(pg)
     dlg.get_by_role("button", name="Close work cycle").click()
     dlg_low = dlg_txt.lower()
+    pg.locator(f'.list-item[data-id="{seed_main.live_id}"] .proj-cycle-btn').click()
+    dlg.locator(".cycle-todo").first.wait_for()
+    states = {card.locator(".cycle-todo__key").inner_text(): card.locator(".cycle-todo__state").inner_text()
+              for card in dlg.locator(".cycle-todo").all()}
+    ctx.shot(pg, "active")
     ok = (
-        "Implemented 2/2" in strip_txt
+        states == {"Build": "In progress", "Publish": "Blocked", "Verify": "Ready"}
+        and "Awaiting approval" in dlg.inner_text()
+        and pg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
+        and "Implemented 2/2" in strip_txt
         and "Manager accepted 2/2" in strip_txt
         and "Parse telemetry stream" in dlg_txt
         and "n/a reason:" in dlg_low
@@ -746,7 +765,7 @@ def j07_e11(ctx):
         and "T1 · project worker → analyst" in dlg_txt and "Separate schema review" in dlg_txt
         and ov
     )
-    return ok, f"ov={ov} strip={strip_txt[:80]}"
+    return ok, f"states={states} ov={ov}"
 
 
 # --- J08: Sandbox resource limits & isolated project desktop sessions --------

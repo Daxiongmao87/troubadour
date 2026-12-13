@@ -420,6 +420,13 @@ alone does not start a sandbox or keep one alive.
     response, reread the criteria and evidence before trying again. The
     task check, validation batch and transition share one write transaction.
     A failed manager check stays visible even when it prevents acceptance.
+    When an accepted artifact changes in an active or remediation cycle,
+    the manager reports a new immutable `deliverable_ref` with action
+    `revise`, the task's `expected_revision`, `todo_key` and a rationale.
+    A different reference records both versions in the plan history and
+    reopens the task and dependent work. Unrelated branches keep their
+    evidence. Repeating the current reference alone leaves the plan alone.
+    File edits under an unchanged reference cannot be detected this way.
     A manager uses `project.cycle` action `replan` with the **top-level**
     `expected_revision` from status and a rationale. Include new keyed tasks
     with the same fields as the original plan in `todos`. For an existing

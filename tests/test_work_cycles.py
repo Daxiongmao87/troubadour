@@ -585,6 +585,35 @@ def main():
         check("only the final dependency unlocks the leaf", graph()["leaf"]["state"] == "ready"
               and graph()["other"] == prior["other"])
 
+    # The manager observes a new immutable reference without changing the plan.
+    snapshot = graph()
+    token = wce.task_revision(snapshot["root"])
+
+    def replace(ref, revision=token, chat=mgr_chat, engine=eng):
+        return work_cycle_tools.execute("project.cycle", u1["id"], {
+            "project_id": fork["id"], "action": "revise", "todo_key": "root",
+            "rationale": "Upstream release rebuilt", "deliverable_ref": ref,
+            "expected_revision": revision}, store, {"_engine": engine}, chat)
+
+    for label, opts in [("stale", {"revision": "old"}), ("worker", {"chat": fork["chat_id"]}),
+                        ("no engine", {"engine": None})]:
+        ok, _ = replace("git:replacement", **opts)
+        check(label + " cannot replace an accepted artifact", not ok and graph() == snapshot)
+    ok, _ = replace("git:verified")
+    check("same artifact keeps the task and sibling unchanged", ok and graph() == snapshot)
+    ok, _ = replace("git:replacement")
+    changed = graph()
+    check("changed artifact reopens the root, its child and waiting leaf",
+          ok and changed["root"]["deliverable_ref"] == "git:replacement"
+          and changed["root"]["state"] == changed["child"]["state"] == "remediation"
+          and changed["leaf"]["state"] == "pending" and changed["other"] == snapshot["other"]
+          and all(v["status"] == "stale" for key in ("root", "child") for v in changed[key]["validations"]))
+    diff = store.cycle_latest(fork["id"])["revisions"][-1]["diff"]
+    check("revision records both immutable references",
+          diff.get("deliverable_before") == "git:verified" and diff.get("deliverable_after") == "git:replacement")
+    ok, _ = replace("git:obsolete")
+    check("replaying a replacement does not alter the graph", not ok and graph() == changed)
+
     # 22. Owner scoping
     check("owner scoping blocks foreign user from Alice's project",
           store.project_get_for(u2["id"], proj["id"]) is None)

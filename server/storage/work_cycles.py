@@ -709,6 +709,7 @@ class WorkCyclesMixin:
 
     @_rolls_back
     def todo_revise(self, todo_id: int, *, rationale: str, actor: str = "manager",
+                    deliverable_ref=None, expected_revision=None,
                     acceptance_criteria: list[dict] | None = None,
                     validation_plan: list[dict] | None = None,
                     stakeholder_authorized: bool = False,
@@ -735,6 +736,22 @@ class WorkCyclesMixin:
             diff: dict = {"todo_key": td["key"]}
             new_cver = int(td["criteria_version"])
             plan_changed = False
+
+            if deliverable_ref is not None:
+                from ..work_cycle_engine import task_revision
+                latest = self.cycle_latest(td["project_id"])
+                if (not latest or latest["id"] != td["cycle_id"] or latest["status"] not in ("active", "remediation")
+                        or td["state"] != "accepted" or task_revision(td) != expected_revision):
+                    raise StoreError("artifact revision requires a current accepted task in an active cycle")
+                if not isinstance(deliverable_ref, str) or not deliverable_ref.strip():
+                    raise StoreError("a replacement needs a nonempty deliverable_ref")
+                if deliverable_ref == td["deliverable_ref"]:
+                    if acceptance_criteria is None and validation_plan is None:
+                        return td
+                else:
+                    diff.update(deliverable_before=td["deliverable_ref"], deliverable_after=deliverable_ref)
+                    self._conn.execute("UPDATE project_todos SET deliverable_ref = ? WHERE id = ?",
+                                       (deliverable_ref, todo_id))
 
             if acceptance_criteria is not None:
                 new_crit = _norm_criteria(acceptance_criteria)
@@ -834,7 +851,8 @@ class WorkCyclesMixin:
                 (td["project_id"], td["cycle_id"], new_rev, actor, rat,
                  json.dumps(diff), 1 if stakeholder_authorized else 0, now),
             )
-            if td["state"] == "accepted" and (plan_changed or new_cver != td["criteria_version"]):
+            if td["state"] == "accepted" and (plan_changed or new_cver != td["criteria_version"]
+                                              or "deliverable_after" in diff):
                 self.cycle_reopen_todos(td["cycle_id"], [td["key"]], rat, actor, _commit=False)
             self._conn.commit()
         return self.todo_get(todo_id)
