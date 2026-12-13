@@ -19,6 +19,9 @@ on:
       - tests/_releasegate_kit.py
       - scripts/release_artifacts.py
       - scripts/Dockerfile.sandbox
+      - scripts/speech/**
+      - scripts/troubadour
+      - scripts/troubadour-listener
       - scripts/release_desktop.py
       - tests/test_release_desktop.py
       - requirements.txt

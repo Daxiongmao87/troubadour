@@ -1,5 +1,10 @@
 """Exercise the release image contract without a Docker daemon."""
+import io
+import os
+import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -44,3 +49,30 @@ assert "packages: write" in publisher
 assert publisher.index('= "$COMMIT"') < publisher.index("docker login") < publisher.index(
     "scripts/release_desktop.py publish") < publisher.index("uses: actions/attest@")
 print("PASS only the gated publisher pushes an image before signing")
+
+# A later checkout edit or local file must not become part of a gated image.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = Path(tmp)
+    scripts = repo / "scripts"
+    scripts.mkdir()
+    (scripts / "Dockerfile.sandbox").write_text("FROM scratch\nCOPY speech/ /speech/\n")
+    (scripts / "speech").mkdir()
+    data = scripts / "speech" / "fixture"
+    data.write_bytes(b"original")
+    (repo / "unrelated").write_text("outside build context")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "fixture"], cwd=repo, check=True)
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    data.write_bytes(b"modified")
+    (scripts / "local").write_text("untracked")
+    previous = Path.cwd()
+    try:
+        os.chdir(repo)
+        with tarfile.open(fileobj=io.BytesIO(desktop.build_context(sha))) as archive:
+            assert set(archive.getnames()) == {"Dockerfile.sandbox", "speech", "speech/fixture"}
+            assert archive.extractfile("speech/fixture").read() == b"original"
+    finally:
+        os.chdir(previous)
+    print("PASS build includes tracked COPY inputs from the gated scripts tree only")

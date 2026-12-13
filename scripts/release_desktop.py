@@ -13,7 +13,7 @@ from release_artifacts import sha256
 
 
 def docker(*args, data=None):
-    return subprocess.check_output(["docker", *args], input=data, text=True).strip()
+    return subprocess.check_output(["docker", *args], input=data).decode().strip()
 
 
 def inventory(image, version, commit, rows):
@@ -73,15 +73,20 @@ def publish(repository, tag, image):
     return ref
 
 
+def build_context(commit):
+    # Match build_sandbox_image.sh, including COPY sources, without sending
+    # any untracked files or changes made after the gate ran.
+    return subprocess.check_output(["git", "archive", "--format=tar", f"{commit}:scripts"])
+
+
 def main(mode):
     commit, version = os.environ["COMMIT"], os.environ["VERSION"]
     repo = os.environ["GITHUB_REPOSITORY"].lower()
     dist = Path("dist")
     path = dist / f"troubadour-sandbox-{version}-amd64.cdx.json"
     if mode == "build":
-        source = subprocess.check_output(["git", "show", f"{commit}:scripts/Dockerfile.sandbox"], text=True)
-        image = docker("build", "--quiet", "--label", f"org.opencontainers.image.revision={commit}",
-                       "--label", f"org.opencontainers.image.source=https://github.com/{repo}", "-", data=source)
+        image = docker("build", "--quiet", "-f", "Dockerfile.sandbox", "--label", f"org.opencontainers.image.revision={commit}",
+                       "--label", f"org.opencontainers.image.source=https://github.com/{repo}", "-", data=build_context(commit))
         if not re.fullmatch("sha256:[0-9a-f]{64}", image):
             raise ValueError("expected an image ID")
         doc = inventory(image, version, commit, smoke(image))
