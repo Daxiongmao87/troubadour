@@ -254,7 +254,15 @@ row ID orders ties after quiet hours. Android saves progress after posting
 or explicitly suppressing the page. On the final page it saves `now` and
 clears the tie breaker. If Android stops the job, the worker checks for
 cancellation after network reads and between pages. A new job continues
-from the saved cursor. Older clients still receive `now` and `items`.
+from the saved cursor.
+
+Posting a notification and saving a cursor are separate operations. If
+a later post on the page fails, the next job retries the page. It can
+update a notification already shown or recreate one that was dismissed.
+Stable IDs and Android’s only-alert-once flag reduce repeated alerts while
+a notification remains visible. Delivery is not exactly once.
+
+Older clients still receive `now` and `items`.
 
 ## Phones and the Android app
 
