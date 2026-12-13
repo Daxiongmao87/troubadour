@@ -42,6 +42,8 @@ def download(cfg, credential, part, dest, expected=None):
         conn.request("GET", url.path.rstrip("/") + "/api/nodes/release/" + part,
                      headers={"Authorization": "Bearer " + credential["device_token"]})
         with conn.getresponse() as res:
+            if res.status == 404:
+                raise FileNotFoundError(part)
             if res.status != 200:
                 raise ValueError(f"release unavailable ({res.status})")
             if expected is not None and res.length != expected:
@@ -166,6 +168,7 @@ def check_connection():
     if not saved or not detect_capabilities():
         raise RuntimeError("missing enrollment or capabilities")
     ws = SimpleWSClient(daemon._ws_url(), headers={
+        "X-Troubadour-Update-Probe": "1",
         "Authorization": "Bearer " + saved["device_token"]})
     try:
         ws.connect()
@@ -178,7 +181,31 @@ def check_connection():
         ws.close()
 
 
-def apply_release(store, cfg):
+def inspect_offer(store, cfg):
+    """Advertise only locally verified metadata. No release can nominate a URL."""
+    if not cfg or not cfg.get('update_key'):
+        return {'state': 'manual'}
+    try:
+        saved = store.load_token(cfg['server_url'])
+        with tempfile.TemporaryDirectory(dir=store.state_dir) as directory:
+            folder = Path(directory)
+            for part in ('release.json', 'release.sig'):
+                download(cfg, saved, part, folder / part)
+            offer = verify(folder, cfg)
+        payload = hashlib.sha256(json.dumps(cfg['checksums'], sort_keys=True).encode()).hexdigest()
+        if version(offer['version']) <= version(cfg['version']) or payload == offer['payload']:
+            return {'state': 'current'}
+        return {'state': 'available', 'target': offer['sha256'],
+                'version': offer['version'], 'notes': offer['notes']}
+    except FileNotFoundError as exc:
+        return {'state': 'unpublished' if str(exc) == 'release.json' else 'incompatible'}
+    except (OSError, http.client.HTTPException):
+        return {'state': 'unavailable'}
+    except (KeyError, TypeError, ValueError, RuntimeError, subprocess.CalledProcessError):
+        return {'state': 'incompatible'}
+
+
+def apply_release(store, cfg, target=None, interrupted=None):
     validate_origin(cfg)
     saved = store.load_token(cfg["server_url"])
     if not saved or not cfg.get("update_key"):
@@ -195,6 +222,8 @@ def apply_release(store, cfg):
             for part in ("release.json", "release.sig"):
                 download(cfg, saved, part, staging / part)
             offer = verify(staging, cfg)
+            if target is not None and offer["sha256"] != target:
+                raise ValueError("release changed")
             if version(offer["version"]) <= version(current["version"]):
                 raise ValueError("release is not newer")
             archive = staging / "node.zip"
@@ -216,6 +245,8 @@ def apply_release(store, cfg):
                 probe(dest)
                 # Commit only after a replacement process has started and
                 # confirmed this node's authenticated server handshake.
+                if interrupted and interrupted():
+                    raise RuntimeError("local interruption")
                 activate(root, dest)
             except Exception:
                 dest.rename(staging / "failed")

@@ -487,6 +487,12 @@ html.dark .card__more { color: #9db8ff; }
 .node-card__head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
 .node-card__title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .node-card__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.node-release { display: grid; gap: 6px; justify-items: start; overflow-wrap: anywhere; }
+.node-release progress { max-width: 100%; accent-color: var(--accent); }
+.node-release [role="alert"] { color: var(--danger); }
+.node-release [role="alert"]:empty { display: none; }
+.node-release__notes { min-width: 0; max-width: 100%; white-space: pre-wrap; }
+.node-release__notes summary { cursor: pointer; }
 .node-status { text-transform: capitalize; font-size: 11px; }
 .node-status--online { border-color: var(--success); color: var(--success); }
 .node-status--offline { border-color: var(--muted); color: var(--muted); }

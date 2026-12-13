@@ -45,6 +45,8 @@ fix bumps the patch.
 - **Signed Python node updates (#137).** Enrolled users can verify and stage
   an offline-signed release, test its authenticated connection in a fresh
   process and switch versions without replacing local credentials.
+- **Update a node from Settings (#138).** Review the signed release, update
+  an idle device and check its reported version after it reconnects.
 - **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
   image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
   instead of the agent having to paint the file onto the user's desktop and screenshot it.

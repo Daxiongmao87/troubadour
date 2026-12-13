@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import json
-import platform
-import signal
 import socket
 import ssl
 import threading
@@ -83,6 +81,11 @@ class NodeDaemon:
         self._paused = False
         self._cancels: dict[str, threading.Event] = {}
         self.last_close_code: int | None = None
+        self.update_config = None
+        self.launch_options = []
+        self.update_target = None
+        self.update_error = None
+        self.loaded_digest = None
 
     def _ws_url(self) -> str:
         if self.server_url.startswith("https://"):
@@ -209,10 +212,13 @@ class NodeDaemon:
         with self._lock:
             self._ws = ws
         hb_stop = threading.Event()
+        ready_target = None
         try:
             os_name, arch = detect_os_arch()
             ws.send_json({
                 "type": "hello",
+                "update_error": self.update_error,
+                "installed_digest": self.loaded_digest,
                 "os": os_name,
                 "arch": arch,
                 "version": self.version,
@@ -220,7 +226,18 @@ class NodeDaemon:
             })
 
             def _hb():
-                while not hb_stop.wait(self.heartbeat_s):
+                while not hb_stop.is_set():
+                    if self.update_config:
+                        from .updates import inspect_offer
+                        result = inspect_offer(self.keystore, self.update_config)
+                        if hb_stop.is_set():
+                            break
+                        try:
+                            ws.send_json({"type": "release_offer", "offer": result})
+                        except Exception:
+                            break
+                    if hb_stop.wait(self.heartbeat_s):
+                        break
                     if self.stop_event.is_set() or ws.closed:
                         break
                     try:
@@ -246,6 +263,16 @@ class NodeDaemon:
                         if self._paused:
                             for ev in list(self._cancels.values()):
                                 ev.set()
+                elif ftype == "install_release" and self.update_config:
+                    with self._lock:
+                        busy = self._paused or bool(self._cancels) or self.stop_event.is_set()
+                    ready_target = frame.get("target") if not busy else None
+                    ws.send_json({"type": "release_ready", "target": frame.get("target"),
+                                  "ready": not busy})
+                elif (ftype == "release_commit" and ready_target
+                      and frame.get("target") == ready_target):
+                    self.update_target = frame["target"]
+                    return 1000
                 elif ftype == "rpc_call":
                     rid = str(frame.get("id") or "")
                     threading.Thread(
@@ -276,12 +303,47 @@ class NodeDaemon:
                     ev.set()
             ws.close()
 
+    def _installed_digest(self):
+        if self.update_config:
+            from .updates import active, root_for
+            installed = active(root_for(self.keystore, self.update_config))
+            if installed and installed.resolve() == Path(__file__).resolve().parents[1]:
+                return installed.name
+        return None
+
+    def _install_requested(self):
+        from .updates import activate, active, apply_release, launch_active, root_for
+        target, self.update_target = self.update_target, None
+        def interrupted():
+            return self._paused or self.stop_event.is_set() or bool(self._cancels)
+        try:
+            if interrupted():
+                raise RuntimeError("local interruption")
+            root = root_for(self.keystore, self.update_config)
+            previous = active(root)
+            apply_release(self.keystore, self.update_config, target, interrupted)
+            try:
+                launch_active(self.keystore, self.update_config, self.launch_options)
+                raise RuntimeError("replacement did not launch")
+            except Exception:
+                if previous:
+                    activate(root, previous)
+                else:
+                    (root / "active").unlink()
+                raise
+        except Exception:
+            # Never put an exception string or credential on the wire.
+            self.update_error = target
+
     def run_forever(self) -> None:
         """Run outbound connection with exponential backoff; halt on revocation/expiry."""
         backoff = 1.0
         while not self.stop_event.is_set():
             try:
                 code = self.run_once()
+                if self.update_target:
+                    self._install_requested()
+                    continue
                 if code in (4001, 4003):
                     # Credential revoked or expired -> clear & stop (explicit re-enrollment required)
                     self.keystore.clear_token(self.server_url)

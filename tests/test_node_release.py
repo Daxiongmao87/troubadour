@@ -60,6 +60,9 @@ def run(tmp):
                 await send({'type': 'http.response.start', 'status': 403, 'headers': []})
                 await send({'type': 'http.response.body', 'body': b''})
             return
+        if scope['type'] == 'websocket':
+            from server.deps import node_broker
+            node_broker.bind_loop(asyncio.get_running_loop())
         await app(scope, receive, send)
 
     server = uvicorn.Server(uvicorn.Config(
@@ -147,12 +150,42 @@ def run(tmp):
             while not condition():
                 assert time.monotonic() < deadline
                 time.sleep(.05)
+        import shutil
+        import requests
+        shutil.rmtree(published)
+        with patch.object(node_packages, '_readme_bytes', return_value=b'next payload'):
+            archive.write_bytes(package('1.1.1')[0])
+        sign(archive, key, 'new release', published)
+        target = json.loads(info.read_bytes())['sha256']
+        owner = store.new_session(uid)
+        other = store.new_session(store.create_user('other@example.org', os.urandom(16).hex()))
+        def install(digest, cookie=owner):
+            return requests.post(f'{url}/api/nodes/{node_id}/release', cookies={'tb_session': cookie},
+                                 verify=str(cert), json={'target': digest})
+        assert install(target).status_code == 409
+        assert install(target, other).status_code == 404
+        def status():
+            return node_broker.node_status(store.node_get(uid, node_id))
         child = subprocess.Popen([*command, '--no-browser'], cwd=ROOT / 'nodes')
         try:
             wait_for(lambda: node_broker.is_online(node_id)
                      and store.node_get(uid, node_id)['version'] == '1.1.0')
             assert child.poll() is None
             rejects(update)
+            wait_for(lambda: (status()['release'] or {}).get('target') == target)
+            assert install('stale').status_code == 409
+            node_broker.reserve_node(uid, node_id, 'project')
+            assert install(target).status_code == 409
+            node_broker.release_node(node_id, 'project')
+            response = install(target)
+            assert response.status_code == 200, response.text
+            assert response.json()['update']['phase'] == 'installing'
+            wait_for(lambda: status()['update'].get('phase') == 'installed')
+            assert status()['version'] == '1.1.1' and status()['update']['last_success']
+            installed = updates.active(root)
+            assert installed.name == target
+            assert install(target).status_code == 409
+            print('PASS owner-only idle update, target reconnect and duplicate refusal')
         finally:
             child.terminate()
             try:
@@ -164,7 +197,6 @@ def run(tmp):
         wait_for(lambda: not node_broker.is_online(node_id))
         assert json.loads(original.read_bytes()) == cfg and ks.load_token(url) == saved
         print('PASS original launcher reports new version and refuses live updates')
-        import shutil
         shutil.rmtree(published)
         broken = tmp / 'broken'
         shutil.copytree(node_packages.NODES_SRC_DIR, broken, ignore=shutil.ignore_patterns('__pycache__'))

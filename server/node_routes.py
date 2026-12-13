@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, Response
 from . import config, node_packages
 from .auth import user_from_request
 from .deps import node_broker, store
+from .node_broker import NodeError
 from .storage.base import StoreError, WriteFencedError
 
 router = APIRouter()
@@ -133,6 +134,23 @@ def nodes_list(request: Request):
     return {"nodes": [node_broker.node_status(r) for r in rows]}
 
 
+@router.post("/api/nodes/{node_id}/release")
+def install_node_release(node_id: int, body: dict, request: Request):
+    uid = user_from_request(request)["id"]
+    node = store.node_get(uid, node_id)
+    if not node or node.get("revoked_at"):
+        return JSONResponse({"detail": "node not found"}, status_code=404)
+    try:
+        target = body.get("target")
+        if not isinstance(target, str):
+            raise NodeError("Missing release digest")
+        node_broker.request_release(uid, node_id, target)
+    except NodeError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+    store.node_audit_add(uid, node_id, "node.release", "admin", True, "requested")
+    return node_broker.node_status(node)
+
+
 @router.patch("/api/nodes/{node_id}")
 def nodes_update(node_id: int, body: dict, request: Request):
     user = user_from_request(request)
@@ -214,6 +232,11 @@ async def ws_node(ws: WebSocket):
 
     node_id = node["id"]
     user_id = node["user_id"]
+    if ws.headers.get("x-troubadour-update-probe") == "1":
+        # Health probes confirm identity but must never become RPC targets.
+        await ws.send_json({"type": "welcome", "node_id": node_id})
+        await ws.close()
+        return
     # #110 review, round 5 (Codex P2): the connection-time writes sit
     # inside the try, so a fenced node_touch (or audit) still runs the
     # finally's unregister -- registering first and touching outside
@@ -240,6 +263,26 @@ async def ws_node(ws: WebSocket):
                     os_name=frame.get("os"),
                     arch=frame.get("arch"),
                 )
+                pending = store.node_release_status(node_id)
+                if pending.get("phase") == "installing":
+                    healthy = (frame.get("update_error") != pending["target"]
+                               and frame.get("installed_digest") == pending["target"]
+                               and frame.get("version") == pending["version"]
+                               and isinstance(frame.get("capabilities"), dict)
+                               and bool(frame["capabilities"]))
+                    store.node_release_finish(node_id, pending["target"], healthy)
+                    store.node_audit_add(user_id, node_id, "node.release", "admin", healthy,
+                                         "verified reconnect" if healthy else "target not running")
+                continue
+            if isinstance(frame, dict) and frame.get("type") == "release_offer":
+                node_broker.release_offer(node_id, ws, frame.get("offer"))
+                continue
+            if isinstance(frame, dict) and frame.get("type") == "release_ready":
+                target = frame.get("target")
+                if node_broker.release_ready(node_id, ws, target, frame.get("ready")):
+                    await ws.send_json({"type": "release_commit", "target": target})
+                    await ws.close()
+                    return
                 continue
             node_broker.on_frame(node_id, frame)
     except WebSocketDisconnect:

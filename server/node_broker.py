@@ -117,6 +117,45 @@ class NodeBroker:
             if not fut.done():
                 fut.set_exception(NodeError("remote node disconnected"))
 
+    def release_offer(self, node_id, ws, offer):
+        with self._lock:
+            conn = self._conns.get(node_id)
+            if conn and conn["ws"] is ws and isinstance(offer, dict):
+                conn["offer"] = offer
+
+    def request_release(self, user_id, node_id, target):
+        with self._lock:
+            conn = self._conns.get(node_id)
+            if not conn or conn["user_id"] != user_id:
+                raise NodeError("Node offline")
+            offer = conn.get("offer", {})
+            if (offer.get("state") != "available" or not target or target != offer.get("target")
+                    or not isinstance(offer.get("version"), str)):
+                raise NodeError("Release unavailable or changed")
+            if (conn.get("draining") or conn.get("interrupted_by_user")
+                    or self._reservations.get(node_id) or self._desktop_lease.get(node_id)
+                    or any(item["node_id"] == node_id for item in self._pending.values())):
+                raise NodeError("Node busy or interrupted")
+            if not self.store.node_release_start(user_id, node_id, target, offer["version"]):
+                raise NodeError("Node paused, revoked, expired or updating")
+            conn["draining"] = target
+            self._send_ws_async(conn["ws"], {"type": "install_release", "target": target})
+
+    def release_ready(self, node_id, ws, target, ready):
+        with self._lock:
+            conn = self._conns.get(node_id)
+            if not conn or conn["ws"] is not ws or not target or conn.get("draining") != target:
+                return False
+            row = self.store.node_get(conn["user_id"], node_id)
+            if (ready is not True or conn.get("interrupted_by_user") or not row
+                    or row.get("paused") or row.get("revoked_at")):
+                conn.pop("draining", None)
+                self.store.node_release_finish(node_id, target, False)
+                return False
+            # Drop routing before the device fetches the offline-only ZIP.
+            self.unregister(node_id, ws)
+            return True
+
     def is_online(self, node_id: int) -> bool:
         with self._lock:
             return node_id in self._conns
@@ -139,6 +178,8 @@ class NodeBroker:
         return {
             **node_row,
             "status": status,
+            "release": conn.get("offer") if conn else None,
+            "update": self.store.node_release_status(nid),
             "online": conn is not None,
             "connected_at": int(conn["connected_at"]) if conn else None,
             "desktop_lease": desktop_holder,
@@ -262,6 +303,8 @@ class NodeBroker:
             conn = self._conns.get(node_id)
             if conn is None:
                 raise NodeError(f"remote node {node['name']!r} is offline")
+            if conn.get("draining"):
+                raise NodeError("Node updating")
             if conn.get("interrupted_by_user"):
                 raise NodeError(f"remote node {node['name']!r} was interrupted by the user")
             holders = self._reservations.setdefault(node_id, set())
@@ -367,6 +410,8 @@ class NodeBroker:
             conn = self._conns.get(node_id)
             if conn is None:
                 raise NodeError(f"remote node {node['name']!r} is offline")
+            if conn.get("draining"):
+                raise NodeError("Node updating")
             ws = conn["ws"]
             req_id = uuid.uuid4().hex
             fut: concurrent.futures.Future = concurrent.futures.Future()
