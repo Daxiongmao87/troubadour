@@ -37,7 +37,7 @@ function streamFrame(event) {
     } else if (block) {
       const expanded = block.text + (p.text || '');
       block.text = expanded.slice(0, MAX_STREAM_TEXT);
-      block.truncated ||= expanded.length > MAX_STREAM_TEXT;
+      if (!block.truncated) block.truncated = expanded.length > MAX_STREAM_TEXT;
     }
   }
   queueStreamPaint();
@@ -151,7 +151,7 @@ function renderStreamBlocks() {
       block.drawnText = null;
     }
     paintBlock(block);
-    thinking ||= block.kind === 'thinking' && !block.ended;
+    if (!thinking) thinking = block.kind === 'thinking' && !block.ended;
   }
   if (thinking && streamClock === null) {
     streamClock = setTimeout(() => {
