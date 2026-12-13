@@ -59,3 +59,15 @@ def attach(messages, photo, idx):
     for m in expired:
         m["content"] = " ".join(p.get("text", "") for p in m["content"]) + " [image not sent]"
     return len(messages) - 1
+
+
+def restore(messages, previous, slot):
+    # Only carry the active chat photo across a fold in this run_turn.
+    # Never revive a trimmed image, desktop frame or earlier turn's slot.
+    if slot is not None and 0 <= slot < len(previous):
+        parts = previous[slot].get("content")
+        if isinstance(parts, list):
+            for part in parts:
+                if isinstance(part, Photo):
+                    return messages, attach(messages, part, None)
+    return messages, None

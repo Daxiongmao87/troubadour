@@ -282,15 +282,7 @@ def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
     if not with_images or _vision_mode(cfg) == "off":
         return messages, None
     _attach_turn_images(messages, len(head), t_turns, store, emit)
-    # Only carry the active chat photo across a fold in this run_turn.
-    # Never revive a trimmed image, desktop frame or earlier turn's slot.
-    if slot is not None and 0 <= slot < len(previous):
-        parts = previous[slot].get("content")
-        if isinstance(parts, list):
-            for part in parts:
-                if isinstance(part, chat_images.Photo):
-                    return messages, chat_images.attach(messages, part, None)
-    return messages, None
+    return chat_images.restore(messages, previous, slot)
 
 
 # gh #55: a model that mis-serialises tool calls emits them on the
