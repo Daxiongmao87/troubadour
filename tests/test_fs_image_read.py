@@ -323,6 +323,26 @@ def visual_rounds():
 
 safe("only_slots_sent_count_once_across_rounds_with_reused_call_ids", visual_rounds)
 
+def desktop_rounds():
+    from unittest.mock import patch
+
+    path = "/home/guest/workspace/screenshots/desktop-1.png"
+    call = {"name": "desktop.screenshot", "id": "cap1", "arguments": "{}"}
+    rounds = [[call], [dict(call, id="cap2")], [dict(call, id="missing")]]
+    with patch.object(tools, "execute", return_value=(True, path)), \
+            patch.object(tools, "publish_file", return_value=(False, None)), \
+            patch.object(FakeSandbox, "run", side_effect=[
+                {"rc": 0, "out": RED_B64}, {"rc": 0, "out": GREEN_B64}, {"rc": 1}]):
+        fake, events = _run_turn(path, rounds=rounds)
+    actions = [p for t, p in events if t == "status" and p.get("visual_action")]
+    colors = [_centre(_img_parts(msgs)[0]["image_url"]["url"]) for msgs in fake.turn_calls[1:]]
+    ids = [p["call_id"] for p in actions]
+    return (ids == ["cap1", "cap2"] and len(colors) == 3 and colors[0][0] > 200
+            and colors[1][1] > colors[1][0] and colors[1] == colors[2], f"{ids} {colors}")
+
+
+safe("two_sent_desktop_frames_count_but_a_failed_replacement_does_not", desktop_rounds)
+
 # --- fs.read is unchanged --------------------------------------------------
 safe("fs_read_still_fails_on_png", lambda: (
     (lambda ok, out: (not ok and "UnicodeDecodeError" in out,
