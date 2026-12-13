@@ -583,7 +583,18 @@ def main() -> int:
     # claiming one name collapse into a single requirement whose verdict is the
     # newest run of either. Every other ambiguous input refuses, so this one
     # does too - in the read and in the dry run.
-    code, out, _ = verdict(green_api(workflows=("CI", "CI", "Security")))
+    duplicate = green_api(workflows=("CI", "CI", "Security"))
+
+    def malformed_id(path, params):
+        reply = duplicate(path, params)
+        if "workflows" in reply:
+            reply["workflows"][0]["id"] = "42\n::error::spoof\u202e"
+        return reply
+
+    code, out, summary = verdict(malformed_id)
+    check("duplicate workflow IDs cannot split or reorder an audit row",
+          all("42 ::error::spoof" in row and "\u202e" not in row for row in (out, summary)),
+          out[-300:])
     check("two workflows the API lists under one required name refuse the gate",
           code == 1 and "workflows named `CI`" in out
           and "cannot tell them apart" in out, out.strip()[-300:])

@@ -388,7 +388,7 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             # one refuses too (review round 9).
             gate.defects.append(f"{clean(name)}: {clean(repo)} lists {len(claimants)} "
                                 f"workflows named `{clean(name)}` (ids "
-                                + ", ".join(str(w.get("id")) for w in claimants) + "), so "
+                                + ", ".join(clean(w.get("id")) for w in claimants) + "), so "
                                 "a green run of one could stand for the red run of the "
                                 "other and the gate cannot tell them apart - rename or "
                                 "delete one and re-run the gate")
@@ -680,6 +680,7 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         there as one that refuses a commit. `label`/`heading` carry the one call
         that is not an input problem: the gate failing between read and report (r12).
         """
+        problem = clean(problem)
         print(f"{'BAD INPUT' if label == 'bad input' else label.upper()}: {problem}")
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(annotate("error", f"{label} {problem}" if label != "bad input" else problem))
