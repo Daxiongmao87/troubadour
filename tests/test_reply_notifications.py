@@ -403,6 +403,24 @@ def test_turn(store, uid: int, sess) -> None:
               not page2["more"] and [x["target"] for x in page2["items"]] == [got[1]["target"]])
     guarded("turn: distinct turns of one chat both arrive", second_turn_same_chat)
 
+    def configured_page() -> None:
+        # 51 is one beyond the former hard-coded ceiling. Request one more
+        # than the configured maximum so both limits are distinguishable.
+        cursor = since()
+        tied = time.time()
+        ids = [store.feed_add(uid, "alert", f"Alert {i}", "", deliver_at=tied)["id"]
+               for i in range(52)]
+        page = sess.get(f"{BASE}/api/notifications", params={
+            "since": cursor, "limit": 52}, timeout=10).json()
+        check("notification page uses the configured Feed maximum",
+              page["more"] and [x["id"] for x in page["items"]] == ids[:51],
+              str(len(page["items"])))
+        final = sess.get(f"{BASE}/api/notifications", params={
+            "since": page["next_since"], "after_id": page["after_id"]}, timeout=10).json()
+        check("the remaining tied notification arrives exactly once",
+              not final["more"] and [x["id"] for x in final["items"]] == ids[51:])
+    guarded("configured notification pagination", configured_page)
+
     def tool_turn_not_double() -> None:
         store.settings_put(uid, {"proactive": "all"})
         chat = store.chat_create(uid, "Tool turn")
@@ -636,6 +654,7 @@ def main() -> int:
     env = dict(os.environ,
                PATH=f"{stub.parent}:{os.environ['PATH']}",
                TROUBADOUR_PORT=str(PORT),
+               TROUBADOUR_FEED_MAX_PAGE="51",
                TROUBADOUR_DB_PATH=str(db_path),
                TROUBADOUR_SANDBOX_ROOT=str(tmp / "sandboxes"),
                TROUBADOUR_CRON_ENABLED="false",

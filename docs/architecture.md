@@ -247,7 +247,8 @@ status alone only suppresses ordinary Feed alerts. Android posts direct replies
 individually, even in a large batch, with stable notification IDs on retry.
 
 The notification API returns `more`, `next_since` and `after_id` for paged
-responses. Resume using `since=next_since` and `after_id` from the last input
+responses. The Feed security setting `TROUBADOUR_FEED_MAX_PAGE` also bounds
+each notification page. Resume using `since=next_since` and `after_id` from the last input
 row, including when all its page's rows were filtered. Delivery time then
 row ID orders ties after quiet hours. Android saves progress after posting
 or explicitly suppressing the page. On the final page it saves `now` and

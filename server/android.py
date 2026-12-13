@@ -255,7 +255,7 @@ def notifications(request: Request, since: float = 0, limit: int = 20, after_id:
     prefs = store.notification_prefs_get(user["id"])
     if not prefs["enabled"]:
         return {"now": now, "items": [], "muted": True}
-    size = max(1, min(int(limit), 50))
+    size = max(1, min(int(limit), config.FEED_MAX_PAGE))
     rows = store.feed_since(user["id"], since, now=now, limit=size + 1, after_id=after_id)
     # Page by input rows, including muted and already-read items. Several
     # notices may share one delivery time at the end of quiet hours.
