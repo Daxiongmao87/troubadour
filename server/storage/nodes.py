@@ -236,9 +236,10 @@ class NodesMixin:
                      row["capabilities"], json.dumps(DEFAULT_NODE_PERMISSIONS),
                      tok_hash, tok_exp, now, now))
                 node_id = int(cur.lastrowid)
-                if json.loads(row["capabilities"]).get("signed_updates") is True:
-                    self._conn.execute(
-                        "INSERT INTO node_update_policy(node_id,automatic) VALUES (?,1)", (node_id,))
+            if json.loads(row["capabilities"]).get("signed_updates") is True:
+                self._conn.execute(
+                    "INSERT INTO node_update_policy(node_id,automatic) VALUES (?,1) "
+                    "ON CONFLICT(node_id) DO NOTHING", (node_id,))
 
             self._conn.execute(
                 "UPDATE node_enrollments SET consumed_at = ? WHERE id = ?",

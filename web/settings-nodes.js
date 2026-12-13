@@ -87,8 +87,8 @@ function nodesSettingsGroup() {
   const pairMsg = el('div', 'field__hint', '');
   pairRow.append(codeInp, nameInp, pairBtn);
   pairCard.append(el('p', 'field__hint',
-    'New nodes with signed updates install verified releases automatically when idle. '
-    + 'You can turn this off on the device card. Existing devices keep their setting.'),
+    'When you pair a device with signed updates, it installs verified releases automatically when idle. '
+    + 'You can turn this off on the device card. Pairing again keeps your previous choice.'),
   pairRow, pairMsg);
 
   /* 3. Connected & enrolled nodes list */

@@ -98,8 +98,9 @@ the request and reconnect outcome.
 ## Automatic updates
 
 Settings discloses the default before pairing. Newly enrolled Python nodes
-with signed updates enabled install verified releases when idle. Existing
-devices keep their current setting. Open the device in **Settings → Nodes**
+with signed updates enabled install verified releases when idle. A device paired again with signed update
+support for the first time gets the disclosed default. Pairing again keeps
+any explicit preference. Devices that do not pair again stay unchanged. Open the device in **Settings → Nodes**
 and clear **Automatically update when idle** to require manual approval.
 
 An offline device shows a queued check. On reconnect the device checks the
