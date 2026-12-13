@@ -143,13 +143,21 @@ async function apkOffer() {
   const info = await api('/api/android');
   if (!info?.available || !isSupportedAndroidBrowser()) return info;
   const hints = navigator.userAgentData;
+  const offer = { ...info, platformVersion: null };
+  if (hints?.platform && hints.platform !== 'Android') return { ...offer, conflict: true };
   try {
     if (hints?.platform === 'Android' && hints.getHighEntropyValues) {
       const data = await hints.getHighEntropyValues(['platformVersion']);
-      info.platformVersion = data.platformVersion;
+      if (data.platform && data.platform !== 'Android') return { ...offer, conflict: true };
+      if (data.platformVersion) {
+        if (typeof data.platformVersion !== 'string' || !androidApiLevel(data.platformVersion)) {
+          return { ...offer, conflict: true };
+        }
+        offer.platformVersion = data.platformVersion;
+      }
     }
   } catch (e) { /* declined hints: use only an unreduced Android version */ }
-  return info;
+  return offer;
 }
 
 function androidApiLevel(version) {
@@ -162,6 +170,7 @@ function androidApiLevel(version) {
     if (minor > 1) return null;
     return ({ 5: 21, 7: 24, 8: 26, 12: 31 })[major] + minor;
   }
+  if (minor !== 0) return null;
   return ({ 6: 23, 9: 28, 10: 29, 11: 30,
     13: 33, 14: 34, 15: 35, 16: 36 })[major] || null;
 }
@@ -173,7 +182,10 @@ function apkFit(info) {
   const ua = navigator.userAgent || '';
   const version = ua.match(/\bAndroid (\d+(?:\.\d+){0,2})(?=[; )]|$)/i)?.[1];
   // Reduced Android user agents report 10 even on newer phones.
-  const reported = info.platformVersion || (/^10(?:\.|$)/.test(version || '') ? null : version);
+  const fallback = /^10(?:\.|$)/.test(version || '') ? null : version;
+  if (!_apkDevice && (info.conflict || (info.platformVersion && fallback
+      && androidApiLevel(info.platformVersion) !== androidApiLevel(fallback)))) return uncertain;
+  const reported = info.platformVersion || fallback;
   // Never use a browser estimate while waiting for the native bridge.
   // Legacy installations can still download with an explicit unknown label.
   if (!_apkDevice && nativeAppMeta()) return uncertain;

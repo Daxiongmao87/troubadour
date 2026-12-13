@@ -196,6 +196,7 @@ def main() -> int:
                 p1.goto(f"{base}/#settings", wait_until="networkidle")
                 p1.wait_for_selector(".settings-android", timeout=8000)
                 grp = p1.locator(".settings-android")
+                grp.get_by_text("This server offers", exact=False).wait_for(timeout=10000)
                 btns = grp.locator("a.btn, button.btn")
                 link_txt = " / ".join(btns.nth(k).inner_text() for k in range(btns.count()))
                 grp_txt = grp.inner_text().lower()
@@ -219,6 +220,9 @@ def main() -> int:
                 for name, version, hint, blocked, uncertain, width, theme in (
                     ("old", "7.1", "", True, False, 375, "light"),
                     ("hints", "10", "7.0.0", True, False, 1280, "dark"),
+                    ("conflict", "7.1", "14.0.0", False, True, 375, "light"),
+                    ("invalid", "7.1", "1.0.0", False, True, 1280, "light"),
+                    ("foreign", "7.1", "14.0.0", False, True, 375, "dark"),
                     ("frozen", "10", "", False, True, 375, "dark"),
                     ("tablet", "10", "14.0.0", False, False, 1280, "light"),
                     ("unknown", "X", "", False, True, 375, "light"),
@@ -228,7 +232,7 @@ def main() -> int:
                     ctx.add_cookies([{"name": "tb_session", "value": cookie, "url": base}])
                     ctx.add_init_script(f"""localStorage.setItem('tb-theme', '{theme}');
                         Object.defineProperty(navigator, 'userAgentData', {{value: {{
-                            platform:'Android', getHighEntropyValues: async () =>
+                            platform:'{"Windows" if name == "foreign" else "Android"}', getHighEntropyValues: async () =>
                                 ({{platformVersion:'{hint}'}})
                         }}}});""")
 
