@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-CLI = Path(__file__).resolve().parents[1] / "scripts" / "troubadour"
+CLI = Path(__file__).resolve().parents[1] / "scripts" / "host" / "troubadour"
 
 
 def run(*args):

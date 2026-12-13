@@ -3,9 +3,9 @@
 set -eu
 
 usage() {
-    printf '%s\n' 'Usage: scripts/troubadour {start|stop|restart|status}' \
-                  '       scripts/troubadour logs [--follow]' \
-                  '       scripts/troubadour doctor [--port PORT] [--json]' \
+    printf '%s\n' 'Usage: scripts/host/troubadour {start|stop|restart|status}' \
+                  '       scripts/host/troubadour logs [--follow]' \
+                  '       scripts/host/troubadour doctor [--port PORT] [--json]' \
                   'Service commands target the system unit troubadour.service.'
 }
 
@@ -21,7 +21,7 @@ case "${1-}" in
         fi ;;
     doctor)
         shift
-        exec python3 "${BASH_SOURCE[0]%/*}/doctor.py" "$@" ;;
+        exec python3 "${BASH_SOURCE[0]%/*}/../doctor.py" "$@" ;;
     -h|--help)
         usage
         exit 0 ;;
