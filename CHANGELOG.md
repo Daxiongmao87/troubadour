@@ -6,6 +6,10 @@ fix bumps the patch.
 
 ## [Unreleased]
 
+### Agent skills
+- **Recorded attachments (#161).** Include a sandbox file reference on
+  audio-only and mixed turns and provide built-in audio guidance. Minor.
+
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and

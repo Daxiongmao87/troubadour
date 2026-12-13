@@ -75,6 +75,17 @@ container per account.
    poll instead (within 8 s) -- that is the per-process limit, not a
    regression. A user-wide bus would be the fix and is not implemented.
 
+### Recorded attachments
+
+`agentcore/builtin_audio.py` provides the read-only `troubadour-audio`
+skill. When `agentcore/fold.py` projects a user turn, it adds file IDs,
+declared MIME types, sizes and account sandbox paths for audio files,
+including possible audio tracks in WebM or MP4. The stored event and
+original bytes remain unchanged. MIME labels come from the extension.
+The projection never asserts a measured duration, codec or track layout.
+The skill tells the agent to check available tools before claiming it
+can transcribe or recognize a song. No decoder runs in the projection.
+
 ## The sandbox
 
 Each account has a single container `troubadour-<user id>` built from

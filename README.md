@@ -86,6 +86,16 @@ network except the calls you configure.
 - **No build step.** The front end is vanilla HTML, CSS and JavaScript served
   from `web/`.
 
+### Working with recorded attachments
+
+The agent receives the typed instructions and a reference to each audio
+file in its sandbox. Its built-in `troubadour-audio` skill covers speech,
+translation, music identification and sound analysis. You can read the
+guidance in Settings. A recording alone does not establish that speech or
+music recognition is installed. The model receives file metadata, including
+the filename. The attachment reference does not send audio bytes to the
+model or authorize uploading a clip to another service.
+
 ## How it fits together
 
 ```

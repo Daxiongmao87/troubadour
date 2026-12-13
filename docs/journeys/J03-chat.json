@@ -225,8 +225,8 @@
    "id": "J03-E12",
    "from": "J03-V08",
    "to": "J03-V02",
-   "trigger": "send with an image",
-   "expected_before_capture": "bubble shows preview; click opens lightbox; Esc closes",
+   "trigger": "send with an image or recorded attachment",
+   "expected_before_capture": "image preview opens in a lightbox and Esc closes it. Recorded attachments retain sandbox references with or without typed instructions.",
    "oracle": [
     "structural",
     "pixel"

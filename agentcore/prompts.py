@@ -1,7 +1,7 @@
 """System prompt assembly: purpose line, persona files, skills, sandbox."""
 import datetime
 
-from . import builtin_docs, skills as skills_mod
+from . import builtin_audio, builtin_docs, skills as skills_mod
 
 
 GREETING = (
@@ -190,6 +190,7 @@ def system(user_id, store, vision="auto", web=False, capabilities=False,
     skills = store.skills_list(user_id)
     lines.append("Skills:")
     lines.append(f"- {builtin_docs.SKILL_ID} [built-in]: {builtin_docs.SKILL_DESCRIPTION}")
+    lines.append(f"- {builtin_audio.SKILL_ID} [built-in]: {builtin_audio.SKILL_DESCRIPTION}")
     for s in skills:
         lines.append(f"- {s['skill_id']}: {s['description']}")
     lines += ["",

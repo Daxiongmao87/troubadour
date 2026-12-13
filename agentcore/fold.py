@@ -8,7 +8,7 @@ agentcore.summary and agentcore.client.
 import json
 import logging
 
-from . import cards, client
+from . import builtin_audio, cards, client
 from .context import (_budget, _cap_chars, _context_chars, _DEFAULT_WINDOW,
                       _estimate, _window)
 from .summary import (SUMMARIZE_ASK_FRESH, SUMMARIZE_ASK_UPDATE,
@@ -125,7 +125,8 @@ def _project(events):
                 image_turns.append((len(messages), atts))
             messages.append({"role": "user",
                              "content": p.get("text", "")
-                             + (p.get("note") or "")})
+                             + (p.get("note") or "")
+                             + builtin_audio.attachment_note(atts)})
             pending_calls = None
             pending_cards.clear()
         elif t == "assistant_message":
