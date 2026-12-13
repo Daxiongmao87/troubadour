@@ -19,7 +19,7 @@ Troubadour is designed for **one household or team on a network they trust**.
 |---|---|
 | One account from another | The account: every query is scoped by the signed-in user, WebSocket chats refuse foreign chat ids, the secret vault is keyed by account. Model endpoints are SSRF-guarded for every account including the owner by default (`TROUBADOUR_ALLOW_PRIVATE_LLM_ENDPOINTS=none`, redirects disabled; specific local hosts require an explicit host-side `TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS` allowlist). |
 | Account creation | `TROUBADOUR_REGISTRATION` (`open`, `invite-owner`, `invite-user`, `closed`) plus a live owner-only control in **Settings → Access & invites**; invite tokens are single- or bounded-use, expiring, revocable, and stored SHA-256 hashed. |
-| The agent from the host & LAN | A single Docker container per account (not privileged, no Docker socket, memory/CPU/pids limits, `enable_icc=false`, explicit public DNS, one bind mount for that account's files, primary noVNC published on `127.0.0.1` only). Isolated per-project desktop sessions (`DISPLAY=:2..:N`) run inside the same account container with separate `Xauthority`, `XDG_RUNTIME_DIR`, D-Bus, and browser profiles, proxied only through owner-authenticated `/desktop/sessions/{session_id}/...` routes over the internal container bridge with zero new host-exposed ports. Optional VM-backed runtime (`TROUBADOUR_SANDBOX_RUNTIME=kata` or `runsc`) and host-side `scripts/sandbox_firewall.sh` isolate sandboxes from the host, sibling containers, LAN, and host overlay/VPN subnets while still allowing outbound internet. |
+| The agent from the host & LAN | A single Docker container per account (not privileged, no Docker socket, memory/CPU/pids limits, `enable_icc=false`, explicit public DNS, one bind mount for that account's files, primary noVNC published on `127.0.0.1` only). Isolated per-project desktop sessions (`DISPLAY=:2..:N`) run inside the same account container with separate `Xauthority`, `XDG_RUNTIME_DIR`, D-Bus, and browser profiles, proxied only through owner-authenticated `/desktop/sessions/{session_id}/...` routes over the internal container bridge with zero new host-exposed ports. Runtime selection and host firewall rules are separate controls. Verify both on the target host using the [runtime assessment](docs/runtime-assessment.md). |
 | A web page from your session | The session cookie is `HttpOnly` and `SameSite=Lax` (and `Secure` over https). State-changing requests and WebSocket handshakes from another origin or site are refused; the app's pages carry a Content-Security-Policy; user-uploaded files and HTML/SVG workspace previews are served under `Content-Security-Policy: sandbox`. |
 | Password guessing | scrypt password hashes; wrong passwords are throttled per client and email (default 8 per 10 minutes). |
 | Data at rest | The SQLite database, the vault and each sandbox's VNC password are mode `0600`. |
@@ -55,11 +55,10 @@ public search engines (Bing, Yahoo and others) from this server's address.
 ## Known limits (read these before exposing it)
 
 - **The agent runs untrusted code.** It reads web pages and files, so a prompt
-  injection can make it run commands. Inside its container it is root. Container
-  isolation is the only wall unless you enable a VM-backed runtime
-  (`TROUBADOUR_SANDBOX_RUNTIME=kata` or `runsc`) and run
-  `sudo ./scripts/sandbox_firewall.sh apply` on the host so sandboxes cannot
-  reach host services, sibling sandboxes, your LAN, or host overlay networks.
+  injection can make it run commands. Inside its container it is root. The default deployment shares the host kernel.
+  Kata uses a virtual machine. gVisor (`runsc`) supplies a userspace
+  application kernel and can run without virtualization. Neither choice
+  alone establishes a network policy or hides credentials supplied to a process.
 - **Approval cards are the main control, and *Allow always* is permanent.** It
   grants a tool (for example `shell`) for the account with no screen to revoke
   it yet. Prefer *Allow once*, or the `cautious` policy, for shell and
@@ -115,8 +114,8 @@ public search engines (Bing, Yahoo and others) from this server's address.
    sandbox-to-LAN/overlay traffic while keeping outbound internet open.
 4. Run the server as an unprivileged user; keep `data/` and the sandbox root on
    a disk only that user can read.
-5. Docker: enable a VM-backed runtime (`TROUBADOUR_SANDBOX_RUNTIME=kata` or
-   `runsc`) or rootless Docker where available; keep the host patched.
+5. Verify the runtime actually used by each account sandbox and review
+   firewall rules for both address families. Keep the host patched.
 6. Install from `requirements.txt` into a virtualenv and re-audit it regularly.
 7. Back up `data/` (database and vault) and the sandbox root.
 

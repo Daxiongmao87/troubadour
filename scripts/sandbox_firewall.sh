@@ -35,6 +35,38 @@ PRIVATE_V6=(
   ff00::/8
 )
 
+bridge_name() {
+  local net_id="$1" br_opt="$2"
+  if [[ -n "$br_opt" && "$br_opt" != "<no value>" ]]; then
+    echo "$br_opt"
+  else
+    echo "br-${net_id:0:12}"
+  fi
+}
+
+# Keep diagnostics for status. An unreadable option is not a default bridge.
+status_bridge() {
+  local net_id br_opt
+  net_id="$(docker network inspect -f '{{.Id}}' "$NET_NAME")" || return 1
+  [[ -n "$net_id" ]] || return 1
+  br_opt="$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$NET_NAME")" || return 1
+  bridge_name "$net_id" "$br_opt"
+}
+
+inspect_chain() {
+  local bin="$1" family="$2" parent="$3" chain="$4" br="$5" rc=0
+  echo "--- $family $chain ---"
+  if ! "$bin" -L "$chain" -n -v; then
+    echo "$family $chain contents unverified" >&2
+    rc=1
+  fi
+  if ! "$bin" -C "$parent" -i "$br" -j "$chain" -m comment --comment "$TAG"; then
+    echo "$family $parent jump to $chain unverified" >&2
+    rc=1
+  fi
+  return "$rc"
+}
+
 detect_bridge() {
   local net_id br_opt
   net_id="$(docker network inspect -f '{{.Id}}' "$NET_NAME" 2>/dev/null || true)"
@@ -43,11 +75,7 @@ detect_bridge() {
     exit 1
   fi
   br_opt="$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$NET_NAME" 2>/dev/null || true)"
-  if [[ -n "$br_opt" && "$br_opt" != "<no value>" ]]; then
-    echo "$br_opt"
-  else
-    echo "br-${net_id:0:12}"
-  fi
+  bridge_name "$net_id" "$br_opt"
 }
 
 clear_chain() {
@@ -138,12 +166,16 @@ case "$ACTION" in
     echo "Removed sandbox firewall rules for bridge $BR ($NET_NAME)."
     ;;
   status)
-    BR="$(detect_bridge)"
+    BR="$(status_bridge)" || { echo "Docker bridge unverified" >&2; exit 1; }
     echo "Bridge: $BR ($NET_NAME)"
-    echo "--- IPv4 TB_SB_INPUT ---"
-    iptables -L TB_SB_INPUT -n -v 2>/dev/null || echo "(not installed)"
-    echo "--- IPv4 TB_SB_EGRESS ---"
-    iptables -L TB_SB_EGRESS -n -v 2>/dev/null || echo "(not installed)"
+    rc=0
+    for bin in iptables ip6tables; do
+      family=IPv4
+      if [[ "$bin" == ip6tables ]]; then family=IPv6; fi
+      inspect_chain "$bin" "$family" INPUT TB_SB_INPUT "$BR" || rc=1
+      inspect_chain "$bin" "$family" DOCKER-USER TB_SB_EGRESS "$BR" || rc=1
+    done
+    exit "$rc"
     ;;
   *)
     echo "Usage: $0 {apply|remove|status} [docker_network_name]" >&2
