@@ -659,8 +659,11 @@ function setConn(text) {
 // A turn can start and finish while the same list request is in flight.
 const busyFrames = new Map();
 function liveBusy(chatId, busy) {
-  state.busy[chatId] = busy;
-  busyFrames.set(chatId, Symbol());
+  if (typeof chatId !== 'number' && typeof chatId !== 'string') return;
+  const id = Number(chatId);
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+  state.busy[id] = busy;
+  busyFrames.set(id, Symbol());
 }
 
 function handleEvent(ev) {
@@ -702,8 +705,7 @@ function handleEvent(ev) {
       /* #97: the key comes from the event frame -- coerce it to a finite
          number first, so a crafted chat_id can never write an arbitrary
          property name (e.g. "__proto__") into state.busy. */
-      const cid = Number(ev.chat_id);
-      if (Number.isFinite(cid)) liveBusy(cid, false);
+      liveBusy(ev.chat_id, false);
     } else {
       /* #110 review (round 3): the running turn may die during the
          update -- its final append refused, so no terminal frame ever

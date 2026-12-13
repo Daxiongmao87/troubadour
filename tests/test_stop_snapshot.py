@@ -20,6 +20,13 @@ def run(browser, width, dark):
         page = ctx.new_page()
         page.goto(env.base, wait_until="networkidle")
         page.evaluate("dark => setTheme(dark)", dark)
+        assert page.evaluate("""() => {
+          const before = busyFrames.size;
+          for (const bad of ["constructor", "__proto__", "3.1", -1, 0, null, true, {}, []]) {
+            liveBusy(bad, true);
+          }
+          return before === busyFrames.size && !Object.hasOwn(state.busy, "constructor");
+        }"""), "invalid chat ID changed composer state"
         box = page.locator(".composer__ta")
         box.fill("Start long answer")
         box.press("Enter")
