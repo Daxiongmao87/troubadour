@@ -222,6 +222,16 @@ class WorkCyclesMixin:
         return self.cycle_get(cycle_id)
 
     @staticmethod
+    def _parse_role(t):
+        specialist = t.get("specialist")
+        if specialist is not None:
+            if (not isinstance(specialist, dict) or set(specialist) != {"role", "brief", "artifact"}
+                    or any(not isinstance(v, str) or not v.strip() for v in specialist.values())):
+                raise StoreError("a specialist needs exactly role, brief and artifact as nonempty text")
+            specialist = {k: v.strip() for k, v in specialist.items()}
+        return specialist
+
+    @staticmethod
     def _parse_tasks(todos):
         keys: list[str] = []
         parsed_todos: list[dict] = []
@@ -242,14 +252,8 @@ class WorkCyclesMixin:
             vplan = _validate_plan_entries(t.get("validation_plan"))
             raw_deps = t.get("dependencies") if t.get("dependencies") is not None else t.get("depends_on")
             deps = [str(d).strip() for d in (raw_deps or []) if str(d).strip()]
-            specialist = t.get("specialist")
-            if specialist is not None:
-                if (not isinstance(specialist, dict) or set(specialist) != {"role", "brief", "artifact"}
-                        or any(not isinstance(v, str) or not v.strip() for v in specialist.values())):
-                    raise StoreError("a specialist needs exactly role, brief and artifact as nonempty text")
-                specialist = {k: v.strip() for k, v in specialist.items()}
             parsed_todos.append({
-                "specialist": specialist,
+                "specialist": WorkCyclesMixin._parse_role(t),
                 "key": key, "title": title, "assignment": assignment,
                 "dependencies": deps, "acceptance_criteria": crit,
                 "validation_plan": vplan,
@@ -362,10 +366,13 @@ class WorkCyclesMixin:
                 active[key] = added[key]
                 continue
             task = editable(key)
-            if set(item) - {"key", "dependencies", "depends_on", "assignment"}:
-                raise StoreError("existing tasks allow only assignment and dependency edits")
+            if set(item) - {"key", "dependencies", "depends_on", "assignment", "specialist"}:
+                raise StoreError("existing tasks allow only assignment, specialist and dependency edits")
             before = {k: task[k] for k in ("assignment", "dependencies")}
+            before["specialist"] = task.get("specialist")
             after = before.copy()
+            if "specialist" in item:
+                after["specialist"] = self._parse_role(item)
             if "assignment" in item:
                 if not isinstance(item["assignment"], str) or not item["assignment"].strip():
                     raise StoreError("assignment must be nonempty text")
@@ -385,6 +392,13 @@ class WorkCyclesMixin:
                                (now, existing[key]["id"]))
         for key in changed:
             task = active[key]
+            if task.get("specialist_draft"):
+                changed[key]["previous_draft"] = task["specialist_draft"]
+            self._conn.execute("DELETE FROM project_specialists WHERE todo_id=?", (task["id"],))
+            if task.get("specialist"):
+                self._conn.execute(
+                    "INSERT INTO project_specialists(todo_id, assignment_json) VALUES (?,?)",
+                    (task["id"], json.dumps(task["specialist"])))
             state = "ready" if accepted.issuperset(task["dependencies"]) else "pending"
             self._conn.execute(
                 "UPDATE project_todos SET assignment = ?, dependencies_json = ?, state = ?, "

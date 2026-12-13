@@ -387,7 +387,11 @@ guarantee that an external effect finished.
     A manager uses `project.cycle` action `replan` with the **top-level**
     `expected_revision` from status and a rationale. Include new keyed tasks
     with the same fields as the original plan in `todos`. For an existing
-    unstarted task, include only its key and changed assignment or dependencies.
+    unstarted task, include its key and the changed assignment, dependencies
+    or complete `specialist` object. Set `specialist` to null to restore
+    the project worker. Replanning archives the previous draft in the
+    manager revision and clears it from the reassigned task. Late results
+    must still match the task revision. An active task cannot be transferred.
     To split work, add the new task and point the original task at it in one
     call. Use `drop` for unused keys without owner criteria. The store validates
     the resulting graph before writing. Dropped rows remain visible as cancelled.

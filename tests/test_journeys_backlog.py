@@ -221,6 +221,9 @@ def seed_main(store, uid, main_chat):
              "validation_plan": _vp(j_na=False)},
         ],
     )
+    cyc = store.cycle_replan(proj["id"], store.cycle_revision(cyc), [
+        {"key": "T1", "specialist": {"role": "analyst", "brief": "Check the schema",
+                                     "artifact": "telemetry.md"}}], [], "Separate schema review")
     for td in cyc["todos"]:
         if td["state"] == "pending":
             continue
@@ -726,6 +729,7 @@ def j07_e11(ctx):
     dlg = pg.locator(".proj-cycle-ov .proj-modal")
     dlg.wait_for(timeout=8000)
     dlg.locator(".cycle-todo").first.wait_for(timeout=8000)
+    dlg.locator(".cycle-history > summary").filter(has_text="Plan revisions").click()
     dlg_txt = dlg.inner_text()
     ov = pg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
     ctx.shot(pg)
@@ -738,6 +742,8 @@ def j07_e11(ctx):
         and "n/a reason:" in dlg_low
         and "integrated final review" in dlg_low
         and "T1:local_ok" in dlg_txt
+        and "Assigned to analyst" in dlg_txt and "telemetry.md" in dlg_txt
+        and "T1 · project worker → analyst" in dlg_txt and "Separate schema review" in dlg_txt
         and ov
     )
     return ok, f"ov={ov} strip={strip_txt[:80]}"
