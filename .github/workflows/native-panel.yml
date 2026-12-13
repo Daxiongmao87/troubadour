@@ -54,7 +54,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-gi python3-venv python3-tk xauth xvfb \
-            gir1.2-xdp-1.0 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+            gir1.2-xdp-1.0 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire
           /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/desktop"
           "$RUNNER_TEMP/desktop/bin/python" -m pip install -r requirements.txt mss==10.2.0 python-xlib==0.33
       - name: Exercise private X11 display and simulated Wayland grant
