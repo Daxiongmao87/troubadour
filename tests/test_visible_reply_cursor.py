@@ -57,6 +57,16 @@ def main():
                 page.evaluate("inFocus = true; dispatchEvent(new Event('focus'))")
             assert not pending()
             print("PASS focused rendering suppresses the matching phone alert")
+            page.evaluate("awake = false; document.dispatchEvent(new Event('visibilitychange'))")
+            hidden = reply("hidden reply")
+            page.evaluate("ev => handleEvent(ev)", hidden)
+            page.get_by_text("hidden reply", exact=True).first.wait_for()
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            assert pending() == [hidden["id"]]
+            with page.expect_response(lambda r: r.url == read + "?through=" + str(hidden["seq"]) and r.ok):
+                page.evaluate("awake = true; document.dispatchEvent(new Event('visibilitychange'))")
+            assert not pending()
+            print("PASS visibility alone acknowledges an already focused rendered reply")
             third = reply("third reply")
             fourth = reply("fourth reply")
             with page.expect_response(lambda r: r.url == read + "?through=" + str(fourth["seq"]) and r.ok):
