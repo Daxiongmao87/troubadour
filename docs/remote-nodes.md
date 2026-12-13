@@ -177,6 +177,29 @@ lock transitions and real prompts separately on the intended desktop. CI's
 `tests (desktop X11)` job runs this suite and `tests/desktop/test_node_panel.py`
 under Xvfb.
 
+### Attended Wayland sessions
+
+The experimental foreground panel uses the desktop portal when
+`WAYLAND_DISPLAY` is set. Install the desktop's ScreenCast and RemoteDesktop
+portal backend, PipeWire, GStreamer with pipewiresrc, videoconvert, pngenc
+and appsink, and the Python GI bindings for Xdp and Gst. Run as the local
+unlocked desktop user with the panel visible. Do not start a second
+X11 helper through XWayland.
+
+Choose `portal` as the display and pick one monitor locally. The node asks
+for the pointer only when both grants allow control. If the portal lacks
+RemoteDesktop, use view-only sharing. The node accepts a click in the
+selected stream's logical coordinate space and requires a new view if
+the stream changes. Keyboard input and nonuniform scaling are unsupported.
+
+The helper keeps the portal session only in memory for further approved
+clicks. It never saves a restore token. A new view asks for a fresh grant.
+Pause, disconnect or change permissions to close the session. If the
+compositor closes the session, request a new view. No persisted approval
+is assumed across desktop implementations. Physical GNOME and KDE tests
+are outstanding. The protocol tests use simulated grants and GStreamer
+video test patterns.
+
 ### Acting on an observed screen
 
 With an interactive helper, select a display by passing its advertised

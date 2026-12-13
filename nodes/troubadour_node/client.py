@@ -175,10 +175,15 @@ class NodeDaemon:
             time.sleep(poll_s)
         raise TimeoutError("enrollment timed out before approval")
 
+    def _close_desktop(self):
+        if self.attended is not None:
+            self.attended.close()
+
     def trigger_local_interrupt(self, reason: str = "interrupted by local user") -> None:
         """Immediately cancel every in-flight RPC and notify the server."""
         with self._lock:
             self._local_pause = True
+            self._close_desktop()
             for ev in list(self._cancels.values()):
                 ev.set()
             ws = self._ws
@@ -241,7 +246,10 @@ class NodeDaemon:
                     if not self.screen_notice or not self.screen_notice(method):
                         raise HandlerError("local panel unavailable")
 
-                result = self.attended.run(method, params, ws, check)
+                result = self.attended.run(method, params, ws, check,
+                                           control=eff.get("desktop_control") is True
+                                           and isinstance(server_perms, dict)
+                                           and server_perms.get("desktop_control") is True)
             else:
                 result = execute_rpc(method, params, eff, cancel_event=cancel_ev, stream_cb=_stream)
             if desktop:
@@ -321,6 +329,7 @@ class NodeDaemon:
                     self.connected_event.set()
                 elif ftype == "policy_sync":
                     with self._lock:
+                        self._close_desktop()
                         if isinstance(frame.get("permissions"), dict):
                             self._permissions = dict(frame["permissions"])
                         self._paused = bool(frame.get("paused"))
@@ -363,6 +372,7 @@ class NodeDaemon:
             self.connected_event.clear()
             with self._lock:
                 self._ws = None
+                self._close_desktop()
                 for ev in list(self._cancels.values()):
                     ev.set()
             ws.close()
@@ -421,6 +431,7 @@ class NodeDaemon:
 
     def stop(self) -> None:
         self.stop_event.set()
+        self._close_desktop()
         with self._lock:
             ws = self._ws
             for ev in list(self._cancels.values()):
