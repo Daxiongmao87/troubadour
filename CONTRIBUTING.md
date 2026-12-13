@@ -97,7 +97,8 @@ Every pull request runs these checks (see `.github/workflows/`). The required on
 | `static analysis` | bandit at medium and above | `bandit -r server agentcore sandboxctl scripts -ll` |
 | `dependency review` | a PR that adds a vulnerable dependency fails | |
 | `Analyze (...)` | CodeQL for Python and JavaScript | |
-| `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) | |
+| `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`, `build`, `style`, `revert`) | |
+| `PR evidence` | a single machine-readable block with linked issues and evidence, checked on edits and pushes | |
 
 **While main is red.** Main fails some suites and Bandit findings today (issue #77), so `CI ok`
 and `static analysis` cannot be required yet. The rule meanwhile is that a pull request may not
@@ -151,3 +152,37 @@ Maintainers:
 ## Security
 
 Please do not open public issues for vulnerabilities; see [SECURITY.md](SECURITY.md).
+
+## PR evidence
+
+Keep the fenced `pr-evidence` JSON in the pull request template. Link each
+issue in the prose, for example **Refs #182**. Use **Fixes** only when the
+change completes the ticket. For multiple issues, provide a list of the
+addressed criterion IDs for each number, for example
+`"issues": {"182": ["AC-1", "AC-2"], "49": ["AC-3"]}`. Use the published IDs
+when available. For an unnumbered checklist use the issue number and item
+position, such as `182:1`, and name the item in the summary.
+
+Leave `maintenance` null for linked changes. A narrow maintenance update of
+type chore, ci, build, style, docs or test may use an empty issues object
+with a specific explanation in `maintenance`. This also applies to dependency
+bot updates. Existing PRs need the block when checked against this workflow.
+
+Describe scope and deviations, actual test command and result, regression
+before and after, journey IDs, documentation changes, security impact,
+dependencies, migration or rollback, known limitations and any new limits.
+Use **none** for absent dependencies or limits. Explain inapplicable checks
+with **N/A** followed by a reason. Keep credentials and private data out.
+The structural check cannot prove the issues exist, that evidence is true,
+or that approvals are current. Review these against the current head.
+
+Reproduce locally from a saved Markdown body:
+
+```sh
+python3 -I scripts/check_pr_evidence.py --body body.md --title 'ci: validate PR evidence'
+python3 tests/test_pr_evidence.py
+```
+
+The checked-in main ruleset requests stale review dismissal on push. The
+repository owner applies live protection separately. Adding a workflow here
+does not change required checks or approval counts.
