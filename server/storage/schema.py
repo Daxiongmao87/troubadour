@@ -7,6 +7,7 @@ through ``self``.
 
 import sqlite3
 
+from .extensions import EXTENSION_SCHEMA
 from .base import (
     ANCHOR_TITLE,
     OUT_OF_TURN_EVENT_TYPES,
@@ -33,20 +34,7 @@ class SchemaMixin:
                 role TEXT NOT NULL DEFAULT 'member',
                 created_at INTEGER NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS extension_control (
-                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-                safe INTEGER NOT NULL,
-                generation INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS extension_packages (
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                name TEXT NOT NULL,
-                version TEXT NOT NULL,
-                digest TEXT NOT NULL,
-                data BLOB NOT NULL,
-                PRIMARY KEY(user_id, name, version),
-                UNIQUE(user_id, digest)
-            );
+            """ + EXTENSION_SCHEMA + """
             CREATE TABLE IF NOT EXISTS server_config (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,

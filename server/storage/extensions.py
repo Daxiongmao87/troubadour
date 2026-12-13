@@ -5,6 +5,24 @@ from .. import config
 from .base import _rolls_back
 
 
+EXTENSION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS extension_control (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    safe INTEGER NOT NULL,
+    generation INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS extension_packages (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY(user_id, name, version),
+    UNIQUE(user_id, digest)
+);
+"""
+
+
 class ExtensionsMixin:
     @_rolls_back
     def extension_import(self, user_id, data):
