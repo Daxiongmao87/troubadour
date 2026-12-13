@@ -752,10 +752,7 @@ def j07_e11(ctx):
               for card in dlg.locator(".cycle-todo").all()}
     ctx.shot(pg, "active")
     ok = (
-        states == {"Build": "In progress", "Publish": "Blocked", "Verify": "Ready"}
-        and "Awaiting approval" in dlg.inner_text()
-        and pg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
-        and "Implemented 2/2" in strip_txt
+        "Implemented 2/2" in strip_txt
         and "Manager accepted 2/2" in strip_txt
         and "Parse telemetry stream" in dlg_txt
         and "n/a reason:" in dlg_low
@@ -763,6 +760,9 @@ def j07_e11(ctx):
         and "T1:local_ok" in dlg_txt
         and "Assigned to analyst" in dlg_txt and "telemetry.md" in dlg_txt
         and "T1 · project worker → analyst" in dlg_txt and "Separate schema review" in dlg_txt
+        and states == {"Build": "In progress", "Publish": "Blocked", "Verify": "Ready"}
+        and "Awaiting approval" in dlg.inner_text()
+        and pg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
         and ov
     )
     return ok, f"states={states} ov={ov}"
