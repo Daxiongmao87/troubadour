@@ -84,7 +84,7 @@
    "from": "J03-V02",
    "to": "J03-V03",
    "trigger": "agent starts replying",
-   "expected_before_capture": "live bubble grows; composer button becomes Stop",
+   "expected_before_capture": "live bubble grows; composer button becomes Stop; inline OpenUI preview suffixes stay in transient frames and clear on completion",
    "oracle": [
     "structural"
    ],

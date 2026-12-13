@@ -7,14 +7,20 @@ import { schema } from "./schema.mjs";
 
 const fixtures = JSON.parse(execFileSync("python3", [fileURLToPath(new URL("./replay.py", import.meta.url))]));
 const parse = createParser(schema, "Card");
-for (const { frames, saved } of fixtures) {
+for (const { frames, views, saved } of fixtures) {
   let raw = "";
   let previews = 0;
   let live;
   const closing = "\r\n```\r\n";
-  for (const chunk of frames) {
+  for (const [i, chunk] of frames.entries()) {
     raw += chunk;
     const blocks = project(raw);
+    const points = Array.from(raw);
+    assert.deepEqual(views[i].map(({ start, end, state, suffix }) => ({
+      source: points.slice(start, end).join(""), state, suffix
+    })), blocks.filter(b => b.kind === "openui").map(({ source, state, suffix }) => ({
+      source, state, suffix
+    })));
     assert.equal(blocks.map(b => b.raw).join(""), raw);
     if (!live && raw.includes(closing)) {
       assert.ok(previews, "the closing chunk must follow a visible preview");
