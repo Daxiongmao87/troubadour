@@ -11,19 +11,31 @@ sys.path.insert(0, str(ROOT.parents[2] / "android" / "qa"))
 from cdp import Page
 
 
+def assets():
+    """Read only the installed preview dependencies before receiving requests."""
+    paths = [ROOT / name for name in ("preview.mjs", "preview.css", "registry.mjs", "framing.mjs")]
+    for package in ("@openuidev/lang-core/dist", "zod"):
+        directory = ROOT / "node_modules" / package
+        paths.extend(path for path in directory.rglob("*") if path.suffix in {".js", ".mjs"})
+    files = {}
+    for path in paths:
+        if path.is_file() and path.resolve().is_relative_to(ROOT):
+            mime = "text/css" if path.suffix == ".css" else "text/javascript"
+            files["/" + path.relative_to(ROOT).as_posix()] = (mime, path.read_bytes())
+    return files
+
+
 class Fixture(BaseHTTPRequestHandler):
+    files = assets()
+
     def do_GET(self):
         url = urlsplit(self.path).path
         if url == "/api/android":
             return self.respond("application/json", b'{"web_build":""}')
         if url == "/cards.html":
             return self.respond("text/html", PAGE.encode())
-        path = (ROOT / url.lstrip("/")).resolve()
-        if (path.is_relative_to(ROOT) and path.is_file() and
-                (url in {"/preview.mjs", "/preview.css", "/registry.mjs", "/framing.mjs"}
-                 or (path.is_relative_to(ROOT / "node_modules") and path.suffix in {".js", ".mjs"}))):
-            mime = "text/css" if path.suffix == ".css" else "text/javascript"
-            return self.respond(mime, path.read_bytes())
+        if url in self.files:
+            return self.respond(*self.files[url])
         self.send_error(404)
 
     def respond(self, mime, data):
