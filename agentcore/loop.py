@@ -262,7 +262,7 @@ def _strip_img_parts(messages) -> None:
 
 
 def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
-                      with_images=True):
+                      with_images=True, previous=(), slot=None):
     """Re-assemble the request from the store after a fold landed.
 
     gh #58: the fold only helps if the array that goes out is the
@@ -282,6 +282,14 @@ def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
     if not with_images or _vision_mode(cfg) == "off":
         return messages, None
     _attach_turn_images(messages, len(head), t_turns, store, emit)
+    # Only carry the active chat photo across a fold in this run_turn.
+    # Never revive a trimmed image, desktop frame or earlier turn's slot.
+    if slot is not None and 0 <= slot < len(previous):
+        parts = previous[slot].get("content")
+        if isinstance(parts, list):
+            for part in parts:
+                if isinstance(part, chat_images.Photo):
+                    return messages, chat_images.attach(messages, part, None)
     return messages, None
 
 
@@ -407,7 +415,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                               messages, schema_chars):
                 messages, shot_idx = _rebuild_messages(
                     store, chat_id, cfg, emit, system, user_id,
-                    with_images=not img_stripped)
+                    with_images=not img_stripped, previous=messages, slot=shot_idx)
                 if partial_parts:
                     messages.append({"role": "assistant", "content": "".join(partial_parts)})
                     messages.append({"role": "user", "content": budgets.continuation_prompt()})
@@ -543,7 +551,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                   messages, schema_chars, force=True):
                     messages, shot_idx = _rebuild_messages(
                         store, chat_id, cfg, emit, system, user_id,
-                        with_images=not img_stripped)
+                        with_images=not img_stripped, previous=messages, slot=shot_idx)
                     if partial_parts:
                         messages.append({"role": "assistant", "content": "".join(partial_parts)})
                         messages.append({"role": "user", "content": budgets.continuation_prompt()})
@@ -707,7 +715,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                           messages, schema_chars, force=True):
                             messages, shot_idx = _rebuild_messages(
                                 store, chat_id, cfg, emit, system, user_id,
-                                with_images=not img_stripped)
+                                with_images=not img_stripped, previous=messages, slot=shot_idx)
                             if partial_parts:
                                 messages.append({"role": "assistant", "content": "".join(partial_parts)})
                                 messages.append({"role": "user", "content": budgets.continuation_prompt()})

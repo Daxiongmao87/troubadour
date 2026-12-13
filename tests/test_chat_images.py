@@ -28,7 +28,7 @@ def send(chat, uid, color):
     return row
 
 
-def turn(actions, vision="on"):
+def turn(actions, vision="on", fold=False):
     events, frames = [], []
 
     def emit(kind, payload):
@@ -55,9 +55,10 @@ def turn(actions, vision="on"):
         return {"content": "red" if "red" in colors else "unknown", "tool_calls": []}
 
     store.events_append(cid, "user_message", {"text": "What color was the first photo?"})
-    with patch.object(client, "chat", chat):
+    with patch.object(client, "chat", chat), patch.object(
+            loop, "_maybe_compact", side_effect=lambda *a, **k: len(frames) == 2):
         loop.run_turn(uid, cid, "", store=store, sandbox=Mock(get_takeover=lambda _: False),
-                      cfg={"vision": vision, "compact_enabled": False, "cross_chat_reads": 0},
+                      cfg={"vision": vision, "compact_enabled": fold, "context_window": 32768, "cross_chat_reads": 0},
                       emit=emit, gate=lambda *args: "deny")
     return frames, [p for t, p in events if t == "tool_result"], events
 
@@ -91,6 +92,10 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(config, "UPLOAD_ROOT", t
           and json.loads(results[2]["output"])[0]["in_window"])
     frames, _, ev = turn([(show, {"id": old["id"]}), (show, {"id": second["id"]})])
     check("second image replaces first", frames == [["blue"], ["red"], ["green"]])
+    frames, results, ev = turn([listing, (show, "first"), listing], fold=True)
+    check("reopened pixels survive a projection rebuild and another tool round",
+          frames == [["blue"], ["blue"], ["red"], ["red"]]
+          and ev[-1][1]["text"] == "red" and "data:image" not in json.dumps(ev))
     check("no carry into next turn", turn([])[0] == [["blue"]])
     for row in (foreign, sibling, draft):
         frames, results, ev = turn([(show, {"id": row["id"]})])

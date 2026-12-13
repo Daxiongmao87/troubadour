@@ -36,6 +36,8 @@ the request with `in_window`. Neither tool requires cross-chat access.
 `chat.show_attachment` takes one of those IDs. With vision enabled it reads the
 stored picture, reports the estimated token cost and sends the encoded image
 to the model for this turn. It shares the desktop and sandbox image slot.
+A context rebuild retains the active picture within the same turn. A new
+user turn starts without the recovery slot.
 A configured `TROUBADOUR_IMAGE_TURNS` window counts the recovered picture as
 the newest picture turn. Zero keeps all picture turns. Image bytes stay out
 of tool results and event history. Missing or unreadable images produce a
