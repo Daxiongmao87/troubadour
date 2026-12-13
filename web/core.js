@@ -655,6 +655,14 @@ function setConn(text) {
   connEl.hidden = !text;
 }
 
+// Track live transitions independently of history and HTTP snapshots.
+// A turn can start and finish while the same list request is in flight.
+const busyFrames = new Map();
+function liveBusy(chatId, busy) {
+  state.busy[chatId] = busy;
+  busyFrames.set(chatId, Symbol());
+}
+
 function handleEvent(ev) {
   /* gh #23/#24: transient frames bypass dedupe/history (seq null, never
      stored): deltas paint the stream bubble, queue frames own the rows. */
@@ -695,7 +703,7 @@ function handleEvent(ev) {
          number first, so a crafted chat_id can never write an arbitrary
          property name (e.g. "__proto__") into state.busy. */
       const cid = Number(ev.chat_id);
-      if (Number.isFinite(cid)) state.busy[cid] = false;
+      if (Number.isFinite(cid)) liveBusy(cid, false);
     } else {
       /* #110 review (round 3): the running turn may die during the
          update -- its final append refused, so no terminal frame ever
@@ -753,14 +761,14 @@ function handleEvent(ev) {
      and every restart because the lie was rebuilt from the database at
      each boot. fetchEvents sets .pause around exactly that loop. */
   if (!handleEvent.pause && ev.type === 'user_message')
-    state.busy[ev.chat_id] = true;
+    liveBusy(ev.chat_id, true);
   /* gh #24: the drain echoes the queued text with its qid; the real
      user bubble replaces the pending row. */
   if (ev.type === 'user_message' && ev.payload && ev.payload.qid != null)
     queueDel(ev.payload.qid);
   if (!handleEvent.pause && (ev.type === 'assistant_message'
       || ev.type === 'error' || ev.type === 'interrupted'))
-    state.busy[ev.chat_id] = false;
+    liveBusy(ev.chat_id, false);
   if (ev.type === 'approval_request' || ev.type === 'approval_resolved')
     refreshApprovalBadge();
   state.refreshSend?.();
