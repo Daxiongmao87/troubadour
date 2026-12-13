@@ -96,3 +96,47 @@ literal wrappers. It does not implement nested list or blockquote containers.
 It scans the accumulated text per call. Measure incremental cost and implement
 resource accounting before wiring it to live paint. It does not run actions
 or modify the current Markdown renderer.
+
+## Shared component contract (#176)
+
+The registry module exports a library for the pinned upstream parser and a
+validator for a restricted, data-only subset. Web and Android WebView can use
+the same module. Neither shipping client imports the prototype yet. Run the
+same npm test command above to exercise it.
+
+Use one root statement, named constructors, positional arguments, arrays,
+double-quoted JSON strings and decimal numbers. For example:
+
+```openui
+root = Card([Text("Release checks"), Row([Metric("Passed","4"), Progress("Run",80)]), Button("Ask","Check progress")])
+```
+
+| Constructor | Data and fallback |
+| --- | --- |
+| Card(children) | Root. Up to twelve leaf items or groups. |
+| Row(children), Column(children), Grid(children) | One group level. Up to twelve leaves per group. |
+| Text(text), Metric(label,value), Progress(label,percent) | Plain text, a text value or a number from 0 to 100. |
+| Table(columns,rows), List(items) | Rectangular text cells or ordered text. |
+| Chart(label,values), Diagram(steps) | Numeric series or a linear sequence of plain steps. Use a list when graphics are unavailable. |
+| Image(attachment,alt) | Positive local attachment ID. Display the alternative text unless the host authorizes the asset. |
+| Project(label,status), Task(label,status), Agent(label,status) | Application extensions for model-reported status. Never treat these strings as a trusted state change. |
+| Input(name,label) | Unique names within the card. Keep ordinary text local. Never use for secrets. |
+| Link(label,url) | Absolute HTTPS with no embedded credentials. Display the destination as text pending host confirmation. |
+| Button(label,message) | Propose a new turn only. No direct tool invocation. |
+
+Pass preview source with the second argument of validate set to true.
+Revalidate original source only after normal completion and a real closing
+fence. Invalid, unsupported, cancelled or incomplete programs fall back to
+inert text. References, queries, mutations, expressions and additional
+statements are outside this profile. Render text through text nodes only.
+
+The host gate stub receives a proposed turn only for an immutable button
+from final validation. Without a gate it refuses. This is a client contract,
+not proof of authorization. A future handler must recheck the signed-in
+account, stored original message, current button and user consent on the
+server. No inline message can claim a legacy card action sequence.
+
+Reuse the current card budgets from agentcore/cards.py and web/cards.schema.json:
+100,000 UTF-8 bytes before parsing, 48 constructors, 24 nested delimiters,
+120 plotted points and the corresponding field and collection bounds. The
+registry rejects over-budget input as a whole. History stays untouched.
