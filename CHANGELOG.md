@@ -28,6 +28,11 @@ fix bumps the patch.
   Feed research caps now default to "no limit" and apply only when an operator sets them
   (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
 
+### Extension development
+
+- **Package SDK (#170).** Validate text packages and keep immutable versions
+  per account. No execution or activation. Minor.
+
 ### Added
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
   that changes the release path, and by hand, building and verifying the release files from that
