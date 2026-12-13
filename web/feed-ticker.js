@@ -232,21 +232,35 @@ function animateHeadlines(strip, scroller, pause) {
 }
 
 // Feed timestamps are Unix seconds. Source dates are UTC dates or zoned ISO instants.
-function tickerEligible(row, days, now) {
-  if (row.seen_at != null || row.dismissed_at != null) return false;
-  if (!days || row.kind !== 'post' || row.actionable) return true;
+function tickerDeadline(row, days, now) {
+  if (row.seen_at != null || row.dismissed_at != null) return NaN;
+  if (!days || row.kind !== 'post' || row.actionable) return Infinity;
   const created = Number.isFinite(row.created_at) ? row.created_at * 1000 : NaN;
   let published = NaN;
   for (const source of row.sources || []) {
     const date = source?.published || '';
     if (!/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d))?$/.test(date)) continue;
     const stamp = Date.parse(date);
-    if (!Number.isFinite(stamp) || stamp > now || stamp > created) continue;
+    if (!Number.isFinite(stamp) || stamp > now) continue;
     if (new Date(date.slice(0, 10)).toISOString().slice(0, 10) !== date.slice(0, 10)) continue;
     if (!Number.isFinite(published) || stamp > published) published = stamp;
   }
   const time = Number.isFinite(published) ? published : created;
-  return time <= now && now - time <= days * 86400000;
+  // The boundary is inclusive. Expire on the first whole millisecond after it.
+  return time <= now ? Math.floor(time + days * 86400000) + 1 : NaN;
+}
+
+function tickerEligible(row, days, now) {
+  return tickerDeadline(row, days, now) > now;
+}
+
+function scheduleTickerExpiry(strip, rows, deadline) {
+  clearTimeout(strip.expiryTimer);
+  if (!Number.isFinite(deadline)) return;
+  // Browser delays are signed 32-bit milliseconds. Chain longer waits.
+  strip.expiryTimer = setTimeout(() => {
+    if (strip.isConnected) paintFeedTicker(rows);
+  }, Math.min(2147483647, Math.max(0, deadline - Date.now())));
 }
 
 /** Reconcile unread rows without replacing a focused, unchanged headline. */
@@ -254,8 +268,13 @@ function paintFeedTicker(rows) {
   const old = $('.feed-ticker');
   const header = $('.main > .header');
   const now = Date.now();
-  const unread = feedTickerEnabled()
-    ? rows.filter(row => tickerEligible(row, state.user.scrolling_headlines_days, now)) : [];
+  let next = Infinity;
+  const unread = feedTickerEnabled() ? rows.filter(row => {
+    const deadline = tickerDeadline(row, state.user.scrolling_headlines_days, now);
+    if (!(deadline > now)) return false;
+    next = Math.min(next, deadline);
+    return true;
+  }) : [];
   if (!unread.length || !header) {
     old?.disposeTicker?.();
     old?.remove();
@@ -271,7 +290,10 @@ function paintFeedTicker(rows) {
     maxChars,
     entries.map(e => [e.row.id, e.row.title, e.glyph, e.tone]),
   ]);
-  if (old?.dataset.signature === signature) return;
+  if (old?.dataset.signature === signature) {
+    scheduleTickerExpiry(old, rows, next);
+    return;
+  }
   const strip = el('section', 'feed-ticker');
   strip.dataset.signature = signature;
   strip.setAttribute('aria-label', 'Unread Feed headlines');
@@ -309,7 +331,11 @@ function paintFeedTicker(rows) {
   header.after(strip);
   const stopped = old?.querySelector('.feed-ticker__pause')?.getAttribute('aria-pressed') === 'true';
   const motion = animateHeadlines(strip, scroller, false);
-  strip.disposeTicker = motion.dispose;
+  scheduleTickerExpiry(strip, rows, next);
+  strip.disposeTicker = () => {
+    clearTimeout(strip.expiryTimer);
+    motion.dispose();
+  };
   pause.onclick = () => {
     const value = pause.getAttribute('aria-pressed') !== 'true';
     pause.setAttribute('aria-pressed', String(value));

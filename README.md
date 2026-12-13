@@ -71,7 +71,8 @@ network except the calls you configure.
   days there or in the Feed to show recent unread headlines. Leave it blank
   for all ages. Each day is the previous 24 hours. The ticker uses the newest
   valid source publication date (date-only values start at midnight UTC) or
-  the post's creation time. Undated posts with neither timestamp stay out
+  the post's creation time if no publication date is valid. Headlines
+  expire automatically while the page stays open. Undated posts with neither timestamp stay out
   of a time-limited ticker. Pending requests remain visible. Older posts
   keep their unread state in the Feed. Overflowing headlines loop until
   paused, hovered or focused. Reduced motion keeps the list still.
