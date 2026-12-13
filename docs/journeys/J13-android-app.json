@@ -375,7 +375,7 @@
    "from": "J13-V06",
    "to": "J13-V13",
    "trigger": "the server rebuilt its APK with the same key",
-   "expected_before_capture": "an Update offer inside the app",
+   "expected_before_capture": "an update offer for the matching device profile. Settings explains known incompatibility and offers web access. Unknown compatibility is labeled.",
    "oracle": [
     "structural",
     "pixel"

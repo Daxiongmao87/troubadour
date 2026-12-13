@@ -161,6 +161,8 @@ fix bumps the patch.
     Android's `PackageInstaller` system confirmation dialog; browser mobile
     promotion offers **Download / Dismiss / Never show again** with a reset
     control in **Settings → Android app**.
+- **Android compatibility (#157)**. Settings explains known incompatibilities
+  and keeps the web option available. Uncertain devices can still download.
 - **Android emulator journey in CI (`#78`):** `.github/workflows/android.yml`
   builds a test-only APK and walks every J13 edge on an Android 14 emulator for
   pull requests that touch the app, the web UI or the Android build; the job

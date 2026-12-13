@@ -2,7 +2,7 @@
 """Allocate an Android build's version code and publish its record (troubadour-ops#7).
 
     python3 scripts/android_version.py allocate OUT_DIR
-    python3 scripts/android_version.py publish OUT_DIR VERSION WEB_BUILD CODE SIGNER
+    python3 scripts/android_version.py publish OUT_DIR VERSION WEB_BUILD CODE SIGNER [BADGING METADATA]
     python3 scripts/android_version.py staged OUT_DIR CODE
 
 Standard library only (the build host need not have the server's dependencies).
@@ -44,6 +44,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from contextlib import contextmanager
@@ -116,8 +117,25 @@ def allocate(out: Path, now: float | None = None) -> int:
         return code
 
 
+def compatibility(badging: str, metadata: dict, code: int) -> dict:
+    """Read the compiled manifest and the matching Gradle APK output."""
+    sdk = re.search(r"^sdkVersion:'(\d+)'$", badging, re.M)
+    package = re.search(r"^package: name='org[.]troubadour[.]app' versionCode='(\d+)'", badging, re.M)
+    variant = metadata.get("variantName")
+    if (not sdk or not int(sdk[1]) or not package or int(package[1]) != code
+            or not variant or not any(item.get("versionCode") == code
+                                     for item in metadata.get("elements", []))):
+        raise VersionCodeError("missing or inconsistent APK compatibility metadata")
+    native = re.search(r"^native-code:(.*)$", badging, re.M)
+    abis = re.findall(r"'([^']+)'", native[1]) if native else []
+    if native and not abis:
+        raise VersionCodeError("unreadable APK ABI list")
+    return {"min_sdk": int(sdk[1]), "abis": abis, "variant": variant}
+
+
 def publish(out: Path, version: str, web_build: str, code: int, signer: str,
-            now: float | None = None) -> dict:
+            now: float | None = None, *, badging: str | None = None,
+            metadata: dict | None = None) -> dict:
     """Publish `out`/troubadour.apk.CODE.new as the server's APK, with its record."""
     new_apk = staged(out, code)
     with _locked(out):
@@ -134,6 +152,8 @@ def publish(out: Path, version: str, web_build: str, code: int, signer: str,
                   "signer": signer.replace(":", "").lower()[:16], "size": len(data),
                   "sha256": hashlib.sha256(data).hexdigest(),
                   "built_at": time.time() if now is None else now}
+        if badging is not None:
+            record.update(compatibility(badging, metadata or {}, code))
         os.replace(new_apk, out / APK)
         _write(out / RECORD, json.dumps(record, indent=1))
         return record
@@ -147,9 +167,13 @@ def main(argv: list[str]) -> int:
         if len(argv) == 3 and argv[0] == "staged":
             print(staged(Path(argv[1]), int(argv[2])))
             return 0
-        if len(argv) == 6 and argv[0] == "publish":
-            out, version, web_build, code, signer = argv[1:]
-            record = publish(Path(out), version, web_build, int(code), signer)
+        if len(argv) in (6, 8) and argv[0] == "publish":
+            out, version, web_build, code, signer = argv[1:6]
+            build = {}
+            if len(argv) == 8:
+                build = {"badging": Path(argv[6]).read_text(),
+                         "metadata": json.loads(Path(argv[7]).read_text())}
+            record = publish(Path(out), version, web_build, int(code), signer, **build)
             print(f"== published {out}/{APK} ({record['size']} bytes, "
                   f"version code {code}, signer {record['signer']})")
             return 0

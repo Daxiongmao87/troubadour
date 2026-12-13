@@ -96,6 +96,17 @@ def main() -> int:
               "signer": "aabbccddeeff0011", "size": len(apk),
               "sha256": hashlib.sha256(apk).hexdigest(), "built_at": NOW}, repr(on_disk))
 
+    meta = {"variantName": "release", "elements": [{"versionCode": code}]}
+    manifest = f"package: name='org.troubadour.app' versionCode='{code}'\nsdkVersion:'27'\n"
+    check("no native libraries means no ABI restriction",
+          av.compatibility(manifest, meta, code) == {"min_sdk": 27, "abis": [], "variant": "release"})
+    check("each ABI comes from the APK",
+          av.compatibility(manifest + "native-code: 'x86' 'x86_64'", meta, code)["abis"]
+          == ["x86", "x86_64"])
+    check("reject a different build or incomplete badging",
+          refused(av.compatibility, manifest, meta, code + 1)
+          and refused(av.compatibility, "", meta, code))
+
     old = code - 1
     av.staged(pub, old).write_bytes(b"older build")
     check("publish refuses a code not above the published one",

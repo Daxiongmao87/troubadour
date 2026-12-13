@@ -505,8 +505,10 @@ def main() -> int:
                                   ".test(b.textContent)) b.click() })")
                     time.sleep(1)
             shot("E18_update_offered")
-            edge("E18", bool(offered) and bool(opened),
-                 "dot=" + str(bool(offered)) + " name=" + repr(named)
+            profile = page.evaluate("!!(_apkDevice?.sdk && _apkDevice.abis.length && "
+                                    "_apkDevice.sdk >= _updState.androidInfo.min_sdk && _updState.androidInfo.min_sdk > 0)")
+            edge("E18", bool(offered) and bool(opened) and profile, "profile=" + repr(profile)
+                 + " dot=" + str(bool(offered)) + " name=" + repr(named)
                  + " offer=" + str(bool(opened)))
             page.close()
             (APKDIR / "build.json").write_text(json.dumps(dict(rec, web_build="f" * 16,

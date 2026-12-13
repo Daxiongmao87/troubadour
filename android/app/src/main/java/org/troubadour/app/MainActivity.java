@@ -23,6 +23,7 @@ import android.webkit.ServiceWorkerController;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebMessage;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -515,6 +516,29 @@ public class MainActivity extends Activity {
             this.versionCode = versionCode;
             this.versionName = versionName;
             this.signer = signer;
+        }
+
+        /** A JavascriptInterface is reachable from frames. Return the profile
+         * only to the main frame at the configured origin, never to the caller. */
+        @JavascriptInterface
+        public void requestDeviceProfile() {
+            runOnUiThread(() -> {
+                String current = web == null ? null : web.getUrl();
+                if (current == null || !Instance.sameOrigin(MainActivity.this, Uri.parse(current))) {
+                    return;
+                }
+                android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
+                java.util.Map<String, Object> profile = new java.util.HashMap<>();
+                profile.put("sdk", Build.VERSION.SDK_INT);
+                profile.put("abis", java.util.Arrays.asList(Build.SUPPORTED_ABIS));
+                if (manager != null) {
+                    profile.put("lowRam", manager.isLowRamDevice());
+                    profile.put("memoryClassMb", manager.getMemoryClass());
+                }
+                Uri target = Uri.parse(Instance.server(MainActivity.this)).buildUpon()
+                        .path("").clearQuery().fragment(null).build();
+                web.postWebMessage(new WebMessage("tb-device:" + new JSONObject(profile)), target);
+            });
         }
 
         @JavascriptInterface

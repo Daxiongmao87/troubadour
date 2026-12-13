@@ -190,6 +190,55 @@ def main() -> int:
                       "visible means equal builds compared as 'newer'")
                 p2.screenshot(path=str(SHOTS / "07c-legacy-apk-matching.png"))
                 c2.close()
+
+                # New build metadata is advisory. Check both entry points on real pages.
+                for name, version, hint, blocked, uncertain, width, theme in (
+                    ("old", "7.1", "", True, False, 375, "light"),
+                    ("hints", "10", "7.0.0", True, False, 1280, "dark"),
+                    ("frozen", "10", "", False, True, 375, "dark"),
+                    ("tablet", "10", "14.0.0", False, False, 1280, "light"),
+                    ("unknown", "X", "", False, True, 375, "light"),
+                ):
+                    ctx = browser.new_context(viewport={"width": width, "height": 812},
+                                              user_agent=f"Mozilla/5.0 (Linux; Android {version}; K)")
+                    ctx.add_cookies([{"name": "tb_session", "value": cookie, "url": base}])
+                    ctx.add_init_script(f"""localStorage.setItem('tb-theme', '{theme}');
+                        Object.defineProperty(navigator, 'userAgentData', {{value: {{
+                            platform:'Android', getHighEntropyValues: async () =>
+                                ({{platformVersion:'{hint}'}})
+                        }}}});""")
+
+                    def metadata(route):
+                        payload = route.fetch().json()
+                        payload.update(min_sdk=26, abis=[], variant="release")
+                        route.fulfill(status=200, json=payload)
+
+                    ctx.route("**/api/android", metadata)
+                    page = ctx.new_page()
+                    page.goto(f"{base}/#settings", wait_until="networkidle")
+                    group = page.locator(".settings-android")
+                    group.get_by_text("This server offers", exact=False).wait_for(timeout=10000)
+                    page.evaluate("refreshUpdateIndicators()")
+                    check(name + " navbar reflects compatibility",
+                          page.locator(app_sel).is_visible() == (not blocked))
+                    check(name + " Settings offers only eligible downloads",
+                          group.locator('a[href$=".apk"]').count() == int(not blocked)
+                          and ("requires Android" in group.inner_text()) == blocked
+                          and ("Compatibility is unknown" in group.inner_text()) == uncertain)
+                    group.scroll_into_view_if_needed()
+                    page.screenshot(path=str(SHOTS / f"compat-{name}.png"))
+                    if uncertain:
+                        page.locator(app_sel).click()
+                        check(name + " modal explains uncertainty",
+                              "Compatibility is unknown" in page.locator(".update-modal").inner_text())
+                    if name == "tablet":
+                        check("native SDK and ABI override browser evidence", page.evaluate("""() => {
+                            _apkDevice = {sdk: 30, abis: ['arm64-v8a']};
+                            return apkFit({min_sdk:31, abis:[]}).blocked &&
+                                apkFit({min_sdk:26, abis:['x86']}).blocked &&
+                                !apkFit({min_sdk:26, abis:['arm64-v8a']}).blocked;
+                        }"""))
+                    ctx.close()
             finally:
                 browser.close()
     finally:
