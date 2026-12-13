@@ -150,6 +150,9 @@ set all three to positive integers for the host. Choose
 ID you want to accept. Set `TROUBADOUR_EVENT_PENDING` for concurrent input
 connections and queued plus running jobs per account, and
 `TROUBADOUR_EVENT_PER_MINUTE` for new jobs per account per rolling minute.
+Send the complete request and close its write side within one intake
+window (60 seconds). Partial requests expire without a receipt. Retry
+unconfirmed requests with the same event ID.
 Restart the server. Rebuild the sandbox image with
 `scripts/build_sandbox_image.sh` and use that image for the sandbox.
 Existing containers need the new `scripts/troubadour` executable installed

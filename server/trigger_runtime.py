@@ -1,5 +1,6 @@
 """Local event sockets and dispatch through the existing background engine."""
 import asyncio
+from contextlib import suppress
 import logging
 import os
 import secrets
@@ -13,6 +14,7 @@ from .storage.triggers import IntakePolicy
 
 log = logging.getLogger("troubadour.events")
 SOCKET = ".troubadour-events"
+INTAKE_WINDOW = 60  # One rolling EVENT_PER_MINUTE window, in seconds.
 
 
 class Runtime:
@@ -76,14 +78,17 @@ class Runtime:
 
     async def receive(self, uid, reader, writer):
         try:
-            tid, size, key, body = struct.unpack("!QQQQ", await reader.readexactly(32))
-            if size != len(secrets.token_urlsafe()) or max(key, body) > self.policy.payload_bytes:
-                return
-            cap = (await reader.readexactly(size)).decode('ascii')
-            event_id = (await reader.readexactly(key)).decode()
-            data = await reader.readexactly(body)
-            if await reader.read(1):
-                return
+            # One incomplete sender cannot consume a pending slot across
+            # intake windows. The deadline covers the whole frame, including EOF.
+            async with asyncio.timeout(INTAKE_WINDOW):
+                tid, size, key, body = struct.unpack("!QQQQ", await reader.readexactly(32))
+                if size != len(secrets.token_urlsafe()) or max(key, body) > self.policy.payload_bytes:
+                    return
+                cap = (await reader.readexactly(size)).decode('ascii')
+                event_id = (await reader.readexactly(key)).decode()
+                data = await reader.readexactly(body)
+                if await reader.read(1):
+                    return
             receipt = await asyncio.to_thread(self.store.event_receive, uid, tid, cap,
                                               event_id, data, self.policy)
             self.schedule(uid)
@@ -93,6 +98,8 @@ class Runtime:
             return
         finally:
             writer.close()
+            with suppress(ConnectionError):
+                await writer.wait_closed()
 
     def wake(self, uid):
         self.loop.call_soon_threadsafe(self.schedule, uid)
