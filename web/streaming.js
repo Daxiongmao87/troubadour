@@ -2,7 +2,6 @@
 const liveBlocks = new Map();
 let streamPaintQueued = false;
 let streamClock = null;
-const MAX_STREAM_TEXT = 65536;
 
 function blocksFor(chatId) {
   if (!liveBlocks.has(chatId)) liveBlocks.set(chatId, { revision: 0, blocks: new Map() });
@@ -35,9 +34,7 @@ function streamFrame(event) {
       if (p.discard) forgetStreamBlock(current, p.block_id, { prune: true });
       else Object.assign(block, p, { ended: true });
     } else if (block) {
-      const expanded = block.text + (p.text || '');
-      block.text = expanded.slice(0, MAX_STREAM_TEXT);
-      if (!block.truncated) block.truncated = expanded.length > MAX_STREAM_TEXT;
+      block.text += p.text || '';
     }
   }
   queueStreamPaint();
