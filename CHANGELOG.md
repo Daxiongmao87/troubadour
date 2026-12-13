@@ -5,6 +5,9 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 
 ## [Unreleased]
+### Research
+- **Speech recognition (#160).** Compare local CPU transcribers on the same
+  recordings with one and two workers. Documentation only. No version bump.
 
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
