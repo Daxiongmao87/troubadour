@@ -81,6 +81,16 @@ class FilesMixin:
         """Absolute path of an attachment's stored bytes: UPLOAD_ROOT / path."""
         return Path(config.UPLOAD_ROOT) / row["path"]
 
+    def posted_audio_source(self, user_id, chat_id, attachment_id):
+        """A draft or a file posted only to another chat is out of scope."""
+        return self._conn.execute("""
+            SELECT 1 FROM events e JOIN chats c ON c.id = e.chat_id,
+                   json_each(e.payload, '$.attachments') item
+             WHERE c.user_id = ? AND c.id = ? AND e.type = 'user_message'
+               AND json_extract(item.value, '$.id') = ?
+             LIMIT 1
+        """, (user_id, chat_id, attachment_id)).fetchone() is not None
+
     # -- skills ---------------------------------------------------------------------------
 
     def skills_list(self, user_id):

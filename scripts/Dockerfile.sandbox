@@ -35,6 +35,7 @@ RUN apt-get update \
         novnc \
         python3-websockify \
         chromium \
+        ffmpeg \
         xdotool \
         scrot \
         xclip \

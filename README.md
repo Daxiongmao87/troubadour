@@ -96,6 +96,12 @@ music recognition is installed. The model receives file metadata, including
 the filename. The attachment reference does not send audio bytes to the
 model or authorize uploading a clip to another service.
 
+Ask the agent to check the recording's tracks. The read-only `audio.inspect`
+tool reports codec, sample rate, channel count and duration when available.
+It uses FFprobe inside your sandbox. Older sandbox images may lack FFprobe.
+Streaming inputs can omit duration. The probe cannot identify a song or
+transcribe words.
+
 ## How it fits together
 
 ```

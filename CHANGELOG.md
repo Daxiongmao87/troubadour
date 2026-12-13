@@ -8,7 +8,8 @@ fix bumps the patch.
 
 ### Agent skills
 - **Recorded attachments (#161).** Include a sandbox file reference on
-  audio-only and mixed turns and provide built-in audio guidance. Minor.
+  audio-only and mixed turns and provide built-in audio guidance.
+  Inspect posted audio tracks with FFprobe in the sandbox. Minor.
 
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the

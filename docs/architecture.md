@@ -86,6 +86,14 @@ The projection never asserts a measured duration, codec or track layout.
 The skill tells the agent to check available tools before claiming it
 can transcribe or recognize a song. No decoder runs in the projection.
 
+For `audio.inspect`, the server verifies that the signed-in user posted the
+attachment in this chat. It sends the stored bytes over standard input to a
+fixed command in the account sandbox. FFprobe accepts only the pipe protocol
+and selected media containers. The tool returns measured audio fields and
+omits tags, stderr and any missing duration. No filename enters the command.
+Each inspection reads the upload and its base64 representation into memory.
+An older sandbox without FFprobe reports that the tool is unavailable.
+
 ## The sandbox
 
 Each account has a single container `troubadour-<user id>` built from
