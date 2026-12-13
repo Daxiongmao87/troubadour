@@ -85,7 +85,7 @@
    "id": "J13-V13",
    "name": "update offered",
    "desc": "the server built a newer APK signed with the same key as the installed app",
-   "invariant": "an 'Update' offer; tapping it downloads through the browser and Android installs it over the app"
+   "invariant": "Install update uses the native installer. Without that bridge, Download APK offers a manual download. Closing or downloading alone retains the badge."
   },
   {
    "id": "J13-V14",
