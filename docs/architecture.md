@@ -469,8 +469,12 @@ alone does not start a sandbox or keep one alive.
   cannot accept TODOs, submit a project, or replace independent verification.
 
   A worker can use `project.ask_manager` for an explicit question. A standalone
-  blocking request yields the worker slot until answered. Other questions let
-  the worker continue. The same background reviewer handles each project's
+  blocking request yields the worker slot until answered. The project stays
+  running but the scheduler excludes it while any blocking answer is missing.
+  Persisting the last answer makes it eligible on the next scheduler tick.
+  A separate user approval still keeps a project in the waiting state.
+  Other questions let the worker continue.
+  The same background reviewer handles each project's
   questions in request order, using the configured subagent when separate.
   Replies and their delivery markers persist across restarts. The next worker
   boundary consumes replies once, without posting to the visible chat. Projects

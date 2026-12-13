@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agentcore import client, project_tools  # noqa: E402
@@ -60,6 +61,7 @@ def main():
             check(len(seen) == 2, "nonblocking continues and blocking releases the worker")
             store = Store(path)
             engine = Engine(store, Sandbox(), Hub())
+            check(store.project_get(pid)["status"] == "running", "manager question is not a user approval")
             check(not store.project_due(time.time() + 1), "restart respects pending question")
             reviewer = PeriodicReviewer(engine)
             stop = threading.Event()
@@ -72,13 +74,35 @@ def main():
             reviewer.thread.join()
             check(len(set(replies)) == 2, "two independent responses")
             check(len(store.project_due(time.time() + 1)) == 1, "last answer resumes project")
-            engine._project_turn(store.project_get(pid), store.events_last_seq(chat), threading.Event())
+            # Run the production scheduler for one wake. Capture the real
+            # worker thread so the test can join it without a timing guess.
+            launched = []
+            start = threading.Thread.start
+
+            def track(thread):
+                launched.append(thread)
+                start(thread)
+
+            with patch.object(stop, "wait", side_effect=[False, True]), \
+                    patch.object(threading.Thread, "start", track), \
+                    patch.object(config, "PROJECT_ENABLED", True):
+                engine.project_loop(stop)
+                for thread in launched:
+                    thread.join()
+            check(bool(launched), "scheduler restarts the worker after the last blocking answer")
             check(len(seen) == 3 and "answer Q1" in seen[-1] and "answer Q2" in seen[-1],
                   "both answers reach the same worker")
             check(store.events_last_seq(main_chat) == before, "no main-chat notices")
             check(not Store(path).project_supervision_guidance(uid, pid, chat), "no duplicate injection")
             check(store.project_get(pid)["status"] == "running", "no implicit project acceptance")
             check(not store.project_questions(uid + 1, pid), "foreign audit denied")
+            request = store.project_ask(uid, pid, chat, "Q3", True)
+            store.project_set(pid, {"status": "waiting", "next_check_at": 0})
+            reviewer.run(store.project_questions_due(time.time())[0], stop)
+            check(store.project_questions(uid, pid)[-1]["answer"] == "answer Q3"
+                  and replies[-1] == request, "manager can still answer during an approval wait")
+            check(store.project_get(pid)["status"] == "waiting" and not store.project_due(),
+                  "manager reply cannot bypass a separate approval")
         finally:
             client.chat = original
 
