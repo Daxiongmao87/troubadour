@@ -111,11 +111,15 @@ def _project(events):
                     if ev["type"] in ("assistant_message", "error")),
                    default=-1)
     messages = []
+    round_id = None
+    round_row = None
     pending_calls = None
     pending_cards: list[str] = []
     image_turns = []
     for i, ev in enumerate(events):
         t, p = ev["type"], ev["payload"]
+        if t in ("user_message", "assistant_message", "error", "interrupted"):
+            round_id = round_row = None
         if t == "user_message":
             if (p.get("source") == "engine" and i < answered
                     and not p.get("keep")):
@@ -128,6 +132,11 @@ def _project(events):
                              + (p.get("note") or "")})
             pending_calls = None
             pending_cards.clear()
+        elif t == "assistant_progress":
+            round_id = p.get("block_id")
+            round_row = {"role": "assistant", "content": p["text"]}
+            messages.append(round_row)
+            pending_calls = None
         elif t == "assistant_message":
             messages.append({"role": "assistant",
                              "content": p.get("text", "")})
@@ -137,12 +146,21 @@ def _project(events):
             # #35: project stored cards back into model context (bounded to 4000 chars)
             # while never breaking assistant(tool_calls) -> tool adjacency.
             rendered = cards.format_card_for_replay(p)
-            if pending_calls is not None:
+            if round_row and messages and messages[-1]["role"] == "tool" and pending_calls is None:
+                # Cards can follow a result before the next call in this batch.
+                messages[-1]["content"] += "\n" + rendered
+            elif pending_calls is not None:
                 pending_cards.append(rendered)
             else:
                 messages.append({"role": "assistant", "content": rendered})
         elif t == "tool_call":
-            if pending_calls is None:
+            if p.get("round_id"):
+                if p["round_id"] != round_id:
+                    round_id = p["round_id"]
+                    round_row = {"role": "assistant", "content": None}
+                    messages.append(round_row)
+                pending_calls = round_row.setdefault("tool_calls", [])
+            elif pending_calls is None:
                 pending_calls = []
                 messages.append({"role": "assistant", "content": None,
                                  "tool_calls": pending_calls})

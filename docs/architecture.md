@@ -51,7 +51,13 @@ container per account.
    always* or *Deny*. The `cautious` policy asks for more than `standard`.
 5. Approved calls run in the account's sandbox through `docker exec`; the result
    is appended as a `tool_result` event and the loop continues until the model
-   stops calling tools.
+   stops calling tools. When the model also supplied ordinary prose, an
+   `assistant_progress` event commits it before the calls. Its block ID
+   becomes the round ID on the related calls. Replay restores that text
+   once, on the assistant message containing the calls, with tool results
+   immediately following. The same projection feeds compaction. These
+   segments leave the turn open. Copy on the final reply includes them in
+   order and excludes reasoning and tool output.
 6. Two kinds of frame never enter the log at all (`engine._TRANSIENT`): stream
    deltas and queue frames, which are pure paint, and the two "something
    changed" notices -- `identity_updated` and `chat_renamed`. Because they are

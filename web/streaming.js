@@ -144,7 +144,16 @@ function renderStreamBlocks() {
       if (!block.node) continue;
       block.node.dataset.blockId = block.block_id;
       if (block.kind === 'thinking' || block.kind === 'tool') {
+        const text = block.kind === 'tool' && blocks.find(b => b.kind === 'text' && b.node?.isConnected);
+        if (text && exGroup?.det.dataset.prose !== text.block_id) {
+          exSettle();
+          exReset();
+        }
         attachStreamMachinery(block, block.node, inner);
+        if (text) {
+          exGroup.det.dataset.prose = text.block_id;
+          text.node.after(exGroup.det);
+        }
       } else {
         insertAboveQueued(inner, block.node);
       }
@@ -160,4 +169,41 @@ function renderStreamBlocks() {
     }, 250);
   }
   pinOrPill(scroller, pinned);
+}
+
+
+// Each committed prose segment ends the preceding machinery group. Only
+// the terminal message carries the turn's timestamp and copy action.
+function progressRow(ev) {
+  const node = el('div', 'bubble bubble--agent bubble--progress');
+  const body = el('div', 'b__body');
+  body.appendChild(renderMarkdown(stripNotify(ev.payload.text)));
+  node.appendChild(body);
+  return node;
+}
+
+function turnSource(event) {
+  const parts = [event.payload.text || ''];
+  const rows = state.events.filter(e => e.chat_id === event.chat_id && e.seq < event.seq)
+    .sort((a, b) => b.seq - a.seq);
+  for (const row of rows) {
+    if (row.type === 'user_message' && row.payload.source === 'engine' && row.payload.keep) continue;
+    if (['user_message', 'assistant_message', 'error', 'interrupted'].includes(row.type)) break;
+    if (row.type === 'assistant_progress') parts.unshift(stripNotify(row.payload.text));
+  }
+  return parts.join('\n\n');
+}
+
+// Keep a pending drawer in place if its prose was already on screen.
+// Otherwise this is a fresh boundary, including when rebuilding history.
+function commitProgress(ev) {
+  if (exGroup?.det.isConnected && exGroup.det.dataset.prose === ev.payload.block_id) {
+    const node = progressRow(ev);
+    node.dataset.eventSeq = ev.seq;
+    exGroup.det.before(node);
+    return true;
+  }
+  exSettle();
+  exReset();
+  return false;
 }

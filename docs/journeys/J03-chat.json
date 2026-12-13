@@ -406,6 +406,20 @@
    "personas": [
     "P1"
    ]
+  },
+  {
+   "id": "J03-E26",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "stream prose between tool calls, refresh during the turn and copy the completed reply",
+   "expected_before_capture": "each segment appears once above its tool group, groups expand by keyboard, and final Copy includes the prose in order without tool output",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
   }
  ]
 }
