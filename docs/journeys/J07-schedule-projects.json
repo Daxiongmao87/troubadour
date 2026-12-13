@@ -179,6 +179,7 @@
   },
   {
    "id": "J07-E11",
+   "precondition": "For plans with specialist drafts, verify that separate drafts reach the integrating worker and do not count as manager acceptance.",
    "from": "J07-V02",
    "to": "J07-V06",
    "trigger": "inspect a managed project's 4-stage work-cycle progress strip and open its Work cycle modal",

@@ -248,6 +248,15 @@ class ProjectSupervisor:
                 # gh #72: the stop landed between the tick and this
                 # launch; cancelled wins and the turn never starts.
                 return
+            from .specialists import prepare
+            cfg["_stop"] = self._stops.get(chat_id)
+            try:
+                prepare(self.store, p, cfg)
+            except llm_gate.Preempted:
+                preempted = True
+                return
+            if cfg["_stop"] and cfg["_stop"].is_set():
+                return
             brief = project_brief.read(uid, pid)
             prompt = self._project_prompt(p, brief)
             cfg["_project_brief"] = project_brief.context(brief)

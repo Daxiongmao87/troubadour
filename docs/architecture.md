@@ -181,6 +181,26 @@ account.
     the resulting graph before writing. Dropped rows remain visible as cancelled.
     Started work cannot be redirected by this action. The revision history
     records new tasks, changed values and retired keys.
+    For independent text work, set a TODO's optional `specialist` object
+    when adding it to a plan. Give it a `role`, a stable `brief` describing
+    responsibilities, exclusions and checks, and an `artifact` label unique
+    within the active plan. For example, use
+    `{"role":"editor","brief":"Check terminology only and list discrepancies","artifact":"terms"}`.
+    Keep task inputs in `assignment`. A verifier with its own role depends on
+    the tasks it checks. It gets the accepted handoffs, evidence and proposed
+    text, without the other roles' requests or conversation. It cannot open
+    files. The integrating worker must check actual files and run validations.
+
+    Before a supervision turn, `server/specialists.py` rotates ready roles
+    through the configured project endpoint. One call at a time per role,
+    with independent roles sharing endpoint capacity through the model gate.
+    Each call produces text only. A label grants no filesystem access.
+    `project_specialists` stores the assignment and latest proposed output
+    for each assigned task. No assignment means no specialist calls.
+    Stale writes fail, unchanged drafts survive restart and a preempted call
+    can be retried. A draft cannot mark a validation passed or accept work.
+    The integrating worker receives drafts as untrusted data. Context use
+    grows with earlier work in the same role and the size of handoffs.
     Revising an accepted task's criteria or validation plan reopens the task
     and its dependents. Active descendants wait for their inputs again.
     Manager acceptance of the last missing input refreshes the child revision.
