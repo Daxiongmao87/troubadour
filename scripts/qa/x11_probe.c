@@ -4,6 +4,10 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/extensions/XTest.h>
+#include <X11/extensions/XShm.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -22,6 +26,7 @@ static double now_ms(void) {
 }
 
 int main(void) {
+    require(geteuid() != 0, "use an ordinary user account");
     const char *display = getenv("TROUBADOUR_TEST_XVFB");
     require(display && *display == ':', "use a dedicated xvfb-run display");
     Display *d = XOpenDisplay(display);
@@ -39,18 +44,36 @@ int main(void) {
     XFillRectangle(d, w, gc, x, y, 1, 1);
     XSync(d, False);
 
+    XShmSegmentInfo segment = {0};
+    require(XShmQueryExtension(d), "MIT-SHM unavailable");
+    XImage *shared = XShmCreateImage(d, DefaultVisual(d, s), DefaultDepth(d, s),
+                                     ZPixmap, NULL, &segment, width, height);
+    require(shared != NULL, "create shared image");
+    segment.shmid = shmget(IPC_PRIVATE, (size_t)shared->bytes_per_line * height,
+                           IPC_CREAT | 0600);
+    require(segment.shmid >= 0, "allocate private buffer");
+    shared->data = segment.shmaddr = shmat(segment.shmid, NULL, 0);
+    // Linux allows the server to attach after IPC_RMID. Mark the buffer for
+    // removal before the next assertion so failures cannot leave it behind.
+    require(shmctl(segment.shmid, IPC_RMID, NULL) == 0, "mark buffer for removal");
+    require(segment.shmaddr != (void *)-1, "map private buffer");
+    segment.readOnly = False;
+    require(XShmAttach(d, &segment), "attach private buffer");
+    XSync(d, False);
     double start = now_ms();
     XImage *image = XGetImage(d, w, 0, 0, width, height, AllPlanes, ZPixmap);
     double captured = now_ms();
     require(image != NULL, "capture");
+    require(XShmGetImage(d, w, shared, 0, 0, AllPlanes), "shared capture");
+    double copied = now_ms();
     int px = -1, py = -1;
     for (int j = 0; j < height; ++j)
         for (int i = 0; i < width; ++i)
-            if (XGetPixel(image, i, j) == white) {
+            if (XGetPixel(shared, i, j) == white) {
                 px = i;
                 py = j;
             }
-    require(px == x && py == y, "find marker");
+    require(px == x && py == y && XGetPixel(image, px, py) == white, "find marker");
     int bytes = image->bytes_per_line * height;
     XDestroyImage(image);
 
@@ -80,6 +103,15 @@ int main(void) {
     XClearWindow(d, w);
     image = XGetImage(d, w, 0, 0, width, height, AllPlanes, ZPixmap);
     require(image && XGetPixel(image, px, py) == black, "marker cleared");
+    require(XShmGetImage(d, w, shared, 0, 0, AllPlanes)
+            && XGetPixel(shared, px, py) == black, "shared marker cleared");
+    require(XShmDetach(d, &segment), "detach shared buffer");
+    XSync(d, False);
+    XDestroyImage(shared);
+    require(shmdt(segment.shmaddr) == 0, "unmap private buffer");
+    struct shmid_ds info;
+    require(shmctl(segment.shmid, IPC_STAT, &info) == -1, "buffer released");
+    printf("PASS MIT-SHM capture=%.3fms buffer released\n", copied - captured);
     printf("PASS XTEST %d.%d window=(%d,%d) root=(%d,%d) raw=%d capture=%.3fms action=%.3fms\n",
            major, minor, px, py, rx, ry, bytes, captured - start, clicked - action);
     XDestroyImage(image);
