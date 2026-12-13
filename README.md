@@ -27,7 +27,8 @@ network except the calls you configure.
   is exposed to the network), and you can switch sessions or click *Take
   control* at any time.
 - **Managed projects with work cycles and dynamic validation.** Long-running
-  projects support persisted dependency-aware TODO cycles (`project.cycle`,
+  projects reject stale reports and decisions, preserving evidence. They
+  support persisted dependency-aware TODO cycles (`project.cycle`,
   `project.todo_report`) with dynamic evidence-based validation (`local`,
   `holistic`, `scope`, `security`, `journey_map`, custom categories, and
   justified N/A), per-TODO manager review/remediation, a separate integrated

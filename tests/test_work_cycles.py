@@ -297,6 +297,22 @@ def main():
           ok_rep and len(eng.messages) == 1 and "T1" in eng.messages[0]["text"],
           f"{ok_rep} {msg_rep} msgs={len(eng.messages)}")
 
+    def review(revision, validations=None):
+        return work_cycle_tools.execute(
+            "project.cycle", u1["id"],
+            {"project_id": proj["id"], "action": "review_todo", "todo_key": "T1",
+             "decision": "accept", "expected_revision": revision, "validations": validations},
+            store, {"_engine": eng}, mgr_chat)
+
+    before_review = store.todo_get(t1["id"])
+    ok_old, reason = review("outdated", [{"category": "local", "status": "failed"}])
+    check("stale manager cannot change evidence",
+          not ok_old and "stale" in reason and store.todo_get(t1["id"]) == before_review)
+    ok_bad, reason = review(wce.task_revision(before_review),
+                            [{"category": "local", "status": "failed"}, {}])
+    check("malformed manager batch rolls back all evidence",
+          not ok_bad and "category" in reason and store.todo_get(t1["id"]) == before_review)
+
     # 8. Engine rejects manager acceptance while validations are failed/pending
     ok_acc, msg_acc = wce.manager_review_todo(store, eng, proj, mgr_chat, "T1", "accept")
     check("manager cannot accept T1 with failed/pending validations", not ok_acc, msg_acc)
@@ -339,8 +355,18 @@ def main():
     ok_stale, msg_stale = wce.worker_report_todo(
         store, eng, proj, "T1", status="manager_review",
         summary="Stale retry", expected_attempt=1,
+        validations=[{"category": "local", "status": "failed"}],
     )
     check("stale expected_attempt rejected", not ok_stale and "stale" in msg_stale.lower(), msg_stale)
+
+    check("rejected attempt leaves task evidence unchanged",
+          store.todo_get(t1["id"]) == t1_in_prog)
+    ok_batch, _ = wce.worker_report_todo(
+        store, eng, proj, "T1", status="manager_review",
+        validations=[{"category": "local", "status": "failed"},
+                     {"category": "not-in-plan", "status": "failed"}])
+    check("invalid batch leaves earlier evidence untouched",
+          not ok_batch and store.todo_get(t1["id"]) == t1_in_prog)
 
     # 13. Stakeholder-origin criteria immutability & criteria revision invalidates passed evidence
     try:
@@ -368,12 +394,19 @@ def main():
           f"v={revised['criteria_version']} local={local_v['status']}")
 
     # 14. Worker completes T1 cleanly with fresh passing validations -> manager accepts -> T2 unlocks!
-    ok_rep2, msg_rep2 = wce.worker_report_todo(
-        store, eng, proj, "T1", status="manager_review",
-        summary="Fixed owner check and re-ran all checks", deliverable_ref="git:rev2",
-        validations=_passing_vals(sw_plan, state="git:rev2"),
-        expected_attempt=t1_in_prog["attempts"],
-    )
+    def report(revision):
+        return work_cycle_tools.execute(
+            "project.todo_report", u1["id"],
+            {"todo_key": "T1", "status": "manager_review", "summary": "Fixed owner check",
+             "deliverable_ref": "git:rev2", "validations": _passing_vals(sw_plan, state="git:rev2"),
+             "expected_revision": revision, "expected_attempt": t1_in_prog["attempts"]},
+            store, cfg_worker, proj["chat_id"])
+
+    for token in (None, wce.task_revision(t1_in_prog)):
+        ok_old, reason = report(token)
+        check("missing or pre-revision token leaves the revised task unchanged",
+              not ok_old and "stale" in reason and store.todo_get(t1["id"]) == revised)
+    ok_rep2, msg_rep2 = report(wce.task_revision(revised))
     check("worker resubmits T1 with all passing evidence", ok_rep2, msg_rep2)
     cyc_mid = store.cycle_latest(proj["id"])
     check("4-stage progress shows T1 implemented & verified before manager acceptance",
@@ -381,7 +414,12 @@ def main():
           and cyc_mid["progress"]["manager_accepted"] == 0,
           str(cyc_mid["progress"]))
 
-    ok_acc1, msg_acc1 = wce.manager_review_todo(store, eng, proj, mgr_chat, "T1", "accept")
+    _, status = work_cycle_tools.execute("project.cycle", u1["id"],
+                                         {"action": "status", "project_id": proj["id"]},
+                                         store, cfg_worker, proj["chat_id"])
+    token = next(t["expected_revision"] for t in json.loads(status)["todos"] if t["key"] == "T1")
+    check("status and report provide the same revision", token == json.loads(msg_rep2)["expected_revision"])
+    ok_acc1, msg_acc1 = review(token)
     check("manager accepts T1 after all validations pass", ok_acc1, msg_acc1)
     cyc_after_t1 = store.cycle_latest(proj["id"])
     t2_unlocked = next(t for t in cyc_after_t1["todos"] if t["key"] == "T2")

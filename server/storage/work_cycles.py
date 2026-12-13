@@ -407,7 +407,7 @@ class WorkCyclesMixin:
                         blocked_reason: str | None = None,
                         deliverable_ref: str | None = None,
                         evidence: list[dict] | None = None,
-                        review_entry: dict | None = None) -> dict:
+                        review_entry: dict | None = None, _commit=True) -> dict:
         """Enforce TODO state transitions and reject stale/duplicate completions."""
         if new_state not in TODO_STATES:
             raise StoreError(f"invalid todo state {new_state!r}")
@@ -444,7 +444,8 @@ class WorkCyclesMixin:
             )
             if new_state == "accepted":
                 self._promote_ready_todos(cur_td["cycle_id"], now)
-            self._conn.commit()
+            if _commit:
+                self._conn.commit()
         return self.todo_get(todo_id)
 
     @_rolls_back
@@ -470,7 +471,7 @@ class WorkCyclesMixin:
                                deliverable_state: str = "",
                                checked_by: str = "worker",
                                na_reason: str = "",
-                               audited_revision: bool = False) -> dict:
+                               audited_revision: bool = False, _commit=True) -> dict:
         """Record a validation result; block unauthorized failed/blocked -> N/A bypass."""
         cat = str(category or "").strip().lower().replace(" ", "_")
         st = str(status or "").strip().lower()
@@ -513,7 +514,8 @@ class WorkCyclesMixin:
                  str(deliverable_state or row["deliverable_state"] or ""),
                  now, str(checked_by), row["id"]),
             )
-            self._conn.commit()
+            if _commit:
+                self._conn.commit()
         return self.todo_get(todo_id)
 
     @_rolls_back

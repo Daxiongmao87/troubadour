@@ -251,6 +251,8 @@ fix bumps the patch.
   workspace paths next to links still resolve under the same owner scoping.
   Regression suites: `tests/test_workspace_path_extract.py` (both extractors,
   red before the fix) and journey J03-E24 (`tests/test_external_links_ui.py`).
+- **Project reports and reviews** now require the current task revision.
+  Rejected stale writes and malformed batches leave evidence unchanged. Minor.
 - **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
   instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
   configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI
