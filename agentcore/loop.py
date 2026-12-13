@@ -5,13 +5,9 @@ emit, gate, depth=0). The caller persists user_message before calling.
 Messages are rebuilt from stored events every turn; the loop is
 unbounded — a turn ends only when the model stops calling tools.
 """
-import base64
 import json
 import logging
-import os
 import re
-import shlex
-import tempfile
 import uuid
 import time
 
@@ -21,6 +17,7 @@ from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _window)
 from . import chat_images
 from .fit import _fit, _FIT_STATUS
+from .loop_images import _attach_image
 from .fold import _is_image, _maybe_compact, _replay
 from .loop_subagent import _fallback_eligible, subagent_cfg  # noqa: F401 - re-exported: server code imports subagent_cfg from agentcore.loop
 from .streaming import StreamRound
@@ -53,61 +50,6 @@ def _capture_path(out) -> str | None:
 
 class _StopStream(Exception):
     """Raised from the delta callback when Stop fires mid-stream."""
-
-def _attach_image(messages, sandbox, user_id, path, label, idx=None,
-                  emit=None, user_sees: bool = False, kind="desktop frame",
-                  caption=None):
-    """Append the image at ``path`` as a vision part, text first;
-    replace the previously attached image so only the newest survives.
-    The text part carries harness provenance (gh #19): the image is
-    auto-attached by the harness, never user input; ``user_sees``
-    (gh #5) says whether the user sees this exact frame in their UI.
-
-    gh #77: the bytes go through :func:`agentcore.vision.data_url`
-    (gh #45 <=1024px JPEG q85). gh #64: one slot for every
-    harness-attached image -- a desktop frame and a sandbox file read
-    share ``idx``, so three reads leave a single ``image_url`` part.
-    Only run_turn can confirm that the model accepted the image.
-    A later tool can replace the slot before the request goes out.
-
-    A file that is gone degrades LOUDLY through ``emit``: a silent
-    ``return idx`` read to the agent as an unchanged screen."""
-    name = path.rsplit("/", 1)[-1]
-    lost = kind.rsplit(" ", 1)[-1]
-    res = sandbox.run(user_id, f"base64 -w0 {shlex.quote(path)}")
-    b64 = (res.get("out") or "").strip()
-    if res.get("rc") != 0 or not b64:
-        if emit is not None:
-            emit("status", {"text": f"{kind} {name} could not be read — "
-                                    f"the model got no {lost} this round"})
-        return idx
-    tmp = None
-    try:
-        tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-        tmp.write(base64.b64decode(b64))
-        tmp.close()
-        url = vision.data_url(tmp.name)
-    except Exception:                               # noqa: BLE001
-        if emit is not None:
-            emit("status", {"text": f"{kind} {name} could not be "
-                                    "encoded — sent without it"})
-        return idx
-    finally:
-        if tmp is not None:
-            os.unlink(tmp.name)
-    if idx is not None:
-        messages[idx] = {"role": "user",
-                         "content": f"[prior harness-attached {lost}]"}
-    if caption is None:
-        seen = ("the user sees this same frame in their UI" if user_sees else
-                "the user does not see this frame in their UI; it is "
-                "attached for the model only")
-        caption = (f"[harness auto-attached sandbox desktop frame: {label}]"
-                   f" — not user input; {seen}")
-    messages.append({"role": "user", "content": [{"type": "text", "text": caption},
-        {"type": "image_url", "image_url": {"url": url}}]})
-    return len(messages) - 1
-
 
 
 def _visual_action(round_id, index, call):
