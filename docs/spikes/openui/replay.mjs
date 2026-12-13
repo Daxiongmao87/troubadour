@@ -10,10 +10,19 @@ const parse = createParser(schema, "Card");
 for (const { frames, saved } of fixtures) {
   let raw = "";
   let previews = 0;
+  let live;
+  const closing = "\r\n```\r\n";
   for (const chunk of frames) {
     raw += chunk;
     const blocks = project(raw);
     assert.equal(blocks.map(b => b.raw).join(""), raw);
+    if (!live && raw.includes(closing)) {
+      assert.ok(previews, "the closing chunk must follow a visible preview");
+      live = blocks.find(block => block.kind === "openui");
+      assert.equal(live.state, "closed");
+      assert.equal(live.suffix, null);
+      assert.equal(parse.parse(live.source).meta.incomplete, false);
+    }
     for (const block of blocks) {
       if (block.state !== "preview" || block.suffix === null) continue;
       const result = parse.parse(block.source + block.suffix);
@@ -26,10 +35,14 @@ for (const { frames, saved } of fixtures) {
   assert.equal(ui.suffix, null);
   const result = parse.parse(ui.source);
   if (saved.endsWith("After")) {
+    assert.ok(live, "closed before finalization");
+    assert.deepEqual(live, ui);
+    assert.deepEqual(parse.parse(live.source).root, result.root);
     assert.equal(ui.state, "closed");
     assert.equal(result.meta.incomplete, false);
     assert.equal(result.root.props.children[0].props.text, "First 🌒");
   } else {
+    assert.equal(live, undefined);
     assert.equal(ui.state, "incomplete");
     assert.equal(result.meta.incomplete, true);
   }

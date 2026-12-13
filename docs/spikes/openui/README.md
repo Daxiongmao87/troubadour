@@ -74,7 +74,10 @@ browser cost, establish production limits or test interaction safety.
 Run `OPENUI_TELEMETRY_DISABLED=1 npm test` with the app Python environment
 active after the clean install above. The tests run the pinned parser,
 exercise the framing projection and replay two responses using StreamRound
-and a temporary Store. They do not start a browser or a model.
+and a temporary Store. The live closing chunk must replace a visible preview,
+discard the proposed suffix and parse to the same root as the reopened
+message. The interrupted response never closes. These checks do not cover
+legacy rendering, exports or browser reconnect. They use no browser or model.
 
 Pass cumulative raw text to `project`. Concatenating all returned raw fields
 must recover the exact input. Prose and non-OpenUI examples stay Markdown.
