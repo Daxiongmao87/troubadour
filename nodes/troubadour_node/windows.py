@@ -64,13 +64,14 @@ def monitors():
     return result
 
 
-def capture(output):
+def capture(output, check):
     import dxcam
     from PIL import Image
     interactive()
     device, index = output.identity[:2]
     with dxcam.create(device_idx=device, output_idx=index, backend="dxgi",
                       output_color="RGB", processor_backend="numpy") as camera:
+        check()
         pixels = camera.grab()
         require(pixels is not None)
         image = Image.fromarray(pixels)

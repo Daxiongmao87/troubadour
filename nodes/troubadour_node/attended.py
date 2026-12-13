@@ -73,7 +73,7 @@ class Attended:
             check()
             require(self.native.monitors() == monitors)
             output = monitors[display]
-            raw, width, height = self.native.capture(output)
+            raw, width, height = self.native.capture(output, check)
             require(0 < len(raw) <= MAX_TRANSFER_BYTES and width > 0 and height > 0
                     and width * output.height == height * output.width
                     and self.native.monitors() == monitors)

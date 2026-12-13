@@ -219,6 +219,26 @@ panel after changing adapters. The protocol checks use simulated Windows
 calls. Hardware capture, lock transitions and integrity boundaries need
 an interactive console test before deployment.
 
+### Attended macOS sessions
+
+Use macOS 14 or later with Tk, `pyobjc-framework-ScreenCaptureKit`
+and `pyobjc-framework-ApplicationServices` installed for the node's
+Python interpreter. Run the panel in the foreground under the logged-in
+user. Grant Screen Recording to the application hosting the interpreter
+in System Settings. Grant Accessibility separately only if clicks are
+wanted. Restart the panel after changing permissions. Keep the same
+signed host application and interpreter when updating.
+
+Select the display ID from the node's advertised outputs. The helper
+maps captured pixels to display points and submits locally confirmed
+clicks through Quartz. It refuses capture if the console user changes
+or the session reports a lock. Check the resulting frame. A posted
+event does not guarantee that an application acted on it.
+
+This experimental adapter has no separately signed native helper.
+Physical Retina and external display behavior, privacy prompts and
+permission retention after updates require interactive testing.
+
 ### Acting on an observed screen
 
 With an interactive helper, select a display by passing its advertised
