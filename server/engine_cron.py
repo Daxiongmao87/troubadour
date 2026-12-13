@@ -29,7 +29,7 @@ class EngineCronMixin:
 
         gh #69 run history: the cron_runs row opens 'running' and
         the watcher thread closes it with what actually happened.
-        Returns the assistant chat the turn runs in.
+        Returns the internal chat ID, or None on a conflicting claim.
         """
         chat_id = (self.store.internal_channel(uid, "Scheduled tasks")
                    if hasattr(self.store, "internal_channel")
@@ -37,16 +37,33 @@ class EngineCronMixin:
         # gh #53: the digest may only carry what this cron turn
         # stores - capture the tip before submitting.
         seq0 = self.store.events_last_seq(chat_id)
-        run_id = self.store.cron_run_start(cron["id"], uid, triggered_by)
+        phase = cron.get("recovery")
+        trigger = phase if phase in ("retry", "recovery") and triggered_by == "scheduler" else triggered_by
+        prompt = cron["prompt"]
+        if phase == "recovery":
+            previous = self.store.cron_recovery_source(uid, cron)
+            if not previous:
+                return None
+            prompt = (
+                f"Background recovery for task #{cron['id']}, run #{previous['id']}. "
+                f"Outcome {previous['status']}, one retry. Started {previous['started_at']}, "
+                f"finished {previous['finished_at']}. The turn failed before any tool or approval. "
+                "Diagnose the failed turn. Correct only a transient problem within the original "
+                "permissions. Verify by completing the original task once. Never edit the schedule "
+                "or expand permission. Only after successful verification end with [verified]. "
+                "If unsafe or an owner decision is needed, respond with "
+                "[needs-owner] instead of acting. Original task:\n" + prompt)
+        run_id = self.store.cron_claim(uid, cron, trigger)
+        if run_id is None:
+            return None
         settings = self.store.settings_get(uid)
         if not settings.get("base_url") or not settings.get("model"):
             # gh #12: no model, no turn. Submitting anyway wrote the same
             # error into the chat every hour for days; this is one outcome.
-            self.store.cron_run_finish(run_id, "misconfigured")
-            self._cron_outcome(uid, cron, "misconfigured")
+            self._finish_cron(uid, cron, run_id, "misconfigured")
             return chat_id
         try:
-            self.submit_user_message(uid, chat_id, cron["prompt"],
+            self.submit_user_message(uid, chat_id, prompt,
                                      source="engine",
                                      label="Scheduled task")
         except Exception:  # noqa: BLE001 - gh #90: a submit that raises
@@ -54,8 +71,7 @@ class EngineCronMixin:
             # was started); the turn never ran, so this is a task error.
             log.exception("cron submit failed")
             try:
-                self.store.cron_run_finish(run_id, "error")
-                self._cron_outcome(uid, cron, "error")
+                self._finish_cron(uid, cron, run_id, "error")
             except Exception:  # noqa: BLE001 - never mask the submit failure
                 log.exception("could not close failed cron run")
             return chat_id
@@ -64,41 +80,11 @@ class EngineCronMixin:
                          daemon=True).start()
         return chat_id
 
-    _CRON_WHY = {"misconfigured": "this account has no model set (Settings)",
-                 "error": "its turn ended in an error"}
-
-    @staticmethod
-    def _cron_name(cron):
-        """The task's name for a notification: its prompt's first line,
-        cut at a word boundary (gh #90: never truncated mid-word)."""
-        prompt = " ".join(str(cron.get("prompt") or "").split())
-        if len(prompt) <= 80:
-            return prompt
-        cut = prompt[:80].rsplit(" ", 1)[0]
-        return (cut or prompt[:80]) + "…"
-
-    def _cron_outcome(self, uid, cron, status, detail=None):
-        """gh #12: record a run's outcome on the task and tell its owner
-        once, on the first failure after a success.
-
-        gh #90: 'unreachable' is recorded but never notified — the
-        endpoint is down, not the task, and there is nothing for the
-        owner to fix. ``detail`` is the last error text, carried into the
-        notification so the owner can see what failed. A failing task
-        keeps its schedule: it is never slowed down or turned off.
-        """
-        if cron is None:
-            return
-        r = self.store.cron_outcome(cron["id"], status)
-        if not r or status not in self._CRON_WHY or r["failures"] != 1:
-            return
-        name = self._cron_name(cron)
-        err = f" Last error: {detail[:200]}" if detail else ""
-        self.notify_human(uid, "Scheduled task failed",
-                          f"\u201c{name}\u201d (task #{cron['id']}) failed "
-                          f"({self._CRON_WHY[status]}).{err} It will run again "
-                          "on its schedule; fix the cause or turn it off in "
-                          "Settings under Scheduled.")
+    def _finish_cron(self, uid, cron, run_id, status, unsafe=False):
+        message = self.store.cron_complete(cron, run_id, status, config.CRON_TICK_S, unsafe)
+        if message:
+            self.notify_human(uid, "Scheduled task failed",
+                              f"Scheduled task #{cron['id']}, run #{run_id}. {message}")
 
     def _watch_cron_run(self, uid, chat_id, seq0, run_id, cron=None):
         """Close one cron run row when its turn ends (gh #69).
@@ -112,27 +98,35 @@ class EngineCronMixin:
             time.sleep(0.2)
         evs = self.store.events_after(chat_id, seq0)
         errs = [e for e in evs if e.get("type") == "error"]
+        unsafe = any(e.get("type") in ("tool_call", "tool_result", "approval_request") for e in evs)
         if errs:
             # gh #90: an endpoint-down turn is 'unreachable', not a task
-            # failure — it is not counted. Any other error carries its
-            # text into the notice.
+            # failure. Never replay a possible external effect.
             from agentcore import errtext
             text = str((errs[0].get("payload") or {}).get("text") or "")
-            if errtext.is_endpoint_down(text):
-                self.store.cron_run_finish(run_id, "unreachable")
-                self._cron_outcome(uid, cron, "unreachable")
+            if errtext.is_endpoint_down(text) and not unsafe:
+                self._finish_cron(uid, cron, run_id, "unreachable")
                 return
-            self.store.cron_run_finish(run_id, "error")
-            self._cron_outcome(uid, cron, "error", detail=text)
+            self._finish_cron(uid, cron, run_id, "error", unsafe)
             return
         from .nightly import _digest_text
         verdict, text = _parse_notify(_digest_text(evs))
-        if not text:
-            self.store.cron_run_finish(run_id, "silent")
-            self._cron_outcome(uid, cron, "silent")
+        if cron and cron.get("recovery") == "recovery":
+            # A manual Run now can also claim a pending verification.
+            # Never let a model verdict override a recorded denial or failure.
+            failed = any(
+                e["type"] == "interrupted"
+                or (e["type"] == "tool_result" and not e["payload"].get("ok"))
+                or (e["type"] == "approval_resolved" and e["payload"].get("decision") == "deny")
+                for e in evs)
+            verified = (not failed and text.rstrip().lower().endswith("[verified]")
+                        and "[needs-owner]" not in text.lower())
+            status = "ok" if verified else "error"
+            self._finish_cron(uid, cron, run_id, status, unsafe and status == "error")
             return
-        self.store.cron_run_finish(run_id, "ok")
-        self._cron_outcome(uid, cron, "ok")
+        self._finish_cron(uid, cron, run_id, "ok" if text else "silent")
+        if not text:
+            return
         if verdict not in ("feed", "urgent"):
             return                     # #38: routine cron stays silent unless explicitly escalated
         # via self.feed_post (the Engine pass-through): it resolves the
@@ -149,7 +143,12 @@ class EngineCronMixin:
         sweep = getattr(self.store, "cron_runs_close_orphans", None)
         if sweep is not None:
             try:
-                sweep()
+                interrupted = []
+                sweep(interrupted)
+                for uid, cid in interrupted:
+                    self.notify_human(uid, "Scheduled task failed",
+                                      f"Recovery for task #{cid} was interrupted. Check for previous "
+                                      "effects in Settings before restarting the task.")
             except Exception:  # noqa: BLE001 - loop must not die
                 log.exception("cron orphan sweep failed")
         while not stop.wait(config.CRON_TICK_S):
@@ -160,15 +159,17 @@ class EngineCronMixin:
                     # gh #39: a paused user's due occurrence is skipped
                     # (next_run still advances, so unpausing does not
                     # replay a backlog of missed runs at once).
+                    if not self.store.paused(cron["user_id"]):
+                        self.fire_cron(cron["user_id"], cron)
+                        continue
+                    if cron.get("recovery"):
+                        continue  # keep the pending retry due until the owner resumes
                     self.store.cron_mark_run(cron["id"], cron["cron"])
                     if cron.get("once"):
                         # gh #11: a one-off fires this once (also when it
                         # came due while the server was down), then is off
                         self.store.cron_update(cron["user_id"], cron["id"],
                                                active=False)
-                    if self.store.paused(cron["user_id"]):
-                        continue
-                    self.fire_cron(cron["user_id"], cron)
             except Exception:  # noqa: BLE001 - loop must not die
                 log.exception("cron pass failed")
 

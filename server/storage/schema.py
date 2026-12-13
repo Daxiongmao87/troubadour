@@ -675,6 +675,9 @@ class SchemaMixin:
             # its last run's outcome, so it backs off, stops, and shows it.
             "ALTER TABLE crons ADD COLUMN failures INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE crons ADD COLUMN last_status TEXT",
+            "ALTER TABLE crons ADD COLUMN revision INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE crons ADD COLUMN recovery TEXT",
+            "ALTER TABLE crons ADD COLUMN recovery_run INTEGER",
             # gh #11: a one-off task (a wake-up after a restart): it fires the
             # first time it is due -- also late, after downtime -- then turns off
             "ALTER TABLE crons ADD COLUMN once INTEGER NOT NULL DEFAULT 0",

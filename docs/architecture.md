@@ -142,7 +142,20 @@ account.
 
 ## Background work
 
-- **Scheduled tasks** (crons) fire a turn in their own chat.
+- **Scheduled tasks** share a hidden chat per account. A SQLite claim keeps
+  overlapping turns from mixing their events. Other due tasks stay due.
+  A failed recurring turn with no tool or approval event retries quietly
+  after one scheduler tick. A second failure pauses the normal schedule.
+  The task row holds a single recovery job due after two ticks. Its prompt
+  includes the previous run ID, times and outcome without raw diagnostics.
+  One background verification turn can restore the schedule by completing
+  successfully with a final `[verified]` marker. This is an agent report,
+  not an independent check of external state. A tool or approval before
+  failure, an interrupted retry, or failed verification requires owner
+  review in Settings. A manually edited or disabled task invalidates the
+  pending job and any old watcher. An unavailable model endpoint before
+  tools leaves the failure count unchanged. Missing configuration still
+  asks the owner for the model. A one-off never repeats automatically.
 - **Projects** are long-running tasks with two roles (`server/supervisor.py`).
   A *worker* runs in the project's own hidden chat, one supervision check at a
   time, capped per *stint* (checks and output characters). The *manager* is the
