@@ -57,7 +57,9 @@ container per account.
    once, on the assistant message containing the calls, with tool results
    immediately following. The same projection feeds compaction. These
    segments leave the turn open. Copy on the final reply includes them in
-   order and excludes reasoning and tool output.
+   order and excludes reasoning and tool output. A user message (including
+   an engine note), completed reply, error or interruption starts a new
+   copy range, matching the history projection.
 6. Two kinds of frame never enter the log at all (`engine._TRANSIENT`): stream
    deltas and queue frames, which are pure paint, and the two "something
    changed" notices -- `identity_updated` and `chat_renamed`. Because they are

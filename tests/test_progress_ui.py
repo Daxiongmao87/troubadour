@@ -36,6 +36,34 @@ def run(browser, width, dark):
         page.screenshot(path=f"shots/progress-{width}-{dark}-{stage}.png")
         print("PASS", width, dark, stage, "ordered prose, keyboard expansion, turn copy")
 
+        if stage != "history":
+            return
+        boundaries = page.evaluate("""() => {
+          const results = {};
+          const length = state.events.length;
+          const chat_id = state.chatId;
+          let seq = Math.max(...state.events.map(row => row.seq));
+          function add(type, payload) {
+            const event = {type, payload, seq: ++seq, chat_id, created_at: Date.now() / 1000};
+            state.events.push(event);
+            return event;
+          }
+          for (const kind of ['error', 'interrupted', 'assistant_message', 'user_message']) {
+            add('assistant_progress', {text: 'Earlier work', block_id: 'prior'});
+            add(kind, {text: 'Boundary', source: 'engine', keep: true});
+            add('assistant_progress', {text: '**Retry**', block_id: 'fresh'});
+            const terminal = add('assistant_message', {text: 'Done.'});
+            const node = renderEvent(terminal);
+            window.copied = null;
+            node.querySelector('.b__meta .copybtn').click();
+            results[kind] = window.copied;
+          }
+          state.events.length = length;
+          return results;
+        }""")
+        assert set(boundaries.values()) == {"**Retry**\n\nDone."}, boundaries
+        print("PASS", width, dark, "copy respects user, completed, failed and interrupted boundaries")
+
     try:
         page.goto(env.base)
         box = page.locator(".composer__ta")

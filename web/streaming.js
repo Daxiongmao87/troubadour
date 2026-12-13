@@ -187,7 +187,6 @@ function turnSource(event) {
   const rows = state.events.filter(e => e.chat_id === event.chat_id && e.seq < event.seq)
     .sort((a, b) => b.seq - a.seq);
   for (const row of rows) {
-    if (row.type === 'user_message' && row.payload.source === 'engine' && row.payload.keep) continue;
     if (['user_message', 'assistant_message', 'error', 'interrupted'].includes(row.type)) break;
     if (row.type === 'assistant_progress') parts.unshift(stripNotify(row.payload.text));
   }
