@@ -79,8 +79,7 @@ TOOL = {"role": "assistant", "content": None, "tool_calls": [
 def env_factory(group):
     if group == "approve":
         e = Env(seed=seed, steps=[TOOL, {"role": "assistant", "content": "done"}] * 6)
-        # Keep the approval script separate from compaction. A summary can
-        # consume its next reply and leave an extra tool awaiting approval.
+        # A summarizer would consume the next scripted approval response.
         e.store.settings_put(e.uid, {"policy": "cautious", "context_window": 32768})
         return e
     if group == "stream":
