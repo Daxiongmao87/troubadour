@@ -386,7 +386,30 @@ Maintainers:
     sha256sum -c SHA256SUMS
   ```
 
-  The dry run skips signing. It does the same build and checksum verification
+  Both jobs build the desktop from the exact commit on Linux amd64.
+  The container has no external network, published ports or mounted data.
+  The probe checks the display, XFCE, noVNC and the VNC greeting using
+  the existing sandbox manager readiness window. The desktop CycloneDX
+  file lists installed Debian packages and records the image ID.
+  This smoke check cannot establish full host or arm64 support.
+
+  Only the gated job has `packages: write`. It checks the tag before
+  pushing to `ghcr.io/<owner>/<repo>-sandbox`, then pulls the registry
+  digest and compares the image ID. The signed checksums cover both
+  the desktop inventory and `sandbox-amd64.txt`. After verifying the
+  manifest and checksums above, use the digest from that file:
+
+  ```sh
+  docker pull "$(cat sandbox-amd64.txt)"
+  ```
+
+  A failed release can leave an image in the registry. Never infer a
+  release from an image tag. Check [package access and visibility](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+  before rollout. This job does not change package visibility. A package
+  already present but unlinked to the repository can refuse the upload.
+  The local source build remains available.
+
+  The dry run skips signing and registry access. It does the same build and checksum verification
   on any pull request that changes the release
   path (`.github/actions/release-build/action.yml`, the gate or the accepted-failures list), or
   when run by hand from the Actions tab, and keeps the files as a workflow artifact; it also

@@ -41,6 +41,10 @@ fix bumps the patch.
   before publishing. Security checks cannot be waived. See
   [release recovery](CONTRIBUTING.md) and the [wait budgets](docs/generation-caps.md).
   No version change on its own (`ci`).
+- **Release desktop image (#149).** Check the Linux amd64 desktop and
+  record its Debian packages. The gated release pushes the image to GHCR,
+  verifies the digest and includes the pull reference in the signed checksums.
+  CI only. No version bump.
 - **Signed release checksums (#149).** The tag job attaches a signed
   provenance bundle for the checksum manifest and verifies the downloaded
   draft against the gated commit before publication. CI only. No version bump.
