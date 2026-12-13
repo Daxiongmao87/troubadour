@@ -124,8 +124,11 @@ function compareApkUpdate(info) {
 let _apkDevice = null;
 if (typeof window.TroubadourApp?.requestDeviceProfile === 'function') {
   window.__troubadourDeviceProfile = (profile) => {
-    if (!Number.isInteger(profile?.sdk) || !Array.isArray(profile.abis)) return;
-    _apkDevice = profile;
+    if (!Number.isSafeInteger(profile?.sdk) || profile.sdk <= 0
+        || !Array.isArray(profile.abis) || !profile.abis.length
+        || !Array.from(profile.abis).every(abi => typeof abi === 'string'
+          && /^(?:armeabi(?:-v7a)?|arm64-v8a|x86(?:_64)?|mips(?:64)?|riscv64)$/.test(abi))) return;
+    _apkDevice = { sdk: profile.sdk, abis: [...profile.abis] };
     delete window.__troubadourDeviceProfile;
     if (_updState.androidInfo) _applyIndicatorDom();
     const settings = document.querySelector('.settings-android');
@@ -171,7 +174,10 @@ function apkFit(info) {
   const version = ua.match(/\bAndroid (\d+(?:\.\d+){0,2})(?=[; )]|$)/i)?.[1];
   // Reduced Android user agents report 10 even on newer phones.
   const reported = info.platformVersion || (/^10(?:\.|$)/.test(version || '') ? null : version);
-  const sdk = _apkDevice?.sdk || androidApiLevel(reported);
+  // Never use a browser estimate while waiting for the native bridge.
+  // Legacy installations can still download with an explicit unknown label.
+  if (!_apkDevice && nativeAppMeta()) return uncertain;
+  const sdk = _apkDevice ? _apkDevice.sdk : androidApiLevel(reported);
   if (sdk && sdk < info.min_sdk && !(sdk === 31 && !_apkDevice && info.min_sdk === 32)) {
     return { blocked: true, note: `This APK requires Android API ${info.min_sdk} or later. `
       + 'Keep using Troubadour in your browser.' };

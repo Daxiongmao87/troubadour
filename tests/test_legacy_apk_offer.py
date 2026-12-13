@@ -168,6 +168,19 @@ def main() -> int:
                 probe.evaluate("""window.dispatchEvent(new MessageEvent('message', {
                     origin:'https://other.invalid', data:'tb-device:{"sdk":12,"abis":["x86"]}'}))""")
                 check("unrelated message cannot set device profile", probe.evaluate("_apkDevice === null"))
+                check("pending native profile ignores the browser estimate", probe.evaluate("""() => {
+                    const fit = apkFit({min_sdk:35, abis:[], platformVersion:'7.0.0'});
+                    return !fit.blocked && fit.note.includes('unknown');
+                }"""))
+                check("malformed SDK and ABI reports stay unknown", probe.evaluate("""() => {
+                    for (const profile of [{sdk:0, abis:['x86']}, {sdk:34, abis:[]},
+                        {sdk:34, abis:[null]}, {sdk:34, abis:['arm64-v8a', 'bogus']}]) {
+                        window.__troubadourDeviceProfile(profile);
+                        const fit = apkFit({min_sdk:26, abis:['x86'], platformVersion:'7.0.0'});
+                        if (_apkDevice || fit.blocked || !fit.note.includes('unknown')) return false;
+                    }
+                    return true;
+                }"""))
                 probe.evaluate("window.__troubadourDeviceProfile({sdk:34, abis:['arm64-v8a']})")
                 check("shell can deliver profile once", probe.evaluate(
                     "_apkDevice.sdk === 34 && !window.__troubadourDeviceProfile"))
