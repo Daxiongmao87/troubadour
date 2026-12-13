@@ -545,8 +545,8 @@
    "id": "J13-E30",
    "from": "J13-V06",
    "to": "J13-V06",
-   "trigger": "read earlier chat while an assistant explains two tool calls, return to the bottom and copy the final reply",
-   "expected_before_capture": "scroll stays anchored while reading, follows at the bottom and Copy includes all prose in order without tool rows",
+   "trigger": "in the signed-in APK WebView, inject two tool rounds, read earlier chat, return to the bottom and tap Copy",
+   "expected_before_capture": "the WebView stays anchored while reading, follows at the bottom and passes all prose in order without tool rows to the clipboard adapter. This probe does not verify the Android system clipboard",
    "oracle": ["structural", "pixel"],
    "personas": ["P1", "P2"]
   }
