@@ -304,6 +304,9 @@ fix bumps the patch.
   heartbeat and others) and every invite-only registration mode; the docs
   skill no longer lists `docs/personas.md`, which is not in the repository (the
   personas are in `docs/journeys/README.md`).
+- **OpenUI compatibility study (#174).** The standalone parser check under
+  `docs/spikes/openui/` compares streamed and complete responses. It does not
+  change the shipped app or its dependencies. No version change (`docs`).
 
 ## [1.0.0] - 2026-12-02
 
