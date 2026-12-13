@@ -29,9 +29,6 @@ fix bumps the patch.
   (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
 
 ### Added
-- **Feed headlines** can show a rolling number of days or all unread posts.
-  Long lists now loop continuously. The independent unread badge setting
-  has a visible switch again (#39, #48, #66). Minor.
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
   that changes the release path, and by hand, building and verifying the release files from that
   commit without tagging or publishing, with read-only access, and keeping them as a workflow
@@ -51,6 +48,9 @@ fix bumps the patch.
   The image shares the single slot the desktop frame already maintains, so three reads leave
   one `image_url` part; unreadable bytes and vision-off degrade loudly in-array and as a
   status row (`agentcore/loop.py`, `agentcore/tools.py`, `tests/test_fs_image_read.py`). Minor.
+- **Feed headlines** can show a rolling number of days or all unread posts.
+  Long lists now loop continuously. The independent unread badge setting
+  has a visible switch again (#39, #48, #66). Minor.
 - **A completed reply can finally notify you (gh #70).** A finished direct
   conversation turn -- main or side chat, text-only, tool-assisted or
   attachment-only -- now writes one durable notification, `Reply ready`, on the
