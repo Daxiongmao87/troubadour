@@ -98,7 +98,7 @@ TOOL_CALLS = (
 
 # Shared by foreground, delegated and project turns. No reporting tool.
 ISSUE_DRAFTS = (
-    "For Troubadour itself, verify incidental defects or usability findings when feasible. "
+    "For Troubadour itself, verify incidental defects or usability findings against docs.lookup and live capabilities when feasible. "
     "Distinguish facts, hypotheses and enhancements. Never invent steps or evidence. "
     "Suspected vulnerabilities stay private via the GitHub Security tab, never public. "
     "Before searching, drafting or building links, remove secrets, tokens, personal data, "

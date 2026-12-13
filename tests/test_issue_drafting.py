@@ -3,10 +3,10 @@ import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
-from urllib.parse import parse_qs, urlencode, urlsplit
+
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agentcore import client, loop, web_tools  # noqa: E402
+from agentcore import builtin_docs, client, loop, web_tools  # noqa: E402
 from server.db import Store  # noqa: E402
 
 
@@ -55,6 +55,14 @@ contracts = {
 for label, terms in contracts.items():
     check(label, all(all(word in prompt.lower() for word in terms) for prompt in seen))
 check("unavailable web is explicit", not web_tools.execute("web.search", {"query": "public"}, None)[0])
-fields = {"title": "Copy & paste + scroll", "body": "Expected #1\nActual? café"}
-url = tracker + "/new?" + urlencode(fields)
-check("encoded fixture round trips", parse_qs(urlsplit(url).query) == {k: [v] for k, v in fields.items()})
+
+# A scripted completion cannot prove how an actual model redacts or obtains
+# consent. Exercise the installed reference it can consult, and keep the live
+# provider scenarios in tests/issue_drafting.md.
+skill = builtin_docs.skill_body()
+check("offline skill points to the reporting section", "Reporting a Troubadour issue" in skill)
+ok, section = builtin_docs.execute({"path": "README.md", "heading": "Reporting a Troubadour issue"})
+check("offline instructions resolve with a source and untrusted framing",
+      ok and tracker in section and "README.md#L" in section and "UNTRUSTED DATA" in section)
+ok, hits = builtin_docs.execute({"query": "Reporting a Troubadour issue"})
+check("keyword lookup returns the policy offline", ok and tracker in hits and "consent" in hits)
