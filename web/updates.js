@@ -124,8 +124,11 @@ function compareApkUpdate(info) {
 let _apkDevice = null;
 if (typeof window.TroubadourApp?.requestDeviceProfile === 'function') {
   window.__troubadourDeviceProfile = (profile) => {
-    if (!Number.isInteger(profile?.sdk) || !Array.isArray(profile.abis)) return;
-    _apkDevice = profile;
+    if (!Number.isSafeInteger(profile?.sdk) || profile.sdk <= 0
+        || !Array.isArray(profile.abis) || !profile.abis.length
+        || !Array.from(profile.abis).every(abi => typeof abi === 'string'
+          && /^(?:armeabi(?:-v7a)?|arm64-v8a|x86(?:_64)?|mips(?:64)?|riscv64)$/.test(abi))) return;
+    _apkDevice = { sdk: profile.sdk, abis: [...profile.abis] };
     delete window.__troubadourDeviceProfile;
     if (_updState.androidInfo) _applyIndicatorDom();
     const settings = document.querySelector('.settings-android');
@@ -140,13 +143,21 @@ async function apkOffer() {
   const info = await api('/api/android');
   if (!info?.available || !isSupportedAndroidBrowser()) return info;
   const hints = navigator.userAgentData;
+  const offer = { ...info, platformVersion: null };
+  if (hints?.platform && hints.platform !== 'Android') return { ...offer, conflict: true };
   try {
     if (hints?.platform === 'Android' && hints.getHighEntropyValues) {
       const data = await hints.getHighEntropyValues(['platformVersion']);
-      info.platformVersion = data.platformVersion;
+      if (data.platform && data.platform !== 'Android') return { ...offer, conflict: true };
+      if (data.platformVersion) {
+        if (typeof data.platformVersion !== 'string' || !androidApiLevel(data.platformVersion)) {
+          return { ...offer, conflict: true };
+        }
+        offer.platformVersion = data.platformVersion;
+      }
     }
   } catch (e) { /* declined hints: use only an unreduced Android version */ }
-  return info;
+  return offer;
 }
 
 function androidApiLevel(version) {
@@ -159,6 +170,7 @@ function androidApiLevel(version) {
     if (minor > 1) return null;
     return ({ 5: 21, 7: 24, 8: 26, 12: 31 })[major] + minor;
   }
+  if (minor !== 0) return null;
   return ({ 6: 23, 9: 28, 10: 29, 11: 30,
     13: 33, 14: 34, 15: 35, 16: 36 })[major] || null;
 }
@@ -170,8 +182,14 @@ function apkFit(info) {
   const ua = navigator.userAgent || '';
   const version = ua.match(/\bAndroid (\d+(?:\.\d+){0,2})(?=[; )]|$)/i)?.[1];
   // Reduced Android user agents report 10 even on newer phones.
-  const reported = info.platformVersion || (/^10(?:\.|$)/.test(version || '') ? null : version);
-  const sdk = _apkDevice?.sdk || androidApiLevel(reported);
+  const fallback = /^10(?:\.|$)/.test(version || '') ? null : version;
+  if (!_apkDevice && (info.conflict || (info.platformVersion && fallback
+      && androidApiLevel(info.platformVersion) !== androidApiLevel(fallback)))) return uncertain;
+  const reported = info.platformVersion || fallback;
+  // Never use a browser estimate while waiting for the native bridge.
+  // Legacy installations can still download with an explicit unknown label.
+  if (!_apkDevice && nativeAppMeta()) return uncertain;
+  const sdk = _apkDevice ? _apkDevice.sdk : androidApiLevel(reported);
   if (sdk && sdk < info.min_sdk && !(sdk === 31 && !_apkDevice && info.min_sdk === 32)) {
     return { blocked: true, note: `This APK requires Android API ${info.min_sdk} or later. `
       + 'Keep using Troubadour in your browser.' };
@@ -431,10 +449,14 @@ function _triggerApkDownload(url) {
 }
 
 function openNativeUpdateModal(info) {
+  const fit = apkFit(info);
+  if (fit.blocked) {
+    toast(fit.note, { error: true });
+    return;
+  }
   _updState.nativeModalDismissed = false;
   const copy = el('p', 'update-modal__copy',
     'A newer version is available from your server.');
-  const fit = apkFit(info);
   if (fit.note) copy.append(' ' + fit.note);
 
   const statusWrap = el('div', 'update-modal__status');
@@ -516,6 +538,12 @@ function openNativeUpdateModal(info) {
       label: 'Install',
       cls: 'btn btn--primary update-modal__btn',
       onClick: () => {
+        const latest = apkFit(info);
+        if (latest.blocked) {
+          close();
+          toast(latest.note, { error: true });
+          return;
+        }
         _updState.nativeModalDismissed = false;
         const bridge = window.TroubadourApp;
         if (bridge && typeof bridge.installUpdate === 'function') {

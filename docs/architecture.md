@@ -277,6 +277,11 @@ supported ABIs (empty for a universal shell) and build variant to
 [platform version hints](https://developer.chrome.com/docs/privacy-security/user-agent-client-hints)
 and translate known versions using [Android API levels](https://developer.android.com/tools/releases/platforms).
 A reduced Android 10 user agent alone cannot establish compatibility.
+A contradictory platform, conflicting versions or an unsupported hint
+leaves the result unknown. These checks cannot detect a consistent spoof.
+New publications require both build records. Native shells wait for a
+valid SDK and nonempty list of recognized ABIs before deciding. Missing
+or invalid profiles show unknown even if the browser reports a version.
 The shell posts its SDK, ABIs, low-RAM flag and heap class to the main frame
 at the configured origin. These values stay on the device. Only the SDK and
 ABIs affect APK offers. The installer still checks the package itself.

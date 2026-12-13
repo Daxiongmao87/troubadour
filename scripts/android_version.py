@@ -2,7 +2,7 @@
 """Allocate an Android build's version code and publish its record (troubadour-ops#7).
 
     python3 scripts/android_version.py allocate OUT_DIR
-    python3 scripts/android_version.py publish OUT_DIR VERSION WEB_BUILD CODE SIGNER [BADGING METADATA]
+    python3 scripts/android_version.py publish OUT_DIR VERSION WEB_BUILD CODE SIGNER BADGING METADATA
     python3 scripts/android_version.py staged OUT_DIR CODE
 
 Standard library only (the build host need not have the server's dependencies).
@@ -152,8 +152,9 @@ def publish(out: Path, version: str, web_build: str, code: int, signer: str,
                   "signer": signer.replace(":", "").lower()[:16], "size": len(data),
                   "sha256": hashlib.sha256(data).hexdigest(),
                   "built_at": time.time() if now is None else now}
-        if badging is not None:
-            record.update(compatibility(badging, metadata or {}, code))
+        if not badging or not metadata:
+            raise VersionCodeError("publication requires APK badging and Gradle metadata")
+        record.update(compatibility(badging, metadata, code))
         os.replace(new_apk, out / APK)
         _write(out / RECORD, json.dumps(record, indent=1))
         return record
