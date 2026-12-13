@@ -35,6 +35,14 @@ def run(browser, width, dark):
         box = page.locator(".composer__ta")
         text = "What is this sound?" if dark else ""
         box.fill(text)
+        page.locator(".composer__file").set_input_files({
+            "name": "unsupported.flac", "mimeType": "audio/flac", "buffer": b"invalid"})
+        assert not page.locator(".attach-chip").count() and not uploads, "unsupported audio staged"
+        page.evaluate("""() => {
+          window.MediaRecorder = class extends MediaRecorder {
+            constructor(...args) { super(...args); window.testRecorder = this; }
+          };
+        }""")
         if dark:
             page.locator(".composer__file").set_input_files({
                 "name": "clip.ogg", "mimeType": "audio/ogg", "buffer": b"local audio fixture"})
@@ -42,6 +50,13 @@ def run(browser, width, dark):
         page.get_by_role("button", name="Record audio").click()
         if dark:
             page.get_by_label("Recording profile").select_option("general")
+        page.get_by_role("button", name="Start recording").click()
+        page.get_by_role("button", name="Stop recording").wait_for()
+        page.evaluate("testRecorder.dispatchEvent(new Event('error'))")
+        page.get_by_text("Recording interrupted.", exact=False).wait_for()
+        page.wait_for_function("testRecorder.stream.getTracks().every(t => t.readyState === 'ended')")
+        assert not page.locator(".recording audio").count() and box.input_value() == text
+        page.screenshot(path=shots / f"interrupted-{width}-{dark}.png")
         for attempt in range(2):
             page.get_by_role("button", name="Start recording").click()
             page.wait_for_function("() => document.querySelector('.recording time')?.textContent > '0:00'")
@@ -56,9 +71,10 @@ def run(browser, width, dark):
             assert page.locator(".composer__send").is_disabled()
             box.press("Enter")
             page.screenshot(path=shots / f"record-{width}-{dark}.png")
-            page.get_by_role("button", name="Stop recording").click()
+            page.get_by_role("button", name="Stop recording").press("Enter")
             player = page.locator(".recording audio")
             player.wait_for()
+            assert player.evaluate("audio => audio === document.activeElement"), "review focus"
             player.evaluate("audio => audio.play()")
             player.evaluate("audio => audio.pause()")
             assert box.input_value() == text and not uploads and not messages

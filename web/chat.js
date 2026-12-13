@@ -75,9 +75,10 @@ function drawChat(root) {
   fileIn.type = 'file';
   fileIn.multiple = true;
   fileIn.hidden = true;
+  const mediaExtensions = ['.wav', '.mp3', '.webm', '.mp4', '.ogg'];
   fileIn.accept = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg',
                    '.pdf', '.txt', '.md', '.csv', '.json', '.zip',
-                   '.wav', '.mp3', '.webm', '.mp4', '.ogg'].join(',');
+                   ...mediaExtensions].join(',');
   const tray = el('div', 'attach-tray');
   tray.hidden = true;
   const pending = [];
@@ -91,7 +92,6 @@ function drawChat(root) {
   const chatId = state.chatId;
   let uploading = false;
   let picking = false;
-  let recordedUpload;
   const here = () => box.isConnected && chatId === state.chatId;
   const upload = async file => {
     const fd = new FormData();
@@ -123,8 +123,11 @@ function drawChat(root) {
     try {
       for (const f of Array.from(fileIn.files)) {
         if (!here()) return;
-        if (/\.(wav|mp3|webm|mp4|ogg)$/i.test(f.name) || f.type.startsWith('audio/')) {
+        const ext = f.name.slice(f.name.lastIndexOf('.')).toLowerCase();
+        if (mediaExtensions.includes(ext)) {
           pending.push({ name: f.name, local: f });
+        } else if (f.type.startsWith('audio/')) {
+          toast('Unsupported audio file. Choose WAV, MP3, WebM, MP4 or Ogg.', { error: true });
         } else {
           try { pending.push(await upload(f)); }
           catch (error) { toast(error.message, { error: true }); }
@@ -172,10 +175,8 @@ function drawChat(root) {
           pending[i] = attachments[i] = await upload(a.local);
           if (!here()) return;
         }
-        if (file) {
-          if (recordedUpload?.file !== file) recordedUpload = { file, data: await upload(file) };
-          attachments.push(recordedUpload.data);
-        }
+        // Upload the recording last. No successful recording is cached on a draft.
+        if (file) attachments.push(await upload(file));
         if (!here()) return;
       } catch (error) {
         if (here()) toast('Audio not sent. ' + error.message + ' Try Send again.', { error: true });
@@ -195,7 +196,6 @@ function drawChat(root) {
       reconnectNow();      /* the row says it is waiting; the line, the socket */
     }
     recording.discard();
-    recordedUpload = null;
     ta.value = '';
     pending.length = 0;
     renderTray();

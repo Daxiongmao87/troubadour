@@ -89,6 +89,7 @@ function recordingPanel(mic, panel, changed) {
       discard();
       mic.click();
     }), action('Delete recording', discard));
+    player.focus();
   }
   async function start() {
     const general = profile.value === 'general';
@@ -118,7 +119,13 @@ function recordingPanel(mic, panel, changed) {
       recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
       recorder.onstop = () => review(session, chunks);
       recorder.onerror = () => {
-        if (current === session) toast('Recording interrupted. Check playback before sending.', { error: true });
+        if (current !== session) return;
+        current = null;
+        recorder.onstop = recorder.ondataavailable = null;
+        if (recorder.state !== 'inactive') recorder.stop();
+        release(session);
+        status.textContent = 'Recording interrupted. Start again or cancel.';
+        choose();
       };
       recorder.start();
       status.textContent = 'Recording';

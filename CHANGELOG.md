@@ -30,7 +30,8 @@ fix bumps the patch.
 
 ### Audio attachments
 - **Browser audio composer (#159).** Record, preview and replace clips locally,
-  then attach them with the message on Send. Minor.
+  then attach them with the message on Send. Interrupted recordings are
+  discarded. Keyboard focus moves to playback after Stop. Minor.
 
 ### Added
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
