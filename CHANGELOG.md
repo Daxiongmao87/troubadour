@@ -29,7 +29,6 @@ fix bumps the patch.
   (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
 
 ### Added
-- CI checks release waiver changes for independent authorship and requires owner approval of the current revision when the waiver list changes (#201, #202). No version bump.
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
   that changes the release path, and by hand, building and verifying the release files from that
   commit without tagging or publishing, with read-only access, and keeping them as a workflow
@@ -96,6 +95,7 @@ fix bumps the patch.
   `tests/test_feed_signal.py` that a text-only reply and a watched chat earn
   nothing are replaced -- they were the defect. Minor: `GET /api/notifications`
   items now carry `ref_id`, and a new notification path exists.
+- CI checks release waiver changes for independent authorship and requires owner approval of the current revision when the waiver list changes (#201, #202). No version bump.
 - **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
   now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
   every code the signing directory has used (a clock set back, or two builds in one minute,
