@@ -305,3 +305,51 @@ async function openProjectCycle(p) {
     body.appendChild(revDet);
   }
 }
+
+function appendSupervision(parent, project) {
+  const s = project.supervision;
+  const state = s.state;
+  const active = ['running', 'queued'].includes(project.status);
+  const count = (n, label) => n + ' ' + label + (n === 1 ? '' : 's');
+  const worker = [state ? count(state.worker_rounds, 'model round') : 'rounds not yet recorded',
+    count(s.calls, 'tool call'), s.errors + ' failed'];
+  if (project.started_at && (project.finished_at || active)) {
+    const elapsed = (project.finished_at || Date.now() / 1000) - project.started_at;
+    if (elapsed >= 0) worker.push(Math.floor(elapsed / 60) + ' min elapsed');
+  }
+  parent.appendChild(el('div', 'list-item__meta', 'Worker totals · ' + worker.join(' · ')));
+  const manager = [count(s.reviews, 'review'), count(s.interventions, 'intervention')];
+  if (s.questions) manager.push(s.answers + '/' + s.questions + (s.questions === 1 ? ' question answered' : ' questions answered'));
+  if (active && s.waiting) manager.push('Worker waiting for a reply');
+  if (active && state) {
+    const left = state.interval_turns - (state.worker_rounds - state.interval_anchor) % state.interval_turns;
+    manager.push(state.pending_round != null ? 'Review pending' :
+      'Next review in ' + left + (left === 1 ? ' round' : ' rounds'));
+  }
+  parent.appendChild(el('div', 'list-item__meta', 'Manager · ' + manager.join(' · ')));
+  if (s.verdict) parent.appendChild(el('div', 'list-item__sub', 'Last review · ' + s.verdict));
+  if (!s.questions && !s.reviews) return;
+  const details = el('details', 'project-checklist');
+  const body = el('div');
+  details.append(el('summary', null, 'Manager reviews and questions'), body);
+  details.ontoggle = async () => {
+    if (!details.open) return;
+    body.textContent = 'Loading project history…';
+    try {
+      const history = await api('/api/projects/' + project.id + '/supervision');
+      body.replaceChildren();
+      for (const r of history.reviews) {
+        body.append(el('p', null, 'Round ' + r.reviewed_round + ' · ' + r.verdict));
+        if (r.guidance) body.append(el('p', null, 'Guidance · ' + r.guidance));
+      }
+      for (const q of history.questions) {
+        body.append(el('p', null, 'Worker #' + q.id + ' · ' + q.question));
+        body.append(el('p', null, q.answer ? 'Manager #' + q.id + ' · ' + q.answer :
+          ['running', 'queued', 'waiting', 'review'].includes(project.status) ? 'Awaiting a manager reply' : 'No reply recorded'));
+      }
+    } catch {
+      body.textContent = 'Could not load the history. Close and reopen to try again.';
+    }
+  };
+  parent.appendChild(details);
+}

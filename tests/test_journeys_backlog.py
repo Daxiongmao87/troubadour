@@ -735,6 +735,7 @@ def j07_e11(ctx):
     go(ctx, pg, "projects")
     row = pg.locator(f'.list-item[data-id="{seed_main.proj_id}"]')
     row.wait_for(timeout=10000)
+    totals = row.locator(".list-item__meta").all_text_contents()
     strip_txt = row.locator(".cycle-strip").inner_text()
     row.locator(".proj-cycle-btn").click()
     dlg = pg.locator(".proj-cycle-ov .proj-modal")
@@ -752,7 +753,9 @@ def j07_e11(ctx):
               for card in dlg.locator(".cycle-todo").all()}
     ctx.shot(pg, "active")
     ok = (
-        "Implemented 2/2" in strip_txt
+        any(t.startswith("Worker totals") for t in totals)
+        and any(t.startswith("Manager ·") for t in totals)
+        and "Implemented 2/2" in strip_txt
         and "Manager accepted 2/2" in strip_txt
         and "Parse telemetry stream" in dlg_txt
         and "n/a reason:" in dlg_low

@@ -2,7 +2,7 @@
 
 Mechanism: drawProjects (web/app.js) lists every project grouped in
 PROJECT_ORDER; projectRow shows the title, the first report line
-truncated at PROJECT_REPORT_MAX=160, check/budget meta lines, a
+truncated at PROJECT_REPORT_MAX=160, worker and manager totals, a
 status chip, a Transcript button always, a Stop button only while
 the status is in PROJECT_LIVE (queued/running/waiting/review), the
 error line on failed/cancelled rows and, for a project in review, a
@@ -13,10 +13,11 @@ Expected values (written before measuring):
   1280x800: heading "Projects"; four seeded rows grouped review
     -> running -> waiting -> failed; chips carry data-status and the
     review one reads "needs your agent" under a "Needs your agent" group with
-    a line naming the stint cap; exactly three Stop buttons (none on
-    failed); four Transcript buttons; the running row's meta reads
-    exactly "Worker, stint 2: check 3 of 40, 1200 of 200000 chars"
-    plus the line saying a worker limit never ends the project; the seeded 300-char report renders
+    a line naming the stall; exactly three Stop buttons (none on
+    failed); four Transcript buttons; the running row shows
+    three model rounds, one failed tool call, pending review and
+    a blocking worker question with keyboard-accessible history;
+    the seeded 300-char report renders
     160 characters ending in the ellipsis; the failed row shows
     its error text; no horizontal overflow (scrollWidth <= 1280).
   375x667: scrollWidth <= 375; all four rows visible; chips not
@@ -86,6 +87,12 @@ store.project_set(p_rev["id"], {"status": "review", "checks": 8,
                                 "stint_checks": 8, "stint_chars": 60000,
                                 "review_reason": "done-claimed", "stall_count": 1,
                                 "last_report": "found three issues"})
+pid, worker = p_run["id"], p_run["chat_id"]
+store.events_append(worker, "tool_call", {"name": "check"})
+store.events_append(worker, "tool_result", {"ok": False, "output": "retry"})
+for _ in range(3):
+    store.project_supervision_finish_round(uid, pid, worker)
+store.project_ask(uid, pid, worker, "Should I retry the check?", True)
 cookie = store.new_session(uid)
 
 env = dict(os.environ,
@@ -153,9 +160,14 @@ try:
         check("transcript_on_every_row", trans == 4, str(trans))
         metas = pg.locator(".list-item[data-id]").nth(1).locator(
             ".list-item__meta").all_text_contents()
-        check("meta_names_stint_and_checks",
-              metas == ["Worker, stint 2: 3 checks, 1200 chars written"],
+        check("project totals and pending manager review",
+              "Worker totals · 3 model rounds · 1 tool call · 1 failed" in metas[0]
+              and "Worker waiting for a reply" in metas[1] and "Review pending" in metas[1],
               str(metas))
+        pg.get_by_text("Manager reviews and questions").press("Enter")
+        pg.get_by_text("Should I retry the check?", exact=False).wait_for()
+        check("question history loads on demand", pg.get_by_text("Awaiting a manager reply").is_visible())
+        pg.get_by_text("Manager reviews and questions").press("Enter")
         rep = pg.locator(".list-item[data-id]").nth(1).locator(
             ".list-item__sub").first.text_content()
         check("long_report_truncated_to_160_ellipsis",
@@ -218,6 +230,13 @@ try:
             "e.getBoundingClientRect().height >= 24)")
         check("stop_tappable_375", taps)
         pg.screenshot(path=str(shots / "projects_tab_375.png"))
+        for width in (375, 1280):
+            pg.set_viewport_size({"width": width, "height": 812})
+            for theme in ("light", "dark"):
+                pg.evaluate("dark => setTheme(dark)", theme == "dark")
+                card = pg.locator(".project-card").nth(1)
+                card.screenshot(path=str(shots / f"supervision-{width}-{theme}.png"))
+                check(f"no card overflow {width} {theme}", card.evaluate("e => e.scrollWidth <= e.clientWidth"))
         b.close()
 finally:
     proc.terminate()

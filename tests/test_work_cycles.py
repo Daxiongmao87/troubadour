@@ -150,8 +150,8 @@ def main():
     # 2. Schema / role scoping for new tools
     worker_schemas = project_tools.schemas({"_project": legacy["id"]}, True)
     mgr_schemas = project_tools.schemas({}, True)
-    check("worker gets project.todo_report only",
-          {s["function"]["name"] for s in worker_schemas} == {"project.brief.write", "project.todo_report"},
+    check("worker gets brief, TODO report and question tools",
+          {s["function"]["name"] for s in worker_schemas} == {"project.brief.write", "project.todo_report", "project.ask_manager"},
           str([s["function"]["name"] for s in worker_schemas]))
     check("manager gets project.cycle only",
           {s["function"]["name"] for s in mgr_schemas} == {"project.init", "project.cycle"},

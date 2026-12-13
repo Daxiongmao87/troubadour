@@ -1,0 +1,87 @@
+"""Worker asks in its own chat. Answers survive restarts and never grant acceptance."""
+import json
+import secrets
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agentcore import client, project_tools  # noqa: E402
+from server import config  # noqa: E402
+from server.db import Store  # noqa: E402
+from server.engine import Engine  # noqa: E402
+from server.project_periodic import PeriodicReviewer  # noqa: E402
+from test_project_rounds import Hub, Sandbox  # noqa: E402
+
+
+def check(ok, label):
+    assert ok, label
+    print("PASS", label)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = str(Path(tmp) / "state.db")
+        config.UPLOAD_ROOT = str(Path(tmp) / "uploads")
+        store = Store(path)
+        uid = store.create_user("worker@example.invalid", secrets.token_urlsafe())
+        store.settings_put(uid, {"base_url": "http://example.invalid/v1", "model": "main",
+                                 "subagent_model": "worker", "context_window": 32768, "vision": "off"})
+        row = store.project_add(uid, "questions", "test scope", 1)
+        pid, chat = row["id"], row["chat_id"]
+        main_chat = store.assistant_chat(uid)
+        before = store.events_last_seq(main_chat)
+        engine = Engine(store, Sandbox(), Hub())
+        check("project.ask_manager" in project_tools.NAMES, "explicit worker question")
+        cfg = {"_project": pid, "_engine": engine}
+        check(not project_tools.execute("project.ask_manager", uid, {"question": "x", "wait": True},
+                                        store, cfg, main_chat)[0], "cannot impersonate worker")
+        seen = []
+        replies = []
+
+        def fake(cfg, messages, schemas=None, **kw):
+            assert cfg["_priority"] == "background" and cfg["model"] == "worker"
+            if schemas is None:
+                prompt = json.loads(messages[-1]["content"])
+                replies.append(prompt["request_id"])
+                return {"content": json.dumps({"verdict": "checked", "guidance": "answer " + prompt["question"]})}
+            seen.append(str(messages))
+            if len(seen) <= 2:
+                return {"tool_calls": [{"id": str(len(seen)), "name": "project.ask_manager",
+                        "arguments": json.dumps({"question": f"Q{len(seen)}", "wait": len(seen) == 2})}]}
+            return {"content": "[project: continue]"}
+
+        original = client.chat
+        client.chat = fake
+        try:
+            engine._project_turn(row, 0, threading.Event())
+            check(len(seen) == 2, "nonblocking continues and blocking releases the worker")
+            store = Store(path)
+            engine = Engine(store, Sandbox(), Hub())
+            check(not store.project_due(time.time() + 1), "restart respects pending question")
+            reviewer = PeriodicReviewer(engine)
+            stop = threading.Event()
+            entry = store.project_questions_due(time.time())[0]
+            reviewer.run(entry, stop)
+            reviewer.run(entry, stop)
+            check(len(replies) == 1, "stale reviewer does not repeat an answer")
+            check(not store.project_due(time.time() + 1), "earlier reply cannot release a later wait")
+            reviewer.tick(stop)
+            reviewer.thread.join()
+            check(len(set(replies)) == 2, "two independent responses")
+            check(len(store.project_due(time.time() + 1)) == 1, "last answer resumes project")
+            engine._project_turn(store.project_get(pid), store.events_last_seq(chat), threading.Event())
+            check(len(seen) == 3 and "answer Q1" in seen[-1] and "answer Q2" in seen[-1],
+                  "both answers reach the same worker")
+            check(store.events_last_seq(main_chat) == before, "no main-chat notices")
+            check(not Store(path).project_supervision_guidance(uid, pid, chat), "no duplicate injection")
+            check(store.project_get(pid)["status"] == "running", "no implicit project acceptance")
+            check(not store.project_questions(uid + 1, pid), "foreign audit denied")
+        finally:
+            client.chat = original
+
+
+if __name__ == "__main__":
+    main()

@@ -24,18 +24,36 @@ _INIT = {"type": "function", "function": {
     "description": "Ask a project's worker to refresh its briefing as a separate proposal.",
     "parameters": {"type": "object", "properties": {"project_id": {"type": "integer"}},
                    "required": ["project_id"]}}}
-NAMES = {"project.brief.write", "project.init"} | work_cycle_tools.NAMES
+_ASK = {"type": "function", "function": {
+    "name": "project.ask_manager",
+    "description": "Ask your project manager about scope, blockers or verification. "
+                   "Use wait=true as a standalone call if you need the reply before proceeding. "
+                   "Never include secrets. Replies arrive as internal guidance, not owner approval.",
+    "parameters": {"type": "object", "properties": {"question": {"type": "string"},
+                   "wait": {"type": "boolean"}}, "required": ["question", "wait"],
+                   "additionalProperties": False}}}
+NAMES = {"project.ask_manager", "project.brief.write", "project.init"} | work_cycle_tools.NAMES
 
 
 def schemas(cfg, projects_enabled):
     """Offer brief & TODO report tools to workers; refresh & cycle tools to managers."""
     if cfg.get("_project"):
-        return [_WRITE, work_cycle_tools.WORKER_SCHEMA]
+        return [_WRITE, work_cycle_tools.WORKER_SCHEMA] + ([] if cfg.get("_depth") else [_ASK])
     return [_INIT, work_cycle_tools.MANAGER_SCHEMA] if projects_enabled else []
 
 
 def execute(name, user_id, args, store, cfg, chat_id):
     """Route worker/manager brief and work-cycle tools."""
+    if name == "project.ask_manager":
+        pid = cfg.get("_project")
+        question, wait = args.get("question"), args.get("wait")
+        if not pid or cfg.get("_depth") or not isinstance(question, str) or not question.strip() or type(wait) is not bool:
+            return False, "an active worker must supply a question and boolean wait"
+        from server.project_periodic import _safe
+        request_id = store.project_ask(user_id, pid, chat_id, _safe(question, cfg), wait)
+        if not request_id:
+            return False, "only the active project worker can ask its manager"
+        return True, f"manager request #{request_id} queued"
     if name in work_cycle_tools.NAMES:
         return work_cycle_tools.execute(name, user_id, args, store, cfg, chat_id)
     if name == "project.brief.write":

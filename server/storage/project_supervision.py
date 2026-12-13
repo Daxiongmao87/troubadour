@@ -136,7 +136,17 @@ class ProjectSupervisionMixin:
                 (project_id, row["reviewed_round"]),
             )
             result.append(note)
-        if rows:
+        replies = self._conn.execute(
+            "SELECT id, answer FROM project_questions WHERE project_id=? AND answer IS NOT NULL "
+            "AND delivered=0 ORDER BY id", (project_id,)).fetchall()
+        for reply in replies:
+            note = f"[Project manager reply #{reply['id']}] {reply['answer']}"
+            self.events_append(chat_id, "user_message",
+                               {"text": note, "source": "engine", "keep": True,
+                                "request_id": reply["id"]}, _commit=False)
+            self._conn.execute("UPDATE project_questions SET delivered=1 WHERE id=?", (reply["id"],))
+            result.append(note)
+        if rows or replies:
             self._conn.commit()
         return result
 
@@ -159,3 +169,92 @@ class ProjectSupervisionMixin:
                 yield {**dict(row), "payload": json.loads(row["payload"])}
         finally:
             rows.close()
+
+    @_rolls_back
+    def project_ask(self, uid, pid, worker, text, wait):
+        row = self.project_get_for(uid, pid)
+        if not row or row["chat_id"] != worker or row["status"] != "running":
+            return None
+        seq = self.events_last_seq(worker)
+        self._conn.execute(
+            "INSERT INTO project_questions(project_id, worker_seq, question, blocking) "
+            "VALUES(?,?,?,?) ON CONFLICT(project_id, worker_seq) DO NOTHING",
+            (pid, seq, text, int(wait)))
+        item = self._conn.execute(
+            "SELECT id FROM project_questions WHERE project_id=? AND worker_seq=?", (pid, seq)).fetchone()
+        self._conn.commit()
+        return item["id"]
+
+    def project_questions(self, uid, pid):
+        return [dict(row) for row in self._conn.execute(
+            "SELECT q.* FROM project_questions q JOIN projects p ON p.id=q.project_id "
+            "WHERE p.user_id=? AND p.id=? ORDER BY q.id", (uid, pid))]
+
+    def project_awaiting_answer(self, pid):
+        return bool(self._conn.execute(
+            "SELECT 1 FROM project_questions WHERE project_id=? AND blocking AND answer IS NULL",
+            (pid,)).fetchone())
+
+    def project_questions_due(self, now):
+        # Keep each project's explicit questions in order, including after a retry.
+        return [dict(row) for row in self._conn.execute(
+            """SELECT q.id AS request_id, q.project_id, q.worker_seq AS pending_after_seq,
+                      q.question, q.blocking, p.user_id, p.title, p.ask, p.spec, p.chat_id,
+                      COALESCE(s.worker_rounds, 0) AS pending_round, 0 AS reviewed_after_seq
+               FROM project_questions q JOIN projects p ON q.project_id=p.id
+               LEFT JOIN project_supervision s ON s.project_id=p.id
+               WHERE q.answer IS NULL AND q.retry_after<=?
+                 AND p.status IN ('running','queued','review','waiting')
+                 AND NOT EXISTS (SELECT 1 FROM project_questions older
+                     WHERE older.project_id=q.project_id AND older.answer IS NULL AND older.id<q.id)
+               ORDER BY q.id""", (now,))]
+
+    @_rolls_back
+    def project_question_defer(self, request_id, until):
+        self._conn.execute("UPDATE project_questions SET retry_after=? WHERE id=? AND answer IS NULL",
+                           (until, request_id))
+        self._conn.commit()
+
+    @_rolls_back
+    def project_answer(self, entry, manager, answer):
+        uid, pid = entry["user_id"], entry["project_id"]
+        chat = self.chat_get(uid, manager)
+        if not chat or not chat["internal"] or chat["kind"] != "agent" or not answer.strip():
+            return False
+        changed = self._conn.execute(
+            """UPDATE project_questions SET answer=?
+                WHERE id=? AND project_id=? AND answer IS NULL AND EXISTS (
+                  SELECT 1 FROM projects WHERE id=? AND user_id=? AND chat_id=?
+                    AND status IN ('running','queued','review','waiting'))""",
+            (answer, entry["request_id"], pid, pid, uid, entry["chat_id"]))
+        if not changed.rowcount:
+            return False
+        self.events_append(manager, "assistant_message",
+                           {"text": answer, "request_id": entry["request_id"], "project_id": pid},
+                           _commit=False)
+        self._conn.commit()
+        return True
+
+    def project_supervision_summary(self, project):
+        """Summarize persisted worker events, never the latest activity group."""
+        pid = project["id"]
+        state = self.project_supervision_state(project["user_id"], pid)
+        row = self._conn.execute(
+            """SELECT COUNT(CASE WHEN type='tool_call' THEN 1 END) AS calls, COUNT(CASE WHEN type='tool_result'
+                   AND json_extract(payload,'$.ok')=0 THEN 1 END) AS errors
+               FROM events WHERE chat_id=? AND type IN ('tool_call','tool_result')""",
+            (project["chat_id"],)).fetchone()
+        reviews = self._conn.execute(
+            """SELECT COUNT(*) AS reviews, COUNT(NULLIF(guidance,'')) AS interventions
+               FROM project_periodic_reviews WHERE project_id=?""", (pid,)).fetchone()
+        questions = self._conn.execute(
+            """SELECT COUNT(*) AS questions, COUNT(answer) AS answers
+               FROM project_questions WHERE project_id=?""", (pid,)).fetchone()
+        return {**dict(row), **dict(reviews), **dict(questions), "state": state,
+                "waiting": self.project_awaiting_answer(pid),
+                "verdict": self.project_supervision_last_verdict(pid)}
+
+    def project_review_history(self, uid, pid):
+        return [dict(row) for row in self._conn.execute(
+            """SELECT r.* FROM project_periodic_reviews r JOIN projects p ON p.id=r.project_id
+               WHERE p.user_id=? AND p.id=? ORDER BY r.reviewed_round""", (uid, pid))]

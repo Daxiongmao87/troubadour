@@ -530,7 +530,7 @@ TOOL_CLASS = {
     "project.add": "write", "project.note": "write",
     "project.submit": "write", "project.stop": "write",
     "project.archive": "write", "project.cycle": "write",
-    "project.todo_report": "read",
+    "project.todo_report": "read", "project.ask_manager": "read",
     "web.search": "read", "web.read": "read",
 }
 

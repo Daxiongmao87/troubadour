@@ -131,8 +131,9 @@ fix bumps the patch.
   across both endpoints, and a missing endpoint defers the project with a
   visible note instead of failing it. Minor.
 - **Turn-based project alignment review (`#24`):** a hidden background reviewer
-  uses the worker's completed inference rounds, coalesces pending checks, and
-  records verdicts and optional guidance without changing acceptance. Minor.
+  uses completed worker rounds, coalesces pending reviews and answers explicit
+  questions. Workers can wait for a reply. Projects shows totals and history.
+  Neither a review nor an answer changes acceptance. Minor.
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
   that changes the release path, and by hand, building and verifying the release files from that
   commit without tagging or publishing, with read-only access, and keeping them as a workflow
@@ -253,6 +254,10 @@ fix bumps the patch.
   write-time precedence for manual renames (including mid-flight races), stays
   completely silent under `#38`, and updates open sidebars live via transient
   `chat_renamed` WebSocket frames without disrupting active conversations.
+- **Turn-based project alignment review (`#24`):** a hidden background reviewer
+  uses completed worker rounds, coalesces pending reviews and answers explicit
+  questions. Workers can wait for a reply. Projects shows totals and history.
+  Neither a review nor an answer changes acceptance. Minor.
 - **Capability-aware generation budgets & `finish_reason=length` recovery (`#42`):**
   extended `/models` capability discovery to read output limits alongside
   context windows without fabricating unknown caps (`agentcore/client.py`),

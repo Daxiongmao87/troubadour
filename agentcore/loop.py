@@ -349,6 +349,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
 
     while True:
         begin()
+        if emit.waiting and emit.waiting():
+            emit("assistant_message", {"text": "Waiting for the project manager.", "harness": True})
+            return
         stop = cfg.get("_stop")
         if stop is None or not stop.is_set():
             if not tools_elided and (schemas is None or cfg.get("_extension_broker") is not None):
@@ -851,6 +854,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                          _visual_action(round_id, index, c))
                         else:
                             emit("status", {"text": out})
+                elif name == "project.ask_manager" and args.get("wait") and len(calls) != 1:
+                    ok, out = False, "Ask a blocking question on its own."
                 else:
                     ok, out = tools.execute(user_id, name, args,
                                             store, sandbox,

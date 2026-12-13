@@ -390,12 +390,8 @@ function projectRow(p) {
   const chip = el('span', 'chip', (PROJECT_LABEL[p.status] || p.status).toLowerCase());
   chip.dataset.status = p.status;
   topRow.append(el('div', 'list-item__tool', p.title), chip);
-  mainEl.append(topRow,
-    reportEl,
-    ...(p.status === 'stakeholder_review' ? [] : [
-      el('div', 'list-item__meta',
-        `Worker, stint ${p.stint}: ${p.stint_checks} checks, `
-        + `${p.stint_chars} chars written`)]));
+  mainEl.append(topRow, reportEl);
+  if (p.supervision) appendSupervision(mainEl, p);
   if ((p.status === 'failed' || p.status === 'cancelled') && p.error) {
     appendLinkified(mainEl, p.error, 'list-item__sub');
   }
