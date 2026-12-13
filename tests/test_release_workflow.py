@@ -1,5 +1,5 @@
 """The release workflow's dry run builds what a tag would, and a tag publishes
-only after CI and Security passed on the commit it points at (troubadour-ops#7, #76).
+only after CI and Security passed on the commit it points at (#76).
 
 Reads .github/workflows/release.yml as text (CI has no YAML parser installed),
 so it checks the few properties that matter, not the whole file: what the tag
