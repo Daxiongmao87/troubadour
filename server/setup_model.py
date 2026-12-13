@@ -1,5 +1,8 @@
 """Probe one owner-entered endpoint without running tools or exposing provider errors."""
 import json
+import ipaddress
+import socket
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 import requests
@@ -31,6 +34,41 @@ def model_settings(body):
     if cfg["_block_private_llm"]:
         account_settings.check_public_endpoint(cfg["base_url"], resolve_required=True)
     return cfg
+
+
+@contextmanager
+def setup_connection(cfg):
+    """Pin this probe to a checked IP, preserving HTTP and TLS identity."""
+    parts = urlsplit(cfg["base_url"])
+    secure = parts.scheme == "https"
+    port = parts.port or (443 if secure else 80)
+    try:
+        host = parts.hostname.encode("idna").decode("ascii")
+        records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addresses = [ipaddress.ip_address(record[4][0]) for record in records]
+    except (ValueError, OSError):
+        addresses = []
+    if not addresses:
+        raise StoreError("cannot resolve the model address")
+    restricted = cfg["_block_private_llm"] and not account_settings.is_allowlisted_private_host(host)
+    if restricted:
+        for address in addresses:
+            if not (account_settings._is_public_ip(str(address))
+                    or account_settings.is_allowlisted_private_host(str(address))):
+                raise StoreError("private model address is blocked")
+    with requests.Session() as session:
+        session.trust_env = False
+        authority = f"[{host}]" if ":" in host else host
+        session.headers["Host"] = authority + (f":{port}" if parts.port else "")
+        if secure:
+            adapter = session.get_adapter("https://")
+            adapter.init_poolmanager(1, 1, server_hostname=host, assert_hostname=host)
+        address = addresses[0]
+        numeric = f"[{address}]" if address.version == 6 else str(address)
+        scheme = "https" if secure else "http"
+        yield dict(cfg, _http=session, _origin=cfg["base_url"],
+                   base_url=f"{scheme}://{numeric}:{port}{parts.path}",
+                   _block_private_llm=restricted)
 
 
 def model_ids(cfg):

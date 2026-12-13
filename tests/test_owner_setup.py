@@ -54,3 +54,25 @@ with tempfile.TemporaryDirectory() as tmp:
     check(not db.server_config_get("owner_setup"), "consumed code erased")
     check(refused(lambda: db.issue_setup(now + 120)), "existing install cannot be claimed")
     check(refused(lambda: db.claim_setup(replacement, email, password)), "no replay")
+
+from unittest.mock import patch
+import socket
+from server.setup_model import model_settings, setup_connection
+
+with patch("socket.getaddrinfo", return_value=[
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))]):
+    cfg = model_settings({"base_url": "https://provider.example:8443/v1"})
+    with setup_connection(cfg) as pinned:
+        check(pinned["base_url"] == "https://8.8.8.8:8443/v1", "connection uses validated numeric address")
+        session = pinned["_http"]
+        check(session.headers["Host"] == "provider.example:8443" and not session.trust_env,
+              "preserve virtual host without environment proxy or credentials")
+        pool = session.get_adapter("https://").poolmanager.connection_pool_kw
+        check(pool["server_hostname"] == pool["assert_hostname"] == "provider.example",
+              "TLS checks provider identity")
+    with patch("socket.getaddrinfo", return_value=[
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.12", 443))]):
+        def changed():
+            with setup_connection(cfg):
+                raise AssertionError("address changed after validation")
+        check(refused(changed), "reject private DNS change before connecting")

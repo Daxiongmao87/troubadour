@@ -22,6 +22,11 @@ creates the owner and consumes the code in one database transaction.
 Registration remains closed after expiry and after the claim. Never put the
 code or provider key into a URL. Use loopback or HTTPS.
 
+Setup checks the provider address against the server policy and connects
+directly to the first resolved address, keeping the original HTTP Host and
+TLS identity. It does not use environment proxies or netrc credentials.
+Only the original provider URL is saved. Regular chat networking is unchanged.
+
 ## Threat model
 
 Troubadour is designed for **one household or team on a network they trust**.

@@ -150,7 +150,7 @@ def setup_claim(body: dict, request: Request):
 
 @router.post("/setup/{step}")
 def setup_continue(step: str, body: dict, request: Request):
-    from .setup_model import model_settings, model_ids, probe
+    from .setup_model import model_settings, model_ids, probe, setup_connection
     user = user_from_request(request)
     uid = user["id"]
     stage = store.server_config_get(f"setup_step_{uid}")
@@ -159,9 +159,10 @@ def setup_continue(step: str, body: dict, request: Request):
     try:
         if stage == "model" and step in ("discover", "model"):
             cfg = model_settings(body)
-            if step == "discover":
-                return {"models": model_ids(cfg)}
-            info = probe(cfg)
+            with setup_connection(cfg) as connection:
+                if step == "discover":
+                    return {"models": model_ids(connection)}
+                info = probe(connection)
             store.settings_put(uid, {k: cfg[k] for k in ("model", "base_url", "api_key")},
                                _setup="model")
             return info
