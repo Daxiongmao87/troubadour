@@ -226,9 +226,10 @@ class NodeBroker:
         if ftype == "rpc_result":
             rid = str(frame.get("id") or "")
             with self._lock:
-                item = self._pending.pop(rid, None)
-            if item is None or item["node_id"] != node_id:
-                return
+                item = self._pending.get(rid)
+                if item is None or item["node_id"] != node_id:
+                    return
+                self._pending.pop(rid)
             fut = item["future"]
             if fut.done():
                 return
@@ -239,7 +240,10 @@ class NodeBroker:
                     res["stream"] = "".join(item["chunks"])
                 fut.set_result(res)
             else:
-                fut.set_exception(NodeError(str(frame.get("error") or "remote node operation failed")))
+                if item.get("method") == "desktop.screenshot":
+                    fut.set_exception(NodeError("Node could not capture the requested screen."))
+                else:
+                    fut.set_exception(NodeError(str(frame.get("error") or "remote node operation failed")))
 
     # -- project scheduling: reservations & exclusive desktop leases ----------
 
@@ -367,10 +371,12 @@ class NodeBroker:
             conn = self._conns.get(node_id)
             if conn is None:
                 raise NodeError(f"remote node {node['name']!r} is offline")
+            if method == "desktop.screenshot" and (not holder or self._desktop_lease.get(node_id) != holder):
+                raise NodeError("screen capture requires the active chat's desktop lease")
             ws = conn["ws"]
             req_id = uuid.uuid4().hex
             fut: concurrent.futures.Future = concurrent.futures.Future()
-            self._pending[req_id] = {"node_id": node_id, "future": fut, "chunks": []}
+            self._pending[req_id] = {"node_id": node_id, "method": method, "future": fut, "chunks": []}
 
         self._send_ws_async(ws, {
             "type": "rpc_call",
@@ -392,6 +398,15 @@ class NodeBroker:
                     raise NodeError(f"remote node operation {method!r} timed out")
                 try:
                     result = fut.result(timeout=min(0.15, rem))
+                    if method == "desktop.screenshot":
+                        from agentcore.node_frame import decode
+                        result = decode(node_id, result)
+                        self._authorize(user_id, node_id, method, p, holder=holder)
+                        with self._lock:
+                            if (self._conns.get(node_id) is not conn or not holder
+                                    or self._desktop_lease.get(node_id) != holder
+                                    or (cancel_event is not None and cancel_event.is_set())):
+                                raise NodeError("desktop session ended before delivery")
                     self.store.node_audit_add(user_id, node_id, method, perm_key, True, "ok")
                     return result
                 except concurrent.futures.TimeoutError:

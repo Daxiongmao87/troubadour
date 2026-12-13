@@ -77,6 +77,24 @@ from `TROUBADOUR_NODES_BIN_DIR/<platform>/` without per-instance compilation.
 - **Audit trail:** every connection, policy change, authorization refusal, and
   RPC call is persisted in `node_audit` (`GET /api/nodes/{id}/audit`).
 
+### Sharing a screen with the model
+
+In a live chat, `node.exec` with `desktop.screenshot` asks for permission
+to send one screen image from the selected node to your configured model
+provider. Close private windows before allowing it. A standing grant for
+other node operations does not authorize sharing. A background job,
+subagent or text-only chat cannot request a screen this way.
+
+The node needs desktop permission and a working capture command. The chat
+holds the desktop lease during capture. The broker checks the existing
+10 MiB raw transfer boundary, PNG content, dimensions and session before
+returning a frame. The vision encoder uses the same JPEG conversion as
+sandbox images. Chat history records the node ID and native dimensions.
+The model sees a separate image with an untrusted-content label. The frame
+is absent from stored chat and audit results. Model responses may still
+describe visible information. The current node has no interactive input
+helper.
+
 ## Unified Execution Environments & Project Scheduling
 
 `agentcore/exec_env.py` exposes one common discovery and targeting surface for
@@ -86,7 +104,7 @@ both the managed Linux sandbox (`id="sandbox"`) and authorized remote nodes
 - `env.list` (`read`): lists the managed sandbox and every remote node owned by
   the current account with OS, architecture, live status (`online`, `paused`,
   `offline`, `revoked`), capabilities, permissions, and active leases.
-- `node.exec` (`read` for read-only ops, `write` for mutating ops): targets a
+- `node.exec` (`read` for ordinary reads, `write` for mutations and one-time approval for screenshots): targets a
   specific `node_id` explicitly.
 - **Strict non-substitution:** if a targeted remote node is offline, paused,
   revoked, at capacity, or missing a permission, execution fails explicitly and
