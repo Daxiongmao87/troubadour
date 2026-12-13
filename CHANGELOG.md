@@ -561,6 +561,9 @@ fix bumps the patch.
 - **Event storage (#166).** The server can record and deduplicate scoped
   trigger deliveries across restarts. This adds storage only. No new
   network endpoint or background task is active.
+- **Sandbox listeners (#164).** Watch a public JSON event stream, or
+  check for changes on a specified interval when push is unavailable.
+  The local sender resumes from its checkpoint after restart. Minor.
 - **Local event tasks (#163).** With local delivery enabled, ask the agent
   to register a task and approve it once. Sandbox scripts can submit a
   JSON object with `troubadour trigger fire`. Each evaluation runs without

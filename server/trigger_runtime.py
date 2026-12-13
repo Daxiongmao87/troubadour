@@ -9,6 +9,7 @@ import stat
 import struct
 
 from . import config
+from .listener_runtime import Listeners
 from .notify_verdict import NOTE
 from .storage.triggers import IntakePolicy
 
@@ -32,6 +33,7 @@ class Runtime:
         self.servers = {}
         self.workers = {}
         self.clients = {}
+        self.listeners = Listeners(self)
         self.stopping = False
 
     def listen(self, uid):
@@ -160,6 +162,7 @@ class Runtime:
     async def reconcile(self):
         while not self.stopping:
             try:
+                await self.listeners.sync()
                 users = await asyncio.to_thread(self.store.trigger_owners)
                 local = await asyncio.to_thread(self.store.local_trigger_owners)
                 for uid in self.servers.keys() - local:
@@ -178,6 +181,7 @@ class Runtime:
 
     async def close(self):
         self.stopping = True
+        await self.listeners.close()
         async with self.binding:
             for server in self.servers.values():
                 server.close()

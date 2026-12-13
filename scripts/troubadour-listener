@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""One sandbox source. The supervising server owns stdin for the whole run."""
+import hashlib
+import http.client
+import io
+import json
+import os
+import socket
+import struct
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+def events(response, budget):
+    """JSON SSE subset. Dispatch only terminated records with explicit IDs."""
+    parts = []
+    key = None
+    used = 0
+    stream = io.TextIOWrapper(response, encoding='utf-8-sig', newline=None)
+    # Long comments and unknown fields need no buffering. A data line can
+    # contain at most the delivery budget plus its prefix and terminator.
+    size = budget + len('data: \n')
+    while line := stream.readline(size):
+        if len(line) == size and not line.endswith('\n'):
+            if line.startswith(('data:', 'id:')):
+                raise ValueError("event field too large")
+            while line and not line.endswith('\n'):
+                line = stream.readline(size)
+            continue
+        line = line.removesuffix('\n')
+        if not line:
+            if parts:
+                if not key:
+                    raise ValueError("missing event ID")
+                yield key, b'\n'.join(parts)
+            parts, key, used = [], None, 0
+            continue
+        field, _, value = line.partition(':')
+        value = value.removeprefix(' ')
+        if field == 'id':
+            if not value.isascii() or not value.isprintable():
+                raise ValueError("unsupported event ID")
+            if len(value) > budget:
+                raise ValueError("event ID too large")
+            key = value
+        elif field == 'data':
+            part = value.encode()
+            used += len(part) + bool(parts)
+            if used > budget:
+                raise ValueError("event too large")
+            parts.append(part)
+
+
+def submit(root, tid, key, data):
+    cap = (root / f'.trigger-{tid}').read_bytes()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.connect(str(root / '.troubadour-events'))
+        key = key.encode()
+        client.sendall(struct.pack('!QQQQ', tid, len(cap), len(key), len(data)))
+        client.sendall(cap + key + data)
+        client.shutdown(socket.SHUT_WR)
+        with client.makefile('rb') as response:
+            receipt = response.readline()
+    if not receipt.endswith(b'\n') or not receipt[:-1].isdigit():
+        raise ValueError("delivery unconfirmed")
+
+
+def consume(spec, root, response):
+    tid = spec['id']
+    path = root / f'.source-{tid}'
+    checkpoint = json.loads(path.read_text()) if path.exists() else {}
+    budget = spec['budget']
+
+    def save(state):
+        temp = path.with_suffix('.next')
+        temp.write_text(json.dumps(state))
+        temp.replace(path)
+
+    if spec['mode'] == 'sse':
+        for key, data in events(response, budget):
+            submit(root, tid, key, data)
+            save({'last': key})
+        return
+    data = response.read(budget + 1)
+    if len(data) > budget:
+        raise ValueError("event too large")
+    state = json.loads(data.decode())
+    if not isinstance(state, dict):
+        raise ValueError("expected JSON object")
+    digest = hashlib.sha256(json.dumps(state, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    if checkpoint.get('digest') == digest:
+        return
+    revision = checkpoint.get('revision', 0) + 1
+    if checkpoint:
+        # Persist the exact pending bytes before delivery so a lost receipt
+        # can be replayed even if the next poll returns a newer revision.
+        save({'pending': data.decode(), 'revision': revision, 'digest': digest})
+        submit(root, tid, str(revision), data)
+    save({'revision': revision, 'digest': digest})
+
+
+def watch(spec, root):
+    url = urlsplit(spec['url'])
+    path = root / ('.source-' + str(spec['id']))
+    while True:
+        checkpoint = json.loads(path.read_text()) if path.exists() else {}
+        if 'pending' in checkpoint:
+            data = checkpoint.pop('pending').encode()
+            submit(root, spec['id'], str(checkpoint['revision']), data)
+            temp = path.with_suffix('.next')
+            temp.write_text(json.dumps(checkpoint))
+            temp.replace(path)
+        headers = {}
+        if spec['mode'] == 'sse':
+            headers['Accept'] = 'text/event-stream'
+            if checkpoint.get('last'):
+                headers['Last-Event-ID'] = checkpoint['last']
+        conn = http.client.HTTPSConnection(url.hostname, url.port)
+        try:
+            conn.request('GET', url.path or '/', headers=headers)
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    raise ValueError("source unavailable")
+                if spec['mode'] == 'sse' and response.headers.get_content_type() != 'text/event-stream':
+                    raise ValueError("not a stream")
+                consume(spec, root, response)
+        finally:
+            conn.close()
+        if spec['mode'] == 'sse':
+            return
+        time.sleep(spec['interval'])
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    settings = json.loads(sys.stdin.buffer.readline())
+
+    def disconnected():
+        sys.stdin.buffer.read(1)
+        os._exit(0)  # stop even if the main thread is waiting for an upstream byte
+
+    threading.Thread(target=disconnected, daemon=True).start()
+    try:
+        watch(settings, Path('/config'))
+    except Exception:  # never log a source body or capability
+        sys.exit(1)

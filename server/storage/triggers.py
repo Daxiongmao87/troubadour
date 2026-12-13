@@ -6,6 +6,7 @@ import secrets
 from dataclasses import dataclass
 
 from .base import MAX_TEXT, StoreError, _rolls_back, _text
+from .listeners import ListenerMixin
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,7 @@ def _body(raw, policy, capability):
         raise StoreError("invalid event object") from None
 
 
-class TriggersMixin:
+class TriggersMixin(ListenerMixin):
     @_rolls_back
     def trigger_create(self, user_id, prompt):
         _text(prompt, "task", MAX_TEXT, required=True)
@@ -109,8 +110,13 @@ class TriggersMixin:
         self.trigger_delete(user_id, trigger_id)
 
     def trigger_list(self, user_id):
-        return [dict(r) for r in self._conn.execute(
-            "SELECT id,prompt,active FROM triggers WHERE user_id=? ORDER BY id", (user_id,))]
+        rows = self._conn.execute("""
+            SELECT t.id,t.prompt,t.active,l.mode,l.url,l.interval,l.failures,l.retry_at,
+                (SELECT state FROM listener_log WHERE trigger_id=t.id
+                 ORDER BY rowid DESC LIMIT 1) AS last_listener_event
+            FROM triggers t LEFT JOIN event_listeners l ON l.trigger_id=t.id
+            WHERE t.user_id=? ORDER BY t.id""", (user_id,))
+        return [{k: v for k, v in dict(r).items() if v is not None} for r in rows]
 
     def _trigger(self, user_id, trigger_id):
         row = self._conn.execute(
@@ -121,11 +127,14 @@ class TriggersMixin:
 
     @_rolls_back
     def trigger_update(self, user_id, trigger_id, *, prompt=None, active=None):
-        self._trigger(user_id, trigger_id)
+        previous = self._trigger(user_id, trigger_id)
         if prompt is not None:
             _text(prompt, "task", MAX_TEXT, required=True)
         if active is not None and type(active) is not bool:
             raise StoreError("invalid trigger state")
+        if active and not previous['active']:
+            self._conn.execute("UPDATE event_listeners SET failures=0,retry_at=0 WHERE trigger_id=?",
+                               (trigger_id,))
         self._conn.execute("UPDATE triggers SET prompt=coalesce(?,prompt),active=coalesce(?,active) "
                            "WHERE id=? AND user_id=?", (prompt, active, trigger_id, user_id))
         self._conn.commit()
@@ -171,6 +180,8 @@ class TriggersMixin:
         if pending >= policy.pending or recent >= policy.per_minute:
             raise StoreError("event intake busy, retry with the same ID")
         db.execute("DELETE FROM trigger_intake WHERE user_id=? AND received<=?", (user_id, now - 60))
+        db.execute("UPDATE event_listeners SET failures=0,retry_at=0 WHERE trigger_id=?",
+                   (trigger_id,))
         db.execute("INSERT INTO trigger_intake VALUES(?,?)", (user_id, now))
         cur = db.execute("INSERT INTO trigger_events(user_id,trigger_id,event_hash,body_hash,"
                          "received,prompt,payload) VALUES(?,?,?,?,?,?,?)",

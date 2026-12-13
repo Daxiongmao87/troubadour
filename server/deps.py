@@ -18,7 +18,8 @@ manager = SandboxManager(
     disk_floor_gb=config.DISK_FLOOR_GB,
     # gh #40: the reaper asks whether this user's agent is mid-turn.
     # The lambda resolves at call time; engine is constructed below.
-    is_agent_active=lambda uid: engine.user_busy(uid),
+    is_agent_active=lambda uid: engine.user_busy(uid) or (
+        getattr(engine, "triggers", None) is not None and store.listener_active(uid)),
     # gh #40 churn guard: a cron due inside the idle window keeps the
     # container up; crons_due takes a future horizon stamp (probed:
     # crons_due(now+120) sees a 60 s cron, crons_due(now) does not).
