@@ -479,6 +479,8 @@ fix bumps the patch.
 - **Project reports and reviews** now require the current task revision.
   Rejected stale writes and malformed batches leave evidence unchanged.
   Dependent tasks wait for revised inputs to be accepted again. Minor.
+- **Worker comparison (#128).** Measure general and specialist text drafts
+  with one application slot and check overlap separately with two. Research only.
 - **Work cycle editing.** Managers can add tasks, split unstarted work,
   change dependencies and retire unused tasks with a recorded reason. Minor.
 - **Project specialists (#126).** Assign independent text drafts to roles with separate context and pass accepted handoffs to a verifier. Requests fit the model context window; a failed draft is skipped with a note while other roles continue. Minor.
