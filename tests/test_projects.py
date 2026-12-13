@@ -36,6 +36,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -95,8 +96,8 @@ eng = Engine(store, Manager(), Hub())
 
 
 class Scripted:
-    """One action per call to client.chat, in call order; repeats the
-    last action forever when the list runs out.
+    """Cycle through one action per tool-enabled call. Tool-less
+    compaction and independent reviews keep their own responses.
 
     Actions: ("ok", text) answers text; ("sleep", s, text) sleeps and
     answers; ("tool",) answers an fs.read tool call; ("big",) answers
@@ -455,6 +456,10 @@ try:
     # #453).
     store.settings_put(uid, {"context_window": 24000})
     p = new_project()
+    # The 16k fixture drops all tools at round 61 with this schema.
+    # Use B3's window so we measure project limits independently of
+    # the context fit ladder. The input still requires trimming.
+    store.settings_put(uid, {"context_window": 24000})
     s = run_script([("big",)] * 80 + [("ok", "finished. [project: continue]")])
     eng._project_tick(store.project_get(p["id"]))
     wait_for(lambda: store.project_get(p["id"])["status"] == "running"
@@ -473,7 +478,7 @@ try:
           row["status"] == "running" and row["review_reason"] is None,
           f"{row['status']} {row['review_reason']}")
 except Exception as exc:  # noqa: BLE001
-    for n in ("one worker turn runs 60+ tool rounds; no output budget cuts it off",
+    for n in ("one worker turn runs all 80 tool rounds; no output budget cuts it off",
               "a long turn ending in continue keeps the project running, not handed back"):
         check(n, False, repr(exc))
 finally:
