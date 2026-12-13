@@ -108,6 +108,16 @@ def _attach_image(messages, sandbox, user_id, path, label, idx=None,
         {"type": "image_url", "image_url": {"url": url}}]})
     return len(messages) - 1
 
+
+
+def _visual_action(round_id, index, call):
+    name = call["name"]
+    labels = {"fs.read_image": "Image read", "desktop.screenshot": "Desktop screenshot",
+              "chat.show_attachment": "Chat image reopened"}
+    return {"kind": "activity", "text": labels.get(name, f"{name} → frame"),
+            "visual_action": f"{round_id}:{index}", "call_id": call["id"]}
+
+
 def _vision_setting(cfg) -> str:
     """gh #45: the tri-state vision setting. Maps the legacy boolean
     (True -> auto, False -> off) so cfg dicts written before the
@@ -882,7 +892,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     ok, out = tools.execute(user_id, name, args, store, sandbox, local, chat_id)
                     if name == "chat.show_attachment":
                         if ok:
-                            recovered = (local.pop("_recovered"), shot_idx)
+                            recovered = (local.pop("_recovered"), shot_idx,
+                                         _visual_action(round_id, index, c))
                         else:
                             emit("status", {"text": out})
                 else:
@@ -965,6 +976,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 shot_idx = _attach_image(messages, sandbox, user_id, shot,
                                          name, shot_idx, emit,
                                          user_sees=shown)
+                if prior_slot != shot_idx:
+                    pending_visual = _visual_action(round_id, index, c)
             if ok and name == "fs.read_image":
                 # gh #64: the image rides this tool round, in the single slot
                 # the desktop frame maintains; the tool output IS the path.
@@ -982,6 +995,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                 "— not user input; model only, the user does not see it.")
                     if len(messages) == before:
                         reason = "the file could not be read or decoded"
+                    else:
+                        pending_visual = _visual_action(round_id, index, c)
                 if reason is not None:
                     # The failure is already a status row; the model needs
                     # the same news in-array, or it proceeds as if it saw
@@ -990,15 +1005,10 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                         "[harness note] fs.read_image attached no image: "
                         f"{reason}. Do not claim to see it.")})
                     emit("status", {"text": f"image not attached — {reason}"})
-            if shot_idx != prior_slot:
-                label = "Image read" if name == "fs.read_image" else (
-                    "Desktop screenshot" if name == "desktop.screenshot"
-                    else f"{name} → frame")
-                pending_visual = {"kind": "activity", "text": label,
-                                  "visual_action": f"{round_id}:{index}", "call_id": c["id"]}
-        # A later successful desktop capture or file read wins the same slot.
         if recovered is not None and recovered[1] == shot_idx:
             shot_idx = chat_images.attach(messages, recovered[0], shot_idx)
+            if shot_idx is not None and _has_img_parts([messages[shot_idx]]):
+                pending_visual = recovered[2]
         if diag.finish_reason == "length" and diag.incomplete_tool_count > 0:
             if req_max_tokens is not None and not budget_lifted:
                 lift = budgets.plan_empty_length_recovery(
