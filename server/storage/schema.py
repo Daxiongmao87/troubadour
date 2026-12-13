@@ -506,6 +506,12 @@ class SchemaMixin:
             CREATE INDEX IF NOT EXISTS nodes_user_idx ON nodes(user_id);
             CREATE INDEX IF NOT EXISTS nodes_token_idx ON nodes(token_hash);
 
+            CREATE TABLE IF NOT EXISTS node_update_policy (
+                node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+                automatic INTEGER NOT NULL DEFAULT 0,
+                queued INTEGER NOT NULL DEFAULT 0
+            );
+
             CREATE TABLE IF NOT EXISTS node_updates (
                 node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
                 target TEXT NOT NULL,
