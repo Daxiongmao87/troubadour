@@ -35,9 +35,6 @@ fix bumps the patch.
   artifact. The tag release and the dry run share one build-and-verify action
   (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
   it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
-- **Event storage (#166).** The server can record and deduplicate scoped
-  trigger deliveries across restarts. This adds storage only. No new
-  network endpoint or background task is active.
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
   cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
   behaviour or verified technical dependency, defaults to no limit and never drops completed work.
@@ -307,6 +304,11 @@ fix bumps the patch.
   heartbeat and others) and every invite-only registration mode; the docs
   skill no longer lists `docs/personas.md`, which is not in the repository (the
   personas are in `docs/journeys/README.md`).
+
+### Event tasks
+- **Event storage (#166).** The server can record and deduplicate scoped
+  trigger deliveries across restarts. This adds storage only. No new
+  network endpoint or background task is active.
 
 ## [1.0.0] - 2026-12-02
 

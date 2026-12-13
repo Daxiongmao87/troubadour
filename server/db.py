@@ -51,10 +51,10 @@ from .storage.triggers import TriggersMixin
 from .storage.work_cycles import WorkCyclesMixin
 
 
-class Store(SchemaMixin, AccountsMixin, InvitesMixin, SettingsMixin, ChatsMixin,
+class Store(SchemaMixin, TriggersMixin, AccountsMixin, InvitesMixin, SettingsMixin, ChatsMixin,
             InterestsMixin, PlanningMixin, FeedMixin, ScheduleMixin,
             ProjectsMixin, WorkCyclesMixin, FilesMixin, CardTemplatesMixin,
-            CardsMixin, NodesMixin, ApprovalsMixin, ReplyMixin, TriggersMixin):
+            CardsMixin, NodesMixin, ApprovalsMixin, ReplyMixin):
     """Owns all persistent state for the Troubadour server."""
 
     def __init__(self, db_path, *, migrate_only: bool = False):
