@@ -18,6 +18,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work / "scripts").mkdir()
+        # Match the inventory the gate sees when it checks the SHA-bound reports.
+        (work / "tests").mkdir()
+        (work / "tests/test_example.py").write_text("print('PASS fast')\n")
+        (work / "tests/test_ui.py").write_text("import journey" + "_kit\n")
         shutil.copy(ROOT / "scripts/ci_gate.py", work / "scripts")
         (work / "bandit.json").write_text('{"results":[]}')
         base = work / "base/.github/ci-baseline.json"
@@ -31,7 +35,8 @@ def main():
         def report(kind, failing):
             row = {"pass": 1, "rc": int(failing), "fail": int(failing), "skip": 0,
                    "failed": ["regression"] if failing else []}
-            return json.dumps({"kind": kind, "sha": sha, "suites": {"test_example.py": row}})
+            name = "test_example.py" if kind == "fast" else "test_ui.py"
+            return json.dumps({"kind": kind, "sha": sha, "suites": {name: row}})
 
         for label, before, after, failing, expected in (
             ("base rejects a new failure despite a widened PR list", clean, known, True, 1),
