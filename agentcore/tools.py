@@ -250,6 +250,11 @@ def schemas_for(cfg):
     if cfg.get("_web") is None:
         drop |= _WEB_TOOLS
     schemas = [s for s in TOOL_SCHEMAS if s["function"]["name"] not in drop]
+    broker = cfg.get("_extension_broker")
+    if broker is not None and "_extension_uid" in cfg:
+        uid = cfg["_extension_uid"]
+        leases = cfg["_extension_leases"] = broker.available(uid)
+        schemas += broker.schemas(uid, leases)
     if cfg.get("_engine") is not None:
         schemas += project_tools.schemas(cfg, SUBAGENT_ENABLED)
         if cfg.get("_project_brief") is None:
@@ -272,11 +277,6 @@ def schemas_for(cfg):
                                                       "interval": {"type": "integer",
                                                                    "description": "Poll seconds"}},
                                        "required": ["url", "mode"]}}, ["action"]))
-    broker = cfg.get("_extension_broker")
-    if broker is not None and "_extension_uid" in cfg:
-        uid = cfg["_extension_uid"]
-        leases = cfg["_extension_leases"] = broker.available(uid)
-        schemas += broker.schemas(uid, leases)
     return schemas
 
 
@@ -539,8 +539,6 @@ def tool_class(name, args):
     """Resolve the approval class for a validated call."""
     if name == "trigger.manage":
         return "read" if args.get("action") == "list" else "sensitive-write"
-    if name.startswith("ext_"):
-        return "write"
     if name in exec_env.NAMES:
         return exec_env.tool_class(name, args)
     if name == "settings.set" and account_settings.sensitive(args):

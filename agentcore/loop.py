@@ -356,15 +356,17 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             raise _StopStream()
 
     while True:
-        begin(); stop = cfg.get("_stop")
-        if stop is not None and stop.is_set():
+        begin()
+        stop = cfg.get("_stop")
+        if stop is None or not stop.is_set():
+            if not tools_elided and (schemas is None or cfg.get("_extension_broker") is not None):
+                schemas = tools.schemas_for(cfg)
+                schema_chars = len(json.dumps(schemas)) if schemas else 0
+        else:
             if partial_parts:
                 emit("assistant_partial", {"text": "".join(partial_parts)})
             emit("assistant_message", {"text": "Stopped.", "harness": True})
             return
-        if not tools_elided and (schemas is None or cfg.get("_extension_broker") is not None):
-            schemas = tools.schemas_for(cfg)
-            schema_chars = len(json.dumps(schemas)) if schemas else 0
         if not depth and cfg.get("compact_enabled", True):
             # gh #58: the gate #49 never had. Every tool round appends
             # to this array and re-sends it, so the size check lives
