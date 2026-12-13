@@ -56,7 +56,7 @@ class _StopStream(Exception):
 
 def _attach_image(messages, sandbox, user_id, path, label, idx=None,
                   emit=None, user_sees: bool = False, kind="desktop frame",
-                  caption=None, status_text=None):
+                  caption=None):
     """Append the image at ``path`` as a vision part, text first;
     replace the previously attached image so only the newest survives.
     The text part carries harness provenance (gh #19): the image is
@@ -67,8 +67,8 @@ def _attach_image(messages, sandbox, user_id, path, label, idx=None,
     (gh #45 <=1024px JPEG q85). gh #64: one slot for every
     harness-attached image -- a desktop frame and a sandbox file read
     share ``idx``, so three reads leave a single ``image_url`` part.
-    ``kind`` is the noun the status lines use; ``caption`` and
-    ``status_text`` override the frame wordings, which stay the defaults.
+    Only run_turn can confirm that the model accepted the image.
+    A later tool can replace the slot before the request goes out.
 
     A file that is gone degrades LOUDLY through ``emit``: a silent
     ``return idx`` read to the agent as an unchanged screen."""
@@ -106,9 +106,6 @@ def _attach_image(messages, sandbox, user_id, path, label, idx=None,
                    f" — not user input; {seen}")
     messages.append({"role": "user", "content": [{"type": "text", "text": caption},
         {"type": "image_url", "image_url": {"url": url}}]})
-    if emit is not None:
-        emit("status", {"text": status_text or f"desktop frame attached to "
-                        f"this request ({label}: {name})"})
     return len(messages) - 1
 
 def _vision_setting(cfg) -> str:
@@ -345,6 +342,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # with no desktop call sends no frame -- which is the invariant:
     # a turn that never called a desktop tool never carries a frame.
     shot_idx = None
+    pending_visual = None
     takeover_notified = False
     observed_node = None
     img_stripped = False
@@ -454,6 +452,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             else:
                 resp = client.chat(cfg, messages, schemas,
                                    on_delta=blocks)
+            if pending_visual is not None:
+                # Count only the slot that actually survived compaction,
+                # replacement and text-only fallback. Replays owe no event.
+                if shot_idx is not None and _has_img_parts([messages[shot_idx]]):
+                    emit("status", pending_visual)
+                pending_visual = None
             check_stream_stop()
         except client.LLMError as exc:
             blocks.end(discard=True)
@@ -943,6 +947,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     emit("attachment", {
                         "attachments": [row],
                         "caption": str(args.get("caption") or "")[:200]})
+            prior_slot = shot_idx
             shot = _capture_path(out) if ok else None
             shown = False
             if shot and name == "desktop.screenshot":
@@ -974,8 +979,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                         messages, sandbox, user_id, path, iname,
                         shot_idx, emit, kind="image",
                         caption=f"[harness auto-attached sandbox image file: {iname}] "
-                                "— not user input; model only, the user does not see it.",
-                        status_text=f"image attached to this request ({iname})")
+                                "— not user input; model only, the user does not see it.")
                     if len(messages) == before:
                         reason = "the file could not be read or decoded"
                 if reason is not None:
@@ -986,6 +990,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                         "[harness note] fs.read_image attached no image: "
                         f"{reason}. Do not claim to see it.")})
                     emit("status", {"text": f"image not attached — {reason}"})
+            if shot_idx != prior_slot:
+                label = "Image read" if name == "fs.read_image" else (
+                    "Desktop screenshot" if name == "desktop.screenshot"
+                    else f"{name} → frame")
+                pending_visual = {"kind": "activity", "text": label,
+                                  "visual_action": f"{round_id}:{index}", "call_id": c["id"]}
         # A later successful desktop capture or file read wins the same slot.
         if recovered is not None and recovered[1] == shot_idx:
             shot_idx = chat_images.attach(messages, recovered[0], shot_idx)

@@ -9,12 +9,8 @@ THE SCREEN, driven through the real flow: register, send a message, the
 model calls ``desktop.screenshot``, look at the transcript.
 
 Expected values, declared before measuring:
-  capture turn       exactly one row whose text starts "desktop frame
-                     attached to this request (desktop.screenshot:" and
-                     names the png; it is a .bubble--system row, never a
-                     user or agent bubble
-  after reload       still exactly one such row (a stored event, not a
-                     transient status line)
+  capture turn       one visual action in activity, no standalone bubble
+  after reload       the same count and accessible description
   turn with no
      capture         the count is UNCHANGED -- this is the resurrection
                      control: the older capture is in the replayed history
@@ -228,6 +224,10 @@ def frame_rows(pg) -> list[dict]:
             if "desktop frame attached to this request" in b["text"]]
 
 
+def counts(pg):
+    return pg.locator('.chat__inner [data-metric="vision"]').all_text_contents()
+
+
 def lost_rows(pg) -> list[dict]:
     return [b for b in bubbles(pg) if "could not be read" in b["text"]]
 
@@ -311,25 +311,29 @@ def run_ui(pg, s, tmp: Path) -> None:
     check("the sender's own message renders as a user bubble",
           len(user_rows(pg, THREAD)) == 1,
           str([b["cls"] for b in bubbles(pg) if THREAD in b["text"]]))
-    fr = frame_rows(pg)
-    check("capture turn paints exactly one attach row", len(fr) == 1,
-          fr[0]["text"][:150] if fr else "no attach row")
-    check("attach row names the capture tool and the png",
-          len(fr) == 1 and "desktop.screenshot" in fr[0]["text"]
-          and ".png" in fr[0]["text"],
-          fr[0]["text"][:150] if fr else "")
-    check("attach row is a system row, never a user or agent bubble",
-          len(fr) == 1 and "bubble--system" in fr[0]["cls"]
-          and "bubble--user" not in fr[0]["cls"]
-          and "bubble--agent" not in fr[0]["cls"],
-          fr[0]["cls"] if fr else "")
+    check("capture turn counts one visual action", counts(pg) == ["1"], str(counts(pg)))
+    check("no standalone capture notice", not frame_rows(pg), str(frame_rows(pg)))
+    summary = pg.locator('.actgroup__sum:has([data-metric="vision"])').first
+    check("count is accessible", "1 visual input action" in summary.get_attribute("aria-label"), "")
+    summary.press("Enter")
+    detail = pg.locator(".actgroup[open] .bubble--system", has_text="Desktop screenshot")
+    check("keyboard expansion shows one visual detail", detail.count() == 1 and detail.is_visible(), "")
+    summary.press("Enter")
+    for width in (1280, 375):
+        pg.set_viewport_size({"width": width, "height": 812})
+        for dark in (False, True):
+            pg.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", dark)
+            summary.scroll_into_view_if_needed()
+            pg.screenshot(path=f"/tmp/tb77-frame-{width}-{dark}.png", animations="disabled")
+    pg.set_viewport_size({"width": 1280, "height": 800})
+    pg.evaluate("document.documentElement.classList.remove('dark')")
     pg.screenshot(path="/tmp/tb77_frame_desktop.png")
 
     # --- reload: the row is a stored event, not a live status ----------
     pg.reload(wait_until="networkidle")
     open_chat(pg, THREAD)
-    check("reload keeps the attach row (stored event)",
-          len(frame_rows(pg)) == 1, str(len(frame_rows(pg))))
+    check("reload keeps the visual count",
+          counts(pg) == ["1"] and not frame_rows(pg), str(counts(pg)))
 
     # --- control: a turn with no capture paints no frame row -----------
     use_model(s, "fake-plain")
@@ -341,7 +345,7 @@ def run_ui(pg, s, tmp: Path) -> None:
     check("no-capture turn still ends with its reply (control)", ok, "")
     time.sleep(0.6)
     check("no-capture turn paints no second frame row (gh #77 defect)",
-          len(frame_rows(pg)) == 1, str(len(frame_rows(pg))))
+          counts(pg) == ["1"] and not frame_rows(pg), str(counts(pg)))
 
     # --- a capture whose bytes are gone says so ------------------------
     (tmp / "miss").write_text("1")
@@ -358,17 +362,14 @@ def run_ui(pg, s, tmp: Path) -> None:
     check("unreadable capture paints the lost-frame row", len(lr) == 1,
           lr[0]["text"][:150] if lr else "no lost-frame row")
     check("lost frame adds no attach row (nothing was sent)",
-          len(frame_rows(pg)) == 1, str(len(frame_rows(pg))))
+          counts(pg) == ["1"] and not frame_rows(pg), str(counts(pg)))
 
     # --- geometry at both widths the design claims ---------------------
     pg.set_viewport_size({"width": 1280, "height": 800})
     time.sleep(0.3)
     sw = pg.evaluate("() => document.documentElement.scrollWidth")
-    edge = pg.evaluate(
-        """() => { const b = [...document.querySelectorAll(
-             '.chat__inner .bubble')].find(n => n.innerText.includes(
-             'desktop frame attached to this request'));
-           return b ? b.getBoundingClientRect().right : -1; }""")
+    edge = pg.evaluate("""() => document.querySelector('[data-metric="vision"]')
+                       ?.getBoundingClientRect().right || -1""")
     check("desktop 1280: no horizontal overflow, row inside",
           sw <= 1280 and 0 < edge <= 1280, f"scrollWidth={sw} right={edge}")
 
@@ -403,6 +404,26 @@ def run_ui(pg, s, tmp: Path) -> None:
           str(box))
     time.sleep(0.3)
     pg.screenshot(path="/tmp/tb77_frame_mobile.png")
+    # Exercise the common live/replay ingest route with a duplicate delivery,
+    # two different click actions and a cancelled exchange.
+    result = pg.evaluate("""() => {
+      const root = document.querySelector('.chat__inner');
+      const insert = node => root.appendChild(node);
+      exReset();
+      for (const id of ['a', 'a', 'b']) {
+        ingestRun({type:'status', seq:id, payload:{kind:'activity', text:'desktop.click → frame',
+          visual_action:id}}, insert, {live:true});
+      }
+      exSettle('cancelled');
+      const group = exGroup.det;
+      const legacy = renderEvent({type:'status', payload:{
+        text:'desktop frame attached to this request (desktop.click: desktop-1.png)'}});
+      return [group.querySelector('[data-metric=vision]').textContent,
+              group.querySelectorAll('.bubble--system').length, group.dataset.actState,
+              legacy === null, group.getBoundingClientRect().right <= innerWidth];
+    }""")
+    check("duplicate event, stopped exchange and legacy notice", result == ["2", 2, "cancelled", True, True],
+          str(result))
 
 
 def main() -> int:

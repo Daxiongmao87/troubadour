@@ -122,8 +122,7 @@ def _image_call(msgs, path, idx=None, emit=None):
         msgs, FakeSandbox(), 1, path, name, idx, emit, kind="image",
         caption=f"[harness auto-attached sandbox image file: {name}] "
                 "— not user input; the user does not see this image in "
-                "their UI; it is attached for the model only",
-        status_text=f"image attached to this request ({name})")
+                "their UI; it is attached for the model only")
 
 
 # --- the tool surface ------------------------------------------------------
@@ -232,7 +231,7 @@ class FakeClient:
                 "tool_calls": [], "usage": {}}
 
 
-def _run_turn(path, *, vision="on"):
+def _run_turn(path, *, vision="on", rounds=None):
     tmp = Path(tempfile.mkdtemp(prefix="tb64-",
                                 dir=os.environ.get("TMPDIR")))
     store = Store(str(tmp / "t.db"))
@@ -245,7 +244,7 @@ def _run_turn(path, *, vision="on"):
         store.events_append(cid, t, p)
 
     store.events_append(cid, "user_message", {"text": "look at this"})
-    fake = FakeClient([[
+    fake = FakeClient(rounds or [[
         {"id": "c1", "name": "fs.read_image",
          "arguments": json.dumps({"path": path})}]])
     orig = client.chat
@@ -283,14 +282,15 @@ safe("turn_tool_result_names_the_file", lambda: (
         any(t == "tool_result" and p.get("ok") is True
             and "red.png" in str(p.get("output", ""))
             for t, p in evs)
-        and any(t == "status" and "image attached to this request"
-                in str(p) for t, p in evs),
+        and any(t == "status" and p.get("kind") == "activity" and p.get("visual_action")
+                and p.get("text") == "Image read" for t, p in evs),
         str([p for t, p in evs if t == "tool_result"])[:140]))(
         *_run_turn("/home/guest/workspace/red.png"))))
 
 safe("turn_lost_image_tells_the_model_in_array", lambda: (
     (lambda fake, evs: (
         len(fake.turn_calls) >= 2
+        and not any(p.get("visual_action") for t, p in evs)
         and not _img_parts(fake.turn_calls[1])
         and any(isinstance(m.get("content"), str)
                 and "could not be read or decoded" in m["content"]
@@ -303,12 +303,25 @@ safe("turn_lost_image_tells_the_model_in_array", lambda: (
 safe("vision_off_attaches_nothing_and_says_so", lambda: (
     (lambda fake, evs: (
         len(fake.turn_calls) >= 2
+        and not any(p.get("visual_action") for t, p in evs)
         and not _img_parts(fake.turn_calls[1])
         and any(isinstance(m.get("content"), str)
                 and "vision is off" in m["content"]
                 for m in fake.turn_calls[1]),
         f"calls={len(fake.turn_calls)}"))(
         *_run_turn("/home/guest/workspace/red.png", vision="off"))))
+
+def visual_rounds():
+    path = "/home/guest/workspace/red.png"
+    call = {"name": "fs.read_image", "id": "same", "arguments": json.dumps({"path": path})}
+    fake, events = _run_turn(path, rounds=[[call, dict(call, id="winner")], [call]])
+    actions = [p for t, p in events if t == "status" and p.get("visual_action")]
+    return ([p["call_id"] for p in actions] == ["winner", "same"]
+            and len({p["visual_action"] for p in actions}) == 2
+            and [len(_img_parts(msgs)) for msgs in fake.turn_calls] == [0, 1, 1], str(actions))
+
+
+safe("only_slots_sent_count_once_across_rounds_with_reused_call_ids", visual_rounds)
 
 # --- fs.read is unchanged --------------------------------------------------
 safe("fs_read_still_fails_on_png", lambda: (

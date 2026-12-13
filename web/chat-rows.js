@@ -341,45 +341,22 @@ function stripNotify(text) {
   return String(text || '').replace(/[ \t]*\[notify:[ \t]*(none|feed|urgent)[ \t]*\][ \t]*$/gim, '').trim();
 }
 
-function actText(ev) {
-  const p = ev.payload || {};
-  if (ev.type === 'tool_call') {
-    return JSON.stringify(p.args === undefined ? null : p.args, null, 2);
-  }
-  if (ev.type === 'tool_result') return String(p.output || '');
-  if (ev.type === 'attachment') {
-    return (p.attachments || []).map((a) => a.name).join(', ');
-  }
-  return String(p.text || '');
-}
-
-function actLiveStats(g) {
-  let liveWords = 0;
-  let liveMs = 0;
-  let hasLive = false;
-  if (g.liveBlocks && g.liveBlocks.size) {
-    for (const blk of g.liveBlocks.values()) {
-      if (!blk.ended) hasLive = true;
-      if (blk.kind === 'thinking') {
-        liveWords += blk.words || 0;
-        liveMs += blk.ms || 0;
-      }
-    }
-  }
-  const totalWords = g.thinkWords + liveWords;
-  let elapsedMs = g.frozenMs != null ? g.frozenMs : Math.max(g.ms + liveMs, g.spanMs || 0);
-  if (g.status === 'running' && g.startedAtMs) {
-    elapsedMs = Math.max(elapsedMs, Date.now() - g.startedAtMs);
-  }
-  return { totalWords, elapsedMs, hasLive };
-}
-
 function actHead(target) {
   const g = target || exGroup;
   if (!g) return;
   const { totalWords, elapsedMs } = actLiveStats(g);
   const toolsN = g.toolCalls || 0;
   const errN = g.errors || 0;
+  const count = g.visual.size;
+  if (count) {
+    if (!g.mVision) {
+      [g.mVision, g.mVisionVal] = actMetric('vision', 'eye', '');
+      g.mTools.after(g.mVision);
+    }
+    g.mVisionVal.textContent = String(count);
+    g.mVision.title = `${count} visual input action${count === 1 ? '' : 's'}`;
+    g.mVision.setAttribute('aria-label', g.mVision.title);
+  }
   g.mToolsVal.textContent = String(toolsN);
   g.mTools.title = `${toolsN} tool call${toolsN === 1 ? '' : 's'}`;
   g.mTools.setAttribute('aria-label', g.mTools.title);
@@ -422,7 +399,7 @@ function actHead(target) {
   }
 
   g.sum.setAttribute('aria-label',
-    `Agent activity: ${toolsN} tool calls, ${errN} errors, ${totalWords} thinking words, ${timeTxt}, ${st}. Activate to expand details.`);
+    `Agent activity: ${toolsN} tool calls, ${count ? g.mVision.title + ', ' : ''}${errN} errors, ${totalWords} thinking words, ${timeTxt}, ${st}. Activate to expand details.`);
   g.more.hidden = g.n <= ACT_CAP
     || g.det.classList.contains('actgroup--all');
   if (!g.more.hidden) g.more.textContent = `+${g.n - ACT_CAP} more`;
@@ -430,6 +407,11 @@ function actHead(target) {
 
 function actAddStep(ev) {
   const g = exGroup;
+  const action = ev.type === 'status' && ev.payload?.kind === 'activity' && ev.payload.visual_action;
+  if (action) {
+    if (g.visual.has(action)) return;
+    g.visual.add(action);
+  }
   g.texts.push(actText(ev));
   const p = ev.payload || {};
   if (ev.created_at) {
@@ -506,7 +488,7 @@ function ensureExchangeGroup(ins, opts = {}) {
     firstEvTs: 0, lastEvTs: 0, startedAtMs: opts.live ? Date.now() : 0,
     status: opts.live ? 'running' : 'done', clock: null,
     thinks: 0, thinkWords: 0, chatter: 0, toolCalls: 0, errors: 0,
-    counts: {}, liveBlocks: new Map(),
+    visual: new Set(), counts: {}, liveBlocks: new Map(),
   };
   const sum = el('summary', 'actgroup__sum');
   g.sum = sum;
@@ -729,6 +711,10 @@ function thinkingRow(p, live = false) {
 }
 
 function renderEvent(ev) {
+  // Legacy attachment notices carry no action ID. Suppress only those
+  // old status templates, never infer an action count from their text.
+  if (ev.type === 'status' && !ev.payload?.kind &&
+      /^(?:desktop frame|image) attached to this request \(.*\)$/.test(ev.payload?.text)) return null;
   if (ev.type === 'assistant_progress') return progressRow(ev);
   const p = ev.payload || {};
   const t = ev.type;

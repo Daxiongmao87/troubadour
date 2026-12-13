@@ -791,3 +791,16 @@ may not have received: approvals, the feed badge, the chat list and the agent's
 name and avatar all ride `APPROVAL_POLL_MS` in `startShellPollers`
 (`web/sandbox.js`), each comparing before it paints (`refreshAgentIdentity` in
 `web/core.js`, `#65`).
+
+### Visual tool actions
+
+A desktop capture or sandbox image read can replace the single tool image
+slot. After the next model call succeeds with that slot still present,
+the loop records an activity status with a `visual_action` identifier
+(round plus call index) and a short label. The activity group counts
+distinct identifiers. Tool counts remain independent. Reusing the image
+on a later request emits nothing. Slots replaced before sending, removed
+during compaction or stripped on text fallback contribute nothing.
+Failures retain their visible explanation. Older success notices have
+no action identifier, so replay hides those notices without guessing
+a count. User attachments and published screenshots keep their own rows.

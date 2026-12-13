@@ -509,6 +509,8 @@ fix bumps the patch.
   Keep the complete live preview as in #209. The Android resource report
   compares cold launches, app memory and desktop connections on three
   emulator images.
+- Desktop frames and image reads now share an eye counter in chat activity.
+  Expand the group for details. Capture failures remain visible (#56). Patch.
 - **Vision `auto` learns when the model cannot see (`#6`):** after an endpoint
   refuses images, the rest of the turn attaches no frame (a second desktop
   action used to attach one, get refused again and fail the turn). A refusal

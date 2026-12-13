@@ -209,3 +209,36 @@ function commitProgress(ev) {
   exReset();
   return false;
 }
+
+function actText(ev) {
+  const p = ev.payload || {};
+  if (ev.type === 'tool_call') {
+    return JSON.stringify(p.args === undefined ? null : p.args, null, 2);
+  }
+  if (ev.type === 'tool_result') return String(p.output || '');
+  if (ev.type === 'attachment') {
+    return (p.attachments || []).map((a) => a.name).join(', ');
+  }
+  return String(p.text || '');
+}
+
+function actLiveStats(g) {
+  let liveWords = 0;
+  let liveMs = 0;
+  let hasLive = false;
+  if (g.liveBlocks && g.liveBlocks.size) {
+    for (const blk of g.liveBlocks.values()) {
+      if (!blk.ended) hasLive = true;
+      if (blk.kind === 'thinking') {
+        liveWords += blk.words || 0;
+        liveMs += blk.ms || 0;
+      }
+    }
+  }
+  const totalWords = g.thinkWords + liveWords;
+  let elapsedMs = g.frozenMs != null ? g.frozenMs : Math.max(g.ms + liveMs, g.spanMs || 0);
+  if (g.status === 'running' && g.startedAtMs) {
+    elapsedMs = Math.max(elapsedMs, Date.now() - g.startedAtMs);
+  }
+  return { totalWords, elapsedMs, hasLive };
+}
