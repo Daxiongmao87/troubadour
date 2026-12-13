@@ -252,7 +252,9 @@ each notification page. Resume using `since=next_since` and `after_id` from the 
 row, including when all its page's rows were filtered. Delivery time then
 row ID orders ties after quiet hours. Android saves progress after posting
 or explicitly suppressing the page. On the final page it saves `now` and
-clears the tie breaker. Older clients still receive `now` and `items`.
+clears the tie breaker. If Android stops the job, the worker checks for
+cancellation after network reads and between pages. A new job continues
+from the saved cursor. Older clients still receive `now` and `items`.
 
 ## Phones and the Android app
 

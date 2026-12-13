@@ -149,7 +149,8 @@ final class Notify {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply();
     }
 
-    static void check(Context c) {
+    static synchronized void check(Context c, NotificationPoll poll) {
+        if (poll.stopped()) return;
         ensureChannels(c);
         String server = Instance.server(c);
         if (server == null) {
@@ -162,12 +163,11 @@ final class Notify {
             Log.i(TAG, "check: no session saved yet (the app saves it when it is paused)");
             return;
         }
-        while (checkPage(c, server, cookie, p)) {
-            // Continue from the last committed delivery time and row ID.
-        }
+        poll.drain(() -> checkPage(c, server, cookie, p, poll));
     }
 
-    private static boolean checkPage(Context c, String server, String cookie, SharedPreferences p) {
+    private static boolean checkPage(Context c, String server, String cookie, SharedPreferences p,
+                                     NotificationPoll poll) {
         if (!server.equals(Instance.server(c)) || !cookie.equals(p.getString(COOKIE, null))) return false;
         double since = Double.longBitsToDouble(p.getLong(SINCE, 0L));
         long afterId = p.getLong(AFTER_ID, 0L);
@@ -179,6 +179,7 @@ final class Notify {
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Cookie", cookie);
             int code = conn.getResponseCode();
+            if (poll.stopped()) return false;
             Log.i(TAG, "check: " + server + " answered " + code + " (since " + since + ")");
             if (code == 401) {
                 if (!p.getBoolean(TOLD_SIGNIN, false) && isAllowedLocally(p, "failures")) {
@@ -194,6 +195,7 @@ final class Notify {
                 d = new JSONObject(Instance.readAll(in));
             }
             if (!server.equals(Instance.server(c)) || !cookie.equals(p.getString(COOKIE, null))) return false;
+            if (poll.stopped()) return false;
             boolean more = d.optBoolean("more", false);
             double next = more ? d.getDouble("next_since") : d.getDouble("now");
             long nextId = more ? d.getLong("after_id") : 0;
