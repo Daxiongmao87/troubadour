@@ -183,3 +183,29 @@ Run `OPENUI_TELEMETRY_DISABLED=1 npm test` from this directory and
 `python3 tests/test_openui_persistence.py` from the repository root. The
 OpenUI CI workflow runs `npm ci --ignore-scripts --no-audit --no-fund` and
 `npm test` (which includes `persistence.test.mjs`) for changes here.
+
+## Android WebView comparison (#178)
+
+Use a disposable Android emulator and a test APK built with
+`TB_ANDROID_WEBVIEW_DEBUG=1` as in the [Android harness](../../../android/qa/README.md).
+This test navigates the debug WebView to a local fixture. It needs no login.
+It does not ship the parser in the APK or send a real chat message.
+
+1. Install the locked packages here as for the browser preview and use the
+   same Python environment as J13. Start `python3 android_test.py 18476`.
+2. In the emulator, open the test APK and connect to
+   `http://10.0.2.2:18476`. This is a loopback fixture with a setup probe
+   and preview files only. The normal chat server is absent.
+3. Forward the WebView socket from the disposable device. For a single
+   emulator, use `adb forward tcp:19476 localabstract:webview_devtools_remote_$(adb shell pidof org.troubadour.app)`.
+4. In this directory run `python3 android_test.py 18476 --cdp 19476`.
+   Remove the test forward with `adb forward --remove tcp:19476` and stop
+   the fixture when finished.
+
+The test uses the same partial and final text as the browser check. It checks
+each prefix for visible program text, enters local text, verifies the focused
+element survives, checks accessible names, sends one touch and interrupts
+the next reply. The control minimum follows Android's
+[48 dp recommendation](https://developer.android.com/guide/topics/ui/accessibility/apps)
+at the initial viewport scale. Inspecting the accessibility tree does not
+verify TalkBack speech or navigation.
