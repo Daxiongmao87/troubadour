@@ -114,12 +114,30 @@ git clone https://github.com/Daxiongmao87/troubadour.git && cd troubadour
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 ./scripts/build_sandbox_image.sh      # builds troubadour-sandbox:latest (a few minutes)
-scripts/run.sh                        # serves http://0.0.0.0:8123
+# For an empty database, choose a setup code lifetime in seconds.
+read -r -p 'Setup code lifetime in seconds? ' SETUP_SECONDS
+python -m server.setup_owner --valid-seconds "$SETUP_SECONDS"
+TROUBADOUR_BIND=127.0.0.1 scripts/run.sh
 ```
 
-Open `http://<host>:8123/`, create an account, open **Settings**, enter your
-endpoint's base URL (for example `http://localhost:8080/v1`), key and model,
-and say hello. The first message starts your sandbox.
+Enter a positive number at the lifetime prompt. Run the code command
+privately before the first server start. Use the same directory, environment
+and database for both commands. The code closes ordinary registration and
+allows one owner to claim the empty server. The installer and the owner can
+be the same person. Give the owner the code privately, separate from the URL.
+Reissue it on the host before the claim if it expires. Existing servers with
+accounts should skip the code command and sign in as usual.
+
+Open `http://127.0.0.1:8123/` on the same host. For another device, configure
+HTTPS first. Enter the code, email and password. Supply the OpenAI-compatible
+API base URL, optional key and model ID. Use **Find available models** or
+enter the ID manually. **Test and connect** requests a structured tool call
+without executing it. Context size and vision support are reported only when
+discovered. If a local provider is blocked, the operator must explicitly
+allow its hostname in `TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS` on the server.
+Localhost means the server itself. Finish or skip personalization. Sign in
+again to resume interrupted setup without another code. The owner can enable
+invitations in Settings after setup.
 
 The server reads its configuration from **environment variables**, and fills
 any that are unset from a `.env` file in the directory it starts in

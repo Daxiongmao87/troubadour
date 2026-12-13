@@ -120,7 +120,7 @@ class SettingsMixin:
         return bool(row and row["paused"])
 
     @_rolls_back
-    def settings_put(self, user_id, fields):
+    def settings_put(self, user_id, fields, *, _setup=None):
         """Update only keys present in ``fields``; "" clears a value.
 
         An api_key that looks like the GET display mask (leading ****,
@@ -258,6 +258,13 @@ class SettingsMixin:
                 vals["agent_avatar"] = aid
         vals.setdefault("agent_avatar", None)
         with self._lock:
+            if _setup is not None:
+                next_step = {"model": "profile", "profile": ""}[_setup]
+                changed = self._conn.execute(
+                    "UPDATE server_config SET value=?, updated_at=? WHERE key=? AND value=?",
+                    (next_step, self._now(), f"setup_step_{user_id}", _setup))
+                if not changed.rowcount:
+                    raise StoreError("setup changed in another window, reload to continue")
             self._conn.execute(
                 "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
                 "policy = ?, show_reasoning = ?, vision = ?, proactive = ?, "

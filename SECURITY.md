@@ -11,6 +11,17 @@ vulnerability reporting). Include what you found, how to reproduce it and the
 version or commit. You will get an acknowledgement, and a fix or a decision
 before anything is disclosed.
 
+## First owner
+
+For an empty database use the [host-issued setup code](README.md#quick-start)
+before starting the server. Without that step the existing source defaults
+allow open registration and the first registrant becomes owner. Use a private
+terminal. Anyone holding an unused code before expiry can claim the account.
+Only the digest and expiry are stored. Reissuing replaces the digest. A claim
+creates the owner and consumes the code in one database transaction.
+Registration remains closed after expiry and after the claim. Never put the
+code or provider key into a URL. Use loopback or HTTPS.
+
 ## Threat model
 
 Troubadour is designed for **one household or team on a network they trust**.

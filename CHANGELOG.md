@@ -93,6 +93,9 @@ fix bumps the patch.
   both. The ruleset no longer requires a branch to be up to date with main
   before merging: the gate already compares each PR with main, and forcing
   every open PR to update after each merge restarts its review wait. Patch.
+- **First-owner setup.** Issue an expiring code on the host to close
+  registration before startup. Claim the account, check model tool support
+  and optionally personalize the agent. Reload to resume (#151).
 - **Idle automatic chat naming (`#41`):** added an asynchronous idle background
   chore (`server/chat_titles.py`) that gives eligible visible side chats a
   concise context-based title at most once once sufficient conversation context

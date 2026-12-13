@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from . import config, onboarding, security
 from .auth import user_from_request
-from .db import WriteFencedError
+from .db import StoreError, WriteFencedError
 from .deps import store
 
 router = APIRouter(prefix="/api")
@@ -78,7 +78,7 @@ def register(body: dict, request: Request):
             )
         else:
             uid = store.create_user(body.get("email", ""),
-                                    body.get("password", ""))
+                                    body.get("password", ""), _public=True)
     except Exception as exc:  # StoreError
         msg = str(exc)
         status = 403 if "invite" in msg.lower() else 400
@@ -121,6 +121,7 @@ def me(request: Request):
     user = user_from_request(request)
     s = store.settings_get(user["id"])
     return {"email": user["email"],
+            "setup_step": store.server_config_get(f"setup_step_{user['id']}"),
             "role": user.get("role", "member"),
             "is_owner": user.get("role") == "owner",
             "agent_name": s["agent_name"],
@@ -129,3 +130,47 @@ def me(request: Request):
             "scrolling_headlines_chars": s["scrolling_headlines_chars"],
             "show_feed_count": s["show_feed_count"],
             "fresh": store.is_fresh(user["id"])}
+
+
+@router.post("/setup/claim")
+def setup_claim(body: dict, request: Request):
+    who = _client(request)
+    if security.signups.blocked(who):
+        return _err(429, "too many sign-ups from here, try again later")
+    try:
+        uid = store.claim_setup(body.get("code"), body.get("email"), body.get("password"))
+    except StoreError as exc:
+        return _err_or_raise(exc, 400)
+    security.signups.hit(who)
+    onboarding.seed(store, uid)
+    response = JSONResponse({"ok": True}, status_code=201)
+    _set_cookie(response, store.new_session(uid), request)
+    return response
+
+
+@router.post("/setup/{step}")
+def setup_continue(step: str, body: dict, request: Request):
+    from .setup_model import model_settings, model_ids, probe
+    user = user_from_request(request)
+    uid = user["id"]
+    stage = store.server_config_get(f"setup_step_{uid}")
+    if user.get("role") != "owner" or not stage:
+        return _err(403, "sign in as the owner who started setup")
+    try:
+        if stage == "model" and step in ("discover", "model"):
+            cfg = model_settings(body)
+            if step == "discover":
+                return {"models": model_ids(cfg)}
+            info = probe(cfg)
+            store.settings_put(uid, {k: cfg[k] for k in ("model", "base_url", "api_key")},
+                               _setup="model")
+            return info
+        if stage == "profile" and step == "profile":
+            name = body.get("agent_name", "")
+            if not isinstance(name, str):
+                return _err(400, "enter a name or skip this step")
+            store.settings_put(uid, {"agent_name": name} if name.strip() else {}, _setup="profile")
+            return {"ok": True}
+    except StoreError as exc:
+        return _err_or_raise(exc, 400)
+    return _err(409, "setup changed in another window, reload to continue")

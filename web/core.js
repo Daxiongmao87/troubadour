@@ -446,6 +446,7 @@ function renderAuth(notice = '') {
         state.inviteToken = '';
         if (typeof clearHash === 'function') clearHash();
         state.user = await api('/api/me');
+        if (state.user.setup_step) return renderOwnerSetup(state.user.setup_step);
         if (mode === 'register') {
           const s = await api('/api/settings').catch(() => null);
           state.view = (s && s.using_shared_endpoint) ? 'chat' : 'settings';
@@ -475,9 +476,11 @@ function renderAuth(notice = '') {
     email.focus();
   };
   draw();
+  const cardRoot = app.querySelector('.auth');
   const q = inviteToken ? `?invite=${encodeURIComponent(inviteToken)}` : '';
   api(`/api/auth/registration${q}`).then((info) => {
     regInfo = info;
+    if (info.setup && !state.user && app.contains(cardRoot)) return renderOwnerSetup('claim');
     if (!state.user && (mode === 'register' || inviteToken)) draw();
   }).catch(() => {});
 }

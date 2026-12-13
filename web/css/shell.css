@@ -501,3 +501,10 @@ html.dark .feed-ticker__glyph[data-tone="success"] { color: #6ee7b7; }
   border-radius: var(--radius-sm); border: 1px solid var(--border);
   background: var(--surface); color: var(--text); }
 .pane__session-meta { font-size: var(--fs-xs); color: var(--muted); line-height: 1.35; }
+
+.owner-setup { height: 100dvh; overflow-y: auto; align-items: flex-start; }
+.owner-setup .auth__card { margin: auto; min-width: 0; }
+.owner-setup form > .linkbtn { margin-bottom: var(--s4); }
+.owner-setup .field__hint { overflow-wrap: anywhere; }
+.owner-setup .linkbtn { min-height: 44px; }
+.owner-setup .auth__group input { min-width: 0; width: 100%; }
