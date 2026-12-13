@@ -350,8 +350,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # that attaches a desktop frame is the tool round below, so a turn
     # with no desktop call sends no frame -- which is the invariant:
     # a turn that never called a desktop tool never carries a frame.
-    shot_idx = observed_node = None
+    shot_idx = None
     takeover_notified = False
+    observed_node = None
     img_stripped = False
     # gh #75: the subagent endpoint is retried on the main model at
     # most once per turn, and only while this turn has run no tool --
@@ -779,8 +780,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                                          else c["arguments"])}}
                              for c in calls]})
         recovered = None
-        prior_node, observed_node = observed_node, None
         for index, c in enumerate(calls):
+            prior_node, observed_node = observed_node, None
             name = c["name"]
             block_id = blocks.id(index)
             raw = c["arguments"] or "{}"
