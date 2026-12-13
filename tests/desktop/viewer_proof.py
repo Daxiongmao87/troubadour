@@ -25,6 +25,7 @@ START = """
 Xvfb :1 -screen 0 1600x900x24 -nolisten tcp -retro >/tmp/x.log 2>&1 &
 while ! xdpyinfo -display :1 >/dev/null 2>&1; do kill -0 "$!"; sleep .1; done
 x11vnc -rfbport 5900 -localhost -display :1 -forever -shared -passwdfile /tmp/vnc.pass >/tmp/vnc.log 2>&1 &
+while ! grep -q '^PORT=5900' /tmp/vnc.log; do kill -0 "$!"; sleep .1; done
 exec websockify 6080 localhost:5900 --web /usr/share/novnc
 """
 
@@ -43,13 +44,23 @@ def capture(browser, env, baseline, phase, width, theme):
     page.add_init_script(f"localStorage.setItem('tb-theme','{theme}')")
     if phase == 'before':
         page.route('**/sandbox.js*', lambda r: r.fulfill(body=baseline, content_type='application/javascript'))
+    def trace(response):
+        if response.url.endswith(('/api/desktop/password', '/desktop/vnc.html', '/sandbox.js')):
+            print(phase, width, theme, response.url.split('/')[-1], response.status, flush=True)
+    page.on('response', trace)
+    page.on('websocket', lambda ws: print(phase, 'socket opened', flush=True))
     page.goto(env.base)
     page.locator('.header__toggle').click()
     frame = page.frame_locator('.pane__frame')
     if phase == 'before' and 'function signInDesktopViewer(' not in baseline:
         frame.locator('#noVNC_credentials_dlg.noVNC_open').wait_for()
     else:
-        frame.locator('html.noVNC_connected').wait_for()
+        try:
+            frame.locator('html.noVNC_connected').wait_for()
+        except Exception:
+            print('Viewer state', frame.locator('html').get_attribute('class'),
+                  'prompt visible', frame.locator('#noVNC_credentials_dlg.noVNC_open').is_visible())
+            raise
         expect(frame.locator('#noVNC_status.noVNC_open')).to_be_hidden()
     expect(frame.locator('#noVNC_password_input')).to_have_value('')
     page.screenshot(animations='disabled', path=f'shots/viewer/{phase}-{width}-{theme}.png')
@@ -80,6 +91,9 @@ def compare(baseline, image):
                 if not host:
                     raise RuntimeError('No disposable viewer address')
                 env.address = host + ':6080'
+                subprocess.run(['docker', 'exec', container, 'sh', '-ec',
+                                'until curl -fs -o /dev/null http://localhost:6080/vnc.html; '
+                                'do sleep .1; done'], check=True)
                 env.start()
                 for width in (375, 1280):
                     for theme in ('light', 'dark'):
