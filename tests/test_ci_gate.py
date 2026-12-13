@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import ci_gate  # noqa: E402
+import run_all  # noqa: E402
 
 RESULTS: list[tuple[str, bool]] = []
 TMP = Path(tempfile.mkdtemp(prefix="ci-gate-"))
@@ -123,10 +124,36 @@ def test_inputs() -> None:
     with redirect_stdout(out):
         code = ci_gate.main([str(TMP / "baseline.json"), "--fast", str(TMP / "absent.json")])
     check("a missing results file is exit 2, not a pass", code == 2, out.getvalue()[-200:])
+    code, out = run({"test_empty.py": suite(passed=0)})
+    check("a silent zero exit is not evidence", code == 1, out[-200:])
+    code, out = run({"test_clean.py": dict(suite(), fail=1)})
+    check("a FAIL line without a name or nonzero exit still blocks", code == 1, out[-200:])
     code, out = run({"test_red.py": suite()})
     check("a fixed suite is reported as removable from the baseline",
           code == 0 and "Fixed here (remove from .github/ci-baseline.json): test_red.py" in out,
           out[-200:])
+
+
+def test_evidence():
+    fail = run_all.attempt_result(1, (2, 1, 0))
+    passed = run_all.attempt_result(0, (3, 0, 0))
+    flaky = run_all.suite_evidence([fail, passed])
+    check("retry preserves both attempts", flaky == {"status": "flaky", "attempts": [fail, passed]}
+          and fail["status"] == "fail" and passed["status"] == "pass")
+    for rc, counts, status in [(0, (0, 0, 3), "not-run"), (0, (0, 0, 0), "inconclusive"),
+                               ("TIMEOUT", (1, 0, 0), "inconclusive"), (0, (2, 1, 0), "fail")]:
+        check(f"{rc} {counts} is {status}", run_all.attempt_result(rc, counts)["status"] == status)
+    sha = "a" * 40
+    for patch, expected in [({}, 0), ({"sha": "b" * 40}, 2), ({"kind": "browser"}, 2),
+                            ({"suites": {}}, 2)]:
+        report = dict({"sha": sha, "kind": "fast", "suites": {"green.py": suite()}}, **patch)
+        path = TMP / "report.json"
+        path.write_text(json.dumps(report))
+        baseline = TMP / "clean.json"
+        baseline.write_text("{}")
+        with redirect_stdout(io.StringIO()):
+            rc = ci_gate.main([str(baseline), "--fast", str(path), "--sha", sha])
+        check(f"bound report with {patch} returns {expected}", rc == expected)
 
 
 def test_committed_baseline() -> None:
@@ -140,7 +167,7 @@ def test_committed_baseline() -> None:
 
 if __name__ == "__main__":
     for fn in (test_main_failures_pass, test_values_after_a_name_are_not_new,
-               test_new_failures_fail, test_bandit, test_inputs, test_committed_baseline):
+               test_new_failures_fail, test_bandit, test_inputs, test_evidence, test_committed_baseline):
         fn()
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

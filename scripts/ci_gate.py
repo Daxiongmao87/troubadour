@@ -63,6 +63,10 @@ def check_name(raw: str) -> str:
 def suite_failures(entry: dict) -> set[str]:
     """Every failure a suite reported: its FAIL names, plus how it exited."""
     names = {check_name(n) for n in entry.get("failed") or []}
+    if entry.get("rc") == 0 and not any(entry.get(key) for key in ("pass", "fail", "skip")):
+        names.add("(no check output)")
+    if entry.get("fail") and not names:
+        names.add("(unnamed failure)")
     rc = entry.get("rc")
     if rc == "TIMEOUT":
         names.add("(timed out)")
@@ -123,6 +127,7 @@ def compare(base: dict, runs: dict[str, dict], bandit: dict | None) -> list[str]
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("baseline", nargs="?")
+    ap.add_argument("--sha")
     ap.add_argument("--fast")
     ap.add_argument("--browser")
     ap.add_argument("--bandit")
@@ -138,6 +143,14 @@ def main(argv: list[str]) -> int:
             print(f"::error::no {kind} results at {path}: the tests job did not finish")
             return 2
         runs[kind] = load(path)
+        if a.sha:
+            report = runs[kind]
+            if (report.get("sha") != a.sha or report.get("kind") != kind
+                    or not isinstance(report.get("suites"), dict) or not report["suites"]
+                    or any(not isinstance(item, dict) or "rc" not in item
+                           for item in report["suites"].values())):
+                print(f"::error::empty or mismatched {kind} results for this checkout")
+                return 2
     bandit = None
     if a.bandit is not None:
         if not os.path.exists(a.bandit):

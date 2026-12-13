@@ -99,6 +99,18 @@ Every pull request runs these checks (see `.github/workflows/`). The required on
 | `Analyze (...)` | CodeQL for Python and JavaScript | |
 | `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) | |
 
+Both test jobs publish `evidence-<kind>-<sha>-<run attempt>` on success
+and failure. The SHA identifies the tested checkout (the merge commit on
+a pull request). Download `evidence.json` for per-suite exit codes and
+counts from every attempt. A recovered failure is `flaky`. A timeout
+or silent zero exit is `inconclusive`, a skip-only suite is `not-run`,
+and partial skips retain their count. Logs and individual failure text
+stay out of this file. To reproduce, run `python3 tests/run_all.py --fast
+/tmp/run-fast` or use `--browser`. Local evidence describes HEAD, so
+use a clean checkout for comparison. Outside Git the SHA is null.
+The regression gate still reads `results.json` and verifies the SHA,
+suite group and presence of results in CI.
+
 **While main is red.** Main fails some suites and Bandit findings today (issue #77), so `CI ok`
 and `static analysis` cannot be required yet. The rule meanwhile is that a pull request may not
 add a failure: `CI no new failures` (`scripts/ci_gate.py`) compares each suite's FAIL names and

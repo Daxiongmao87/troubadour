@@ -99,7 +99,39 @@ def free_blocks(n: int) -> list[int]:
     return blocks
 
 
+def attempt_result(rc, counts):
+    """Only exit status and counts belong in public evidence, never raw log text."""
+    passed, failed, skipped = counts
+    if rc == "TIMEOUT":
+        status = "inconclusive"
+    elif rc != 0 or failed:
+        status = "fail"
+    elif passed:
+        status = "pass"
+    else:
+        status = "not-run" if skipped else "inconclusive"
+    return {"rc": rc, "pass": passed, "fail": failed, "skip": skipped, "status": status}
+
+
+def suite_evidence(attempts):
+    """A recovered failure stays visible even if the last exit was successful."""
+    status = attempts[-1]["status"]
+    if len(attempts) > 1 and status == "pass":
+        status = "flaky"
+    return {"status": status, "attempts": attempts}
+
+
+def checkout_sha():
+    try:
+        result = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=ROOT,
+                                capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def main() -> int:
+    sha = checkout_sha()
     args = sys.argv[1:]
     kind = "fast" if "--fast" in args else "browser" if "--browser" in args else ""
     args = [a for a in args if a not in ("--fast", "--browser")]
@@ -197,14 +229,17 @@ def main() -> int:
     flaky: list[str] = []
     final = []
     record: dict[str, dict] = {}   # results.json: what scripts/ci_gate.py compares with main
+    evidence = {}
     for i, (name, rc, took) in enumerate(results):
         first = tally(name)
+        attempts = [attempt_result(rc, first)]
         last_log = False           # which log holds the final attempt
         if rc != 0 and retries > 0:
             for attempt in range(2, retries + 2):
                 _, rc2, took2 = run(i, attempt)
+                attempts.append(attempt_result(rc2, tally(name, retry=True)))
                 last_log = True
-                if rc2 == 0:
+                if attempts[-1]["status"] == "pass":
                     flaky.append(name)
                     final.append((name, 0, tally(name, retry=True), took + took2,
                                   f" (passed on retry; first run: fail={first[1]})"))
@@ -214,10 +249,11 @@ def main() -> int:
                 final.append((name, rc, first, took, " (still failing after retry)"))
         else:
             final.append((name, rc, first, took, ""))
+        evidence[name] = suite_evidence(attempts)
         p, f, k = tally(name, retry=last_log)
         record[name] = {"rc": rc, "pass": p, "fail": f, "skip": k,
                         "failed": sorted({fail_name(line) for line in log_lines(name, retry=last_log)
-                                          if line.startswith("FAIL")}) if rc != 0 else []}
+                                          if line.startswith("FAIL")}) if f else []}
 
     total = {"pass": 0, "fail": 0, "skip": 0, "bad": 0}
     for name, rc, (p, f, k), took, note in final:
@@ -229,10 +265,16 @@ def main() -> int:
     if flaky:
         print("PASSED ONLY ON RETRY (flaky under load, fix these): " + ", ".join(flaky), flush=True)
     with open(out + "/results.json", "w") as fh:
-        json.dump({"kind": kind or "all", "suites": record}, fh, indent=1, sort_keys=True)
+        json.dump({"sha": sha, "kind": kind or "all", "suites": record}, fh, indent=1, sort_keys=True)
+    with open(out + "/evidence.json", "w") as fh:
+        json.dump({"sha": sha, "kind": kind or "all", "suites": evidence}, fh, indent=1, sort_keys=True)
     srv.send_signal(signal.SIGTERM)
     print("DONE suites=%d pass=%d fail=%d skip=%d nonzero_rc=%d"
           % (len(suites), total["pass"], total["fail"], total["skip"], total["bad"]), flush=True)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        if not sha or sha != os.environ.get("GITHUB_SHA") or not evidence:
+            print("FAIL missing suites or checkout does not match GITHUB_SHA")
+            return 1
     return 1 if total["fail"] or total["bad"] else 0
 
 
