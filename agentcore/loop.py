@@ -763,6 +763,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 emit("tool_result", {"call_id": c["id"], "ok": False, "output": result})
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
                 continue
+            if name == "project.ask_manager" and args.get("wait") and len(calls) != 1:
+                result = "Ask a blocking question on its own."
+                emit("tool_call", {"call_id": c["id"], "name": name, "args": args, "block_id": block_id})
+                emit("tool_result", {"call_id": c["id"], "ok": False, "output": result})
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+                continue
             while sandbox.get_takeover(user_id):
                 if not takeover_notified:
                     # gh #59: the row is persisted, so it has to
@@ -852,8 +858,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                          _visual_action(round_id, index, c))
                         else:
                             emit("status", {"text": out})
-                elif name == "project.ask_manager" and args.get("wait") and len(calls) != 1:
-                    ok, out = False, "Ask a blocking question on its own."
                 else:
                     ok, out = tools.execute(user_id, name, args,
                                             store, sandbox,

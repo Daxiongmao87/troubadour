@@ -41,6 +41,7 @@ def main():
                                         store, cfg, main_chat)[0], "cannot impersonate worker")
         seen = []
         replies = []
+        batch = []
 
         def fake(cfg, messages, schemas=None, **kw):
             assert cfg["_priority"] == "background" and cfg["model"] == "worker"
@@ -48,6 +49,14 @@ def main():
                 prompt = json.loads(messages[-1]["content"])
                 replies.append(prompt["request_id"])
                 return {"content": json.dumps({"verdict": "checked", "guidance": "answer " + prompt["question"]})}
+            if not batch:
+                batch.append(True)
+                return {"tool_calls": [{"id": key, "name": "project.ask_manager",
+                        "arguments": json.dumps({"question": key, "wait": True})} for key in ("A", "B")]}
+            if not seen:
+                check([m.get("tool_call_id") for m in messages if m.get("role") == "tool"
+                       and "blocking question on its own" in m["content"]] == ["A", "B"],
+                      "batched blocking questions get paired errors without suspending")
             seen.append(str(messages))
             if len(seen) <= 2:
                 return {"tool_calls": [{"id": str(len(seen)), "name": "project.ask_manager",
