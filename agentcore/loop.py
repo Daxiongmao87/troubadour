@@ -804,7 +804,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     if len(calls) != 1 or prior_node is None or shot_idx is None:
                         frame_error = "Observe this desktop first, then request one action."
             decision = "allow"
-            if not frame_error and cls != "read" and (fresh or frame or not store.grant_check(user_id, name)):
+            # Management validates the digest and requests one-time approval inside the broker.
+            if (not frame_error and name not in tools.extension_management.ACTIONS
+                    and cls != "read" and (fresh or frame or not store.grant_check(user_id, name))):
                 if cls == "sensitive-write" or policy == "cautious":
                     purpose = tools.approval_purpose(user_id, name,
                                                      cards.replay_args(args) if name == cards.NAME

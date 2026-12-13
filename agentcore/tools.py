@@ -15,6 +15,7 @@ import time
 from . import account_settings, builtin_docs, cards, chat_images, desktop, exec_env, project_tools, web_tools
 from .web_tools import SCHEMAS as _WEB_SCHEMAS
 from . import skills as skills_mod
+from . import extension_management
 try:
     from server import config as _scfg
     SUBAGENT_ENABLED = bool(getattr(_scfg, 'SUBAGENT_ENABLED', False))
@@ -249,7 +250,7 @@ def schemas_for(cfg):
     drop = set() if cfg.get("cross_chat_reads", 1) else (set(_CHAT_TOOLS) | {"project.evidence"})
     if cfg.get("_web") is None:
         drop |= _WEB_TOOLS
-    schemas = [s for s in TOOL_SCHEMAS if s["function"]["name"] not in drop]
+    schemas = extension_management.schemas(cfg) + [s for s in TOOL_SCHEMAS if s["function"]["name"] not in drop]
     broker = cfg.get("_extension_broker")
     if broker is not None and "_extension_uid" in cfg:
         uid = cfg["_extension_uid"]
@@ -650,6 +651,8 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         if broker is None or not lease or lease.user_id != user_id:
             return False, "Extension unavailable"
         return broker.dispatch(user_id, lease, args, cfg.get("_card_emit"))
+    if name in extension_management.ACTIONS:
+        return extension_management.execute(user_id, name, args, cfg)
     a = args or {}
     if name == "trigger.manage":
         from . import trigger_tools

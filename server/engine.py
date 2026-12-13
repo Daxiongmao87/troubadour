@@ -414,6 +414,7 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         if attachments:
             self._copy_to_sandbox(user_id, chat_id, attachments)
         seq0 = self.store.events_last_seq(chat_id)
+        cfg["_extension_manage"] = source == "user"
         if source == "user":
             llm_gate.turn_begin(("chat", chat_id), cfg["base_url"])
         try:

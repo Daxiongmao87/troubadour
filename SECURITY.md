@@ -194,7 +194,14 @@ The grant covers one immutable tool version, including its declared
 resource requests. Only trusted server code stages packages. Operators
 must inspect the source and resource settings before staging and must
 configure positive extension resource maxima; declarations above any
-maximum are refused at grant and worker creation. Do not
+maximum are refused at grant and worker creation. For chat installations the
+account holder must inspect the source and resource settings before
+allowing execution. A managed installation verifies project ownership,
+reviewed digest and stakeholder acceptance. The caller can request a
+standalone installation instead. Check the approval text and deny it
+when a project review is required. A passing probe is no security
+guarantee. Operators providing packages directly must review them too.
+Do not
 stage unreviewed packages or mount host data into the worker image.
 Revocation cancels workers for the removed version and invalidates
 outstanding account leases. Requests already sent cannot be recalled.
