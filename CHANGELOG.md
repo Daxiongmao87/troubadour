@@ -234,8 +234,6 @@ fix bumps the patch.
   result. Regression suite: `tests/test_provenance.py` (new check
   `auto_frame_does_not_claim_ui_visibility`, red before the fix, and
   `published_frame_claims_ui_visibility` pinning the explicit case).
-- **Desktop journey check.** Wait for the session label to reflect the
-  selected project before reading it. Test only, no version bump.
 - **`.env.example` digest waits matched the source again:** it set
   `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
   `server/config.py` defaults both to 7200, so a server started from a copied
@@ -292,6 +290,8 @@ fix bumps the patch.
   `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
   the two inert fixture-password findings left in this change's own commit
   history.
+- **Desktop journey check.** Wait for the session label to reflect the
+  selected project before reading it. Test only, no version bump.
 
 ### Documentation
 - Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard
