@@ -601,6 +601,34 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
             ev.set()
         return True
 
+    def start_event(self, uid, run_id, chat_id, build_note, stopping):
+        """Reserve an idle chat before claiming. Never enter the message queue."""
+        chat = self.store.chat_get(uid, chat_id)
+        if not chat or stopping() or self.user_busy(uid):
+            return False
+        with self._lock:
+            if chat_id in self._busy or self._fence_refusal() is not None:
+                return False
+            self._busy.add(chat_id)
+            self._stops[chat_id] = threading.Event()
+        task = None
+        launched = False
+        try:
+            task = self.store.event_claim(uid, expected=run_id)
+            if not task or stopping() or self.store.paused(uid):
+                return False
+            self._start_turn(uid, chat_id, task["prompt"], chat, source="engine",
+                             label="Event task", note=build_note(task["data"]))
+            launched = True
+            return True
+        finally:
+            if not launched:
+                try:
+                    if task:
+                        self.store.event_defer(uid, run_id)
+                finally:
+                    self._release(chat_id)
+
     def is_busy(self, chat_id: int) -> bool:
         with self._lock:
             return chat_id in self._busy

@@ -129,8 +129,22 @@ class TriggersMixin:
         db.commit()
         return cur.lastrowid
 
+    def event_candidate(self, user_id):
+        row = self._conn.execute(
+            "SELECT e.run_id FROM trigger_events e JOIN triggers t ON t.id=e.trigger_id "
+            "WHERE e.user_id=? AND t.active=1 AND e.status='queued' ORDER BY e.run_id LIMIT 1",
+            (user_id,)).fetchone()
+        return row[0] if row else None
+
     @_rolls_back
-    def event_claim(self, user_id):
+    def event_defer(self, user_id, run_id):
+        """Release a reservation only when the engine never started its turn."""
+        self._conn.execute("UPDATE trigger_events SET status='queued' "
+                           "WHERE user_id=? AND run_id=? AND status='running'", (user_id, run_id))
+        self._conn.commit()
+
+    @_rolls_back
+    def event_claim(self, user_id, expected=None):
         db = self._conn
         if self.paused(user_id) or db.execute(
                 "SELECT 1 FROM trigger_events WHERE user_id=? AND status='running'",
@@ -140,7 +154,7 @@ class TriggersMixin:
             "SELECT e.run_id,e.user_id,e.trigger_id,e.prompt,e.payload FROM trigger_events e "
             "JOIN triggers t ON t.id=e.trigger_id WHERE e.user_id=? AND t.active=1 "
             "AND e.status='queued' ORDER BY e.run_id LIMIT 1", (user_id,)).fetchone()
-        if not row:
+        if not row or (expected is not None and row['run_id'] != expected):
             return None
         task = dict(row)
         task['data'] = json.loads(task.pop('payload'))
