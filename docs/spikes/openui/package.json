@@ -2,7 +2,7 @@
   "name": "troubadour-openui-spike",
   "private": true,
   "scripts": {
-    "test": "node check.mjs"
+    "test": "node check.mjs && node framing.test.mjs && node replay.mjs"
   },
   "dependencies": {
     "@openuidev/lang-core": "1.3.0",

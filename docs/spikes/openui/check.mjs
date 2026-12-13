@@ -1,14 +1,6 @@
 import assert from "node:assert/strict";
-import { createLibrary, createParser, createStreamingParser, defineComponent } from "@openuidev/lang-core";
-import { z } from "zod";
-
-const Text = defineComponent({
-  name: "Text", description: "Plain text", props: z.object({ text: z.string() }),
-});
-const Card = defineComponent({
-  name: "Card", description: "Group of text items", props: z.object({ children: z.array(Text.ref) }),
-});
-const schema = createLibrary({ root: "Card", components: [Card, Text] }).toJSONSchema();
+import { createParser, createStreamingParser } from "@openuidev/lang-core";
+import { schema } from "./schema.mjs";
 const stream = () => createStreamingParser(schema, "Card");
 const prefix = 'root = Card([Text("Hello';
 const partial = stream().set(prefix, true);

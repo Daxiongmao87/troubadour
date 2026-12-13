@@ -68,3 +68,31 @@ flag even with the final flag supplied. A missing reference populated unresolved
 An unknown component still yielded a root with an error. These observations
 explain why checking for a root is insufficient. This spike does not measure
 browser cost, establish production limits or test interaction safety.
+
+## Streaming projection (#175)
+
+Run `OPENUI_TELEMETRY_DISABLED=1 npm test` with the app Python environment
+active after the clean install above. The tests run the pinned parser,
+exercise the framing projection and replay two responses using StreamRound
+and a temporary Store. They do not start a browser or a model.
+
+Pass cumulative raw text to `project`. Concatenating all returned raw fields
+must recover the exact input. Prose and non-OpenUI examples stay Markdown.
+A partial opening line can be held pending. An opening fence becomes a preview
+when its line terminates. Inside it, quotes, escapes, line comments and nested
+delimiters determine which closing characters are safe to propose. An unfinished
+escape yields a null suffix. Hold the last valid preview in that case. An
+empty suffix means no extra delimiters are needed. The block itself is already
+separated from surrounding Markdown, so never append a Markdown fence to the
+parser input.
+
+Only a preview may pass source plus its suffix to the parser. On a terminal
+event call `project(raw, true)`. A closed fence still needs upstream parsing,
+reference resolution, schema checks and host authorization. Do not send or
+store the projection. Interrupted source can remain incomplete after replay.
+
+This prototype handles top-level backtick and tilde fences, including longer
+literal wrappers. It does not implement nested list or blockquote containers.
+It scans the accumulated text per call. Measure incremental cost and implement
+resource accounting before wiring it to live paint. It does not run actions
+or modify the current Markdown renderer.
