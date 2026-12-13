@@ -79,7 +79,9 @@ TOOL = {"role": "assistant", "content": None, "tool_calls": [
 def env_factory(group):
     if group == "approve":
         e = Env(seed=seed, steps=[TOOL, {"role": "assistant", "content": "done"}] * 6)
-        e.store.settings_put(e.uid, {"policy": "cautious"})
+        # Keep the approval script separate from compaction. A summary can
+        # consume its next reply and leave an extra tool awaiting approval.
+        e.store.settings_put(e.uid, {"policy": "cautious", "context_window": 32768})
         return e
     if group == "stream":
         return Env(seed=seed, steps=[{"role": "assistant", "content": "alpha bravo charlie " * 8}] * 8,
@@ -649,6 +651,8 @@ def j04_e01(ctx):
     pg.click(".approval .btn--primary")
     pg.wait_for_selector(".approval--resolved", timeout=6000)
     pg.wait_for_function("document.querySelectorAll('.tool__head').length >= 2", timeout=20000)
+    # Do not reset the fake provider for E02 during the first turn.
+    pg.wait_for_function("document.querySelector('.composer__send:not(.composer__stop)')", timeout=20000)
     res = tool_results(ctx)
     ran = any(r.get("ok") and "user denied" not in str(r.get("output")) for r in res)
     return ran and "allowed" in pg.text_content(".approval--resolved"), f"tool results {[r.get('ok') for r in res]}"
@@ -657,11 +661,17 @@ def j04_e01(ctx):
 @edge("J04-E02", vps=("d",))
 @g("approve")
 def j04_e02(ctx):
+    seq = ctx.env.store.events_last_seq(ctx.env.chat)
     pg = ctx.page(); ask(ctx, pg, "run it again")
     pg.click(".approval:not(.approval--resolved) .btn--danger-ghost")
     pg.wait_for_function("document.querySelectorAll('.approval--resolved').length >= 2", timeout=8000)
     pg.wait_for_function("document.querySelector('.composer__send:not(.composer__stop)')", timeout=20000)
-    denied = any("user denied" in str(r.get("output")) for r in tool_results(ctx))
+    events = ctx.env.store.events_after(ctx.env.chat, seq)
+    turn = next((i for i, ev in enumerate(events)
+                 if ev["type"] == "user_message" and ev["payload"].get("text") == "run it again"), None)
+    denied = turn is not None and any(
+        ev["type"] == "tool_result" and not ev["payload"].get("ok")
+        and ev["payload"].get("output") == "user denied" for ev in events[turn + 1:])
     return denied, "the agent was told 'user denied'"
 
 
