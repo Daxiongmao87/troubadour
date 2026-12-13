@@ -418,6 +418,12 @@ digest. New grants take effect on the next model request. Set
 `TROUBADOUR_EXTENSIONS_DISABLED=1` before starting the server to block
 package imports and the extension dispatcher.
 
+In **Settings → Extensions**, open **Package details** to compare the
+digest and resource requests with the version you reviewed. Choose
+**Enable** to grant that tool access across the account or **Disable**
+to withdraw it. A saved chart remains readable after revocation.
+Use **Chart data** to inspect its values.
+
 Choose **Pause extensions** under the chat box to enter Safe Mode on
 all devices for this account. Choose **Manage** and then **Resume
 extensions** in Settings to leave it. Administrator suspension takes

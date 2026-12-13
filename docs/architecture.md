@@ -38,6 +38,12 @@ digest and generation before dispatch and before accepting output.
 The ordinary chat approval gate still applies. A grant change invalidates
 other outstanding leases on that account, including unrelated calls.
 
+Settings reads the broker inventory and changes grants through the session
+API. A tool may request a display card. The broker checks the lease again,
+passes the restricted spec through the core validator and attaches the
+package identity. The normal chat event stream persists and replays the
+result on web and Android. Expansion of chart data is local to the viewer.
+
 ## Modules
 
 | Path | Owns |

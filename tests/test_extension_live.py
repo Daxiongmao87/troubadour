@@ -98,3 +98,26 @@ with tempfile.TemporaryDirectory() as tmp:
     events = store.events_after(cid, 0)
     assert [e["payload"]["ok"] for e in events if e["type"] == "tool_result"] == [True, True, False]
     print("PASS hot activation, dispatch and mid-inference revoke with paired results")
+
+    class Display:
+        def run(self, files, meta, value):
+            return output
+
+    output = {"extension_card": {"version": 1, "title": "Sample",
+                                 "components": [{"type": "stat", "label": "Count", "value": "8"}]}}
+    chart = install(store, uid, source=f"def main(value): return {output!r}",
+                    manifest=MANIFEST.replace("1.0.0", "1.0.2"))
+    broker = Broker(store, Display if factory is Echo else factory)
+    broker.grant(uid, chart, True, broker.status(uid)["generation"])
+    name = next(iter(broker.available(uid)))
+    with patch.object(client, "chat", side_effect=[
+        {"content": "", "tool_calls": [{"name": name, "id": "display", "arguments": '{"value":"show"}'}]},
+        {"content": "Done"},
+    ]):
+        loop.run_turn(uid, cid, "show", store=store, sandbox=Mock(get_takeover=lambda _: False),
+                      cfg=dict(store.settings_get(uid), _extension_broker=broker, context_window=32768),
+                      emit=lambda t, p: store.events_append(cid, t, p), gate=lambda *args: "allow_once")
+    saved = [e["payload"] for e in store.events_after(cid, 0) if e["type"] == "card"]
+    assert len(saved) == 1 and saved[0]["extension"]["digest"] == chart, saved
+    assert saved[0]["spec"]["components"][0]["value"] == "8"
+    print("PASS approved package produced one saved card with server-bound provenance")

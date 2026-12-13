@@ -55,6 +55,20 @@
    ]
   },
   {
+   "id": "J09-E19",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "Enable a staged tool, reload Settings, pause the account, resume and disable the version",
+   "expected_before_capture": "The selected version persists, paused versions cannot run or change and disabling is reflected in the account inventory.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
    "id": "J09-E01",
    "from": "J09-V01",
    "to": "J09-V03",

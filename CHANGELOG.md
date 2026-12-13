@@ -13,6 +13,9 @@ fix bumps the patch.
   recordings with one and two workers. Documentation only. No version bump.
 ### Extension development
 
+- **Extension management (#173).** Review staged versions, grant or
+  withdraw account tools and inspect saved charts in chat. Minor.
+
 - **Live account tools (#171).** Enable an approved package version through
   the account API. The next inference sees the new tool set. Revocation
   invalidates old calls and cancels the removed worker. Operator maxima

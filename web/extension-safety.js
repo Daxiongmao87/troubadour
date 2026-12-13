@@ -14,15 +14,30 @@ function extensionControl(settings) {
   const row = el('div', 'extension-actions');
   row.append(status, button);
   root.appendChild(row);
+  const list = el('div', 'extension-list');
+  if (settings) root.appendChild(list);
   let busy = false;
   let current;
-  async function refresh(body) {
+  let rendered;
+  async function refresh(body, grant = false) {
     if (busy) return;
     busy = true;
     button.disabled = true;
     button.textContent = body ? 'Updating…' : 'Checking…';
     try {
-      current = await api('/api/extensions/safe', body ? { body } : {});
+      if (body) {
+        current = await api(grant ? '/api/extensions/grant' : '/api/extensions/safe', { body });
+      }
+      if (settings) {
+        current = await api('/api/extensions/packages');
+        const snapshot = JSON.stringify(current);
+        if (snapshot !== rendered) {
+          renderExtensionList(list, current, patch => refresh(patch, true));
+          rendered = snapshot;
+        }
+      } else if (!body) {
+        current = await api('/api/extensions/safe');
+      }
       const stopping = current.safe && current.active > 0;
       status.textContent = current.admin ? 'Paused by administrator'
         : stopping ? 'Stopping extensions…' : current.safe ? 'Extensions paused' : '';
@@ -39,6 +54,8 @@ function extensionControl(settings) {
       button.onclick = () => refresh(stopping ? null : current.safe
         ? { safe: false, generation: current.generation } : { safe: true });
     } catch (error) {
+      rendered = undefined;
+      list.replaceChildren();
       status.textContent = 'Extension status unavailable';
       button.hidden = false;
       button.textContent = 'Retry';
@@ -61,3 +78,47 @@ function refreshExtensionControls() {
 }
 window.addEventListener('focus', refreshExtensionControls);
 document.addEventListener('visibilitychange', refreshExtensionControls);
+
+function renderExtensionList(list, state, change) {
+  const expanded = new Set(Array.from(list.querySelectorAll('details[open]'), d => d.dataset.digest));
+  const focused = document.activeElement?.closest('.extension-item')?.querySelector('details')?.dataset.digest;
+  list.replaceChildren();
+  if (!state.packages.length) {
+    list.appendChild(groupLede('No extensions installed.'));
+    return;
+  }
+  if (!state.configured) list.appendChild(groupLede('Execution is unavailable on this server.'));
+  for (const pkg of state.packages) {
+    const name = `${pkg.id} ${pkg.version}`;
+    const item = el('section', 'extension-item');
+    const row = el('div', 'extension-actions');
+    const supported = pkg.scope === 'account' && pkg.capabilities.includes('tool');
+    const status = pkg.enabled ? (state.safe ? 'Suspended' : state.configured ? 'Enabled' : 'Unavailable')
+      : supported ? 'Disabled' : 'Staged only';
+    row.append(el('strong', null, name), el('span', 'extension-status', status));
+    item.appendChild(row);
+    const r = pkg.resources;
+    const details = el('details');
+    details.dataset.digest = pkg.digest;
+    details.open = expanded.has(pkg.digest);
+    details.append(el('summary', null, 'Package details'),
+      groupLede(`${pkg.scope} · ${pkg.capabilities.join(', ') || 'No capabilities'} · No network`),
+      groupLede(`${r.cpu_millis} millicores · ${r.memory_bytes} bytes · ${r.processes} processes · ${r.seconds} seconds`),
+      el('code', null, 'SHA-256 ' + pkg.digest));
+    item.appendChild(details);
+    if (!state.safe && supported && (state.configured || pkg.enabled)) {
+      const action = el('button', 'btn btn--ghost btn--sm', pkg.enabled ? 'Disable' : 'Enable');
+      action.type = 'button';
+      action.setAttribute('aria-label', action.textContent + ' ' + name);
+      const submit = () => change({ digest: pkg.digest, enabled: !pkg.enabled, generation: state.generation });
+      action.onclick = () => {
+        if (pkg.enabled) submit();
+        else confirmModal(`Enable ${name} for all chats and background tasks? This replaces any active version and permits the tool to receive conversation data. Review the package and its resource requests first.`,
+          'Enable tool', submit, 'Cancel');
+      };
+      row.appendChild(action);
+    }
+    list.appendChild(item);
+    if (focused === pkg.digest) item.querySelector('button, summary')?.focus();
+  }
+}
