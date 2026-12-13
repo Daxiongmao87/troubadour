@@ -240,6 +240,22 @@ channels and project transcripts never do either (gh #38). The deep link is
 that chat, and the trailing id keeps two replies in one chat apart, since
 Android dedups a poll batch on `(category, title, target)` (`Notify.java`).
 
+## Browser audio attachments
+
+The chat composer keeps selected audio files and the recorded clip in memory.
+In a secure browser, `web/recording.js` opens a MediaRecorder and Web Audio
+analyser on Start. It prefers Opus in WebM or Ogg and falls back to MP4.
+Voice requests mono at 24 kHz and 32 kbps with speech processing. General
+requests stereo at 48 kHz and 96 kbps without speech processing. The browser
+chooses the actual capture format. Stop releases the microphone. Leaving the
+composer discards the draft and revokes the local playback URL.
+
+Send uses the normal authenticated upload endpoint and forwards attachment
+IDs with the text. The outbox holds uploaded references only. The existing
+server classifies WebM and MP4 by container as video. No new decoder,
+transcription service, native permission bridge or offline blob store is
+included.
+
 ## Phones and the Android app
 
 One interface, several shells. `web/sw.js` (a service worker) keeps the

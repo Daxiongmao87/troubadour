@@ -64,7 +64,7 @@ function drawChat(root) {
   ta.placeholder = 'Message your agent…';
   ta.rows = 1;
   const send = el('button', 'composer__send', '➤');
-  /* gh #45: paperclip picks files; each one uploads immediately to
+  /* gh #45: paperclip picks files. Non-audio files upload immediately to
      POST /api/uploads (extension allow-list + size cap are server-side)
      and waits as a removable chip until the send carries its id. */
   const clip = el('button', 'composer__clip');
@@ -76,15 +76,37 @@ function drawChat(root) {
   fileIn.multiple = true;
   fileIn.hidden = true;
   fileIn.accept = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg',
-                   '.pdf', '.txt', '.md', '.csv', '.json', '.zip'].join(',');
+                   '.pdf', '.txt', '.md', '.csv', '.json', '.zip',
+                   '.wav', '.mp3', '.webm', '.mp4', '.ogg'].join(',');
   const tray = el('div', 'attach-tray');
   tray.hidden = true;
   const pending = [];
+  const mic = el('button', 'composer__clip composer__mic');
+  mic.title = 'Record audio';
+  mic.setAttribute('aria-label', mic.title);
+  mic.appendChild(icon('mic', { size: 19 }));
+  const panel = el('div', 'recording');
+  panel.hidden = true;
+  const recording = recordingPanel(mic, panel, () => refreshSend());
+  const chatId = state.chatId;
+  let uploading = false;
+  let picking = false;
+  let recordedUpload;
+  const here = () => box.isConnected && chatId === state.chatId;
+  const upload = async file => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('chat_id', String(chatId));
+    const response = await fetch('/api/uploads', { method: 'POST', body: fd });
+    const result = await response.json();
+    if (!response.ok || !result.id) throw new Error(result.detail || 'Upload failed');
+    return result;
+  };
   const renderTray = () => {
     tray.textContent = '';
     pending.forEach((a, i) => {
       const chip = el('span', 'attach-chip');
-      chip.appendChild(el('span', 'attach-chip__name', a.name));
+      chip.appendChild(el('span', 'attach-chip__name', a.name + (a.local ? ' · on device' : '')));
       const x = el('button', 'attach-chip__x', '✕');
       x.title = `Remove ${a.name}`;
       x.onclick = () => { pending.splice(i, 1); renderTray(); };
@@ -96,20 +118,23 @@ function drawChat(root) {
   };
   clip.onclick = () => fileIn.click();
   fileIn.onchange = async () => {
-    for (const f of Array.from(fileIn.files)) {
-      const fd = new FormData();
-      fd.append('file', f);
-      if (state.chatId) fd.append('chat_id', String(state.chatId));
-      const r = await fetch('/api/uploads', { method: 'POST', body: fd });
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({}));
-        toast(j.detail || 'upload failed', { error: true });
-        continue;
+    picking = true;
+    refreshSend();
+    try {
+      for (const f of Array.from(fileIn.files)) {
+        if (!here()) return;
+        if (/\.(wav|mp3|webm|mp4|ogg)$/i.test(f.name) || f.type.startsWith('audio/')) {
+          pending.push({ name: f.name, local: f });
+        } else {
+          try { pending.push(await upload(f)); }
+          catch (error) { toast(error.message, { error: true }); }
+        }
       }
-      pending.push(await r.json());
+    } finally {
+      fileIn.value = '';
+      picking = false;
+      renderTray();
     }
-    fileIn.value = '';
-    renderTray();
   };
   /* gh #17: auto-grow with the text, cap 160px then scroll internally */
   const grow = () => {
@@ -119,24 +144,58 @@ function drawChat(root) {
   const refreshSend = () => {
     /* gh #29: icon-only primary control - the name flips with the icon */
     const stopMode = !!state.busy[state.chatId] && !ta.value.trim()
-      && !pending.length;
+      && !pending.length && !recording.file;
+    send.disabled = uploading || picking || (recording.busy && !stopMode);
     send.textContent = stopMode ? '■' : '➤';
     send.classList.toggle('composer__stop', stopMode);
-    const lbl = stopMode ? 'Stop the running turn' : 'Send message';
+    const lbl = uploading ? 'Uploading audio' : stopMode ? 'Stop the running turn' : 'Send message';
     send.title = lbl;
     send.setAttribute('aria-label', lbl);
   };
   state.refreshSend = refreshSend;
-  const submit = () => {
+  const submit = async () => {
+    if (uploading || picking || recording.busy || !here()) return;
     const text = ta.value.trim();
-    if (!text && !pending.length) return;
+    const file = recording.file;
+    if (!text && !pending.length && !file) return;
+    const attachments = pending.slice();
+    if (file || pending.some(a => a.local)) {
+      uploading = panel.inert = tray.inert = ta.readOnly = clip.disabled = true;
+      mic.disabled = true;
+      const progress = el('div', 'recording__status', 'Uploading audio…');
+      progress.setAttribute('role', 'status');
+      cInner.prepend(progress);
+      refreshSend();
+      try {
+        for (const [i, a] of pending.entries()) {
+          if (!a.local) continue;
+          pending[i] = attachments[i] = await upload(a.local);
+          if (!here()) return;
+        }
+        if (file) {
+          if (recordedUpload?.file !== file) recordedUpload = { file, data: await upload(file) };
+          attachments.push(recordedUpload.data);
+        }
+        if (!here()) return;
+      } catch (error) {
+        if (here()) toast('Audio not sent. ' + error.message + ' Try Send again.', { error: true });
+        return;
+      } finally {
+        progress.remove();
+        uploading = panel.inert = tray.inert = ta.readOnly = clip.disabled = false;
+        mic.disabled = !panel.hidden;
+        renderTray();
+      }
+    }
     /* gh #74: never a silent no-op. With the socket down the message
        goes to the outbox: kept on this device, shown as waiting, and
        sent by itself, in order, when the connection returns. */
-    if (!sendFrame(text, pending.slice())) {
-      outboxAdd(state.chatId, text, pending.slice());
+    if (!sendFrame(text, attachments)) {
+      outboxAdd(chatId, text, attachments);
       reconnectNow();      /* the row says it is waiting; the line, the socket */
     }
+    recording.discard();
+    recordedUpload = null;
     ta.value = '';
     pending.length = 0;
     renderTray();
@@ -160,10 +219,10 @@ function drawChat(root) {
       });
     } else submit();
   };
-  box.append(clip, ta, send, fileIn);
+  box.append(clip, mic, ta, send, fileIn);
   ta.oninput = () => { grow(); refreshSend(); };
   refreshSend();
-  cInner.append(tray, box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'));
+  cInner.append(tray, panel, box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'));
   comp.appendChild(cInner);
   chat.append(scroll, pill, comp);
   root.textContent = '';

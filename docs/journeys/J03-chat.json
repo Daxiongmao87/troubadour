@@ -210,8 +210,8 @@
    "id": "J03-E11",
    "from": "J03-V02",
    "to": "J03-V08",
-   "trigger": "pick a file",
-   "expected_before_capture": "chip with name and remove control; upload errors toast the server message",
+   "trigger": "pick a file or record audio, stop, listen and send with or without a draft",
+   "expected_before_capture": "files have removable chips. Live waveform and timer become local playback with delete and re-record. Audio uploads only on Send. A failed upload keeps the draft for retry.",
    "oracle": [
     "structural",
     "pixel"
