@@ -196,6 +196,22 @@ async def project_decision(project_id: int, request: Request):
     return {"ok": True, "status": row["status"]}
 
 
+@router.post("/projects/{project_id}/routing")
+async def project_routing(project_id: int, request: Request):
+    from agentcore.loop_subagent import PROJECT_MODES
+    user = user_from_request(request)
+    if store.project_get_for(user["id"], project_id) is None:
+        return _err(404, "project not found")
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or body.get("mode") not in PROJECT_MODES:
+        return _err(400, "unknown project routing mode")
+    store.project_set(project_id, {"model_routing": body["mode"]})
+    return {"mode": body["mode"]}
+
+
 @router.post("/projects/{project_id}/stop")
 def project_stop(project_id: int, request: Request):
     """Stop a project; cancelled wins over any late verdict."""

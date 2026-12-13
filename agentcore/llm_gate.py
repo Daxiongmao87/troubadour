@@ -347,7 +347,21 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
             # its backoff. The holder itself is not held back.
             held = (not user) and _reservation_holds(k, call_id, limit)
             mine = (prio, call_id)
-            if not blocked and not nonpre and not full and not held and (limit <= 0 or _first_ready(k, mine)):
+            ready = not (blocked or nonpre or full or held) and (limit <= 0 or _first_ready(k, mine))
+            # Select and claim under the same condition lock. While both are
+            # busy, either endpoint releasing a slot wakes this ticket.
+            alternate = c.get("_overflow") if not user else None
+            if alternate and (not ready or (pause and _user_active(k))):
+                target = key(alternate["base_url"])
+                cap = (c.get("_llm_limits") or {}).get(target, 0)
+                if (target != k and (not cap or _inflight.get(target, 0) < cap)
+                        and not (pause and not cap and _user_active(target))
+                        and not (pause and cap == 1 and target in _non_preemptible)
+                        and not _reservation_holds(target, call_id, cap)
+                        and _first_ready(target, mine)):
+                    c.update(alternate)
+                    return call_id
+            if ready:
                 if isinstance(preempt_state, tuple):
                     # The cancel did release the slot: this endpoint can
                     # preempt after all.
@@ -442,6 +456,7 @@ def slot(c: dict):
                 call_id = reserved[0]
                 used_reservation = ((k, c.get("_chat_id")), reserved)
         ticket = _wait_for_turn(c, k, user, limit, pause, call_id)
+        k = key(c.get("base_url"))
         if ticket is not None:
             _waiters.pop(ticket, None)
         _inflight[k] = _inflight.get(k, 0) + 1

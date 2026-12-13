@@ -196,7 +196,7 @@ def settings_put(body: dict, request: Request):
                             "subagent_base_url", "subagent_api_key",
                             "subagent_model",
                             # who gets the model first; requests at once
-                            "user_first", "llm_concurrency",
+                            "user_first", "llm_concurrency", "project_routing",
                             "subagent_concurrency", "scrolling_headlines",
                             "scrolling_headlines_chars", "scrolling_headlines_days",
                             "show_feed_count",

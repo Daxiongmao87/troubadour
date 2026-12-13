@@ -438,6 +438,24 @@ guarantee that an external effect finished.
   workers. Queued workers keep their arrival order. With no limit, background
   requests on that endpoint pause through the chat turn and its grace period.
   A different endpoint is unaffected.
+- **Project model routing** applies to supervision turns. Set an account
+  default in *Sharing the model* or override it on an active project. The
+  next worker turn reads the override first. Automatic uses a configured
+  subagent and otherwise uses main. Schedules and housekeeping keep their
+  own endpoint policies.
+  - *Main only* waits for main. *Subagent only* reports errors without
+    using main. Configure a subagent before selecting a subagent-only or
+    fallback route.
+  - *Main with subagent overflow* checks capacity at each request. If main
+    is busy or reserved for chat and another endpoint is free, the worker
+    uses it. If both are full, it waits for a slot on either. The same URL
+    shares one capacity pool. Without a subagent this mode uses main.
+    The conversation, context window, compaction and output budget stay
+    with the turn. Set the context window to fit both models.
+  - *Subagent with main fallback* retries once on main on an eligible
+    connection error or client refusal before tools run. The switch is
+    visible in the transcript. Throttling and server errors keep the
+    existing background retry policy.
 - **The nightly review** distils interests from recent chats, writes Feed posts
   and tidies memory.
 - **Idle automatic chat naming (`server/chat_titles.py`):** an asynchronous

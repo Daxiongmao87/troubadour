@@ -227,12 +227,12 @@ class ProjectSupervisor:
             if p is None or p["status"] in ("cancelled", "done",
                                             "review", "stakeholder_review"):
                 return
-            # gh #99 (overlaps #80 cause 1): a worker turn runs on the
-            # subagent endpoint and never silently falls back to the
-            # interactive slot; a down subagent endpoint defers the
-            # check instead of spending main-chat capacity.
-            from agentcore.loop import subagent_cfg
-            cfg = subagent_cfg(self._cfg(uid), allow_main_fallback=False)
+            from agentcore.loop_subagent import project_cfg
+            try:
+                cfg = project_cfg(self._cfg(uid), p.get("model_routing"))
+            except ValueError as exc:
+                self._project_fail(p, str(exc))
+                return
             if not cfg["base_url"] or not cfg["model"]:
                 self._project_fail(p, "set the LLM base URL and model "
                                       "in Settings")

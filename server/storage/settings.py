@@ -7,6 +7,8 @@ through ``self``.
 
 import json
 
+from agentcore.loop_subagent import PROJECT_MODES
+
 from .base import (
     MAX_PROMPT,
     MAX_SETTING,
@@ -77,7 +79,7 @@ class SettingsMixin:
             "compact_chars, cross_chat_reads, agent_name, agent_avatar, greeted_at, "
             "context_window, context_window_detected, token_ratio, "
             "subagent_base_url, subagent_api_key, subagent_model, "
-            "user_first, llm_concurrency, subagent_concurrency, "
+            "user_first, llm_concurrency, subagent_concurrency, project_routing, "
             "feed_research_last, scrolling_headlines, scrolling_headlines_chars, "
             "scrolling_headlines_days, show_feed_count "
             "FROM settings "
@@ -166,6 +168,8 @@ class SettingsMixin:
                 "show_reasoning must be off, collapsed or expanded")
         if vals["vision"] not in ("off", "auto", "on"):
             raise StoreError("vision must be off, auto or on")
+        if vals["project_routing"] not in PROJECT_MODES:
+            raise StoreError("unknown project routing mode")
         if vals["user_first"] not in ("pause", "off"):
             raise StoreError("user_first must be pause or off")
         for count in ("llm_concurrency", "subagent_concurrency"):
@@ -278,7 +282,7 @@ class SettingsMixin:
                 "compact_chars = ?, cross_chat_reads = ?, "
                 "context_window = ?, subagent_base_url = ?, "
                 "subagent_api_key = ?, subagent_model = ?, "
-                "user_first = ?, llm_concurrency = ?, "
+                "project_routing = ?, user_first = ?, llm_concurrency = ?, "
                 "subagent_concurrency = ?, scrolling_headlines = ?, "
                 "scrolling_headlines_chars = ?, scrolling_headlines_days = ?, show_feed_count = ?, "
                 "agent_name = ?, agent_avatar = ? "
@@ -294,7 +298,7 @@ class SettingsMixin:
                  vals.get("subagent_base_url", ""),
                  vals.get("subagent_api_key", ""),
                  vals.get("subagent_model", ""),
-                 vals["user_first"], int(vals["llm_concurrency"]),
+                 vals["project_routing"], vals["user_first"], int(vals["llm_concurrency"]),
                  int(vals["subagent_concurrency"]), int(vals["scrolling_headlines"]),
                  int(vals["scrolling_headlines_chars"]), days,
                  1 if vals.get("show_feed_count", True) else 0,

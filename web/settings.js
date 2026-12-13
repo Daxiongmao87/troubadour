@@ -467,12 +467,19 @@ async function drawSettings(root) {
   const slim = mkNum('Requests at once: subagent model', s.subagent_concurrency,
     'The same for the subagent model. If it is the same address as the main '
     + 'model, the smaller number applies to both.');
+  const routing = projectRoutingSelect(s.project_routing, 'Automatic');
+  const field = el('label', 'field', 'Project model routing');
+  field.append(routing, el('div', 'field__hint',
+    'Automatic uses the subagent when configured, otherwise main. Overflow uses '
+    + 'the subagent when main is busy. Fallback retries on main after an eligible '
+    + 'subagent error. Change individual workers in Projects.'));
+  pri.appendChild(field);
   const psave = el('button', 'btn btn--primary btn--sm settings-save', 'Save');
   psave.onclick = async () => {
     const num = (i) => (i.value.trim() === '' ? 0 : Number(i.value));
     try {
       await api('/api/settings', { method: 'PUT', body: {
-        user_first: ufcb.checked ? 'pause' : 'off',
+        project_routing: routing.value, user_first: ufcb.checked ? 'pause' : 'off',
         llm_concurrency: num(lim), subagent_concurrency: num(slim) } });
       toast('saved');
     } catch (e) { toast(String(e.message || e), { error: true }); }

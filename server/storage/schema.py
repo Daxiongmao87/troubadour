@@ -682,6 +682,8 @@ class SchemaMixin:
             "ALTER TABLE chats ADD COLUMN internal INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE settings ADD COLUMN subagent_concurrency "
             "INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE settings ADD COLUMN project_routing TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE projects ADD COLUMN model_routing TEXT NOT NULL DEFAULT ''",
             # A project's worker is capped per stint and reports to the
             # manager (the chat that created it). A stint ending in a
             # done claim, a request for input or its cap parks the
