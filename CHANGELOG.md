@@ -293,7 +293,8 @@ fix bumps the patch.
 
 ### Contributor checks
 - **Pull request evidence (#182).** CI checks the issue links and evidence
-  block on edits and pushes. Minor.
+  block on edits and pushes. The hook installer adds conventional subject
+  checks for local commits. Minor.
 
 ### Documentation
 - Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard

@@ -55,11 +55,16 @@ def sections(body):
     return json.loads(blocks[0], object_pairs_hook=unique), "\n".join(prose)
 
 
+def conventional(title):
+    match = re.fullmatch(r"([a-z]+)(?:\([^()\r\n]+\))?!?: [^\s].*", title)
+    return match if match and match[1] in TYPES else None
+
+
 def validate(title, body):
     if not isinstance(title, str) or not isinstance(body, str):
         return False
-    match = re.fullmatch(r"([a-z]+)(?:\([^()\r\n]+\))?!?: [^\s].*", title)
-    if not match or match[1] not in TYPES:
+    match = conventional(title)
+    if not match:
         return False
     # Remove HTML comments without letting hidden links count.
     visible = []
@@ -95,9 +100,18 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--event", type=Path)
     source.add_argument("--body", type=Path)
+    source.add_argument("--commit-message", type=Path)
     parser.add_argument("--title")
     args = parser.parse_args()
     try:
+        if args.commit_message:
+            with args.commit_message.open(encoding="utf-8") as stream:
+                subject = next((line.rstrip("\r\n") for line in stream
+                                if line.strip() and not line.startswith("#")), "")
+            if not conventional(subject):
+                print("Expected a conventional subject such as fix(chat): restore focus")
+                return 1
+            return 0
         if args.event:
             pr = json.loads(args.event.read_text(encoding="utf-8"))["pull_request"]
             ok = validate(pr["title"], pr["body"])

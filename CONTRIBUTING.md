@@ -22,9 +22,15 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
 - **User journeys.** When changing a user-facing flow, check the
   [journey coverage backlog](docs/journeys/README.md#journey-coverage-backlog).
   Link its acceptance criteria to existing edges or extend the map where a
-  transition is missing. Install the local pre-commit hook with
+  transition is missing. Install the local Git hooks with
   `./scripts/install-hooks.sh` so file-size, JS syntax, documentation,
   secret-scan, and Playwright journey checks run before each commit.
+  The commit-msg hook checks the first subject against the same types
+  as PR evidence. Use `fix(chat): restore focus` or `feat(api)!: replace endpoint`.
+  Run the installer again to check existing wrappers. If a custom hook
+  differs, retain it and invoke the matching tracked check from that hook.
+  Linked worktrees share hooks and must contain the checker. Local checks
+  cannot enforce protection on the remote.
 - **UI changes are looked at.** Run the page at 1280 px and 375 px, light and
   dark, and look at the result. Screenshots are never committed (`shots/` is
   ignored).
