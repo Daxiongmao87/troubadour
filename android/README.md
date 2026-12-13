@@ -111,3 +111,9 @@ not encrypted. Android 8.0 or newer.
 | `../web/android.js`, `../web/updates.js`, `../web/sw.js` | conditional update indicators, install/promo modals, offline layer |
 
 The app has no library dependencies: plain Java against the Android SDK.
+
+J13-E28 sends a direct message over the chat socket while the app is in the
+background. The scripted model answers without tools. The test checks the
+notification API before repeating the announcement, then runs the Android job
+and checks that the lock screen text stays generic. J13-E29 taps that notification
+and checks focus on the closing message by its sequence and text.

@@ -6,21 +6,12 @@ real seam: this is one journey segment (``J13-E28``/``J13-E29``) with one
 subject, and everything it needs from the harness arrives explicitly in
 ``harness`` rather than through module globals it happens to can see.
 
-Why the notice is written through the production seam and not by the model:
-gh #70's whole claim is that a reply needs **no tool call and no proactive
-dial** to notify. Driving a turn through the scripted LLM would exercise the
-engine's turn machinery, which this segment is not about, and would tempt a
-reader into thinking a tool call is part of the path. So the rows are appended
-as the engine would have written them and then handed to
-``server.reply_surface.surface_reply`` -- the same function a finished turn
-calls -- against the same database the server is serving. E16 does exactly this
-with ``env.store.feed_add``.
-
-The turn is announced **twice** on purpose. That is the retry/reconnect case:
-idempotence is the property under test, and it is only visible if a second
-announcement of the same turn does not produce a second notification.
+Send through the real chat socket with a scripted text-only model. Check the
+notification API before replaying the announcement so a missing engine write
+cannot be hidden by the idempotence check.
 """
 
+import json
 import re
 import time
 
@@ -59,6 +50,43 @@ def run_job(adb, pkg: str, wait_s: int = 8) -> str:
     return log
 
 
+def send_reply(env, uid, chat_id):
+    from websockets.sync.client import connect
+
+    env.store.settings_put(uid, {"proactive": "off"})
+    env.reset_llm()
+    with env.session() as session:
+        url = env.base + "/api/notifications"
+        cursor = session.get(url, params={"since": 0}, timeout=10).json()["now"]
+
+        def notices():
+            result = session.get(url, params={"since": cursor}, timeout=10)
+            result.raise_for_status()
+            return [item for item in result.json()["items"]
+                    if item.get("chat_id") == chat_id and item["title"] == REPLY_TITLE]
+
+        headers = {"Cookie": "tb_session=" + session.cookies["tb_session"]}
+        with connect(f"ws://127.0.0.1:{env.port}/ws/chat/{chat_id}",
+                     additional_headers=headers) as ws:
+            ws.send(json.dumps({"type": "user_message", "text": "What is the capital of Peru?"}))
+            # Use the same wait as the WebView destination check.
+            deadline = time.monotonic() + 30
+            while not (items := notices()):
+                if time.monotonic() >= deadline:
+                    raise AssertionError("the engine did not publish a reply notice")
+                time.sleep(0.5)
+        events = env.store.events_after(chat_id, 0)
+        final = [event for event in events if event["type"] == "assistant_message"][-1]
+        assert final["payload"]["text"] == "Lima."
+        assert len(items) == 1 and items[0]["category"] == "chat_reply"
+        assert items[0]["target"] == f"chat/{chat_id}/{final['id']}"
+        assert items[0]["body"] == "Open Troubadour to read your reply."
+        from server.reply_surface import surface_reply
+        surface_reply(env.store, uid, chat_id)
+        assert notices() == items, "a second announcement changed the notice"
+        return final["seq"]
+
+
 def run(harness) -> None:
     """Walk J13-E28 (the notice arrives, once) and J13-E29 (it opens its chat).
 
@@ -68,19 +96,9 @@ def run(harness) -> None:
     """
     env, uid, edge = harness["env"], harness["uid"], harness["edge"]
     chat = env.store.chat_create(uid, "Reply on the phone")
-    env.store.events_append(chat["id"], "user_message",
-                            {"text": "what is the capital of Peru?"})
-    env.store.events_append(chat["id"], "assistant_message",
-                            {"text": "Lima."})
-    from server.reply_surface import surface_reply
-    row = surface_reply(env.store, uid, chat["id"])
-    surface_reply(env.store, uid, chat["id"])   # the same turn, announced twice
-    if row is None:
-        edge("E28", False, "surface_reply wrote no notice row")
-        edge("E29", False, "no notice to tap")
-        return
-    harness["adb"]("shell", "input", "keyevent", "3")     # app to background
+    harness["adb"]("shell", "input", "keyevent", "3")
     time.sleep(2)
+    seq = send_reply(env, uid, chat["id"])
     run_job(harness["adb"], harness["pkg"])
     titles = notif_titles(harness["adb"])
     dump = harness["adb"]("shell", "dumpsys", "notification", "--noredact")
@@ -101,9 +119,11 @@ def run(harness) -> None:
     # the deep link is chat/<id>/<event id>: the app must land on THIS chat
     landed = page.wait_for(
         "typeof state !== 'undefined' && state.view === 'chat'"
-        f" && state.chatId === {chat['id']}", 30)
+        f" && state.chatId === {chat['id']}"
+        f" && document.activeElement.dataset.eventSeq === '{seq}'"
+        " && document.activeElement.textContent.includes('Lima.')", 30)
     harness["shot"]("E29_reply_opened_chat")
     edge("E29", bool(landed),
-         f"tapped the reply notice; chat={chat['id']} on chat view={bool(landed)}")
+         f"tapped the reply notice; chat={chat['id']} reply={seq} focused={bool(landed)}")
     page.close()
     harness["adb"]("shell", "cmd", "statusbar", "collapse")

@@ -517,7 +517,7 @@
    "id": "J13-E28",
    "from": "J13-V06",
    "to": "J13-V11",
-   "trigger": "a direct reply completes while the app is in the background (gh #70: text-only, no tool call, proactive dial off)",
+   "trigger": "a message sent over the chat socket produces one engine reply in the notification API while the app is in the background (gh #70: text-only, no tool call, proactive dial off)",
    "expected_before_capture": "one notification titled 'Reply ready' with a generic body that omits the reply text; the same turn posted twice still shows one",
    "oracle": [
     "structural",
@@ -532,7 +532,7 @@
    "from": "J13-V11",
    "to": "J13-V12",
    "trigger": "tap the 'Reply ready' notification",
-   "expected_before_capture": "the app opens the addressed reply in that conversation",
+   "expected_before_capture": "the app focuses the exact closing assistant message in that conversation",
    "oracle": [
     "structural",
     "pixel"
