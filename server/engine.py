@@ -476,8 +476,8 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
                 # The turn carries the client projection {id,name,mime,
                 # size}; the storage fields come from the store itself.
                 row = self.store.attachment_get(att["id"])
-                if row is None:
-                    raise KeyError(f"attachment {att['id']} gone")
+                if row is None or row["user_id"] != user_id:
+                    raise KeyError("attachment not found")
                 data = self.store.attachment_abs_path(row).read_bytes()
                 q = shlex.quote(f"{WS}/uploads/{row['id']}-{row['name']}")
                 res = self.manager.run(
