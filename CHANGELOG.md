@@ -42,11 +42,11 @@ fix bumps the patch.
   ledger, and `scripts/check_docs.py` fails a limit-like setting with no ledger row
   (`tests/test_docs_gate.py`). Auto-title retries and manual watches no longer give up by default
   (`TROUBADOUR_AUTO_TITLE_MAX_FAILURES`, `TROUBADOUR_WATCH_TTL_S`). Minor.
-- The agent can list files posted in this chat and reopen a picture by ID
-  after it leaves the vision window, without asking for another upload (#196, #197).
 - **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
   image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
   instead of the agent having to paint the file onto the user's desktop and screenshot it.
+  The agent can also list files posted in this chat and reopen a picture by ID
+  after it leaves the vision window, without asking for another upload (#196, #197).
   The image shares the single slot the desktop frame already maintains, so three reads leave
   one `image_url` part; unreadable bytes and vision-off degrade loudly in-array and as a
   status row (`agentcore/loop.py`, `agentcore/tools.py`, `tests/test_fs_image_read.py`). Minor.
