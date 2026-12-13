@@ -95,7 +95,6 @@ fix bumps the patch.
   `tests/test_feed_signal.py` that a text-only reply and a watched chat earn
   nothing are replaced -- they were the defect. Minor: `GET /api/notifications`
   items now carry `ref_id`, and a new notification path exists.
-- CI checks release waiver changes for independent authorship and requires owner approval of the current revision when the waiver list changes (#201, #202). No version bump.
 - **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
   now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
   every code the signing directory has used (a clock set back, or two builds in one minute,
@@ -311,6 +310,7 @@ fix bumps the patch.
   interrupted turn at every restart. `tests/test_turn_tails.py` pins the class:
   every `return` in `run_turn` follows a terminal emit, and every `run_turn`
   call site writes an `error` row if it raises.
+- CI checks release waiver changes for independent authorship and requires owner approval of the current revision when the waiver list changes (#201, #202). No version bump.
 - **Secrets scan for this change (`#43`):** `security.yml` passes
   `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
   the two inert fixture-password findings left in this change's own commit
