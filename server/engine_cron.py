@@ -14,9 +14,13 @@ import threading
 import time
 
 from . import config
-from .notify_verdict import parse as _parse_notify
+from .notify_verdict import NOTE, parse as _parse_notify
 
 log = logging.getLogger("troubadour.engine")
+
+
+def _verification_note(run_id):
+    return f"\nScheduled verification run #{run_id}." + NOTE
 
 
 class EngineCronMixin:
@@ -63,9 +67,10 @@ class EngineCronMixin:
             self._finish_cron(uid, cron, run_id, "misconfigured")
             return chat_id
         try:
+            kwargs = {"note": _verification_note(run_id)} if phase == "recovery" else {}
             self.submit_user_message(uid, chat_id, prompt,
                                      source="engine",
-                                     label="Scheduled task")
+                                     label="Scheduled task", **kwargs)
         except Exception:  # noqa: BLE001 - gh #90: a submit that raises
             # must not leave the run row 'running' forever (no watcher
             # was started); the turn never ran, so this is a task error.
@@ -110,8 +115,17 @@ class EngineCronMixin:
             self._finish_cron(uid, cron, run_id, "error", unsafe)
             return
         from .nightly import _digest_text
-        verdict, text = _parse_notify(_digest_text(evs))
         if cron and cron.get("recovery") == "recovery":
+            # The sequence snapshot precedes submission. Ignore any earlier
+            # answer and reject a second turn sharing this channel.
+            starts = [i for i, e in enumerate(evs) if e["type"] == "user_message"]
+            text = ""
+            if len(starts) == 1:
+                start = starts[0]
+                origin = evs[start]["payload"]
+                if (origin.get("source") == "engine" and origin.get("label") == "Scheduled task"
+                        and origin.get("note") == _verification_note(run_id)):
+                    _, text = _parse_notify(_digest_text(evs[start + 1:]))
             # A manual Run now can also claim a pending verification.
             # Never let a model verdict override a recorded denial or failure.
             failed = any(
@@ -124,6 +138,7 @@ class EngineCronMixin:
             status = "ok" if verified else "error"
             self._finish_cron(uid, cron, run_id, status, unsafe and status == "error")
             return
+        verdict, text = _parse_notify(_digest_text(evs))
         self._finish_cron(uid, cron, run_id, "ok" if text else "silent")
         if not text:
             return

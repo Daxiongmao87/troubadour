@@ -23,6 +23,10 @@ events = []
 
 def submit(user, chat, text, **kw):
     turns.append((text, kw))
+    if events and events[0][0] == "stale":
+        s.events_append(chat, "assistant_message", {"text": "earlier [verified]"})
+        events.pop(0)
+    s.events_append(chat, "user_message", {"text": text.strip(), **kw})
     for kind, payload in events:
         s.events_append(chat, kind, payload)
 
@@ -148,3 +152,12 @@ for kind, payload in (("tool_result", {"ok": False}),
     run(cid, error)
     stopped = run(cid, (kind, payload), ok)
     check(f"{kind} failure overrides a claimed verification", not stopped["active"])
+
+for label, script in (
+        ("stale answer before silent recovery", [("stale", {})]),
+        ("second turn cannot verify this run", [("user_message", {"text": "different task"}), ok]),
+        ("final response supersedes earlier marker", [ok, ("assistant_message", {"text": "uncertain"})])):
+    cid = s.cron_add(uid, "check the current run", "60")
+    run(cid, error)
+    run(cid, error)
+    check(label, not run(cid, *script)["active"])
