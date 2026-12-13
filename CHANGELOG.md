@@ -169,8 +169,6 @@ fix bumps the patch.
   system browser while the app stays on the chat, with no file preview.
 
 ### Fixed
-- Chat now keeps explanations between tool calls through refresh and
-  reconnect. Copy on the final reply includes the earlier text (#188, #189).
 - **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
 - **An agent-driven name or avatar change now reaches every open surface
   (`#65`):** `identity_updated` was published only to the socket subscribed to
@@ -226,6 +224,8 @@ fix bumps the patch.
   It now reports the version in its package's `instance.json`, which the server
   stamps from `pyproject.toml`; `VERSION` is only the fallback for a checkout run
   (`tests/test_node_version.py`). Patch.
+- Chat now keeps explanations between tool calls through refresh and
+  reconnect. Copy on the final reply includes the earlier text (#188, #189).
 - **A desktop auto-frame no longer tells the model the user sees it (`#5`):**
   the harness caption on an auto-attached frame (`agentcore/loop.py`)
   claimed "the user sees this same frame in their UI" even when the frame
