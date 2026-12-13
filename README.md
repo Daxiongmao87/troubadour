@@ -99,6 +99,14 @@ network except the calls you configure.
 The model never runs in the sandbox: the agent loop lives in the server and
 sends tool calls into the container. See [docs/architecture.md](docs/architecture.md).
 
+### Card parser research
+
+The [OpenUI compatibility study](docs/spikes/openui/README.md) uses
+[@openuidev/lang-core 1.3.0](docs/spikes/openui/package.json).
+Run dependency checks in that directory against its
+[lockfile](docs/spikes/openui/package-lock.json). The Python server and
+shipped browser assets do not install or import this research package.
+
 ## Requirements
 
 - Linux with Docker (the sandbox container is not privileged).

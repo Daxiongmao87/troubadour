@@ -7,6 +7,15 @@ renderer for the web app and Android WebView. No production dependency or
 migration in this step. Preserve the [MIT notice](https://github.com/thesysdev/openui/blob/main/LICENSE)
 if distributing the package.
 
+## Dependency ownership
+
+This directory is the npm project that imports the parser. Its
+[manifest](package.json) and [lockfile](package-lock.json) own the exact
+versions. Configure npm dependency scans for `docs/spikes/openui`.
+A second pin in the server dependency list would describe a runtime
+dependency the server does not use. Revisit the build manifest when a
+production client imports the parser.
+
 ## What ships today
 
 - The model calls `card.emit`. In agentcore/tools.py this is a read tool.
