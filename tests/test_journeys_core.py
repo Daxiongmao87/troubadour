@@ -492,6 +492,9 @@ def j03_e06(ctx):
 def j03_e08(ctx):
     pg = ctx.page(); open_chat(ctx, pg, "think-chat")
     det = pg.locator("details.think")
+    # Transcript loading can outlast the navigation delay in open_chat.
+    # Wait for the row before checking uniqueness and its initial state.
+    det.first.wait_for(state="visible")
     ok = det.count() == 1 and det.first.get_attribute("open") is None
     txt = det.first.locator("summary").text_content()
     ctx.shot(pg)
