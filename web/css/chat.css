@@ -403,3 +403,14 @@ details.b__attach__text summary a.b__attach__dlbtn { margin-left: var(--s2); }
 .recording canvas, .recording audio { width: 100%; min-width: 0; }
 .recording__status { color: var(--muted); }
 .composer__ta { min-width: 0; }
+/* Core Safe Mode control stays reachable while a response streams. */
+.extension-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.composer__footer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; column-gap: var(--s3); }
+.composer__footer .composer__hint { margin: 0; }
+.extension-quick .extension-actions { justify-content: center; }
+@media (max-width: 600px) {
+  .composer__footer .composer__hint { display: none; }
+}
+.extension-status { color: var(--muted); font-size: var(--fs-sm); }
+.extension-status:empty { display: none; }
+.extension-actions button[hidden] { display: none; }

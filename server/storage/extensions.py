@@ -71,5 +71,5 @@ class ExtensionsMixin:
         self._conn.execute(
             "INSERT INTO extension_control(user_id, safe, generation) VALUES(?,?,1) "
             "ON CONFLICT(user_id) DO UPDATE SET safe=excluded.safe, generation=generation+1 "
-            "WHERE safe != excluded.safe", (user_id, int(enabled)))
+            "WHERE excluded.safe = 1 OR safe != excluded.safe", (user_id, int(enabled)))
         self._conn.commit()

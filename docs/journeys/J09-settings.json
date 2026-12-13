@@ -41,6 +41,20 @@
  ],
  "edges": [
   {
+   "id": "J09-E17",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "Open Manage in paused chat, then resume in Settings",
+   "expected_before_capture": "The Extensions section is visible and explicit resumption restores the pause action.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
    "id": "J09-E01",
    "from": "J09-V01",
    "to": "J09-V03",

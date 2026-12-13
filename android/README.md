@@ -126,6 +126,7 @@ not encrypted. Android 8.0 or newer.
 | `../scripts/build_android.sh` | build, sign, publish |
 | `../scripts/android_stamp.py` | writes `assets/instance.json` |
 | `../server/android.py` | `/api/notifications`, `/api/android`, `/android/troubadour.apk` |
+| `../web/extension-safety.js` | account Safe Mode in chat and Settings. ApiCache skips extension status |
 | `../web/android.js`, `../web/updates.js`, `../web/sw.js` | conditional update indicators, install/promo modals, offline layer |
 
 The app has no library dependencies: plain Java against the Android SDK.

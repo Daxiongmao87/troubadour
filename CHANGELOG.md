@@ -9,6 +9,8 @@ fix bumps the patch.
   recordings with one and two workers. Documentation only. No version bump.
 ### Extension development
 
+- **Extension Safe Mode (#169).** Pause from chat and resume in Settings
+  across the account, including in the Android web interface. Minor.
 - **Package SDK (#170).** Validate text packages and keep immutable versions
   per account. No execution or activation. Minor.
 - **Isolated extension tests (#169, #170).** Verify approved account tools

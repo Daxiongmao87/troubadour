@@ -22,7 +22,7 @@ const STATIC_WAIT_MS = 3000;
 const DATA_WAIT_MS = 4000;
 const PASS_THROUGH = ['/ws/', '/desktop', '/websockify', '/uploads',
   '/artifacts', '/android/', '/api/notifications', '/api/attachments/',
-  '/api/files/', '/api/system/updates'];
+  '/api/extensions/', '/api/files/', '/api/system/updates'];
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));

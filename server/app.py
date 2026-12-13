@@ -14,6 +14,7 @@ from .account_routes import router as account_router
 from .android import router as android_router
 from .audio_routes import router as audio_router
 from .card_routes import router as card_router
+from .extension_routes import router as extension_router
 from .desktop import api_router as desktop_api_router, proxy_ws, router as desktop_router
 from .feed_routes import router as feed_router
 from .file_preview import router as files_router
@@ -91,6 +92,7 @@ def create_app() -> FastAPI:
     app.include_router(project_router)
     app.include_router(desktop_api_router)
     app.include_router(desktop_router)
+    app.include_router(extension_router)
     app.include_router(android_router)
     app.include_router(audio_router)
     app.include_router(card_router)

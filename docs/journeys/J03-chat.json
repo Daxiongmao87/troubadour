@@ -64,6 +64,20 @@
  ],
  "edges": [
   {
+   "id": "J03-E28",
+   "from": "J03-V01",
+   "to": "J03-V01",
+   "trigger": "Use the keyboard to pause extensions with a draft in chat",
+   "expected_before_capture": "The draft stays intact and the paused status persists after reload.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
    "id": "J03-E01",
    "from": "J03-V01",
    "to": "J03-V02",

@@ -91,6 +91,19 @@ request. A server started with `TROUBADOUR_EXTENSIONS_DISABLED=1` refuses
 resumption. Removing this override requires a restart. Account suspension
 survives that restart.
 
+## Account recovery
+
+Use **Pause extensions** below the chat box or in **Settings → Extensions**.
+The switch belongs to the application. It works without a model response.
+Use **Check progress** if a worker is still stopping. A network error leaves
+the status unknown. Reconnect and retry before assuming suspension succeeded.
+Choose **Manage** from paused chat to reach Settings. **Resume extensions**
+requires a fresh status and cannot override an administrator.
+
+This release has no live extension schemas or contributed controls to
+withdraw. The interface never grants execution rights. Previous chat
+messages stay visible. The dispatcher discards any late result.
+
 ## Verify with Docker
 
 Use a disposable host with Linux cgroup v2 and a trusted local image

@@ -401,6 +401,11 @@ in an explicit integration test. Chat activation is unavailable. Set
 `TROUBADOUR_EXTENSIONS_DISABLED=1` before starting the server to block
 package imports and the extension dispatcher.
 
+Choose **Pause extensions** under the chat box to enter Safe Mode on
+all devices for this account. Choose **Manage** and then **Resume
+extensions** in Settings to leave it. Administrator suspension takes
+priority. Pausing preserves chats and cannot reverse completed actions.
+
 ## License
 
 [MIT](LICENSE).
