@@ -918,14 +918,19 @@ def main() -> int:
         raise RuntimeError("boom")
 
     gate_mod.report = explode
+    os.environ["GITHUB_ACTIONS"] = "true"
     try:
         code, out, summary = verdict(green_api())
     finally:
         gate_mod.report = real_report
+        os.environ.pop("GITHUB_ACTIONS")
     check("a failure between the read and the report refuses in every channel - "
           "log, annotation and summary - instead of dying on a bare traceback "
           "with an empty summary",
-          code == 2 and "THE GATE FAILED" in out and "RuntimeError: boom" in out
+          code == 2 and "THE GATE FAILED: before it reached a verdict" in out
+          and "::error::the gate failed before it reached a verdict" in out
+          and "**the gate failed** before it reached a verdict" in summary
+          and "RuntimeError: boom" in out
           and "Release gate failure" in summary,
           (code, out.strip()[-200:], summary[:150]))
 

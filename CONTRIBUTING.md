@@ -217,6 +217,11 @@ version by the normal recipe above - bump `pyproject.toml`, rename *Unreleased* 
 changelog section onto the tag that can actually publish. The refused tag stays unpublished;
 nothing about the abandoned release needs undoing beyond that.
 
+Exit 2 means the gate could not judge the commit. Look for **bad input**
+under **Release gate input** for a configuration error, or **the gate failed**
+under **Release gate failure** for an internal error. Correct the named input
+or the gate itself before retrying. Neither result permits publication.
+
 Not every refusal is a refusal of reality. In the job summary, read the `- **blocked**` rows
 after `Refused:` - the rows above them can read `- ok`, `- accepted`, `- waived` or
 `- unfinished`, and those are not refusals - a row carrying `(not waited on ...)` was never read
