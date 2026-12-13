@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - .github/workflows/native-panel.yml
+      - tests/desktop/**
+      - nodes/troubadour_node/x11.py
+      - nodes/troubadour_node/wayland.py
+      - nodes/troubadour_node/panel.py
       - nodes/troubadour_node/attended.py
       - nodes/troubadour_node/windows.py
       - nodes/troubadour_node/macos.py
@@ -40,3 +44,22 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install pyobjc-framework-ScreenCaptureKit pyobjc-framework-ApplicationServices
       - run: python tests/test_attended_mac.py
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Ubuntu desktop libraries and Python bindings
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-gi python3-venv python3-tk xauth xvfb \
+            gir1.2-xdp-1.0 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/desktop"
+          "$RUNNER_TEMP/desktop/bin/python" -m pip install -r requirements.txt mss==10.2.0 python-xlib==0.33
+      - name: Exercise private X11 display and simulated Wayland grant
+        run: |
+          source "$RUNNER_TEMP/desktop/bin/activate"
+          xvfb-run -a python tests/desktop/test_node_panel.py
+          python tests/desktop/test_wayland.py
+          python tests/desktop/test_attended_x11.py
