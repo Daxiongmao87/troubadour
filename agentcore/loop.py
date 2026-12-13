@@ -14,7 +14,7 @@ import shlex
 import tempfile
 import time
 
-from . import account_settings, budgets, cards, client, llm_gate, prompts, skills as skills_mod, tools, vision
+from . import account_settings, budgets, cards, chat_images, client, llm_gate, prompts, skills as skills_mod, tools, vision
 from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _ratio, _request_chars, _RECALIBRATE, _RETRY_SLACK,
                       _window)
@@ -225,8 +225,8 @@ def _attach_turn_images(messages, head, turns, store, emit) -> None:
                 dbrow = store.attachment_get(r.get("id"))
                 if dbrow is None:
                     continue
-                urls.append(vision.data_url(
-                    store.attachment_abs_path(dbrow)))
+                urls.append(chat_images.Photo(r.get("id"), vision.data_url(
+                    store.attachment_abs_path(dbrow))))
             except Exception:
                 emit("status", {"text": f"attachment {r.get('name')} "
                                         "could not be encoded for vision "
@@ -237,8 +237,7 @@ def _attach_turn_images(messages, head, turns, store, emit) -> None:
         orig = messages[at].get("content")
         parts = [{"type": "text", "text": orig if isinstance(orig, str)
                   else ""}]
-        parts += [{"type": "image_url", "image_url": {"url": u}}
-                  for u in urls]
+        parts.extend(urls)
         messages[at] = {"role": "user", "content": parts}
 
 
@@ -765,6 +764,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                                          if c["name"] == cards.NAME
                                                          else c["arguments"])}}
                              for c in calls]})
+        recovered = None
         for index, c in enumerate(calls):
             name = c["name"]
             block_id = blocks.id(index)
@@ -832,6 +832,14 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # sees the failure and the log replays well-formed.
                 if decision == "deny":
                     ok, out = False, "user denied"
+                elif name in ("chat.attachments", "chat.show_attachment"):
+                    local = dict(cfg, _messages=messages, _can_see=_vision_mode(cfg) != "off")
+                    ok, out = tools.execute(user_id, name, args, store, sandbox, local, chat_id)
+                    if name == "chat.show_attachment":
+                        if ok:
+                            recovered = (local.pop("_recovered"), shot_idx)
+                        else:
+                            emit("status", {"text": out})
                 elif fresh:
                     secret = decision["secret"] if isinstance(decision, dict) else None
                     try:
@@ -942,6 +950,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                         "[harness note] fs.read_image attached no image: "
                         f"{reason}. Do not claim to see it.")})
                     emit("status", {"text": f"image not attached — {reason}"})
+        # A later successful desktop capture or file read wins the same slot.
+        if recovered is not None and recovered[1] == shot_idx:
+            shot_idx = chat_images.attach(messages, recovered[0], shot_idx)
         if diag.finish_reason == "length" and diag.incomplete_tool_count > 0:
             if req_max_tokens is not None and not budget_lifted:
                 lift = budgets.plan_empty_length_recovery(

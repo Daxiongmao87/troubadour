@@ -69,6 +69,22 @@ class FilesMixin:
             self._conn.commit()
             return self.attachment_get(cur.lastrowid)
 
+    def chat_attachments(self, user_id, chat_id):
+        """Only posted files belong to a conversation. Uploads can still be drafts."""
+        rows = self._conn.execute("""
+            SELECT a.id, a.name, a.mime, a.size, a.created_at
+              FROM attachments a
+             WHERE a.user_id = ? AND a.id IN (
+                SELECT json_extract(item.value, '$.id')
+                  FROM events e JOIN chats c ON c.id = e.chat_id,
+                       json_each(e.payload, '$.attachments') item
+                 WHERE c.user_id = ? AND c.id = ?
+                   AND e.type IN ('user_message', 'assistant_message', 'attachment')
+             )
+             ORDER BY a.id
+        """, (user_id, user_id, chat_id))
+        return [dict(row) for row in rows]
+
     def attachment_get(self, attachment_id):
         """Return the attachment row dict for ``attachment_id``, or None."""
         row = self._conn.execute(

@@ -29,6 +29,8 @@ fix bumps the patch.
   (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
 
 ### Added
+- The agent can list files posted in this chat and reopen a picture by ID
+  after it leaves the vision window, without asking for another upload (#196, #197).
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
   that changes the release path, and by hand, building and verifying the release files from that
   commit without tagging or publishing, with read-only access, and keeping them as a workflow

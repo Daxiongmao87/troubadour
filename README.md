@@ -42,7 +42,7 @@ network except the calls you configure.
   interactive declarative chat cards (forms, inputs, selects, choices,
   checkboxes, buttons, charts, tables, and saved templates with server-validated
   submission and replay preservation), image attachments (downscaled before they
-  reach the model), and replay-exact resume after a reload or a dropped
+  reach the model and available to reopen later in the same chat), and replay-exact resume after a reload or a dropped
   connection.
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`).** Connect
   your own Windows, macOS, and Linux machines from **Settings → Nodes** without

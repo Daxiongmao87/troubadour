@@ -406,6 +406,19 @@
    "personas": [
     "P1"
    ]
+  },
+  {
+   "id": "J03-E25",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "ask about a picture from an earlier turn outside the vision window",
+   "expected_before_capture": "the agent lists posted attachments and reopens the matching picture without a new upload; the answer matches its pixels or a status explains why the picture could not be read",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
   }
  ]
 }
