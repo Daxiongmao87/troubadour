@@ -1,0 +1,44 @@
+name: OpenUI
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/openui.yml
+      - docs/spikes/openui/**
+      - agentcore/cards.py
+      - agentcore/streaming.py
+      - web/cards.schema.json
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/openui.yml
+      - docs/spikes/openui/**
+      - agentcore/cards.py
+      - agentcore/streaming.py
+      - web/cards.schema.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    name: OpenUI parser contract
+    runs-on: ubuntu-24.04
+    env:
+      OPENUI_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install server dependencies for replay fixtures
+        if: hashFiles('docs/spikes/openui/replay.py') != ''
+        run: python3 -m pip install -r requirements.txt
+      - name: Check the locked parser and its fixtures
+        working-directory: docs/spikes/openui
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test --ignore-scripts

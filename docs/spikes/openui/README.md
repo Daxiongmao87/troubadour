@@ -61,13 +61,14 @@ motion preferences and stable focus before enabling interactions. Only consider
 retiring the existing emission tool for new responses after parity tests pass.
 No parser result by itself grants permission to act.
 
-Run from this directory with Node and npm. Ignore lifecycle scripts to skip
+The OpenUI workflow runs the parser contract on relevant pull requests
+and main pushes. Run from this directory with Node and npm. Ignore lifecycle scripts to skip
 installation telemetry. The lockfile pins Zod and the core package. The optional
 MCP peer is unused.
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
-OPENUI_TELEMETRY_DISABLED=1 node check.mjs
+OPENUI_TELEMETRY_DISABLED=1 npm test --ignore-scripts
 ```
 
 With Node 18.19.1, all 126 two-chunk splits of the three samples produced the
