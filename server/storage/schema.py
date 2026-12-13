@@ -7,7 +7,6 @@ through ``self``.
 
 import sqlite3
 
-from .extensions import EXTENSION_SCHEMA
 from .base import (
     ANCHOR_TITLE,
     OUT_OF_TURN_EVENT_TYPES,
@@ -15,6 +14,7 @@ from .base import (
     _FEED_SCHEMA,
     _rolls_back,
 )
+from .extensions import EXTENSION_SCHEMA
 
 
 class SchemaMixin:
