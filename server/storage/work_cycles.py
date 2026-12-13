@@ -258,6 +258,7 @@ class WorkCyclesMixin:
                 raise StoreError(f"todo {td['key']!r} has invalid dependencies: {bad}")
         self._assert_acyclic(parsed_todos)
 
+    @_rolls_back
     def _insert_task(self, pid, cycle_id, td, init_state, now, revision):
         tcur = self._conn.execute(
             "INSERT INTO project_todos (project_id, cycle_id, key, title, assignment, "
