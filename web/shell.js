@@ -443,7 +443,9 @@ function acknowledgeVisibleChat() {
   api(`/api/chats/${chatId}/read?through=${through}`, { method: 'POST' }).catch(() => {
     if (chatReadThrough.get(inner) === through) chatReadThrough.delete(inner);
   });
-  if (through < maxSeq(chatId)) return;
+  // A newer status or frame does not count as unread. Preserve the badge
+  // for actual agent output below the viewport or awaiting render.
+  if (state.events.some(ev => ev.chat_id === chatId && ev.seq > through && countsAsUnread(ev))) return;
   const target = state.chats.find((x) => x.id === chatId);
   if (target) target.unread = false;
   const row = document.querySelector(`.thread[data-chat-id="${chatId}"]`);

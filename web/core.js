@@ -499,6 +499,13 @@ function disconnectWs() {
   if (state.ws) { state.ws.onclose = null; state.ws.close(); state.ws = null; }
 }
 
+/* Match chats_list in server/storage/chats.py. */
+function countsAsUnread(ev) {
+  return ['assistant_message', 'card', 'notice', 'assistant_partial']
+    .includes(ev.type)
+    || (ev.type === 'attachment' && (ev.payload || {}).kind !== 'frame');
+}
+
 /* Newest stored seq this tab holds for a chat: a reconnect asks only
    for what came after it instead of replaying the whole transcript. */
 function maxSeq(chatId) {
@@ -767,10 +774,7 @@ function handleEvent(ev) {
   if (!handleEvent.pause && ev.chat_id === state.chatId
       && state.view === 'chat') {
     appendEvent(ev);
-    const agentOut = ['assistant_message', 'card', 'notice', 'assistant_partial']
-      .includes(ev.type)
-      || (ev.type === 'attachment' && (ev.payload || {}).kind !== 'frame');
-    if (agentOut && !document.hidden && typeof markChatRead === 'function') {
+    if (countsAsUnread(ev) && !document.hidden && typeof markChatRead === 'function') {
       markChatRead(ev.chat_id);
     }
   }

@@ -67,6 +67,20 @@ def main():
                 page.evaluate("awake = true; document.dispatchEvent(new Event('visibilitychange'))")
             assert not pending()
             print("PASS visibility alone acknowledges an already focused rendered reply")
+            visible = reply("visible reply")
+            status = s.events_append(chat, "status", {"text": "done"})
+            with page.expect_response(lambda r: r.url == read + "?through=" + str(visible["seq"]) and r.ok):
+                page.evaluate("""([reply, status]) => {
+                    state.chats.find(c => c.id === state.chatId).unread = true;
+                    handleEvent(reply);
+                    handleEvent(status);
+                    document.querySelector('[data-event-seq="' + status.seq + '"]').hidden = true;
+                    document.querySelector('[data-event-seq="' + status.seq + '"]').style.display = 'none';
+                }""", [visible, status])
+            assert page.evaluate("maxSeq(state.chatId)") == status["seq"]
+            assert not page.evaluate("state.chats.find(c => c.id === state.chatId).unread")
+            assert not pending()
+            print("PASS a later status in memory does not keep the visible reply badge lit")
             third = reply("third reply")
             fourth = reply("fourth reply")
             with page.expect_response(lambda r: r.url == read + "?through=" + str(fourth["seq"]) and r.ok):
@@ -83,13 +97,18 @@ def main():
                 document.querySelector('.content').scrollTop = 0;
             }""")
             offscreen = reply("below the fold")
-            page.evaluate("ev => handleEvent(ev)", offscreen)
+            page.evaluate("""ev => {
+                state.chats.find(c => c.id === state.chatId).unread = true;
+                handleEvent(ev);
+            }""", offscreen)
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             assert pending() == [offscreen["id"]]
+            assert page.evaluate("state.chats.find(c => c.id === state.chatId).unread")
             print("PASS an off-screen reply remains unread")
             with page.expect_response(lambda r: r.url == read + "?through=" + str(offscreen["seq"]) and r.ok):
                 page.evaluate("document.querySelector('.content').scrollTop = document.querySelector('.content').scrollHeight")
             assert not pending()
+            assert not page.evaluate("state.chats.find(c => c.id === state.chatId).unread")
             print("PASS scrolling to the new reply acknowledges it")
             browser.close()
     finally:
