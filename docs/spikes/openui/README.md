@@ -137,6 +137,11 @@ account, stored original message, current button and user consent on the
 server. No inline message can claim a legacy card action sequence.
 
 Reuse the current card budgets from agentcore/cards.py and web/cards.schema.json:
-100,000 UTF-8 bytes before parsing, 48 constructors, 24 nested delimiters,
-120 plotted points and the corresponding field and collection bounds. The
+100,000 UTF-8 source bytes before parsing, 48 components below the root,
+and 24 nested delimiters. Delimiters measure source complexity, while v1
+checks serialized data. Chart accepts up to 5,000 numeric values in the
+schema range. The existing v1 renderer samples 120 plotted points. This
+prototype preserves all values. Link labels use 160 characters. Text
+counts Unicode code points. List and Diagram use checklist items, and
+project, task and agent status fields use the stat label and value. The
 registry rejects over-budget input as a whole. History stays untouched.
