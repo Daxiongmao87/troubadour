@@ -7,19 +7,25 @@ PROBE = r"""(async () => {
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   let seq = state.events.reduce((n, row) => Math.max(n, row.seq), 0);
   function append(type, payload) {
-    const event = {type, payload, seq: ++seq, chat_id: state.chatId, ts: Date.now()/1000};
+    const event = {type, payload, seq: ++seq, chat_id: state.chatId, created_at: Date.now()/1000};
     state.events.push(event);
     appendEvent(event);
   }
   append('user_message', {text: 'Earlier messages\n\n'.repeat(90)});
+  await frame();
+  await frame();
   sc.scrollTop = 0;
   await frame();
   const start = sc.scrollTop;
+  const away = !atBottom(sc);
   append('assistant_progress', {text:'**First**', block_id:'first'});
   append('tool_call', {name:'chat.list', arguments:'{}', id:'a'});
   append('tool_result', {name:'chat.list', output:'ok', ok:true, id:'a'});
   await frame();
-  const held = sc.scrollTop === start && !document.querySelector('.newmsg').hidden;
+  const after = sc.scrollTop;
+  const pill = !document.querySelector('.newmsg').hidden;
+  const held = away && start === 0 && after === start && pill;
+  if (!held) throw Error(JSON.stringify({start, after, away, pill, connected: sc.isConnected}));
   sc.scrollTop = sc.scrollHeight;
   append('assistant_progress', {text:'Second', block_id:'second'});
   append('tool_call', {name:'chat.list', arguments:'{}', id:'b'});
@@ -43,8 +49,7 @@ PROBE = r"""(async () => {
 def walk(signed_in, edge, shot):
     page = signed_in()
     try:
-        page.evaluate("nav('chat')")
-        assert page.wait_for("!!document.querySelector('.chat__inner') && !filling", 30)
+        assert page.wait_for("state.view === 'chat' && state.chatId && !!document.querySelector('.chat__inner') && !filling", 30)
         result = page.evaluate(PROBE)
         shot("E30_prose")
         edge("E30", len(result) == 4 and all(result.values()), str(result))
