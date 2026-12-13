@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -35,6 +36,8 @@ def run(tmp):
     from server.deps import store
     from server import node_packages
 
+    announced = threading.Event()
+
     async def fixture(scope, receive, send):
         # Trust only the transport peer. Never expose the test account or
         # enrollment API to other machines, even behind a forwarding proxy.
@@ -48,6 +51,20 @@ def run(tmp):
         if scope['type'] == 'websocket':
             from server.deps import node_broker
             node_broker.bind_loop(asyncio.get_running_loop())
+            # Welcome precedes hello. Wait for the route to store the live
+            # capabilities and ask for the next frame.
+            saw_hello = False
+
+            async def observe():
+                nonlocal saw_hello
+                if saw_hello:
+                    announced.set()
+                message = await receive()
+                if message.get("text"):
+                    saw_hello = json.loads(message["text"]).get("type") == "hello"
+                return message
+
+            return await app(scope, observe, send)
         await app(scope, receive, send)
 
     server = uvicorn.Server(uvicorn.Config(
@@ -123,6 +140,7 @@ def run(tmp):
         client = threading.Thread(target=daemon.run_once, daemon=True)
         client.start()
         assert daemon.connected_event.wait(10)
+        assert announced.wait(daemon.heartbeat_s)
         caps = store.node_get(uid, nid)["capabilities"]
         assert caps["desktop_control"], caps
         display, = caps["displays"]

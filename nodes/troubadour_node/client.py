@@ -130,7 +130,7 @@ class NodeDaemon:
                 "os": os_name,
                 "arch": arch,
                 "version": self.version,
-                "capabilities": self.capabilities(),
+                "capabilities": detect_capabilities(),
             },
             tls_verify=self.tls_verify,
         )
