@@ -14,10 +14,11 @@ import shlex
 import tempfile
 import time
 
-from . import account_settings, budgets, cards, chat_images, client, llm_gate, prompts, skills as skills_mod, tools, vision
+from . import account_settings, budgets, cards, client, llm_gate, prompts, skills as skills_mod, tools, vision
 from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _ratio, _request_chars, _RECALIBRATE, _RETRY_SLACK,
                       _window)
+from . import chat_images
 from .fit import _fit, _FIT_STATUS
 from .fold import _is_image, _maybe_compact, _replay
 from .loop_subagent import _fallback_eligible, subagent_cfg  # noqa: F401 - re-exported: server code imports subagent_cfg from agentcore.loop
@@ -832,14 +833,6 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # sees the failure and the log replays well-formed.
                 if decision == "deny":
                     ok, out = False, "user denied"
-                elif name in ("chat.attachments", "chat.show_attachment"):
-                    local = dict(cfg, _messages=messages, _can_see=_vision_mode(cfg) != "off")
-                    ok, out = tools.execute(user_id, name, args, store, sandbox, local, chat_id)
-                    if name == "chat.show_attachment":
-                        if ok:
-                            recovered = (local.pop("_recovered"), shot_idx)
-                        else:
-                            emit("status", {"text": out})
                 elif fresh:
                     secret = decision["secret"] if isinstance(decision, dict) else None
                     try:
@@ -851,6 +844,14 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     finally:
                         secret = None
                         decision = None
+                elif name in ("chat.attachments", "chat.show_attachment"):
+                    local = dict(cfg, _messages=messages, _can_see=_vision_mode(cfg) != "off")
+                    ok, out = tools.execute(user_id, name, args, store, sandbox, local, chat_id)
+                    if name == "chat.show_attachment":
+                        if ok:
+                            recovered = (local.pop("_recovered"), shot_idx)
+                        else:
+                            emit("status", {"text": out})
                 else:
                     ok, out = tools.execute(user_id, name, args,
                                             store, sandbox, cfg,
