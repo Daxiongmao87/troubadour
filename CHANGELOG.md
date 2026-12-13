@@ -224,6 +224,9 @@ fix bumps the patch.
   It now reports the version in its package's `instance.json`, which the server
   stamps from `pyproject.toml`; `VERSION` is only the fallback for a checkout run
   (`tests/test_node_version.py`). Patch.
+- **Sandbox desktop sign-in (#158).** The viewer now answers the packaged
+  noVNC password dialog when it opens. A late response is discarded after
+  changing sessions or leaving the viewer. Patch.
 - **A desktop auto-frame no longer tells the model the user sees it (`#5`):**
   the harness caption on an auto-attached frame (`agentcore/loop.py`)
   claimed "the user sees this same frame in their UI" even when the frame
