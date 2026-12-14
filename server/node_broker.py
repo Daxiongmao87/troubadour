@@ -519,9 +519,16 @@ class NodeBroker:
             while True:
                 if cancel_event is not None and cancel_event.is_set():
                     kind, detail = self._abandon(node_id, ws, req_id)
-                    raise NodeError(f"remote node operation {method!r} cancelled; {detail}")
+                    if kind == "completed":
+                        why = "the node reported the command had already finished"
+                    elif kind == "reported":
+                        why = f"the node reported: {detail}"
+                    else:
+                        why = ("the node did not answer the cancel, so the remote command "
+                               "may still be running on it")
+                    raise NodeError(f"remote node operation {method!r} cancelled; {why}")
                 rem = deadline - time.monotonic()
-                if rem is not None and rem <= 0:
+                if rem <= 0:
                     waited = time.monotonic() - started
                     kind, detail = self._abandon(node_id, ws, req_id)
                     if kind == "completed":
