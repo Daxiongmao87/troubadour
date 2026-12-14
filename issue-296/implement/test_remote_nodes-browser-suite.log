@@ -1,0 +1,71 @@
+2026-12-14 22:09:42,803 ERROR troubadour.engine: warm start failed for user 1
+Traceback (most recent call last):
+  File "/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-296/server/engine.py", line 903, in warm_start
+    self.manager.ensure(uid)
+  File "/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-296/sandboxctl/manager.py", line 257, in ensure
+    self._check_disk()
+  File "/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-296/sandboxctl/manager.py", line 553, in _check_disk
+    raise SandboxError(
+sandboxctl.manager.SandboxError: refusing to create sandbox: /dev/shm/tbrun/test_remote_nodes-sand has 0 GB free, needs at least 1 GB
+2026-12-14 22:09:42,807 ERROR troubadour.engine: warm start failed for user 2
+Traceback (most recent call last):
+  File "/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-296/server/engine.py", line 903, in warm_start
+    self.manager.ensure(uid)
+  File "/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-296/sandboxctl/manager.py", line 257, in ensure
+    self._check_disk()
+  File "/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-296/sandboxctl/manager.py", line 553, in _check_disk
+    raise SandboxError(
+sandboxctl.manager.SandboxError: refusing to create sandbox: /dev/shm/tbrun/test_remote_nodes-sand has 0 GB free, needs at least 1 GB
+2026-12-14 22:09:42,808 ERROR troubadour.engine: warm start failed for user 3
+Traceback (most recent call last):
+  File "/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-296/server/engine.py", line 903, in warm_start
+    self.manager.ensure(uid)
+  File "/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-296/sandboxctl/manager.py", line 257, in ensure
+    self._check_disk()
+  File "/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-296/sandboxctl/manager.py", line 553, in _check_disk
+    raise SandboxError(
+sandboxctl.manager.SandboxError: refusing to create sandbox: /dev/shm/tbrun/test_remote_nodes-sand has 0 GB free, needs at least 1 GB
+PASS #80 node-side handler fails closed on unauthorized fs.read 
+PASS #80 node-side handler fails closed on unauthorized fs.write 
+PASS #80 node-side handler fails closed on unauthorized shell 
+PASS #80 node-side handler fails closed on unauthorized file.upload 
+PASS #80 node-side handler blocks path traversal outside allowed_paths 
+PASS #80 OS service templates generated for Linux systemd, macOS launchd, Windows task 
+PASS #80 service install and uninstall round-trip cleanly 
+PASS #80 exclusive desktop lease blocks concurrent second holder 
+PASS #80 local user interrupt preempts reservations & leases immediately 
+PASS #80 targeting unknown remote node fails explicitly without substituting sandbox 
+PASS #80 package linux-x86_64 embeds canonical endpoint, signature, launcher & ZERO secrets sig=c476483362f3
+PASS #80 package macos-arm64 embeds canonical endpoint, signature, launcher & ZERO secrets sig=27cdde6ee8b5
+PASS #80 package windows-x86_64 embeds canonical endpoint, signature, launcher & ZERO secrets sig=4e350d91ae65
+PASS #80 enroll/poll stays pending before browser approval {'status': 'pending', 'expires_at': 1797286702}
+PASS #80 /#enroll=<code> deep link opens Settings -> Nodes with code prefilled got='VAT4-QX3Z' want='VAT4-QX3Z'
+PASS #80 enroll/poll issues revocable device token once and rejects replay with 410 c1=200 c2=410
+PASS #80 keystore stores device credential with 0600 permissions (no user password) mode=0o600
+PASS #80 real NodeDaemon connects over outbound /ws/nodes 
+PASS #80 node appears online for owner and is strictly isolated from other accounts mine=online other=404
+PASS #80 UI displays explicit warning when Unrestricted shell is enabled 
+PASS #80 mobile dark Settings -> Nodes renders cleanly with zero overflow 
+PASS #80 owner can disconnect active node session 
+PASS #80 disconnected node automatically reconnects with backoff without re-login 
+PASS #80 restarted node daemon reconnects automatically from stored keystore credential 
+PASS #80 revoking node terminates WS (4001), clears local token & records audit trail close=4001 audit=6
+PASS #80 server rejects revoked device credential on reconnect (4001) 4001
+PASS #84 enrollment approval via API succeeds 200
+PASS #84 presence daemon connects over /ws/nodes 
+PASS #84 owner disconnect succeeds for presence test 200
+PASS #84 fresh /api/nodes reports offline after disconnect offline
+PASS #84 panel flips to offline with the panel open (no reload) offline
+PASS #84 presence refresh keeps expanded card and in-progress edit open=True draft='/tmp/presence-draft'
+PASS #84 presence daemon reconnects after restart 
+PASS #84 panel flips back to online and agrees with fresh /api/nodes api=online chip=online
+PASS #84 failed presence refresh shows Status unavailable, not stale Online 
+PASS #84 status recovers to online once refreshes succeed again 
+PASS #80 env.list discovers both managed sandbox and online remote node [('sandbox', 'unknown'), ('node:3', 'online')]
+PASS #80 least-privilege default permits sysinfo and refuses fs.read & shell fs=permission 'fs_read' is disabled on node 'RPC Box'; enable i sh=permission 'shell' is disabled on node 'RPC Box'; enable it 
+PASS #80 file transfer & fs ops succeed inside allowed_paths and fail closed outside path '/dev/shm/tbrun/tbnoderpc-btblku1d/outside.txt' is outside allowed_paths on
+PASS #80 authorized command execution returns stdout over multiplexed WS RPC {"rc": 0, "output": "node-ok-80\n", "stream": "node-ok-80\n"}
+PASS #80 unsupported desktop capability is reported explicitly capability 'desktop' is not supported on node 'RPC Box' (linux/x86_64)
+PASS #80 in-flight remote command cancels promptly via rpc_cancel elapsed=0.51s msg=remote node operation 'shell' cancelled; the node reported: 
+PASS #80 expired device credential fails closed immediately remote node 'RPC Box' credential has expired; re-enrollment required
+TOTAL 43 FAIL 0

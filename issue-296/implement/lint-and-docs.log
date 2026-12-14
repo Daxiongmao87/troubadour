@@ -1,0 +1,22 @@
+$ /tmp/venv/bin/ruff check --select E9,F server agentcore sandboxctl scripts tests   (CI's lint job)
+All checks passed!
+
+$ python3 -m compileall -q server agentcore sandboxctl scripts tests
+rc=0
+
+$ python3 scripts/check_docs.py   (CI's docs job)
+PASS docs/links: relative links and #anchors in docs resolve
+PASS docs/paths: repository paths named in docs exist
+PASS docs/canonical: every file the built-in docs skill serves exists
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+
+$ /tmp/venv/bin/bandit -r server agentcore sandboxctl scripts -ll   (CI's static analysis)
+	No issues identified.
+	Total lines of code: 25659
+		Medium: 0
+		High: 0
+		Medium: 3
+		High: 63

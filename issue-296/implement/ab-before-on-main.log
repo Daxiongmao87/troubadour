@@ -1,0 +1,44 @@
+connected node 1 (http://127.0.0.1:35583) over /ws/nodes; the agent's tool is node.exec
+
+== the issue's A/B: same node, same op, only the sleep differs, both ask 120 s
+params {"cmd": "date +%s > /tmp/t0; sleep 20; echo OK20; date +%s", "timeout": 120}
+  -> ok=True  [20.0s] {"rc": 0, "output": "OK20\n1797284203\n", "stream": "OK20\n1797284203\n"}
+
+params {"cmd": "sleep 45; echo OK45", "timeout": 120}
+  -> ok=False  [30.0s] remote node operation 'shell' timed out
+
+== criterion 2: asking for more than policy allows, told at the moment of the call
+params {"cmd": "echo hi", "timeout": 900}
+  -> ok=True  [0.1s] {"rc": 0, "output": "hi\n", "stream": "hi\n"}
+
+== criterion 3: nothing declared, fast ops unchanged
+op sysinfo {}
+  -> ok=True  [0.0s] {"os": "linux", "arch": "x86_64", "platform": "Linux-6.18.35-x86_64-with-glibc2.39", "hostname": "690ad0a2d90d", "cpu_co
+
+op shell {"cmd": "echo unchanged-default"}
+  -> ok=True  [0.1s] {"rc": 0, "output": "unchanged-default\n", "stream": "unchanged-default\n"}
+
+== criterion 4 + 6: a command that genuinely hangs, and one that backgrounds work
+params {"cmd": "sleep 40", "timeout": 3}
+  -> ok=False  [5.0s] command timed out
+
+params {"cmd": "sleep 40 & echo backgrounded; wait", "timeout": 3}
+  -> ok=False  [5.0s] command timed out
+
+== criterion 5: the limit is discoverable through env.list
+{
+  "timeouts": null,
+  "timeout_caps": {}
+}
+
+== the audit trail keeps every one of those verdicts (Settings -> Nodes)
+  shell    ok=False  command timed out
+  shell    ok=False  command timed out
+  shell    ok=True  ok
+  sysinfo  ok=True  ok
+  shell    ok=True  ok
+  shell    ok=False  remote node operation 'shell' timed out
+  shell    ok=True  ok
+
+Settings -> Nodes overflow-free at 375px: True
+screenshots in /tmp/ab-shots-main

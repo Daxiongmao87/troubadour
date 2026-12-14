@@ -1,0 +1,27 @@
+PASS #296 a call with no declared timeout still returns a fast op (sysinfo unchanged) elapsed=0.01s {"os": "linux", "arch": "x86_64", "platform": "Linux-6.18.35-x86_64-with-glibc2.
+PASS #296 a call with no declared timeout still returns a fast op (fs.read unchanged) {"path": "/tmp/tbnode296-unit-mzgkq8se/note.txt", "content": "unchanged", "size"
+PASS #296 a timeout written as a string is the same declaration {"rc": 0, "output": "OK-STR\n"}
+PASS #296 a timeout of 0 still means the node's own default {"rc": 0, "output": "OK-ZERO\n"}
+PASS #296 a timeout that is not a number is refused by name, not by the node params.timeout must be a number of seconds, got 'soon'
+PASS #296 a timeout above the permitted ceiling fails immediately, naming requested and permitted elapsed=0.00s msg=timeout 3600s is more than node 'Sim Box' may take: the permitted maximum is 300s (min(node ceiling 300s) = 300s, plus 5
+PASS #296 an over-ceiling call is never sent to the node frames=5
+PASS #296 env.list reports the effective timeout ceiling for the node {"max_timeout_s": 300.0, "node_max_timeout_s": 300.0, "broker_max_timeout_s": 0.0, "grace_s": 5.0, "undeclared_timeout_s": 305.0, "policy": "min(node ceiling 30
+PASS #296 a declared timeout over the server ceiling is refused, naming the smaller limit elapsed=0.00s msg=timeout 60s is more than node 'Capped Box' may take: the permitted maximum is 20s (min(node ceiling 300s, TROUBADOUR_NODE_RPC_MAX_S 20s) = 20s, plus 5s to stop the command). Ask fo
+PASS #296 env.list reports the minimum of the node ceiling and the server ceiling {"max_timeout_s": 20.0, "node_max_timeout_s": 300.0, "broker_max_timeout_s": 20.0, "grace_s": 5.0, "undeclared_timeout_s": 25.0, "policy": "min(node ceiling 300
+PASS #296 a command that hangs past its declared timeout still times out, promptly elapsed=2.08s msg=command timed out after 2s; pid 13824 terminated (exit rc -15); no process from its process group is left
+PASS #296 the timeout says in fact that the remote process was terminated, with its pid command timed out after 2s; pid 13824 terminated (exit rc -15); no process from its process group is left
+PASS #296 a timed-out command leaves no process running on the node still_live=[]
+PASS #296 stopping a timed-out command also stops what it backgrounded elapsed=2.08s still_live=[] msg=command timed out after 2s; pid 13828 terminated (exit rc -15); no process from its process group is left
+PASS #296 a node that never answers gives a timeout saying the command may still be running elapsed=12.01s msg=remote node operation 'shell' timed out after 7s (this node allows at most 300s, plus 5s to stop what it started). It was told to cancel and did not answer within 5s, so the remote
+PASS #296 an unanswered call is abandoned inside its window plus the grace elapsed=12.01s
+PASS #296 an undeclared call is bounded by the node's advertised ceiling, not 30 s elapsed=14.01s msg=remote node operation 'shell' timed out after 9s (this node allows at most 4s, plus 5s to stop what it started). It was
+PASS #296 work that completes inside the grace window is returned, not discarded elapsed=7.61s msg={"finished_anyway": true}
+PASS #296 the server ceiling is a setting that defaults to no ceiling of its own NODE_RPC_MAX_S=0.0
+PASS #296 a live node.exec with no declared timeout still answers a fast op elapsed=0.01s {"os": "linux", "arch": "x86_64", "platform": "Linux-6.18.35-x86_64-with-glibc2.
+PASS #296 a 35 s command with params.timeout=90 returns ok with its real output elapsed=35.07s msg={"rc": 0, "output": "OK35-live\n", "stream": "OK35-live\n"}
+PASS #296 node.exec refuses an over-ceiling timeout at once and names both numbers elapsed=0.00s msg=timeout 5000s is more than node 'Live Box' may take: the permitted maximum is 300s (min(node ceiling 300s) = 300s, plus 5s to stop the command). Ask for 300s or
+PASS #296 env.list on a live node advertises the timeout ceiling a call may ask for {"max_timeout_s": 300.0, "node_max_timeout_s": 300.0, "broker_max_timeout_s": 0.0, "grace_s": 5.0, "undeclared_timeout_s": 305.0, "policy": "min(node ceiling 30
+PASS #296 a live command hung past its timeout fails inside the window and leaks nothing elapsed=3.08s still_live=[] msg=command timed out after 3s; pid 13849 terminated (exit rc -15); no process from its process group is left
+PASS #296 the live timeout states the disposition of the remote process in fact command timed out after 3s; pid 13849 terminated (exit rc -15); no process from its process group is left
+PASS #296 a command inside its declared timeout is unaffected {"rc": 0, "output": "OK4\n", "stream": "OK4\n"}
+TOTAL 26 FAIL 0

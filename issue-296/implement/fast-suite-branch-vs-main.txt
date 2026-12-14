@@ -1,0 +1,33 @@
+python3 tests/run_all.py --fast   (branch, J=6, all 117 no-browser suites, final code)
+  suites=117 pass=2289 fail=76 skip=3
+
+origin/main f3f2be3 was cloned to /tmp/maincheck and run on the same host with the
+same harness and venv (only the 12 suites that fail on the branch, which is what a
+new failure has to be compared against).
+
+Suite                                   branch            origin/main
+  e2e.py                               pass=  7 fail= 6   | pass=  7 fail= 6
+  test_attach_tool_server.py           pass=  4 fail=10   | pass=  4 fail=10
+  test_blank_completion.py             pass=  5 fail=20   | pass=  5 fail=20
+  test_feed_signal.py                  pass= 31 fail= 2   | pass= 31 fail= 2
+  test_lifecycle.py                    pass= 40 fail= 7   | pass= 40 fail= 7
+  test_persona.py                      pass= 35 fail= 1   | pass= 35 fail= 1
+  test_proactive.py                    pass= 38 fail= 3   | pass= 38 fail= 3
+  test_signed_tag_verification.py      pass=  0 fail= 0   | pass=  0 fail= 0
+  test_thinking.py                     pass=  5 fail=11   | pass=  5 fail=11
+  test_uploads_server.py               pass= 10 fail= 2   | pass= 10 fail= 2
+  test_vault.py                        pass= 30 fail= 6   | pass= 30 fail= 6
+  test_vision_payload_server.py        pass=  5 fail= 8   | pass=  5 fail= 8
+
+checks the branch fails that origin/main passes here: none
+new suite in that run: test_node_timeout.py {'fail': 0, 'failed': [], 'pass': 26, 'rc': 0, 'skip': 0}
+
+python3 tests/run_all.py --browser ... remote_nodes  -> 43 checks, 0 fail (see
+test_remote_nodes-browser-suite.log; it covers the live WS RPC path and the
+cancellation wording).
+
+A leak check in the very first parallel run reported still_live=['7618:bash -lc ...
+sleep 20 ...']: the developer shell that was running git, not a leaked child. The
+checks now sleep for a random two-decimal duration unique to the check (see commit
+'test(nodes): make each leak check look for its own process'), and the suite is
+26/26 here and 18-of-26 red on main - red-on-main-test_node_timeout.log.

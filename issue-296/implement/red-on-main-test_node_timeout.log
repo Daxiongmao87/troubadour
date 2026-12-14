@@ -1,0 +1,27 @@
+PASS #296 a call with no declared timeout still returns a fast op (sysinfo unchanged) elapsed=0.03s {"os": "linux", "arch": "x86_64", "platform": "Linux-6.18.35-x86_64-with-glibc2.
+PASS #296 a call with no declared timeout still returns a fast op (fs.read unchanged) {"path": "/tmp/tbnode296-unit-8pdw6avz/note.txt", "content": "unchanged", "size"
+PASS #296 a timeout written as a string is the same declaration {"rc": 0, "output": "OK-STR\n"}
+PASS #296 a timeout of 0 still means the node's own default {"rc": 0, "output": "OK-ZERO\n"}
+FAIL #296 a timeout that is not a number is refused by name, not by the node could not convert string to float: 'soon'
+FAIL #296 a timeout above the permitted ceiling fails immediately, naming requested and permitted elapsed=0.06s msg={"rc": 0, "output": "hi\n"}
+FAIL #296 an over-ceiling call is never sent to the node frames=7
+FAIL #296 env.list reports the effective timeout ceiling for the node {}
+FAIL #296 a declared timeout over the server ceiling is refused, naming the smaller limit elapsed=0.06s msg={"rc": 0, "output": "hi\n"}
+FAIL #296 env.list reports the minimum of the node ceiling and the server ceiling {}
+PASS #296 a command that hangs past its declared timeout still times out, promptly elapsed=4.02s msg=command timed out
+FAIL #296 the timeout says in fact that the remote process was terminated, with its pid command timed out
+FAIL #296 a timed-out command leaves no process running on the node still_live=['10624:sleep 20.27']
+FAIL #296 stopping a timed-out command also stops what it backgrounded elapsed=4.02s still_live=['10628:sleep 30.70'] msg=command timed out
+FAIL #296 a node that never answers gives a timeout saying the command may still be running elapsed=30.01s msg=remote node operation 'shell' timed out
+FAIL #296 an unanswered call is abandoned inside its window plus the grace elapsed=30.01s
+FAIL #296 an undeclared call is bounded by the node's advertised ceiling, not 30 s elapsed=30.01s msg=remote node operation 'shell' timed out
+PASS #296 work that completes inside the grace window is returned, not discarded elapsed=7.61s msg={"finished_anyway": true}
+FAIL #296 the server ceiling is a setting that defaults to no ceiling of its own NODE_RPC_MAX_S=absent
+PASS #296 a live node.exec with no declared timeout still answers a fast op elapsed=0.01s {"os": "linux", "arch": "x86_64", "platform": "Linux-6.18.35-x86_64-with-glibc2.
+FAIL #296 a 35 s command with params.timeout=90 returns ok with its real output elapsed=30.01s msg=remote node operation 'shell' timed out
+FAIL #296 node.exec refuses an over-ceiling timeout at once and names both numbers elapsed=0.06s msg={"rc": 0, "output": "hi\n", "stream": "hi\n"}
+FAIL #296 env.list on a live node advertises the timeout ceiling a call may ask for {}
+FAIL #296 a live command hung past its timeout fails inside the window and leaks nothing elapsed=5.02s still_live=['10652:sleep 26.46'] msg=command timed out
+FAIL #296 the live timeout states the disposition of the remote process in fact command timed out
+PASS #296 a command inside its declared timeout is unaffected {"rc": 0, "output": "OK4\n", "stream": "OK4\n"}
+TOTAL 26 FAIL 18
