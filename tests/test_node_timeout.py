@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import random
 import socket
 import sys
 import tempfile
@@ -81,6 +82,17 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 def skip(name: str, why: str) -> None:
     print(f"SKIP {name} [{why}]", flush=True)
+
+
+def unique_sleep(base: float) -> str:
+    """A `sleep` duration no other process on this host will be running.
+
+    The leak checks look for the command by its command line, and a host under
+    test has other shells whose command line happens to mention `sleep 20` (the
+    terminal that started the suite, another suite). A duration with two random
+    decimals exists nowhere but in the command this check just ran.
+    """
+    return f"sleep {base + random.uniform(0.01, 0.99):.2f}"
 
 
 def live_processes(pattern: str) -> list[str]:
@@ -264,8 +276,9 @@ def test_broker_honours_the_declared_timeout():
 
     # AC4 + AC6: a command that outlives what it asked for is stopped, and the
     # report says what was actually done to it.
-    ok, msg, el = call(broker, uid, nid, "shell", {"cmd": "sleep 20", "timeout": 2})
-    left = live_processes("sleep 20")
+    sleeper = unique_sleep(20)
+    ok, msg, el = call(broker, uid, nid, "shell", {"cmd": sleeper, "timeout": 2})
+    left = live_processes(sleeper)
     check("#296 a command that hangs past its declared timeout still times out, promptly",
           not ok and "timed out" in msg.lower() and el < 2 + 2 * GRACE_S,
           f"elapsed={el:.2f}s msg={msg[:120]}")
@@ -275,10 +288,11 @@ def test_broker_honours_the_declared_timeout():
           f"still_live={left}")
 
     # AC6: the guard is still there for a command that backgrounds a grandchild.
+    sleeper = unique_sleep(30)
     ok, msg, el = call(broker, uid, nid, "shell",
-                       {"cmd": "sleep 30 & echo started; wait", "timeout": 2})
+                       {"cmd": f"{sleeper} & echo started; wait", "timeout": 2})
     time.sleep(0.4)
-    left = live_processes("sleep 30")
+    left = live_processes(sleeper)
     if Path("/proc").is_dir():
         check("#296 stopping a timed-out command also stops what it backgrounded",
               not ok and el < 2 + 2 * GRACE_S and not left,
@@ -410,10 +424,10 @@ def test_live_node_over_the_socket():
               json.dumps(timeouts)[:160])
 
         # AC4 + AC6 over the real path, through the agent tool.
-        marker = "sleep 26"
-        ok, msg, el = tool("shell", {"cmd": f"{marker} & echo started; wait", "timeout": 3})
+        sleeper = unique_sleep(26)
+        ok, msg, el = tool("shell", {"cmd": f"{sleeper} & echo started; wait", "timeout": 3})
         time.sleep(0.4)
-        left = live_processes(marker)
+        left = live_processes(sleeper)
         check("#296 a live command hung past its timeout fails inside the window and leaks nothing",
               not ok and "timed out" in msg.lower() and el < 3 + 2 * GRACE_S and not left,
               f"elapsed={el:.2f}s still_live={left} msg={msg[:120]}")
