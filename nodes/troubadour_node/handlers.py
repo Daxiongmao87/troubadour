@@ -19,6 +19,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import threading
@@ -27,6 +28,17 @@ from pathlib import Path
 
 MAX_TRANSFER_BYTES = 10 * 1024 * 1024
 MAX_OUTPUT_CHARS = 65536
+#: What a command that declares no timeout gets, per method.
+DEFAULT_COMMAND_TIMEOUT_S = {"shell": 60.0, "shell.readonly": 30.0}
+#: The ceiling on a declared timeout. The node advertises it to the server as the
+#: capability ``timeout_max_s``, so a call that asks for more is refused the
+#: moment it is made instead of running for this long and then reporting a timeout
+#: indistinguishable from a hung command (#296).
+MAX_COMMAND_TIMEOUT_S = 300.0
+#: How long a command being stopped is given to exit after it is terminated, and
+#: again after it is killed, before the node reports it as still running.
+TERMINATE_GRACE_S = 2.0
+KILL_GRACE_S = 2.0
 _READONLY_CMDS = {"ls", "dir", "cat", "head", "tail", "wc", "pwd", "whoami",
                   "uname", "date", "df", "du", "ps", "uptime", "hostname", "git"}
 _READONLY_META = re.compile(r"[;|&`$()<>\n\r]")
@@ -82,6 +94,11 @@ def detect_capabilities() -> dict:
         ),
         "desktop": has_desktop,
         "desktop_note": desktop_reason,
+        # The node's own timing policy, advertised so the server can honour a
+        # declared timeout up to here and refuse one beyond it at the moment of
+        # the call (#296).
+        "timeout_max_s": MAX_COMMAND_TIMEOUT_S,
+        "timeout_default_s": dict(DEFAULT_COMMAND_TIMEOUT_S),
     }
 
 
@@ -102,9 +119,157 @@ def _resolve_allowed(target: str, allowed_paths: list[str]) -> Path:
     raise HandlerError(f"path {raw!r} is outside node allowed_paths")
 
 
+def _group_kwargs() -> dict:
+    """Start the command as the leader of its own process group.
+
+    So stopping it can reach everything it started. ``proc.terminate()`` alone
+    only ever reached the direct child: a command that backgrounded a job, or a
+    shell that forked its last command instead of exec'ing it, kept running on
+    the host after the node had reported the command timed out (#296).
+    """
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def _group_id(pid: int) -> int | None:
+    """The command's process-group id, where the OS has one."""
+    if os.name != "posix":
+        return None
+    try:
+        return os.getpgid(pid)
+    except OSError:
+        return None
+
+
+def _stop_group(group: int | None, proc, force: bool) -> str | None:
+    """Stop the command and everything it started. None, or how it fell short."""
+    how = "killed" if force else "terminated"
+    if os.name == "nt":
+        return _taskkill_tree(proc, force)
+    if group is not None:
+        try:
+            os.killpg(group, signal.SIGKILL if force else signal.SIGTERM)
+            return None
+        except ProcessLookupError:
+            return None           # the whole group is already gone
+        except OSError as exc:
+            note = f"its process group could not be signalled ({exc})"
+    else:
+        note = "its process group was already gone"
+    try:
+        (proc.kill() if force else proc.terminate())
+    except OSError as exc:
+        return f"{note}, and the command itself could not be stopped ({exc})"
+    return f"{note}; only the direct child was {how}"
+
+
+def _taskkill_tree(proc, force: bool) -> str | None:
+    """Windows: stop the process tree with the OS tool, since there is no group."""
+    cmd = ["taskkill", "/T", "/PID", str(proc.pid)] + (["/F"] if force else [])
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=5.0)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        try:
+            (proc.kill() if force else proc.terminate())
+        except OSError:
+            pass
+        return f"the process tree could not be stopped ({exc}); only the child was sent a signal"
+    if done.returncode == 0:
+        return None
+    if "not found" in (done.stdout or "").lower():
+        return None               # taskkill says the tree is already gone
+    try:
+        (proc.kill() if force else proc.terminate())
+    except OSError:
+        pass
+    return ((done.stdout or done.stderr or "taskkill failed").strip()[:160]
+            or "the process tree could not be stopped")
+
+
+def _wait_for_exit(proc, budget: float) -> int | None:
+    """The exit code if the command exited within ``budget``, else None."""
+    deadline = time.monotonic() + budget
+    while proc.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return proc.poll()
+
+
+def _group_survivors(group: int | None) -> list[dict] | None:
+    """Every process still in the command's group, or None where this OS cannot say.
+
+    Without this the node could only report the direct child and would have to
+    guess about the rest; the report says what was counted, never what was hoped.
+    """
+    if group is None or not Path("/proc").is_dir():
+        return None
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_text(errors="replace").rsplit(")", 1)[1].split()
+            state, pgrp = fields[0], int(fields[2])
+        except (OSError, ValueError, IndexError):
+            continue
+        if pgrp != group or state == "Z":     # a zombie has exited; it is not running
+            continue
+        try:
+            cmd = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            cmd = ""
+        found.append({"pid": int(entry.name), "cmd": cmd.strip()[:120]})
+    return found
+
+
+def _stop_report(proc, group: int | None, headline: str, asked: float) -> str:
+    """Stop an abandoned command and describe what was actually observed.
+
+    The node is the only party that can see the remote process, so it is the one
+    that decides the wording: the exit is waited for, the group is enumerated
+    afterwards, and whatever survived is named by pid. "timed out" on its own
+    cannot tell a caller whether retrying is safe or whether it must look first.
+    """
+    notes = [n for n in [_stop_group(group, proc, force=False)] if n]
+    rc = _wait_for_exit(proc, TERMINATE_GRACE_S)
+    if rc is None:
+        notes.extend(n for n in [_stop_group(group, proc, force=True)] if n)
+        rc = _wait_for_exit(proc, KILL_GRACE_S)
+    survivors = _group_survivors(group)
+
+    parts = [headline]
+    if asked > MAX_COMMAND_TIMEOUT_S:
+        parts.append(f"asked for {asked:g}s but this node allows at most "
+                     f"{MAX_COMMAND_TIMEOUT_S:g}s")
+    if rc is None:
+        parts.append(f"pid {proc.pid} is STILL RUNNING: it did not exit after being "
+                     "terminated and killed - inspect it before retrying")
+    else:
+        parts.append(f"pid {proc.pid} terminated (exit rc {rc})")
+        if survivors:
+            alive = ", ".join(f"pid {s['pid']} {s['cmd']}".strip() for s in survivors[:8])
+            parts.append(f"{len(survivors)} process it started is STILL RUNNING: "
+                         f"{alive} - inspect them before retrying")
+        elif survivors == []:
+            parts.append("no process from its process group is left")
+        else:
+            parts.append("the processes it started could not be counted on this OS")
+    parts.extend(notes)
+    return "; ".join(parts)
+
+
 def _run_subprocess(cmd, timeout: float, cancel_event: threading.Event | None,
                     shell: bool = False, cwd: str | None = None,
                     stream_cb=None) -> dict:
+    """Run one command for the duration it declared, and stop it honestly.
+
+    ``timeout`` is what the caller asked for and is honoured up to
+    ``MAX_COMMAND_TIMEOUT_S``; a command cancelled or timed out mid-flight is
+    stopped together with everything it started, and the error says what became
+    of it (#296).
+    """
+    asked = float(timeout)
+    budget = max(1.0, min(asked, MAX_COMMAND_TIMEOUT_S))
     proc = subprocess.Popen(
         cmd,
         shell=shell,
@@ -113,7 +278,9 @@ def _run_subprocess(cmd, timeout: float, cancel_event: threading.Event | None,
         stderr=subprocess.STDOUT,
         text=True,
         errors="replace",
+        **_group_kwargs(),
     )
+    group = _group_id(proc.pid)
     chunks: list[str] = []
     total = 0
 
@@ -133,29 +300,27 @@ def _run_subprocess(cmd, timeout: float, cancel_event: threading.Event | None,
 
     t = threading.Thread(target=_reader, daemon=True)
     t.start()
-    deadline = time.monotonic() + max(1.0, min(float(timeout), 300.0))
+    started = time.monotonic()
+    deadline = started + budget
     cancelled = False
     timed_out = False
     while proc.poll() is None:
         if cancel_event is not None and cancel_event.is_set():
             cancelled = True
-            proc.terminate()
             break
         if time.monotonic() >= deadline:
             timed_out = True
-            proc.terminate()
             break
         time.sleep(0.05)
     if cancelled or timed_out:
-        try:
-            proc.wait(timeout=2.0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-    t.join(timeout=2.0)
-    if cancelled:
-        raise HandlerError("command cancelled")
-    if timed_out:
-        raise HandlerError("command timed out")
+        if cancelled:
+            headline = (f"command cancelled after {time.monotonic() - started:.1f}s of the "
+                        f"{budget:g}s it asked for")
+        else:
+            headline = f"command timed out after {budget:g}s"
+        report = _stop_report(proc, group, headline, asked)
+        t.join(timeout=2.0)
+        raise HandlerError(report)
     return {"rc": int(proc.returncode or 0), "output": "".join(chunks)}
 
 
@@ -269,8 +434,9 @@ def execute_rpc(method: str, params: dict, permissions: dict,
         cwd = None
         if p.get("cwd"):
             cwd = str(_resolve_allowed(p["cwd"], perms.get("allowed_paths") or []))
-        return _run_subprocess(toks, float(p.get("timeout") or 30), cancel_event,
-                               shell=False, cwd=cwd, stream_cb=stream_cb)
+        return _run_subprocess(
+            toks, float(p.get("timeout") or DEFAULT_COMMAND_TIMEOUT_S["shell.readonly"]),
+            cancel_event, shell=False, cwd=cwd, stream_cb=stream_cb)
 
     if method == "shell":
         if not perms.get("shell"):
@@ -281,8 +447,9 @@ def execute_rpc(method: str, params: dict, permissions: dict,
         cwd = None
         if p.get("cwd"):
             cwd = str(Path(str(p["cwd"])).expanduser().resolve())
-        return _run_subprocess(cmd_s, float(p.get("timeout") or 60), cancel_event,
-                               shell=True, cwd=cwd, stream_cb=stream_cb)
+        return _run_subprocess(
+            cmd_s, float(p.get("timeout") or DEFAULT_COMMAND_TIMEOUT_S["shell"]),
+            cancel_event, shell=True, cwd=cwd, stream_cb=stream_cb)
 
     if method == "app.launch":
         if not perms.get("app_launch"):
