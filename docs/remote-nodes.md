@@ -122,6 +122,14 @@ longer for a reply nobody is listening for.
   `broker_max_timeout_s` (`TROUBADOUR_NODE_RPC_MAX_S`, 0 for none of the
   server's own), `grace_s`, `undeclared_timeout_s`, and `policy`, the sentence
   saying which two numbers were compared.
+- **The ceiling bounds one RPC, whatever the op does, and it is not close to
+  what an op needs.** Every node handler is bounded by its own contract: a
+  transfer is at most 10 MiB (`MAX_TRANSFER_BYTES`), command output at most
+  64 KiB (`MAX_OUTPUT_CHARS`), a screenshot command has 10 s, and a command runs
+  for at most `MAX_COMMAND_TIMEOUT_S`. `TROUBADOUR_NODE_RPC_MAX_S` is compared
+  with the node's ceiling and the smaller wins, so it can tighten what your nodes
+  allow but never widen it - raising a node's own bound means its
+  `MAX_COMMAND_TIMEOUT_S`.
 - **An over-ceiling timeout is refused at the moment of the call**, naming the
   requested and the permitted value and how to raise it, and nothing is sent to
   the node. It is not a timeout that looks like a hung command 30 seconds later.
