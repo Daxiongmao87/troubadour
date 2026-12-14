@@ -169,6 +169,31 @@ fix bumps the patch.
   system browser while the app stays on the chat, with no file preview.
 
 ### Fixed
+- **The timeout you pass to a remote node is the timeout you get (`#296`):**
+  `node.exec` accepted `params.timeout` and the node ran the command for up to
+  300 s of it, while `server/node_broker.py:call` abandoned the RPC after a
+  hardcoded 30 s that nothing on the call path could raise - so a render, a build
+  or a test suite over half a minute came back
+  `remote node operation 'shell' timed out` however long its caller had asked for
+  (measured: `{"cmd": "sleep 45", "timeout": 120}` failed at 30.01 s), and the
+  message was indistinguishable from a real failure. The declared duration is now
+  the wait, plus a 5 s grace that covers only the node stopping the command and
+  reporting what it did; a call that declares nothing is bounded by the ceiling
+  the node advertises for itself (`timeout_max_s`) instead of a broker default,
+  and `TROUBADOUR_NODE_RPC_MAX_S` (0 = no ceiling of the server's own) lets an
+  operator bound every node from the server. A timeout above the smaller of the
+  two is refused the moment the call is made, naming the requested and the
+  permitted value, and nothing is sent to the node. A timeout now states the
+  disposition of the remote process in fact: the node stops the command's whole
+  process group - `proc.terminate()` used to reach only the direct child, leaving
+  a backgrounded job running on the host - waits for the exit, counts what is
+  left, and says `pid 4321 terminated (exit rc -15)` or `pid 4321 is STILL
+  RUNNING ... inspect it before retrying`; where the node never answers the
+  cancel the broker says it did not observe the outcome rather than claiming one.
+  Work that finishes inside the grace window comes back instead of being thrown
+  away at the deadline, and `env.list` reports each node's `timeouts` so the
+  limit is read rather than guessed (`docs/remote-nodes.md`, `.env.example`,
+  `tests/test_node_timeout.py`). Patch.
 - **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
 - **An agent-driven name or avatar change now reaches every open surface
   (`#65`):** `identity_updated` was published only to the socket subscribed to

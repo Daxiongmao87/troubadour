@@ -85,7 +85,8 @@ both the managed Linux sandbox (`id="sandbox"`) and authorized remote nodes
 
 - `env.list` (`read`): lists the managed sandbox and every remote node owned by
   the current account with OS, architecture, live status (`online`, `paused`,
-  `offline`, `revoked`), capabilities, permissions, and active leases.
+  `offline`, `revoked`), capabilities, permissions, active leases, and the
+  `timeouts` block described below.
 - `node.exec` (`read` for read-only ops, `write` for mutating ops): targets a
   specific `node_id` explicitly.
 - **Strict non-substitution:** if a targeted remote node is offline, paused,
@@ -96,6 +97,47 @@ both the managed Linux sandbox (`id="sandbox"`) and authorized remote nodes
   leases**. Pressing `Ctrl+C` locally on the node (or clicking **Pause** /
   **Disconnect** / **Revoke** in Settings → Nodes) cancels in-flight commands
   and preempts active leases immediately.
+
+## Timeouts: the time a call declares is the time it gets (#296)
+
+One number, chosen by the caller, bounded by policy, honoured by every hop. The
+server no longer waits a duration of its own choosing while the node waits
+longer for a reply nobody is listening for.
+
+- **The caller declares the duration.** `node.exec` passes `params.timeout`
+  (seconds) to the node, and the broker waits that long too, plus a grace of
+  `RPC_TIMEOUT_GRACE_S` (5 s) that covers only the node stopping the command and
+  reporting what it did. A programmatic caller may declare the same thing with
+  `NodeBroker.call(timeout=...)`; if both are given, the longer intent wins.
+- **A call that declares nothing is bounded by the node, not by a broker
+  default.** Every node advertises its own timing policy in its capabilities -
+  `timeout_max_s` (300 s in the shipped node, `handlers.py:
+  MAX_COMMAND_TIMEOUT_S`) and `timeout_default_s` (what a command that declares
+  nothing gets: 60 s for `shell`, 30 s for `shell.readonly`) - and an undeclared
+  call is given that ceiling plus the same grace. The broker's own 30 s default
+  is gone; it abandoned commands the node was still allowed to run.
+- **The limit is the smaller of the two ceilings, and it is discoverable.**
+  `env.list` returns, per node, a `timeouts` block: `max_timeout_s` (the largest
+  `params.timeout` this node accepts), `node_max_timeout_s`,
+  `broker_max_timeout_s` (`TROUBADOUR_NODE_RPC_MAX_S`, 0 for none of the
+  server's own), `grace_s`, `undeclared_timeout_s`, and `policy`, the sentence
+  saying which two numbers were compared.
+- **An over-ceiling timeout is refused at the moment of the call**, naming the
+  requested and the permitted value and how to raise it, and nothing is sent to
+  the node. It is not a timeout that looks like a hung command 30 seconds later.
+- **A timeout says what became of the remote process, in fact.** The node is the
+  only party that can see it, so the node decides the wording: it stops the
+  command's whole process group (`start_new_session` + `killpg`, `taskkill /T`
+  on Windows, because `proc.terminate()` reached only the direct child and left
+  a backgrounded job running), waits for the exit, then enumerates the group.
+  `pid 4321 terminated (exit rc -15); no process from its process group is left`
+  means retrying is safe; `pid 4321 is STILL RUNNING ... - inspect it before
+  retrying` says the opposite, with the surviving pids. When the node never
+  answers the cancel, the broker says exactly that - it did not observe a
+  disposition, so it does not claim one.
+- **Work that finishes inside the grace window is returned, not discarded.** A
+  command that completed while the broker was waiting for it to be stopped comes
+  back as a normal result instead of being thrown away at the deadline.
 
 ## Optional Startup Service
 
