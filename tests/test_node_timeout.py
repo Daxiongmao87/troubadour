@@ -216,6 +216,18 @@ def test_broker_honours_the_declared_timeout():
     check("#296 a call with no declared timeout still returns a fast op (fs.read unchanged)",
           ok_w and ok_r and "unchanged" in msg_r, msg_r[:80])
 
+    # AC3: how the declaration is read. A string number is the same intent, and 0
+    # still means "nothing declared", which is what the node has always done.
+    ok, msg, _ = call(broker, uid, nid, "shell", {"cmd": "sleep 1; echo OK-STR", "timeout": "8"})
+    check("#296 a timeout written as a string is the same declaration",
+          ok and "OK-STR" in msg, msg[:100])
+    ok, msg, _ = call(broker, uid, nid, "shell", {"cmd": "sleep 1; echo OK-ZERO", "timeout": 0})
+    check("#296 a timeout of 0 still means the node's own default",
+          ok and "OK-ZERO" in msg, msg[:100])
+    ok, msg, _ = call(broker, uid, nid, "shell", {"cmd": "echo hi", "timeout": "soon"})
+    check("#296 a timeout that is not a number is refused by name, not by the node",
+          not ok and "params.timeout" in msg, msg[:140])
+
     # AC2: an over-ceiling request is refused when it is made, not after 30 s.
     before = len(node.call_frames())
     ok, msg, el = call(broker, uid, nid, "shell", {"cmd": "echo hi", "timeout": 3600})
