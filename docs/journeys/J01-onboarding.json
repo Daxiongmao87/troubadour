@@ -289,6 +289,20 @@
     "P1",
     "P2"
    ]
+  },
+  {
+   "id": "J01-E16",
+   "from": "J01-V01",
+   "to": "J01-V07",
+   "trigger": "on a new server with an owner code, claim the account, test a model and finish or skip personalization",
+   "expected_before_capture": "one owner, failed checks can be retried, reload resumes the current step, chat opens after setup",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
   }
  ]
 }

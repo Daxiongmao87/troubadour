@@ -16,7 +16,7 @@ MANAGER_SCHEMA = {"type": "function", "function": {
         "Manage a project's TODO work cycle: action=plan|revise|review_todo|"
         "reopen_todo|final_review|status. Plans require 5 baseline validation "
         "categories per TODO (local, holistic, scope, security, journey_map) "
-        "plus optional custom categories or justified N/A."
+        "plus optional custom categories or justified N/A. For review_todo, pass expected_revision from the reviewed task in status."
     ),
     "parameters": {
         "type": "object",
@@ -32,6 +32,7 @@ MANAGER_SCHEMA = {"type": "function", "function": {
             "plan_summary": {"type": "string"},
             "todos": {"type": "array"},
             "todo_key": {"type": "string"},
+            "expected_revision": {"type": "string"},
             "todo_keys": {"type": "array", "items": {"type": "string"}},
             "decision": {"type": "string"},
             "feedback": {"type": "string"},
@@ -54,13 +55,14 @@ WORKER_SCHEMA = {"type": "function", "function": {
     "description": (
         "Report TODO progress for manager review (status=verification|"
         "manager_review|blocked) with validation evidence_refs and deliverable_state. "
-        "Workers cannot self-accept."
+        "Pass expected_revision from the task or last report. Workers cannot self-accept."
     ),
     "parameters": {
         "type": "object",
-        "required": ["todo_key", "status"],
+        "required": ["todo_key", "status", "expected_revision"],
         "properties": {
             "todo_key": {"type": "string"},
+            "expected_revision": {"type": "string"},
             "status": {"type": "string", "enum": ["verification", "manager_review", "blocked"]},
             "summary": {"type": "string"},
             "deliverable_ref": {"type": "string"},
@@ -87,6 +89,7 @@ def execute(name: str, user_id: int, a: dict, store, cfg: dict, chat_id: int) ->
             summary=a.get("summary") or "",
             deliverable_ref=a.get("deliverable_ref") or "",
             validations=a.get("validations"),
+            expected_revision=a.get("expected_revision") or "",
             blocked_reason=a.get("blocked_reason") or "",
             expected_attempt=a.get("expected_attempt"),
         )
@@ -102,6 +105,8 @@ def execute(name: str, user_id: int, a: dict, store, cfg: dict, chat_id: int) ->
     action = str(a.get("action") or "").strip().lower()
     if action == "status":
         cyc = store.cycle_latest(pid)
+        for task in (cyc or {}).get("todos", []):
+            task["expected_revision"] = wce.task_revision(task)
         return True, json.dumps(cyc or {"cycle": None})
     if engine is not None and chat_id != engine._manager_chat(row):
         return False, "only the project manager chat can manage work cycles"
@@ -134,12 +139,14 @@ def execute(name: str, user_id: int, a: dict, store, cfg: dict, chat_id: int) ->
             )
         except StoreError as exc:
             return False, str(exc)
-        return True, json.dumps({"todo_key": updated["key"], "criteria_version": updated["criteria_version"]})
+        return True, json.dumps({"todo_key": updated["key"], "criteria_version": updated["criteria_version"],
+                                 "expected_revision": wce.task_revision(updated)})
     if action == "review_todo":
         return wce.manager_review_todo(
             store, engine, row, chat_id, a.get("todo_key") or "",
             a.get("decision") or "", feedback=a.get("feedback") or "",
             validations=a.get("validations"),
+            expected_revision=a.get("expected_revision") or "",
         )
     if action == "reopen_todo":
         cyc = store.cycle_latest(pid)
