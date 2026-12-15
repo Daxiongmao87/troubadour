@@ -21,6 +21,10 @@ fix bumps the patch.
 
 ### Test maintenance
 
+- **Main CI green again (#444).** Feed routes split from `server/routes.py`
+  into `server/feed_routes.py` (the file-size rule), and the projects
+  suite's scripted model no longer lets fold summaries consume scripted
+  tool rounds. Patch.
 - **Post-merge review fixes (#404, #406, #409).** `pr_title.py` titles from
   the branch's own commits on a diverged base, keeps breaking-change `!`,
   and validates slug/API-base/issue inputs; the HTML preview spike shims are
