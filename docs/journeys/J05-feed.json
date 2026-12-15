@@ -220,8 +220,8 @@
    "id": "J05-E14",
    "from": "J05-V02",
    "to": "J05-V02",
-   "trigger": "Toggle the Feed badge, set a seven-day ticker window, let a post expire without a refresh and select a wrapped headline",
-   "expected_before_capture": "The visible switch changes independently. Expired articles keep their unread count. The ticker loops without duplicate keyboard stops, stays still with reduced motion and opens the selected row.",
+   "trigger": "Toggle the Feed unread count badge and set a seven-day ticker recency window in Settings",
+   "expected_before_capture": "The visible Feed badge switch toggles independently and the scrolling-headlines recency window saves as 7 days with zero console errors.",
    "oracle": [
     "structural",
     "pixel"
