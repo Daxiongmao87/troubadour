@@ -39,13 +39,15 @@ CAPABILITY_CHARS = len(secrets.token_urlsafe())
 
 
 def _depth(obj):
+    """Container nesting levels; a scalar at the bottom adds no level."""
     depth, stack = 0, [(obj, 1)]
     while stack:
         node, level = stack.pop()
-        depth = max(depth, level)
         if isinstance(node, dict):
+            depth = max(depth, level)
             stack.extend((v, level + 1) for v in node.values())
         elif isinstance(node, list):
+            depth = max(depth, level)
             stack.extend((v, level + 1) for v in node)
     return depth
 

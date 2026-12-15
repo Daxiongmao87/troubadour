@@ -94,7 +94,7 @@ class Events(unittest.TestCase):
         with self.assertRaises(StoreError):
             self.send(key='deep', data=('{"a":' * 101 + '1' + '}' * 101).encode(), policy=big)
         run = self.send(key='nested', policy=big,
-                        data=b'{"a":' + b'[' * 98 + b'1' + b']' * 98 + b'}')
+                        data=b'{"a":' + b'[' * 99 + b'1' + b']' * 99 + b'}')
         self.assertIsNotNone(self.db.event_claim(self.uid)['data']['a'])
         self.db.event_finish(self.uid, run, 'done')
         self.send(data=b'{"prompt":"replace the task","user_id":0}')
