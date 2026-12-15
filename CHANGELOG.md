@@ -169,7 +169,7 @@ fix bumps the patch.
   system browser while the app stays on the chat, with no file preview.
 
 ### Installation
-- **Service commands (#152).** Use `scripts/troubadour` to check an existing
+- **Service commands (#152).** Use `scripts/host/troubadour` to check an existing
   system service, read its logs, start, stop or restart it, or run the
   host diagnostic. Minor.
 - **Host diagnostics (#150, #152).** Check source setup prerequisites,

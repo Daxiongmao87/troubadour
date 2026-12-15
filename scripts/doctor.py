@@ -57,7 +57,22 @@ def kvm():
     return "unavailable"
 
 
-def inspect_host(port):
+def service_active(unit):
+    if not unit:
+        return False
+    executable = shutil.which("systemctl")
+    if not executable:
+        return False
+    try:
+        result = subprocess.run([executable, "is-active", "--quiet", unit],
+                                check=False, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+def inspect_host(port, service=""):
     problems = []
     try:
         release = platform.freedesktop_os_release()
@@ -75,6 +90,8 @@ def inspect_host(port):
         disk = None
     engine = docker()
     binding = loopback(port)
+    if binding == "busy" and service and service_active(service):
+        binding = "in_use_by_service"
     if platform.system() != "Linux":
         problems.append("Run the server on Linux.")
     if sys.version_info < (3, 12):
@@ -83,17 +100,20 @@ def inspect_host(port):
         problems.append("Install Docker or add its CLI to PATH.")
     elif engine["status"] != "available":
         problems.append("Check docker version for both client and server under the intended service account.")
-    if binding != "available":
+    if binding not in ("available", "in_use_by_service"):
         problems.append("Check for an existing service or choose another port with --port.")
     if disk is None or not disk:
         problems.append("Check free space and permissions in the current directory.")
+    port_info = {"number": port, "status": binding}
+    if service:
+        port_info["service"] = service
     return {
         "system": platform.system(), "distribution": release.get("ID"),
         "version": release.get("VERSION_ID"), "architecture": platform.machine(),
         "python": platform.python_version(), "cpu_count": os.cpu_count(),
         "ram_bytes": memory, "disk_free_bytes": disk, "docker": engine, "kvm": kvm(),
         "systemd_booted": Path("/run/systemd/system").is_dir(),
-        "port": {"number": port, "status": binding}, "problems": problems,
+        "port": port_info, "problems": problems,
     }
 
 
@@ -101,10 +121,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8123, help="IPv4 loopback port to test")
     parser.add_argument("--json", action="store_true", help="print a structured report")
+    parser.add_argument("--service", default="", help="systemd unit expected to hold the port when active")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
-    data = inspect_host(args.port)
+    data = inspect_host(args.port, service=args.service)
     if args.json:
         print(json.dumps(data, sort_keys=True))
     else:

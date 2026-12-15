@@ -180,16 +180,17 @@ on your behalf. The host's normal systemd authorization applies.
 | Command | Effect |
 | --- | --- |
 | `scripts/host/troubadour status` | Show systemd state and recent journal entries. |
-| `scripts/host/troubadour logs` | Read the unit journal. Add `--follow` for new entries. |
+| `scripts/host/troubadour logs` | Read the unit journal. Add `--follow` for new entries. Reading the system journal also requires journal read access (for example membership in `systemd-journal` or `adm`). |
 | `scripts/host/troubadour start` | Start the configured server. |
-| `scripts/host/troubadour stop` | Stop the server. Active turns can be interrupted. |
-| `scripts/host/troubadour restart` | Stop and start the service, or start it if inactive. |
-| `scripts/host/troubadour doctor` | Check host prerequisites as above. A running server can occupy the checked port. |
+| `scripts/host/troubadour stop` | Stop the server. Active turns can be interrupted; do not stop while an in-app update is applying. |
+| `scripts/host/troubadour restart` | Stop and start the service, or start it if inactive. Do not restart while an in-app update is applying; set `TROUBADOUR_UPDATE_RESTART_CMD` and `TROUBADOUR_UPDATE_LAUNCHER_CMD` so in-app updates restart through an external transient scope. |
+| `scripts/host/troubadour doctor` | Check host prerequisites using the service's virtualenv Python when present. When `troubadour.service` is active, an occupied port is reported as `in_use_by_service` instead of failing the check. |
 
 The caller gets the underlying command's exit status. If the unit is
 missing, check its installation and name. For a custom unit use the
 system tools directly. Review journal output for private data before
-sharing it. This wrapper does not update, remove or back up the instance.
+sharing it. This wrapper manages the systemd unit only; backup, restore,
+uninstall, update and Compose support are tracked separately (`#350`).
 
 A minimal systemd unit:
 
