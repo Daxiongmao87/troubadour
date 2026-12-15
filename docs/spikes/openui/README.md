@@ -7,6 +7,15 @@ renderer for the web app and Android WebView. No production dependency or
 migration in this step. Preserve the [MIT notice](https://github.com/thesysdev/openui/blob/main/LICENSE)
 if distributing the package.
 
+## Dependency ownership
+
+This directory is the npm project that imports the parser. Its
+[manifest](package.json) and [lockfile](package-lock.json) own the exact
+versions. Configure npm dependency scans for `docs/spikes/openui`.
+A second pin in the server dependency list would describe a runtime
+dependency the server does not use. Revisit the build manifest when a
+production client imports the parser.
+
 ## What ships today
 
 - The model calls `card.emit`. In agentcore/tools.py this is a read tool.
@@ -52,13 +61,14 @@ motion preferences and stable focus before enabling interactions. Only consider
 retiring the existing emission tool for new responses after parity tests pass.
 No parser result by itself grants permission to act.
 
-Run from this directory with Node and npm. Ignore lifecycle scripts to skip
+The OpenUI workflow runs the parser contract on relevant pull requests
+and main pushes. Run from this directory with Node and npm. Ignore lifecycle scripts to skip
 installation telemetry. The lockfile pins Zod and the core package. The optional
 MCP peer is unused.
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
-OPENUI_TELEMETRY_DISABLED=1 node check.mjs
+OPENUI_TELEMETRY_DISABLED=1 npm test --ignore-scripts
 ```
 
 With Node 18.19.1, all 126 two-chunk splits of the three samples produced the
@@ -74,7 +84,10 @@ browser cost, establish production limits or test interaction safety.
 Run `OPENUI_TELEMETRY_DISABLED=1 npm test` with the app Python environment
 active after the clean install above. The tests run the pinned parser,
 exercise the framing projection and replay two responses using StreamRound
-and a temporary Store. They do not start a browser or a model.
+and a temporary Store. The live closing chunk must replace a visible preview,
+discard the proposed suffix and parse to the same root as the reopened
+message. The interrupted response never closes. These checks do not cover
+legacy rendering, exports or browser reconnect. They use no browser or model.
 
 Pass cumulative raw text to `project`. Concatenating all returned raw fields
 must recover the exact input. Prose and non-OpenUI examples stay Markdown.
@@ -88,8 +101,18 @@ parser input.
 
 Only a preview may pass source plus its suffix to the parser. On a terminal
 event call `project(raw, true)`. A closed fence still needs upstream parsing,
-reference resolution, schema checks and host authorization. Do not send or
-store the projection. Interrupted source can remain incomplete after replay.
+reference resolution, schema checks and host authorization. Never store the proposed suffix or include it in a model request.
+
+The backend emits an optional `openui` list on transient text deltas and
+block ends. Each entry contains start and exclusive end offsets in Unicode
+code points within the accumulated text block, a state and a nullable
+suffix. Slice by code points, including on UTF-16 clients. These entries
+are suggestions for display only. A later frame replaces the list. Drop
+the projection on discard or disconnect. The current renderer still
+shows Markdown. The replay harness compares the backend ranges, states
+and suffixes against the JavaScript projection on every emitted frame.
+The Python tests also check every two-chunk split, including the actual
+intermediate deltas. No tools or reasoning frames are projected. Interrupted source can remain incomplete after replay.
 
 This prototype handles top-level backtick and tilde fences, including longer
 literal wrappers. It does not implement nested list or blockquote containers.
@@ -103,65 +126,3 @@ The registry module exports a library for the pinned upstream parser and a
 validator for a restricted, data-only subset. Web and Android WebView can use
 the same module. Neither shipping client imports the prototype yet. Run the
 same npm test command above to exercise it.
-
-Use one root statement, named constructors, positional arguments, arrays,
-double-quoted JSON strings and decimal numbers. For example:
-
-```openui
-root = Card([Text("Release checks"), Row([Metric("Passed","4"), Progress("Run",80)]), Button("Ask","Check progress")])
-```
-
-| Constructor | Data and fallback |
-| --- | --- |
-| Card(children) | Root. Up to twelve leaf items or groups. |
-| Row(children), Column(children), Grid(children) | One group level. Up to twelve leaves per group. |
-| Text(text), Metric(label,value), Progress(label,percent) | Plain text, a text value or a number from 0 to 100. |
-| Table(columns,rows), List(items) | Rectangular text cells or ordered text. |
-| Chart(label,values), Diagram(steps) | Numeric series or a linear sequence of plain steps. Use a list when graphics are unavailable. |
-| Image(attachment,alt) | Positive local attachment ID. Display the alternative text unless the host authorizes the asset. |
-| Project(label,status), Task(label,status), Agent(label,status) | Application extensions for model-reported status. Never treat these strings as a trusted state change. |
-| Input(name,label) | Unique names within the card. Keep ordinary text local. Never use for secrets. |
-| Link(label,url) | Absolute HTTPS with no embedded credentials. Display the destination as text pending host confirmation. |
-| Button(label,message) | Propose a new turn only. No direct tool invocation. |
-
-Pass preview source with the second argument of validate set to true.
-Revalidate original source only after normal completion and a real closing
-fence. Invalid, unsupported, cancelled or incomplete programs fall back to
-inert text. References, queries, mutations, expressions and additional
-statements are outside this profile. Render text through text nodes only.
-
-The host gate stub receives a proposed turn only for an immutable button
-from final validation. Without a gate it refuses. This is a client contract,
-not proof of authorization. A future handler must recheck the signed-in
-account, stored original message, current button and user consent on the
-server. No inline message can claim a legacy card action sequence.
-
-Reuse the current card budgets from agentcore/cards.py and web/cards.schema.json:
-100,000 UTF-8 bytes before parsing, 48 constructors, 24 nested delimiters,
-120 plotted points and the corresponding field and collection bounds. The
-registry rejects over-budget input as a whole. History stays untouched.
-
-## Browser preview (#177)
-
-The isolated preview module takes a container for one message and an optional
-host gate. Its update function accepts cumulative text and a completion flag.
-It keeps the last validated view through partial syntax. Each component is
-keyed by its position, upstream identity, type and input name. A replacement
-reply drops local input. Repeating the same final snapshot preserves it.
-
-Use the Python test environment with Chromium installed. After npm ci as
-above, run `python3 preview_test.py` from this directory. Supply an optional
-output directory to keep the screenshots. The browser fixture intercepts
-all requests and uses local modules only.
-
-The test checks every prefix of a mixed reply for premature source display.
-It types before the card closes, checks focus, disables incomplete actions,
-then exercises the stub with touch or keyboard. It repeats final delivery,
-interrupts a new reply and renders two blocks in one message. It checks
-accessible names through browser roles. Human screen reader and native
-WebView checks remain open.
-
-The harness displays surrounding prose as plain text. It uses the data
-fallbacks for charts, links and images. Actual Markdown integration, live
-stream batching, serving the modules under the app policy, and server
-authorization remain separate work. No user action is submitted.

@@ -1,5 +1,4 @@
 """REST API per contract. Auth = cookie session; 401 otherwise."""
-import logging
 import re
 import shutil
 import time
@@ -8,16 +7,14 @@ import threading
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
-from starlette.concurrency import run_in_threadpool
 
 from agentcore import prompts, skills as skills_mod
-from . import config, feed_posts, research, security, uploads
+from . import config, security, uploads
 from .auth import user_from_request
 from .deps import engine, manager, store, vault
 from .db import StoreError, WriteFencedError
 
 router = APIRouter(prefix="/api")
-log = logging.getLogger("troubadour.routes")
 
 KIND_TYPES = {"md": "text/markdown", "txt": "text/plain",
               "html": "text/html", "json": "application/json",
@@ -201,7 +198,8 @@ def settings_put(body: dict, request: Request):
                             # who gets the model first; requests at once
                             "user_first", "llm_concurrency",
                             "subagent_concurrency", "scrolling_headlines",
-                            "scrolling_headlines_chars", "show_feed_count",
+                            "scrolling_headlines_chars", "scrolling_headlines_days",
+                            "show_feed_count",
                             "agent_name", "agent_avatar")
                            if k in body})
     except StoreError as exc:
@@ -283,9 +281,11 @@ def chats_list(request: Request, include_internal: int = 0):
 
 
 @router.post("/chats/{chat_id}/read")
-def chat_mark_read(chat_id: int, request: Request):
+def chat_mark_read(chat_id: int, request: Request, through: int | None = None):
     user = user_from_request(request)
-    ts = store.chat_mark_read(user["id"], chat_id)
+    if through is not None and not 0 < through <= 2**63 - 1:
+        return _err(400, "expected a positive SQLite event sequence")
+    ts = store.chat_mark_read(user["id"], chat_id, through=through)
     if ts is None:
         return _err(404, "chat not found")
     return {"ok": True, "last_read_at": ts}
@@ -424,124 +424,6 @@ def goal_delete(goal_id: int, request: Request):
 def ideas_list(request: Request):
     user = user_from_request(request)
     return store.idea_list(user["id"])
-
-
-@router.get("/feed")
-def feed_list_route(request: Request, after: int = 0,
-                    before: int = 0, limit: int = 0, unread: bool = False, focus: int = 0):
-    """The newest page of the feed, newest-first, plus its unread count.
-
-    gh #61: one read of the page and one COUNT off the index, where the
-    route previously fetched the whole table twice per poll to count
-    unseen rows in Python. ``before`` pages older than the oldest row the
-    client already holds; ``limit`` 0 means the configured page size.
-    """
-    user = user_from_request(request)
-    size = min(limit if limit > 0 else config.FEED_PAGE,
-               config.FEED_MAX_PAGE)
-    # One row more than the page: the extra is what proves there is an
-    # older page, without a second query to ask the question.
-    rows = store.feed_list(user["id"], after_id=after, limit=size + 1,
-                           before_id=before or None, content_only=True,
-                           unread_only=unread)
-    has_more = len(rows) > size
-    if has_more:
-        rows = rows[1:]
-    # gh #61 G2: one reaction query for the whole page, so a reader
-    # sees which hearts are already filled without a read per card.
-    liked = set(store.feed_liked_ids(user["id"]))
-    items = [dict(r, liked=r["id"] in liked) for r in reversed(rows)]
-    focused = (store.feed_list(user["id"], after_id=focus - 1, before_id=focus + 1,
-                               limit=1, content_only=True) if focus > 0 else [])
-    topic_items = feed_posts.research_topics_with_status(store, user["id"])
-    return {"items": items,
-            "focused": dict(focused[0], liked=focus in liked) if focused else None,
-            "unseen": store.feed_unseen(user["id"], content_only=True),
-            "prompt": store.feed_prompt_get(user["id"]),
-            "has_more": has_more,
-            "research": research.enabled(),
-            "topics": [t["topic"] for t in topic_items],
-            "topic_items": topic_items,
-            "next_before_id": rows[0]["id"] if has_more and rows else None}
-
-
-@router.post("/feed/topics/seen")
-def feed_topics_seen(request: Request, body: dict | None = None):
-    user = user_from_request(request)
-    raw = (body or {}).get("topics") if isinstance(body, dict) else None
-    topics = raw if isinstance(raw, list) and raw else feed_posts.research_topics(store, user["id"])
-    return {"ok": True, "marked": store.feed_topics_mark_seen(user["id"], topics)}
-
-
-@router.put("/feed/prompt")
-def feed_prompt_put(body: dict, request: Request):
-    """Save the signed-in account's Feed prompt."""
-    user = user_from_request(request)
-    try:
-        store.feed_prompt_put(user["id"], body.get("prompt"))
-    except StoreError as exc:
-        return _err(400, str(exc))
-    return {"ok": True}
-
-
-@router.post("/feed/{item_id}/seen")
-def feed_seen(item_id: int, request: Request):
-    user = user_from_request(request)
-    ok = store.feed_mark_seen(user["id"], item_id)
-    return {"ok": bool(ok)}
-
-
-@router.post("/feed/{item_id}/dismiss")
-def feed_dismiss(item_id: int, request: Request):
-    """Kill one feed row (gh #61).
-
-    Until this the only way a feed row died was account deletion, while
-    the model the Feed copies lets a reader delete any card. Soft, so the
-    toast can offer Undo through /restore.
-    """
-    user = user_from_request(request)
-    return {"ok": bool(store.feed_set_dismissed(user["id"], item_id, True))}
-
-
-@router.post("/feed/{item_id}/report")
-def feed_report(item_id: int, request: Request):
-    """Report one card: it leaves the Feed and the writer avoids it.
-
-    The ``⋯`` menu pairs Report post with Delete, as the Feed it copies
-    does. Here the report has no moderator to reach, so it is the
-    reader's strongest "not this": the row is dismissed (Undo goes
-    through /restore, which withdraws the report) and its title joins
-    the topics the nightly writer refuses (server/suppression.py).
-    """
-    user = user_from_request(request)
-    return {"ok": bool(store.feed_report(user["id"], item_id))}
-
-
-@router.post("/feed/{item_id}/restore")
-def feed_restore(item_id: int, request: Request):
-    """Undo a dismissal (gh #61)."""
-    user = user_from_request(request)
-    return {"ok": bool(store.feed_set_dismissed(user["id"], item_id, False))}
-
-
-@router.post("/feed/{item_id}/react")
-def feed_react(item_id: int, body: dict, request: Request):
-    """Heart a feed row, or clear the heart (gh #61 G2).
-
-    The heart is the reader's grade on the card and the cheapest
-    selection signal the next Feed writer can read: what was liked
-    says what to write more of. Toggle semantics on the only kind
-    the Feed offers; a row that is not the account's live row
-    reports not-ok, the same discipline as dismiss.
-    """
-    user = user_from_request(request)
-    kind = (body or {}).get("kind", "like")
-    if kind != "like":
-        return _err(400, "the Feed has one reaction: like")
-    liked = store.feed_react(user["id"], item_id, kind)
-    if liked is None:
-        return {"ok": False}
-    return {"ok": True, "liked": liked}
 
 
 @router.post("/ideas")
@@ -687,6 +569,8 @@ def cron_run(cron_id: int, request: Request):
     if row is None:
         return _err(404, "cron not found")
     chat_id = engine.fire_cron(user["id"], row, "manual")
+    if chat_id is None:
+        return _err(409, "A scheduled turn is running or the task changed. Refresh and try again.")
     return {"ok": True, "chat_id": chat_id}
 
 
@@ -732,13 +616,13 @@ def uploads_create(request: Request, file: UploadFile = File(...),
     server.uploads; rejections return 400 with a message safe to toast.
     """
     user = user_from_request(request)
+    if chat_id and not store.chat_get(user["id"], chat_id):
+        return _err(404, "chat not found")
     try:
-        meta = uploads.save_upload(user["id"], file.filename, file.file)
+        return uploads.save_attachment(store, user["id"], chat_id or None,
+                                       file.filename, file.file, manager=manager)
     except uploads.UploadError as exc:
         return _err(400, str(exc))
-    cid = chat_id if store.chat_get(user["id"], chat_id) else None
-    return store.attachment_add(user["id"], cid, meta["name"],
-                                meta["mime"], meta["size"], meta["path"])
 
 
 @router.get("/attachments/{attachment_id}/raw")
@@ -878,119 +762,3 @@ def approval_resolve(approval_id: int, body: dict, request: Request):
     except Exception as exc:
         return _err_or_raise(exc, 400)
     return {"ok": True}
-
-
-@router.get("/sandbox")
-def sandbox_status(request: Request):
-    user = user_from_request(request)
-    return {"status": manager.status(user["id"]),
-            "takeover": manager.get_takeover(user["id"]),
-            "last_active": manager.last_active(user["id"]),
-            "paused": store.paused(user["id"]),
-            "mode": config.SANDBOX_MODE,
-            "limits": manager.limits_dict()}
-
-
-@router.post("/sandbox/start")
-async def sandbox_start(request: Request):
-    user = user_from_request(request)
-    if store.paused(user["id"]):
-        return _err(409, "agent paused")
-    info = await run_in_threadpool(manager.ensure, user["id"])
-    return {"status": info.status, "vnc_url": info.vnc_url}
-
-
-# --- VM admin (gh #39) --------------------------------------------------------
-# Responses carry status words only - never host paths or docker output.
-
-
-def _confirmed(body: dict) -> bool:
-    """Destructive routes need the literal JSON ``{"confirm": true}``."""
-    return isinstance(body, dict) and body.get("confirm") is True
-
-
-def _admin_fail(exc: Exception):
-    log.warning("sandbox admin action failed: %r", exc)
-    return _err(500, "sandbox action failed")
-
-
-@router.post("/sandbox/restart")
-async def sandbox_restart(request: Request):
-    """Stop then ensure the user's sandbox (refused while paused)."""
-    user = user_from_request(request)
-    uid = user["id"]
-    if store.paused(uid):
-        return _err(409, "agent paused")
-    try:
-        await run_in_threadpool(manager.stop, uid)
-        info = await run_in_threadpool(manager.ensure, uid)
-    except Exception as exc:  # noqa: BLE001 - status only, no paths
-        return _admin_fail(exc)
-    return {"ok": True, "status": info.status}
-
-
-@router.post("/sandbox/reset")
-async def sandbox_reset(request: Request):
-    """DESTROY the sandbox volume, then rebuild it fresh (unless paused)."""
-    user = user_from_request(request)
-    uid = user["id"]
-    body = await _json_body(request)
-    if not _confirmed(body):
-        return _err(400, 'reset erases the sandbox; send {"confirm": true}')
-    try:
-        await run_in_threadpool(manager.destroy, uid, False)
-        if store.paused(uid):
-            return {"ok": True, "status": "stopped"}
-        info = await run_in_threadpool(manager.ensure, uid)
-    except Exception as exc:  # noqa: BLE001 - status only, no paths
-        return _admin_fail(exc)
-    return {"ok": True, "status": info.status}
-
-
-@router.post("/sandbox/delete")
-async def sandbox_delete(request: Request):
-    """Stop, remove the container and DESTROY all sandbox files."""
-    user = user_from_request(request)
-    body = await _json_body(request)
-    if not _confirmed(body):
-        return _err(400, 'delete erases the sandbox; send {"confirm": true}')
-    try:
-        await run_in_threadpool(manager.destroy, user["id"], True)
-    except Exception as exc:  # noqa: BLE001 - status only, no paths
-        return _admin_fail(exc)
-    return {"ok": True, "status": "deleted"}
-
-
-async def _json_body(request: Request):
-    """Parse a JSON body leniently: absent/invalid -> {} (then 400)."""
-    try:
-        return await request.json()
-    except Exception:  # noqa: BLE001 - malformed body is just unconfirmed
-        return {}
-
-
-@router.post("/sandbox/stop")
-def sandbox_stop(request: Request):
-    user = user_from_request(request)
-    # gh #20: docker stop takes seconds; keep it off the request path
-    threading.Thread(target=manager.stop, args=(user["id"],),
-                     daemon=True).start()
-    return {"ok": True}
-
-
-@router.post("/sandbox/takeover")
-def sandbox_takeover(body: dict, request: Request):
-    user = user_from_request(request)
-    manager.set_takeover(user["id"], bool(body.get("on")))
-    return {"takeover": manager.get_takeover(user["id"])}
-
-
-@router.get("/desktop/password")
-def desktop_password(request: Request):
-    """Per-sandbox x11vnc password for the desktop viewer iframe (gh #1).
-
-    The published loopback port now rejects unauthenticated RFB; only
-    this authenticated, owner-scoped route hands the value to the pane.
-    """
-    user = user_from_request(request)
-    return {"password": manager.vnc_password(user["id"])}

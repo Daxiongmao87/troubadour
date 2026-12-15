@@ -41,6 +41,8 @@ def auth_registration(invite: str = ""):
     """Public sign-up policy check for the sign-in/create-account screen."""
     mode = store.registration_mode()
     out = {"mode": mode}
+    if store.server_config_get("owner_setup") and not store.owner_user():
+        out["setup"] = True
     if invite:
         info = store.invite_inspect(
             invite, require_owner_creator=(mode == "invite-owner")

@@ -3,6 +3,8 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -90,3 +92,11 @@ def test_nightly_browser_watch_only_delivers_grounded_changes(tmp_path):
     assert store.feed_list(user) == []
     assert store.interest_retire(user, active["id"])
     assert store.interest_page(user, active["id"], URL) == ""
+
+
+if __name__ == "__main__":
+    test_browser_watch_uses_temporary_chromium_profile()
+    print("PASS browser watch uses a temporary Chromium profile")
+    with TemporaryDirectory() as directory:
+        test_nightly_browser_watch_only_delivers_grounded_changes(Path(directory))
+    print("PASS nightly browser watch delivers only grounded changes")

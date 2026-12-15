@@ -4,7 +4,7 @@ import { z } from "zod";
 
 // Reuse the corresponding v1 limits in agentcore/cards.py and web/cards.schema.json.
 const bytes = 100000, components = 48, depth = 24;
-const text = size => z.string().min(1).max(size).refine(s => s.trim() && !/[<>\u0000]/u.test(s));
+const text = size => z.string().min(1).refine(s => Array.from(s).length <= size && s.trim() && !/[<>\u0000]/u.test(s));
 const label = text(120);
 const items = z.array(text(300)).min(1).max(40);
 const url = text(1000).refine(value => {
@@ -19,10 +19,10 @@ const shapes = {
   Progress: {label, value: z.number().min(0).max(100)},
   Table: {columns: z.array(label).min(1).max(12),
           rows: z.array(z.array(text(500)).min(1).max(12)).max(60)},
-  List: {items}, Chart: {label, values: z.array(z.number()).min(1).max(120)},
+  List: {items}, Chart: {label, values: z.array(z.number().min(-1e12).max(1e12)).min(1).max(5000)},
   Image: {attachment: z.int().positive(), alt: text(300)}, Diagram: {steps: items},
   Input: {name: text(64), label}, Button: {label, message: text(1000)},
-  Link: {label, url},
+  Link: {label: text(160), url},
   Project: {label, status: text(160)}, Task: {label, status: text(160)},
   Agent: {label, status: text(160)},
 };
@@ -45,7 +45,7 @@ function bounded(source) {
   const start = /^\s*root\s*=\s*(?=Card\s*\()/u.exec(source);
   if (!start) return false;
   const token = /\s+|"(?:[^"\\\r\n]|\\.)*"|[A-Za-z]+(?=\s*\()|-?\d+(?:\.\d+)?|[()[\],]/uy;
-  let count = 0, i = start[0].length, previous = "";
+  let count = -1, i = start[0].length, previous = "";
   const stack = [];
   while (i < source.length) {
     token.lastIndex = i;
@@ -57,6 +57,7 @@ function bounded(source) {
     if (t[0] === '"') {
       try { JSON.parse(t); } catch { return false; }
     }
+    // Check adjacency before changing state for the next constructor.
     if (previous === "value" && ![",", ")", "]"].includes(t)) return false;
     previous = [",", "(", "["].includes(t) || /^[A-Za-z]/u.test(t) ? "open" : "value";
     if (/^[A-Za-z]/u.test(t)) {
@@ -89,7 +90,7 @@ export function validate(source, preview = false) {
         mutationStatements.length || Object.keys(stateDeclarations).length ||
         root?.typeName !== "Card") return null;
     const inputs = new Set(), actions = [];
-    let count = 0;
+    let count = -1; // v1 counts components below the card envelope.
     function valid(node, level) {
       if (++count > components || node.type !== "element" || node.partial || node.hasDynamicProps) return false;
       const {typeName: name, props} = node;

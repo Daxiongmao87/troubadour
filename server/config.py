@@ -162,7 +162,13 @@ UPLOAD_ROOT = _env("TROUBADOUR_UPLOAD_ROOT",
 #: enforced while streaming: the instant a body crosses it, it is discarded.
 MAX_UPLOAD_MB = int(_env("TROUBADOUR_MAX_UPLOAD_MB", "0"))
 
+#: Optional decoded media duration ceiling in seconds.
+MAX_MEDIA_SECONDS = int(_env("TROUBADOUR_MAX_MEDIA_SECONDS", "0"))
+
 # --- Sandbox image / lifecycle ----------------------------------------------
+#: Server-wide recovery override for package imports and extension work.
+EXTENSIONS_DISABLED = _env("TROUBADOUR_EXTENSIONS_DISABLED", "0") == "1"
+
 #: Container image name for the virtualized Linux desktop.
 SANDBOX_IMAGE = _env("TROUBADOUR_SANDBOX_IMAGE", "troubadour-sandbox:latest")
 #: Seconds of inactivity before an idle container is stopped. Only used
@@ -296,6 +302,9 @@ SANDBOX_ENV = {
 ENABLE_MESSAGE_ECHO = _env("TROUBADOUR_ENABLE_MESSAGE_ECHO", "true") == "true"
 
 #: When true, the cron runner thread starts with the app.
+EVENT_PAYLOAD_BYTES = int(_env("TROUBADOUR_EVENT_PAYLOAD_BYTES", "0"))
+EVENT_PENDING = int(_env("TROUBADOUR_EVENT_PENDING", "0"))
+EVENT_PER_MINUTE = int(_env("TROUBADOUR_EVENT_PER_MINUTE", "0"))
 CRON_ENABLED = _env("TROUBADOUR_CRON_ENABLED", "true") == "true"
 #: Seconds between cron runner passes.
 CRON_TICK_S = int(_env("TROUBADOUR_CRON_TICK_S", "30"))
@@ -418,6 +427,15 @@ PROJECT_ENABLED = _env("TROUBADOUR_PROJECTS", "on").strip().lower() \
 #: its project finishes or is cancelled, which is what ends its use.
 DESKTOP_IDLE_S = max(0, int(_env("TROUBADOUR_DESKTOP_IDLE_S", "0")))
 DESKTOP_LEASE_S = max(10, int(_env("TROUBADOUR_DESKTOP_LEASE_S", "120")))
+#: gh #296: the most time this server will spend on one remote-node call. 0 (the
+#: default) imposes no ceiling of the server's own: a call is bounded by the
+#: duration its caller declared (`params.timeout`, which the node honours) and by
+#: the ceiling the node advertises for itself (`timeout_max_s`, 300 s in the
+#: shipped node), and a call that declares nothing is bounded by that same
+#: ceiling. An operator who wants a harder bound on the nodes they own opts in
+#: here. A call that asks for more than the smaller of the two is refused the
+#: moment it is made, naming the requested and the permitted number.
+NODE_RPC_MAX_S = max(0.0, float(_env("TROUBADOUR_NODE_RPC_MAX_S", "0")))
 
 
 def ensure_paths():

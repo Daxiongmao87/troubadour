@@ -1,0 +1,39 @@
+name: Release waiver policy
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: waiver-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: true
+
+jobs:
+  waiver:
+    name: release waiver review
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check authorship and current owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Use the base revision once the policy exists, including on PRs editing it.
+          if git cat-file -e "$BASE:scripts/waiver_review.py"; then
+            git show "$BASE:scripts/waiver_review.py" > "$RUNNER_TEMP/waiver_review.py"
+            python3 -I "$RUNNER_TEMP/waiver_review.py"
+          else
+            # Bootstrap this check on its introducing PR.
+            python3 -I scripts/waiver_review.py
+          fi

@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import { validate, requestAction, library } from "./registry.mjs";
 
@@ -27,7 +28,7 @@ const malicious = [
   'Text("x")])\nother = Card([Text("y")', 'Input("x","a"),Input("x","b")',
   'Progress("Bad",101)', 'Progress("Bad",-1)', 'Table(["a"],[["a","b"]])',
   'Image("https://example.org","x")', 'Button("Ask",RunTool("x"))',
-  'Text("' + "x".repeat(4001) + '")', 'Chart("points",[' + "1,".repeat(120) + '1])',
+  'Text("' + "x".repeat(4001) + '")', 'Chart("points",[' + "1,".repeat(5000) + '1])',
   'Text("x")' + ',Text("x")'.repeat(48), '['.repeat(25) + ']'.repeat(25),
   ...["javascript:alert(1)", "data:text/html,a", "//evil.test", "https://a@b",
       "file:///test", "https://a\\\\b", "http://example.org"].map(url => 'Link("Go","' + url + '")'),
@@ -49,3 +50,31 @@ assert(Object.isFrozen(button.props));
 assert.equal(requestAction(button, host), false);
 assert.equal(requests, 1);
 console.log("PASS", samples.length * 3, "component/layout cases, rejection and host gate tests");
+// Exercise the v1 input bounds directly. Chart normalization is a renderer concern.
+const catalog = JSON.parse(readFileSync(new URL("../../../web/cards.schema.json",import.meta.url)));
+const fields = name => catalog.$defs[name].properties;
+const pythonSource = readFileSync(new URL("../../../agentcore/cards.py", import.meta.url),"utf8");
+const cap = name => Number(pythonSource.match(new RegExp("^_" + name + " = ([0-9_]+)", "m"))[1].replaceAll("_",""));
+const pointCount = fields("chart").values.maxItems;
+const series = n => wrap('Chart("Points",[' + Array(n).fill(1).join(",") + '])');
+assert.equal(validate(series(pointCount))?.props.children[0].props.values.length, pointCount);
+assert.equal(validate(series(pointCount+1)),null);
+assert.equal(validate(wrap('Chart("Bounds",[' + (fields("chart").values.items.maximum+1) + '])')), null);
+const link = n => wrap('Link("' + "a".repeat(n) + '","https://example.org")');
+assert(validate(link(fields("link").label.maxLength)));
+assert.equal(validate(link(fields("link").label.maxLength+1)), null);
+const text = n => wrap('Text("' + "🌒".repeat(n) + '")');
+assert(validate(text(fields("text").text.maxLength)));
+assert.equal(validate(text(fields("text").text.maxLength+1)), null);
+const group = n => 'Row([' + Array(n).fill('Text("x")').join(",") + '])';
+const components = cap("COMPONENT_CAP");
+const graph = n => wrap([group(11), group(11), group(11), group(n-37)].join(","));
+assert(validate(graph(components)));
+assert.equal(validate(graph(components+1)),null);
+const exact = wrap('Text("ok")').padEnd(cap("CARD_BYTES"));
+assert(validate(exact));
+assert.equal(validate(exact+" "), null);
+for (const item of ['Text("x")Text("y")', 'Text("x") [Text("y")]', 'Text("a""b")',
+                    'Text("x"),,Text("y")', 'Chart("x",[1 2])', 'Text(,"x")'])
+  assert.equal(validate(wrap(item)), null, item);
+console.log("PASS v1 source, node, link, text and chart boundaries and malformed adjacency");
