@@ -25,7 +25,7 @@ html.dark .chip--agent { color: var(--accent-ink); }
 .feed-prompt__icon { flex: 0 0 auto; display: flex; align-items: center; height: 30px; color: var(--muted); }
 .feed-prompt textarea { flex: 1 1 200px; min-width: 0; display: block; margin: 0; padding: var(--s1) 0;
   border: none; outline: none; background: transparent; color: inherit; font: inherit;
-  line-height: 20px; resize: none; max-height: 160px; }
+  line-height: var(--lh-base); resize: none; max-height: 160px; }
 .feed-prompt textarea::placeholder { color: var(--muted-2); }
 .feed-prompt .btn { flex: 0 0 auto; align-self: center; }
 .feed-prompt__status { align-self: center; font-size: var(--fs-sm); color: var(--muted); }
@@ -231,7 +231,7 @@ html.dark .acceptance-mark--active { border-color: var(--accent-ink); }
   font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
   color: var(--muted); }
 .group-title__count { background: var(--surface-2); border-radius: var(--pill); padding: 0 var(--s2);
-  font-size: var(--fs-2xs); line-height: 18px; color: var(--muted); }
+  font-size: var(--fs-2xs); line-height: var(--lh-xs); color: var(--muted); }
 .chip[data-status="running"], .chip[data-status="review"] { background: var(--primary-soft); color: var(--primary); }
 .chip[data-status="waiting"], .chip[data-status="queued"] { background: var(--warn-soft); color: var(--warn); }
 .chip[data-status="done"] { background: var(--success-soft); color: var(--success); }

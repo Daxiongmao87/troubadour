@@ -3,14 +3,18 @@
 
     python3 scripts/check_css_tokens.py [CSS_DIR]
 
-Every color, radius, font size and space in the stylesheets comes from a
+Every color, radius, font size, line height and space in the stylesheets comes from a
 custom property in web/css/tokens.css, so a theme or scale change is made in
 one place. This script reads every other stylesheet in CSS_DIR (default
 web/css) and reports, per file and line:
 
-  * a color literal anywhere in a declaration: #hex, rgb(), rgba(), hsl(), hsla();
-  * a non-zero px value in border-radius, font-size, the font shorthand,
-    padding, margin, gap or box-shadow (and their longhands).
+  * a color literal anywhere in a declaration: #hex, rgb(), rgba(), hsl(), hsla(),
+    hwb(), lab(), lch(), oklab(), oklch(), color(), or a CSS named color
+    (transparent and currentColor are keywords, not raw palette values);
+  * a non-zero length value (px, rem, em, ch, ex, vw, vh, vmin, vmax, cm, mm,
+    in, pt, pc, q; units are case-insensitive) in border-radius, font-size,
+    line-height, the font shorthand, padding, margin, gap or box-shadow (and
+    their longhands). Unitless line-height is layout and passes.
 
 Widths, heights, offsets and border widths are layout, not scale, and are not
 checked. A declaration that truly needs a literal keeps it with a comment on
@@ -25,17 +29,46 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TOKENS = "tokens.css"
-COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(")
-PX = re.compile(r"(?<![\w.])-?(\d*\.?\d+)px\b")
-SIZED = re.compile(r"^(?:border(?:-[a-z]+)*-radius|font-size|font|padding(?:-[a-z]+)*"
-                   r"|margin(?:-[a-z]+)*|(?:row-|column-)?gap|box-shadow)$")
+COLOR = re.compile(
+    r"#[0-9a-fA-F]{3,8}\b"
+    r"|(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(")
+NAMED_COLORS = (
+    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond "
+    "blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue "
+    "cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey "
+    "darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon "
+    "darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet "
+    "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen "
+    "fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew "
+    "hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon "
+    "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey "
+    "lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey "
+    "lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine "
+    "mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen "
+    "mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin "
+    "navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod "
+    "palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue "
+    "purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen "
+    "seashell sienna silver skyblue slateblue slategray slategrey snow springgreen "
+    "steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow "
+    "yellowgreen"
+).split()
+NAMED = re.compile(r"(?<![\w.-])(?:" + "|".join(NAMED_COLORS) + r")(?![\w.-])", re.I)
+LENGTH = re.compile(
+    r"(?<![\w.])-?(\d*\.?\d+)(?:px|rem|em|ch|ex|vw|vh|vmin|vmax|cm|mm|in|pt|pc|q)\b",
+    re.I)
+SIZED = re.compile(r"^(?:border(?:-[a-z]+)*-radius|font-size|line-height|font|"
+                   r"padding(?:-[a-z]+)*|margin(?:-[a-z]+)*|(?:row-|column-)?gap|box-shadow)$")
 EXEMPT = re.compile(r"/\*\s*token-exempt:\s*\S[^*]*\*/")
 COMMENT = re.compile(r"/\*.*?\*/", re.S)
+STRING = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 
 
 def _blank_comments(text: str) -> str:
-    """Comments become spaces, newlines kept, so line numbers still match."""
-    return COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    """Comments and quoted strings become spaces, newlines kept, line numbers match."""
+    def blank(match):
+        return re.sub(r"[^\n]", " ", match.group(0))
+    return COMMENT.sub(blank, STRING.sub(blank, text))
 
 
 def check_text(text: str) -> list[tuple[int, str, str, str]]:
@@ -56,9 +89,10 @@ def check_text(text: str) -> list[tuple[int, str, str, str]]:
             span = range(line, line + decl.group(1).count("\n") + 1)
             if any(n in exempt_lines for n in span):
                 continue
-            if COLOR.search(value):
+            if COLOR.search(value) or NAMED.search(value):
                 found.append((line, "color", prop, " ".join(value.split())))
-            if SIZED.match(prop) and any(float(m.group(1)) != 0 for m in PX.finditer(value)):
+            if SIZED.match(prop) and any(
+                    float(m.group(1)) != 0 for m in LENGTH.finditer(value)):
                 found.append((line, "px", prop, " ".join(value.split())))
     return found
 

@@ -19,7 +19,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
 .card__stat { display: grid; padding: var(--s3); gap: var(--s1); border: 1px solid var(--border);
   border-radius: var(--radius-sm); }
-.card__stat strong { font-size: 1.5rem; }
+.card__stat strong { font-size: var(--fs-2xl); }
 .card__facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   column-gap: var(--s3); row-gap: var(--s1); }
 .card__facts dd { margin: 0; }

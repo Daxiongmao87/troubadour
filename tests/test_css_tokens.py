@@ -59,6 +59,24 @@ check("8 token-exempt with no reason does not",
 check("9 rules inside @media are checked",
       kinds("@media (max-width: 760px) {\n  .a { padding: 4px; }\n}") == [(2, "px")])
 check("10 an id selector is not a color", kinds("#abc .a { color: var(--text); }") == [])
+check("10a uppercase units, named colors, modern functions and non-px/line-height sizes flagged",
+      kinds(".a { margin: 4PX; }\n"
+            ".b { color: red; }\n"
+            ".c { color: oklch(0.7 0.1 180); }\n"
+            ".d { color: lab(50% 20 30); }\n"
+            ".e { color: color-mix(in srgb, red 40%, blue); }\n"
+            ".f { padding: 1rem; }\n"
+            ".g { padding: .5em; }\n"
+            ".h { line-height: 20px; }\n"
+            ".i { color: color(display-p3 1 0 0); }")
+      == [(1, "px"), (2, "color"), (3, "color"), (4, "color"), (5, "color"),
+          (6, "px"), (7, "px"), (8, "px"), (9, "color")])
+check("10b token-only color-mix, transparent/currentColor and unitless line-height pass",
+      kinds(".a { color: color-mix(in srgb, var(--danger) 35%, transparent); }\n"
+            ".b { color: currentColor; background: transparent; line-height: 1.5; }\n"
+            ".c { content: \"red 4px\"; font-family: var(--font); }") == [])
+check("10c uppercase px in a checked property is flagged",
+      kinds(".a { border-radius: 4PX; }") == [(1, "px")])
 
 with tempfile.TemporaryDirectory() as tmp:
     (Path(tmp) / "tokens.css").write_text(":root { --x: #fff; --s1: 4px; }")
