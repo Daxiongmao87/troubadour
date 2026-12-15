@@ -450,3 +450,12 @@ Maintainers:
 ## Security
 
 Please do not open public issues for vulnerabilities; see [SECURITY.md](SECURITY.md).
+
+## App icons
+
+Edit the single path in `web/mark.svg`. The sign-in screen and sidebar use
+it as a mask. With the browser test environment installed, run
+`python3 scripts/build_mark.py` to regenerate the favicon, touch and manifest
+images, Android foreground and notification vectors. Commit those outputs
+together. Run `python3 tests/test_brand_mark.py` to check the shared shape,
+sizes and cropping.

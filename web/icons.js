@@ -61,8 +61,6 @@ const ICONS = {
     ['circle', { cx: 7.5, cy: 15.5, r: 5.5 }]],
   inbox: [['path', { d: 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z' }]],
   file: [['path', { d: 'M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5zM14 2v6h6M16 13H8M16 17H8M10 9H8' }]],
-  note: [['path', { d: 'M9 18V5l12-2v13' }], ['circle', { cx: 6, cy: 18, r: 3 }],
-    ['circle', { cx: 18, cy: 16, r: 3 }]],
   sparkle: [['path', { d: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z' }]],
   search: [['circle', { cx: 11, cy: 11, r: 8 }], ['path', { d: 'm21 21-4.3-4.3' }]],
   flag: [['path', { d: 'M4 22V4M4 4h12l-2 4 2 4H4' }]],
@@ -120,10 +118,10 @@ function withIcon(node, name, text, opts = {}) {
   return node;
 }
 
-/* The wordmark tile: a rounded gradient square holding a music note. */
+/* The wordmark tile: a rounded gradient square holding the feathered cap. */
 function brandMark(size = 30) {
   const wrap = el('span', 'brand__mark');
   wrap.style.width = wrap.style.height = size + 'px';
-  wrap.appendChild(icon('note', { size: Math.round(size * 0.58) }));
+  wrap.setAttribute('aria-hidden', 'true');
   return wrap;
 }
