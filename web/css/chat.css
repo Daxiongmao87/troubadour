@@ -182,7 +182,7 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
 .bubble--notice-important { border-left-color: var(--accent); }
 .entity-ref--resolved { display: inline-block; padding: 0 var(--s1h); border-radius: var(--radius-xs);
   background: var(--primary-soft); color: var(--primary); font-weight: 600;
-  text-decoration: none; font-size: var(--fs-md); line-height: 1.45; }
+  text-decoration: none; font-size: var(--fs-inline); line-height: 1.45; }
 .entity-ref--resolved:hover { text-decoration: underline; }
 html.dark .entity-ref--resolved { color: var(--accent-ink); }
 .entity-ref--missing { color: inherit; }
