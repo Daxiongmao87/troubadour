@@ -368,7 +368,7 @@
    "from": "J03-V08",
    "to": "J03-V08",
    "trigger": "open file preview/download for an owned upload, a missing attachment ID, and a second account's attachment ID",
-   "expected_before_capture": "owned file previews and downloads cleanly; missing and foreign attachment IDs and foreign upload targets return 404 without leaking cross-account bytes or metadata",
+   "expected_before_capture": "owned file previews and downloads cleanly; missing and foreign attachment IDs and foreign upload targets return 404 without leaking cross-account bytes or metadata, and rejected media leave no attachment or original",
    "oracle": [
     "structural",
     "pixel"

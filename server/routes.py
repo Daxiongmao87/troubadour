@@ -623,7 +623,7 @@ def uploads_create(request: Request, file: UploadFile = File(...),
         return _err(404, "chat not found")
     try:
         return uploads.save_attachment(store, user["id"], chat_id or None,
-                                       file.filename, file.file)
+                                       file.filename, file.file, manager=manager)
     except uploads.UploadError as exc:
         return _err(400, str(exc))
 

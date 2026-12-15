@@ -410,7 +410,9 @@ fix bumps the patch.
   `.env.example` gave up on a still-running nightly or cron digest after one or
   two minutes instead of two hours. An existing `.env` keeps its own values.
 - **Attachment storage (#162).** Clean up failed composer uploads, reject
-  inaccessible chat targets and recheck ownership before sandbox copy. Patch.
+  inaccessible chat targets and recheck ownership before sandbox copy.
+  Decode media in the account sandbox and check duration before indexing.
+  Rebuild the sandbox image for FFmpeg. Patch.
 - **External links are no longer read as workspace files (`#47`):** the chat
   file-card extractor (`web/preview.js`) and the project deliverables
   extractor (`server/file_preview.py`) blank every `http(s)://` link, found

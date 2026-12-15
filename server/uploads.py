@@ -6,6 +6,7 @@ extension allow-list, streams it into a per-user directory under
 :meth:`server.db.Store.attachment_add` persists. The stored mime type is
 never trusted from the client; it comes from :data:`UPLOAD_KINDS`.
 """
+import base64
 import os
 import time
 from pathlib import Path
@@ -142,10 +143,48 @@ def save_upload(user_id: int, filename: str, stream) -> dict:
         "path": f"{user_id}/{dest.name}",
     }
 
-def save_attachment(store, user_id, chat_id, filename, stream):
+
+_MEDIA_FORMATS = {
+    "audio/wav": "wav",
+    "audio/ogg": "ogg",
+    "audio/mpeg": "mp3",
+    "video/webm": "matroska,webm",
+    "video/mp4": "mov,mp4,m4a,3gp,3g2,mj2",
+}
+
+
+def _validate_media(store, user_id, manager, meta):
+    """Decode the selected tracks to a null sink inside the owner's sandbox."""
+    formats = _MEDIA_FORMATS.get(meta["mime"])
+    if not formats:
+        return
+    if manager is None or store.paused(user_id):
+        raise UploadError("Resume the sandbox to check this media file.")
+    # Only constants enter the command. No paths, client MIME or filenames.
+    select = "-map 0:a:0" if meta["mime"].startswith("audio/") else ""
+    command = ("set -o pipefail; base64 -d | ffmpeg -nostdin -v error -xerror "
+               f"-protocol_whitelist pipe -format_whitelist {formats} -i pipe:0 "
+               f"{select} -progress pipe:1 -nostats -f null -")
+    try:
+        manager.ensure(user_id)
+        data = (Path(config.UPLOAD_ROOT) / meta["path"]).read_bytes()
+        result = manager.run(user_id, command, stdin=base64.b64encode(data).decode("ascii"))
+    except (RuntimeError, OSError) as exc:
+        raise UploadError("Could not check media in the sandbox. Try again.") from exc
+    lines = result.get("out", "").splitlines()
+    times = [line.partition("=")[2] for line in lines if line.startswith("out_time_us=")]
+    if (result.get("rc") != 0 or not lines or lines[-1] != "progress=end"
+            or not times or not times[-1].isdecimal() or int(times[-1]) <= 0):
+        raise UploadError("Cannot decode media. Check the file and its extension.")
+    if config.MAX_MEDIA_SECONDS and int(times[-1]) > config.MAX_MEDIA_SECONDS * 1_000_000:
+        raise UploadError(f"Media exceeds the {config.MAX_MEDIA_SECONDS} second limit.")
+
+
+def save_attachment(store, user_id, chat_id, filename, stream, *, manager=None):
     """Keep the original only if its attachment row commits."""
     meta = save_upload(user_id, filename, stream)
     try:
+        _validate_media(store, user_id, manager, meta)
         return store.attachment_add(user_id, chat_id, meta["name"],
                                     meta["mime"], meta["size"], meta["path"])
     except BaseException:
