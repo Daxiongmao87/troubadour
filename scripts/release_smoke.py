@@ -1,6 +1,7 @@
 """Boot the already verified release archive twice in the read-only CI dry run."""
 import argparse
 import asyncio
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -19,6 +20,11 @@ REQUEST_TIMEOUT_S = 10
 #: (``SandboxManager._wait_ports``: 60 s at 0.25 s), reused rather than invented.
 STARTUP_WINDOW_S = 60
 STARTUP_POLL_S = 0.25
+#: Each phase subprocess is bounded so a wedged child cannot hold the dry-run
+#: job to GitHub's six-hour limit: the 60 s readiness window plus its probes.
+PHASE_TIMEOUT_S = 120
+#: Bounded server shutdown after the probes finish or fail.
+SHUTDOWN_TIMEOUT_S = 10
 
 
 def require(ok, message):
@@ -38,16 +44,14 @@ def probe(port, restart, source):
                 f"{module} imported from the checkout, not the archive: {origin}")
 
     email = "archive@example.invalid"
-    password_file = Path(os.environ["HOME"]) / "smoke-password"
+    password = os.environ.get("TROUBADOUR_SMOKE_PASSWORD")
+    require(bool(password), "smoke password missing from the phase environment")
     row = store.get_user_by_email(email)
     require(bool(row) == restart, "unexpected account state after boot")
     if restart:
         uid = row["id"]
-        password = password_file.read_text()
     else:
-        password = secrets.token_urlsafe()
         uid = store.create_user(email, password)
-        password_file.write_text(password)
 
     base = f"http://127.0.0.1:{port}"
     with requests.Session() as client:
@@ -113,7 +117,14 @@ async def boot(restart, source):
             await asyncio.to_thread(probe, listener.getsockname()[1], restart, source)
         finally:
             server.should_exit = True
-            await task
+            try:
+                await asyncio.wait_for(task, timeout=SHUTDOWN_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+                raise RuntimeError(
+                    f"server did not shut down within {SHUTDOWN_TIMEOUT_S}s")
 
 
 # The archive is a `git archive` of the whole commit, tests/ included; what keeps
@@ -148,10 +159,19 @@ def main():
                    TROUBADOUR_SANDBOX_ROOT=str(state / "sandboxes"),
                    TROUBADOUR_SANDBOX_MODE="elastic", TROUBADOUR_BIND="127.0.0.1",
                    TROUBADOUR_SEARCH="off", TROUBADOUR_CRON_ENABLED="false",
-                   TROUBADOUR_NIGHTLY_ENABLED="false", TROUBADOUR_HEARTBEAT_ENABLED="false")
+                   TROUBADOUR_NIGHTLY_ENABLED="false", TROUBADOUR_HEARTBEAT_ENABLED="false",
+                   TROUBADOUR_SMOKE_PASSWORD=secrets.token_urlsafe())
         for phase in ("initial", "restart"):
-            subprocess.run([sys.executable, "-I", "-c", CHILD, str(Path(__file__).resolve()),
-                            phase, str(source)], check=True, cwd=source, env=env)
+            try:
+                subprocess.run([sys.executable, "-I", "-c", CHILD,
+                                str(Path(__file__).resolve()), phase, str(source)],
+                               check=True, cwd=source, env=env, timeout=PHASE_TIMEOUT_S)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(
+                    f"archive smoke phase {phase!r} timed out after {PHASE_TIMEOUT_S}s") from exc
+            except subprocess.CalledProcessError as exc:
+                raise RuntimeError(
+                    f"archive smoke phase {phase!r} failed with exit {exc.returncode}") from exc
             require((state / "db.sqlite").is_file(),
                     "the configured database path was not used")
             require(not (source / "data").exists(),

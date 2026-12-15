@@ -516,6 +516,18 @@ def main() -> int:
           smoke in dry and smoke not in release and smoke not in action
           and dry.index("uses: ./.github/actions/release-build") < dry.index(smoke)
           < dry.index("uses: actions/upload-artifact"))
+    smoke_text = (ROOT / smoke).read_text()
+    check("the boot check keeps its password in the phase env and bounds each phase",
+          "TROUBADOUR_SMOKE_PASSWORD" in smoke_text and "smoke-password" not in smoke_text
+          and "timeout=PHASE_TIMEOUT_S" in smoke_text)
+    check("the shared action builds the desktop image without registry login",
+          "scripts/release_desktop.py build" in action and "docker login" not in action)
+    check("the gated publisher logs in and publishes desktop before signing the manifest",
+          'test "$tagged" = "$COMMIT"' in release_executed
+          and release_executed.index('test "$tagged" = "$COMMIT"')
+          < release_executed.index("docker login")
+          < release_executed.index("scripts/release_desktop.py publish")
+          and release.index("scripts/release_desktop.py publish") < release.index("uses: actions/attest@"))
     scripts = run_blocks(action) + run_blocks(text)
     check("no run script interpolates an expression; values arrive through the environment",
           scripts and not any("${{" in block for block in scripts), f"{len(scripts)} scripts")

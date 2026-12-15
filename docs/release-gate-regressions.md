@@ -36,6 +36,8 @@ packaged application, including on an untrusted pull request: a forked
 asks for `contents: read` only), and the child is started with an environment
 the script builds itself - `HOME` and `PATH` point at the scratch state
 directory and no runner secret is mapped into it - rather than `os.environ`.
+The synthetic account password is generated once by the parent and handed to
+both phases through that private environment; it is never written to disk.
 Untrusted code therefore runs with no credential, on loopback, in a throwaway
 directory, in a job that can write nothing.
 

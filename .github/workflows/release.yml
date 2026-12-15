@@ -224,7 +224,12 @@ jobs:
       - name: Recheck the tag and publish the tested desktop by digest
         env:
           GH_TOKEN: ${{ github.token }}
+          SKIP_DESKTOP_PUBLISH: ${{ vars.TROUBADOUR_SKIP_DESKTOP_PUBLISH }}
         run: |
+          if [ "${SKIP_DESKTOP_PUBLISH:-}" = "true" ]; then
+            echo "Desktop image registry push skipped (TROUBADOUR_SKIP_DESKTOP_PUBLISH=true)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
           tagged="$(echo "$ref_json" | jq -r .object.sha)"
           if [ "$(echo "$ref_json" | jq -r .object.type)" = tag ]; then

@@ -394,20 +394,32 @@ Maintainers:
   This smoke check cannot establish full host or arm64 support.
 
   Only the gated job has `packages: write`. It checks the tag before
-  pushing to `ghcr.io/<owner>/<repo>-sandbox`, then pulls the registry
-  digest and compares the image ID. The signed checksums cover both
-  the desktop inventory and `sandbox-amd64.txt`. After verifying the
-  manifest and checksums above, use the digest from that file:
+  pushing to `ghcr.io/<owner>/<repo>-sandbox`, pulls the registry digest to
+  confirm the image ID, writes the pushed tag and digest into
+  `$GITHUB_STEP_SUMMARY`, and probes anonymous pull readability (emitting a
+  workflow warning if the package is still private). The signed checksums
+  cover both the desktop inventory and `sandbox-amd64.txt`. After verifying
+  the manifest and checksums above, pull the digest and pass it to the server
+  (without setting `TROUBADOUR_SANDBOX_IMAGE` or retagging, the server keeps
+  using the local `troubadour-sandbox:latest` image):
 
   ```sh
   docker pull "$(cat sandbox-amd64.txt)"
+  TROUBADOUR_SANDBOX_IMAGE="$(cat sandbox-amd64.txt)" scripts/run.sh
+  # Or retag as the default local image name:
+  # docker tag "$(cat sandbox-amd64.txt)" troubadour-sandbox:latest
   ```
 
-  A failed release can leave an image in the registry. Never infer a
-  release from an image tag. Check [package access and visibility](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+  A failed release can leave an image in the registry; the exact tag and
+  digest appear in the job's step summary so an operator can remove an
+  abandoned version via GitHub Packages settings or `gh api -X DELETE
+  /users/<owner>/packages/container/<repo>-sandbox/versions/<version-id>`.
+  Never infer a release from an image tag. Check [package access and visibility](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
   before rollout. This job does not change package visibility. A package
-  already present but unlinked to the repository can refuse the upload.
-  The local source build remains available.
+  already present but unlinked to the repository can refuse the upload; set
+  repository variable `TROUBADOUR_SKIP_DESKTOP_PUBLISH=true` to bypass
+  registry publication and still ship signed server artifacts while the
+  package link is fixed. The local source build remains available.
 
   The dry run skips signing and registry access. It does the same build and checksum verification
   on any pull request that changes the release
