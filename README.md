@@ -65,7 +65,9 @@ network except the calls you configure.
   support optional `systemd`/`launchd`/Windows startup services, and expose
   least-privilege, audited capabilities (`env.list`, `node.exec`) with
   exclusive desktop leases and immediate local interruption. Each active
-  device card shows its last reported version and manual update instructions.
+  device card shows its last reported version; an online node with a signed
+  update key can be updated to the advertised release from Settings, and the
+  card reports the version after it reconnects (`docs/node-updates.md`).
 - **Built-in offline Troubadour documentation skill (`troubadour-docs`).**
   Shipped automatically with every installation and available offline without
   user setup: indexes the canonical docs on disk with targeted section lookup
