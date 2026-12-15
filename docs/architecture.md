@@ -223,7 +223,7 @@ object for one registered source. It has no public route or model dispatcher
 yet. A trusted caller supplies the account, trigger, scoped capability,
 stable event ID, raw bytes and a deployment policy. Enforce the same byte
 budget while reading the request. Keep credentials separate from event data.
-Only the capability digest is stored. Rotation revokes the old value.
+Only the capability digest is stored, and a capability of any other length than the generated 43 characters is refused before hashing. Rotation revokes the old value. Event objects nest at most 100 levels, an explicit bound rather than the interpreter's recursion threshold.
 
 The receipt is the run ID committed in SQLite. Retry a failed delivery with
 the same ID and body, preserving object member order. A duplicate returns
