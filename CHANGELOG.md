@@ -19,6 +19,13 @@ fix bumps the patch.
   audio-only and mixed turns and provide built-in audio guidance.
   Inspect posted audio tracks with FFprobe in the sandbox. Minor.
 
+### Fixed
+- **Node update hardening (#401).** Cap and time out release downloads and
+  extraction against a compromised server, fall back to the bootstrap
+  installation when the active release is missing or corrupt, refuse
+  updates for a paused node, and accept standard ZIP directory entries.
+  Patch.
+
 ### Test maintenance
 
 - Check all 900 worker connections directly and count remaining file handles

@@ -17,6 +17,15 @@ import zipfile
 
 from .handlers import detect_os_arch
 
+# Bounds against a compromised server (it is not trusted for code, so it must
+# not fill the disk or hang the updater either). Evidence and sizes:
+# docs/generation-caps.md. The shipped node package is ~188 KiB / 8 files.
+MANIFEST_MAX = 65536          # release.json: fixed fields, ~10x a real one
+SIGNATURE_SIZE = 64           # Ed25519 signature, exact
+UNPACKED_MAX = 64 * 1024 * 1024
+ENTRIES_MAX = 10000
+TIMEOUT_S = 30
+
 
 def version(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value):
@@ -34,10 +43,15 @@ def validate_origin(cfg):
     return url
 
 
-def download(cfg, credential, part, dest, expected=None):
-    """Never follow a redirect or accept a URL from a release document."""
+def download(cfg, credential, part, dest, expected=None, limit=None):
+    """Never follow a redirect or accept a URL from a release document.
+
+    Streamed under a hard cap: `expected` is an exact size, `limit` a
+    maximum. A compromised server cannot fill the disk or hang the updater.
+    """
     url = validate_origin(cfg)
-    conn = http.client.HTTPSConnection(url.hostname, url.port)
+    cap = limit if limit is not None else expected
+    conn = http.client.HTTPSConnection(url.hostname, url.port, timeout=TIMEOUT_S)
     try:
         conn.request("GET", url.path.rstrip("/") + "/api/nodes/release/" + part,
                      headers={"Authorization": "Bearer " + credential["device_token"]})
@@ -46,8 +60,15 @@ def download(cfg, credential, part, dest, expected=None):
                 raise ValueError(f"release unavailable ({res.status})")
             if expected is not None and res.length != expected:
                 raise ValueError("wrong release length")
+            total = 0
             with dest.open("xb") as out:
-                shutil.copyfileobj(res, out)
+                while chunk := res.read(65536):
+                    total += len(chunk)
+                    if cap is not None and total > cap:
+                        raise ValueError("release part too large")
+                    out.write(chunk)
+            if expected is not None and total != expected:
+                raise ValueError("wrong release length")
     finally:
         conn.close()
 
@@ -68,13 +89,22 @@ def verify(directory, cfg):
         subprocess.run([exe, "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
                         "-inkey", str(public), "-in", str(payload),
                         "-sigfile", str(directory / "release.sig")], check=True,
-                       stdout=subprocess.DEVNULL)
-    offer = json.loads(payload.read_bytes())
-    if (offer["protocol"] != 1 or offer["updater"] != 1 or offer["rollback"] != "previous-healthy"
-            or offer["server_url"] != cfg["server_url"] or offer["platform"] != cfg["platform"]
-            or (offer["os"], offer["arch"]) != detect_os_arch()
-            or type(offer["size"]) is not int or offer["size"] <= 0
-            or not re.fullmatch("[a-f0-9]{64}", offer["sha256"])):
+                       stdout=subprocess.DEVNULL, timeout=TIMEOUT_S)
+    try:
+        offer = json.loads(payload.read_bytes())
+        compatible = (
+            type(offer["protocol"]) is int and offer["protocol"] == 1
+            and type(offer["updater"]) is int and offer["updater"] == 1
+            and offer["rollback"] == "previous-healthy"
+            and offer["server_url"] == cfg["server_url"]
+            and offer["platform"] == cfg["platform"]
+            and (offer["os"], offer["arch"]) == detect_os_arch()
+            and type(offer["size"]) is int and offer["size"] > 0
+            and isinstance(offer["sha256"], str)
+            and re.fullmatch("[a-f0-9]{64}", offer["sha256"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("incompatible release") from exc
+    if not compatible:
         raise ValueError("incompatible release")
     version(offer["version"])
     return offer
@@ -86,18 +116,29 @@ def unpack(archive, dest, offer):
                 or hashlib.file_digest(src, "sha256").hexdigest() != offer["sha256"]):
             raise ValueError("artifact does not match signed release")
         with zipfile.ZipFile(src) as z:
+            members = z.infolist()
+            if (len(members) > ENTRIES_MAX
+                    or sum(m.file_size for m in members) > UNPACKED_MAX):
+                raise ValueError("package too large")
             seen = set()
-            for member in z.infolist():
+            for member in members:
                 name = member.filename
-                parts = name.split("/")
                 mode = member.external_attr >> 16
-                if (name != member.orig_filename or "\\" in name or ":" in name
+                if name.endswith("/") and stat.S_IFMT(mode) in (0, stat.S_IFDIR):
+                    name = name[:-1]  # standard directory entry; validated below
+                    if not name:
+                        continue
+                parts = name.split("/")
+                if (member.filename != member.orig_filename or "\\" in name or ":" in name
                         or any(x in ("", ".", "..") or x.endswith((" ", "."))
                                or PureWindowsPath(x).is_reserved() for x in parts)
-                        or stat.S_IFMT(mode) not in (0, stat.S_IFREG)
+                        or stat.S_IFMT(mode) not in ((0, stat.S_IFDIR) if member.filename.endswith("/")
+                                                      else (0, stat.S_IFREG))
                         or name.casefold() in seen):
                     raise ValueError("unsafe package entry")
                 seen.add(name.casefold())
+                if member.filename.endswith("/"):
+                    continue
                 out = dest.joinpath(*parts)
                 out.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(member) as reader, out.open("xb") as f:
@@ -136,6 +177,12 @@ def activate(root, dest):
             f.flush()
             os.fsync(f.fileno())
         os.replace(name, root / "active")
+        if os.name == "posix":
+            fd = os.open(root, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     finally:
         Path(name).unlink(missing_ok=True)
 
@@ -151,7 +198,8 @@ def probe(dest):
                     "import sys; sys.path.insert(0,sys.argv[1]); "
                     "from troubadour_node.__main__ import main; "
                     "from troubadour_node.updates import check_connection; "
-                    "check_connection()", str(dest)], cwd=dest, check=True)
+                    "check_connection()", str(dest)], cwd=dest, check=True,
+                   timeout=TIMEOUT_S)
 
 
 def check_connection():
@@ -174,6 +222,8 @@ def check_connection():
         welcome = ws.recv_json()
         if welcome.get("type") != "welcome" or welcome.get("node_id") != saved["node_id"]:
             raise RuntimeError("candidate could not confirm enrolled identity")
+        if welcome.get("paused"):
+            raise RuntimeError("node is paused; unpause before applying an update")
     finally:
         ws.close()
 
@@ -186,14 +236,24 @@ def apply_release(store, cfg):
     root = root_for(store, cfg)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = root / "applying"
-    lock.mkdir()
+    try:
+        lock.mkdir()
+    except FileExistsError as exc:
+        raise ValueError(
+            f"another update is applying, or a stale lock remains at {lock}; "
+            "confirm no updater is running before removing it") from exc
     try:
         installed = active(root)
-        current = json.loads((installed / "instance.json").read_bytes()) if installed else cfg
+        try:
+            current = json.loads((installed / "instance.json").read_bytes()) if installed else cfg
+        except (OSError, ValueError):
+            current = cfg  # corrupt active release: allow a repair update
         with tempfile.TemporaryDirectory(dir=root) as tmp:
             staging = Path(tmp)
-            for part in ("release.json", "release.sig"):
-                download(cfg, saved, part, staging / part)
+            download(cfg, saved, "release.json", staging / "release.json",
+                     limit=MANIFEST_MAX)
+            download(cfg, saved, "release.sig", staging / "release.sig",
+                     expected=SIGNATURE_SIZE)
             offer = verify(staging, cfg)
             if version(offer["version"]) <= version(current["version"]):
                 raise ValueError("release is not newer")
@@ -230,6 +290,12 @@ def launch_active(store, cfg, args):
         return
     dest = active(root_for(store, cfg))
     if dest is None or dest.resolve() == Path(__file__).resolve().parents[1]:
+        return
+    if not (dest / "instance.json").is_file():
+        # Missing/corrupt active release must not brick the node: fall back
+        # to the bootstrap daemon, from which a repair update can apply.
+        print(f"active release {dest} is missing; starting the bootstrap "
+              "installation instead", file=sys.stderr)
         return
     validate_origin(cfg)
     os.execv(sys.executable, [sys.executable, "-I", "-c",

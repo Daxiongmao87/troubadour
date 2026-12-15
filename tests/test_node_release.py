@@ -188,6 +188,40 @@ def run(tmp):
         thread.join()
 
 
+def hardening(tmp):
+    # Directory entries from a rezip are accepted; a zip bomb is refused
+    # before extraction; a missing active release falls back to bootstrap.
+    offer = {'size': 0, 'sha256': '', 'platform': 'p', 'version': '1.0.0',
+             'os': 'o', 'arch': 'a', 'server_url': 'https://example.test'}
+    archive = tmp / 'pkg.zip'
+    with zipfile.ZipFile(archive, 'w') as z:
+        z.writestr('troubadour_node/', '')
+        z.writestr('troubadour_node/__main__.py', '')
+        z.writestr('instance.json', json.dumps(
+            {**{k: offer[k] for k in ('platform', 'version', 'os', 'arch', 'server_url')},
+             'tls_verify': True,
+             'checksums': {'troubadour_node/__main__.py': hashlib.sha256(b'').hexdigest()}}))
+    offer.update(size=archive.stat().st_size,
+                 sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+    assert updates.unpack(archive, tmp / 'out', offer) == {
+        'troubadour_node/__main__.py': hashlib.sha256(b'').hexdigest()}
+    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('big.bin', b'\0' * (updates.UNPACKED_MAX + 1))
+    offer.update(size=archive.stat().st_size,
+                 sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+    rejects(lambda: updates.unpack(archive, tmp / 'bomb', offer))
+    assert not (tmp / 'bomb' / 'big.bin').exists()
+    root = tmp / 'versions'
+    root.mkdir()
+    (root / 'active').write_text('a' * 64, encoding='ascii')
+    store = type('S', (), {'state_dir': tmp})()
+    cfg = {'update_key': 'ab' * 44, 'server_url': 'https://example.test'}
+    with patch.object(updates, 'root_for', return_value=root):
+        assert updates.launch_active(store, cfg, []) is None  # no exec, no crash
+    print('PASS directory entries, zip-bomb refusal, missing-active fallback')
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as directory:
         run(Path(directory))
+        hardening(Path(directory))
