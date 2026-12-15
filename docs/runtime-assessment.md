@@ -10,7 +10,13 @@ boundary alone leaves a separate browser trust question.
 
 An empty `TROUBADOUR_SANDBOX_RUNTIME` selects the daemon default. A configured
 name goes to Docker when creating the account container. Compare the daemon's
-registered runtimes and the container's actual runtime after creation. An
+registered runtimes and the container's actual runtime after creation:
+
+    docker info -f '{{json .Runtimes}}'
+    docker inspect -f '{{.HostConfig.Runtime}}' <account-container>
+
+A container keeps the runtime it was created with until it is recreated, so a
+runtime registered later only reaches containers created after it, and an
 existing desktop can predate the configuration change. The mocked command
 check in `tests/test_access_invites_ssrf_ui.py` only verifies the arguments.
 

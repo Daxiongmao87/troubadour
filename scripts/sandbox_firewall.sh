@@ -11,6 +11,10 @@
 # Rules live in dedicated subchains (TB_SB_INPUT, TB_SB_EGRESS) jumped from
 # INPUT and DOCKER-USER so re-running is idempotent and removal never touches
 # any unrelated host firewall rule.
+#
+# `status` is a verification command: it exits non-zero when any lookup is
+# incomplete (tool missing, lookup denied, jump absent, chain empty of the
+# tagged rules, bridge netfilter not active) and names what it could not verify.
 set -euo pipefail
 
 ACTION="${1:-status}"
@@ -44,20 +48,40 @@ bridge_name() {
   fi
 }
 
-# Keep diagnostics for status. An unreadable option is not a default bridge.
-status_bridge() {
+# One lookup for apply, remove and status: an unreadable network or bridge
+# option is an error, not a default bridge, and docker's own message stays
+# visible. Callers decide whether that is fatal (apply/remove) or a report
+# (status).
+detect_bridge() {
   local net_id br_opt
-  net_id="$(docker network inspect -f '{{.Id}}' "$NET_NAME")" || return 1
-  [[ -n "$net_id" ]] || return 1
-  br_opt="$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$NET_NAME")" || return 1
+  if ! net_id="$(docker network inspect -f '{{.Id}}' "$NET_NAME")" || [[ -z "$net_id" ]]; then
+    echo "error: docker network '$NET_NAME' not found or unreadable" >&2
+    return 1
+  fi
+  if ! br_opt="$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$NET_NAME")"; then
+    echo "error: docker network '$NET_NAME' bridge option unreadable" >&2
+    return 1
+  fi
   bridge_name "$net_id" "$br_opt"
 }
 
+verify_bridge_netfilter() {
+  local key="$1" value
+  if value="$(sysctl -n "$key" 2>/dev/null)" && [[ "${value//[[:space:]]/}" == "1" ]]; then
+    return 0
+  fi
+  echo "bridge netfilter $key is not 1 - same-bridge isolation unverified" >&2
+  return 1
+}
+
 inspect_chain() {
-  local bin="$1" family="$2" parent="$3" chain="$4" br="$5" rc=0
+  local bin="$1" family="$2" parent="$3" chain="$4" br="$5" rc=0 rules
   echo "--- $family $chain ---"
   if ! "$bin" -L "$chain" -n -v; then
     echo "$family $chain contents unverified" >&2
+    rc=1
+  elif ! rules="$("$bin" -S "$chain" 2>/dev/null)" || [[ "$rules" != *"$TAG"* ]]; then
+    echo "$family $chain contents unverified (no $TAG rules)" >&2
     rc=1
   fi
   if ! "$bin" -C "$parent" -i "$br" -j "$chain" -m comment --comment "$TAG"; then
@@ -65,17 +89,6 @@ inspect_chain() {
     rc=1
   fi
   return "$rc"
-}
-
-detect_bridge() {
-  local net_id br_opt
-  net_id="$(docker network inspect -f '{{.Id}}' "$NET_NAME" 2>/dev/null || true)"
-  if [[ -z "$net_id" ]]; then
-    echo "error: docker network '$NET_NAME' not found" >&2
-    exit 1
-  fi
-  br_opt="$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$NET_NAME" 2>/dev/null || true)"
-  bridge_name "$net_id" "$br_opt"
 }
 
 clear_chain() {
@@ -111,8 +124,11 @@ apply_v4() {
 }
 
 apply_v6() {
-  command -v ip6tables >/dev/null 2>&1 || return 0
   local br="$1"
+  if ! command -v ip6tables >/dev/null 2>&1; then
+    echo "WARNING: IPv6 rules not applied (ip6tables not installed); IPv6 egress to fc00::/7 and fe80::/10 is unfiltered" >&2
+    return 0
+  fi
   ip6tables -N DOCKER-USER 2>/dev/null || true
   clear_chain ip6tables INPUT TB_SB_INPUT "$br"
   clear_chain ip6tables DOCKER-USER TB_SB_EGRESS "$br"
@@ -145,6 +161,12 @@ enable_bridge_netfilter() {
   if [[ -e /proc/sys/net/bridge/bridge-nf-call-ip6tables ]]; then
     sysctl -qw net.bridge.bridge-nf-call-ip6tables=1 || true
   fi
+  # Every above step ignores failure on purpose; say so when the result is not
+  # active, because the bridge drops only bind once the sysctl reads 1.
+  verify_bridge_netfilter net.bridge.bridge-nf-call-iptables || true
+  if command -v ip6tables >/dev/null 2>&1; then
+    verify_bridge_netfilter net.bridge.bridge-nf-call-ip6tables || true
+  fi
 }
 
 case "$ACTION" in
@@ -166,12 +188,21 @@ case "$ACTION" in
     echo "Removed sandbox firewall rules for bridge $BR ($NET_NAME)."
     ;;
   status)
-    BR="$(status_bridge)" || { echo "Docker bridge unverified" >&2; exit 1; }
+    BR="$(detect_bridge)" || { echo "Docker bridge unverified" >&2; exit 1; }
     echo "Bridge: $BR ($NET_NAME)"
     rc=0
+    verify_bridge_netfilter net.bridge.bridge-nf-call-iptables || rc=1
+    if command -v ip6tables >/dev/null 2>&1; then
+      verify_bridge_netfilter net.bridge.bridge-nf-call-ip6tables || rc=1
+    fi
     for bin in iptables ip6tables; do
       family=IPv4
       if [[ "$bin" == ip6tables ]]; then family=IPv6; fi
+      if ! command -v "$bin" >/dev/null 2>&1; then
+        echo "$family $bin not installed - $family rules unverified" >&2
+        rc=1
+        continue
+      fi
       inspect_chain "$bin" "$family" INPUT TB_SB_INPUT "$BR" || rc=1
       inspect_chain "$bin" "$family" DOCKER-USER TB_SB_EGRESS "$BR" || rc=1
     done

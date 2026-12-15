@@ -58,7 +58,12 @@ public search engines (Bing, Yahoo and others) from this server's address.
   injection can make it run commands. Inside its container it is root. The default deployment shares the host kernel.
   Kata uses a virtual machine. gVisor (`runsc`) supplies a userspace
   application kernel and can run without virtualization. Neither choice
-  alone establishes a network policy or hides credentials supplied to a process.
+  alone establishes a network policy or hides credentials supplied to a process:
+  set `TROUBADOUR_SANDBOX_RUNTIME` to the strongest runtime the host supports
+  and verify what each container actually got (`docs/runtime-assessment.md`),
+  run `sudo ./scripts/sandbox_firewall.sh apply` for the host-side network
+  policy (rule order matters), and see `docs/credential-broker-spike.md` (#20)
+  for the credential question.
 - **Approval cards are the main control, and *Allow always* is permanent.** It
   grants a tool (for example `shell`) for the account with no screen to revoke
   it yet. Prefer *Allow once*, or the `cautious` policy, for shell and
@@ -114,8 +119,11 @@ public search engines (Bing, Yahoo and others) from this server's address.
    sandbox-to-LAN/overlay traffic while keeping outbound internet open.
 4. Run the server as an unprivileged user; keep `data/` and the sandbox root on
    a disk only that user can read.
-5. Verify the runtime actually used by each account sandbox and review
-   firewall rules for both address families. Keep the host patched.
+5. Choose the strongest sandbox runtime the host supports - Kata or gVisor
+   (`runsc`) where the host allows virtualization, otherwise rootless Docker -
+   with `TROUBADOUR_SANDBOX_RUNTIME`, then verify the runtime each account
+   container actually got and review firewall rules for both address families
+   (`docs/runtime-assessment.md`). Keep the host patched.
 6. Install from `requirements.txt` into a virtualenv and re-audit it regularly.
 7. Back up `data/` (database and vault) and the sandbox root.
 
