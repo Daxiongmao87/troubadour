@@ -13,7 +13,7 @@ Expected values, written before measuring anything (cite: gh #61):
    other notifications live in chat), so no ``.feed-kind`` element exists.
 3. G2-UI heart - every card carries a ``button.feed-react``: ``♥`` on a
    liked row, ``♡`` on an unliked one. Clicking ♡ posts
-   ``POST /api/feed/{id}/react {"kind":"like"}`` (server/routes.py:451),
+   ``POST /api/feed/{id}/react {"kind":"like"}`` (server/feed_routes.py),
    flips the glyph to ♥ in place, and GET /api/feed then reports that
    item ``liked: true``; clicking again flips back to ♡/false. The
    click must NOT fire the row's mark-seen/deep-link side effect: the

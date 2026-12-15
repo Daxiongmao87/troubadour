@@ -104,6 +104,7 @@ def tool_call(path: str) -> dict:
 
 
 _STUB = """#!/usr/bin/env bash
+if [[ "$*" == *"ffmpeg -nostdin"* ]]; then cat >/dev/null; echo out_time_us=1000000; echo progress=end; exit 0; fi
 case "$1" in
   inspect) echo running ;;
   port) echo "6080/tcp -> 127.0.0.1:@NOVNC@" ;;

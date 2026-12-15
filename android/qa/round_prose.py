@@ -18,7 +18,7 @@ PROBE = r"""(async () => {
   await frame();
   const start = sc.scrollTop;
   const away = !atBottom(sc);
-  append('assistant_progress', {text:'**First**', block_id:'first'});
+  append('assistant_progress', {text:'**ProbeA1**', block_id:'first'});
   append('tool_call', {name:'chat.list', arguments:'{}', id:'a'});
   append('tool_result', {name:'chat.list', output:'ok', ok:true, id:'a'});
   await frame();
@@ -27,10 +27,10 @@ PROBE = r"""(async () => {
   const held = away && start === 0 && after === start && pill;
   if (!held) throw Error(JSON.stringify({start, after, away, pill, connected: sc.isConnected}));
   sc.scrollTop = sc.scrollHeight;
-  append('assistant_progress', {text:'Second', block_id:'second'});
+  append('assistant_progress', {text:'ProbeB2', block_id:'second'});
   append('tool_call', {name:'chat.list', arguments:'{}', id:'b'});
   append('tool_result', {name:'chat.list', output:'ok', ok:true, id:'b'});
-  append('assistant_message', {text:'Complete.'});
+  append('assistant_message', {text:'ProbeDone3.'});
   await frame();
   const rows = [...document.querySelectorAll('.chat__inner > .bubble--agent, .chat__inner > .actgroup')];
   const order = rows.slice(-5).map(n => n.matches('details') ? 'tools' :
@@ -41,8 +41,8 @@ PROBE = r"""(async () => {
     window.copyBlock = text => { copied = text; };
     rows[rows.length-1].querySelector('.b__meta .copybtn').click();
   } finally { window.copyBlock = original; }
-  return {held, pinned: atBottom(sc), ordered: order === 'First|tools|Second|tools|Complete.',
-          copy: copied === '**First**\n\nSecond\n\nComplete.'};
+  return {held, pinned: atBottom(sc), ordered: rows.length >= 5 && order === 'ProbeA1|tools|ProbeB2|tools|ProbeDone3.',
+          copy: copied === '**ProbeA1**\n\nProbeB2\n\nProbeDone3.', grew: rows.length >= 5};
 })()"""
 
 

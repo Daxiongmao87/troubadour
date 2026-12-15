@@ -273,6 +273,13 @@ def test_live_server_and_daemon_e2e():
             warn_vis = dpg.locator(".node-card .node-shell-warn").is_visible()
             dpg.locator(".settings-nodes").scroll_into_view_if_needed()
             dpg.wait_for_timeout(120)
+            guide = dpg.locator(".node-migration")
+            check("#140 manual migration disclosure", guide.count() == 1)
+            if guide.count():
+                guide.locator("summary").click()
+                guide.scroll_into_view_if_needed()
+                check("#140 retains state and avoids new pairing",
+                      "state directory" in guide.inner_text() and "pairing" in guide.inner_text())
             dpg.screenshot(path=str(out / "nodes-desktop-light.png"))
             check("#80 UI displays explicit warning when Unrestricted shell is enabled", warn_vis)
 
@@ -285,6 +292,10 @@ def test_live_server_and_daemon_e2e():
             mpg.evaluate("() => setTheme(true)")
             mpg.locator(".settings-nodes").scroll_into_view_if_needed()
             mpg.wait_for_timeout(150)
+            guide = mpg.locator(".node-migration")
+            if guide.count():
+                guide.locator("summary").click()
+                guide.scroll_into_view_if_needed()
             ov_m = mpg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
             mpg.screenshot(path=str(out / "nodes-mobile-dark.png"))
             check("#80 mobile dark Settings -> Nodes renders cleanly with zero overflow", ov_m)
@@ -406,7 +417,7 @@ def test_nodes_presence_refresh():
 
             # Reconnect: the same node id comes back online and the chip follows
             daemon2 = NodeDaemon(server_url=env.base, name="Presence Box", keystore=ks,
-                                 tls_verify=False, heartbeat_s=5.0)
+                                 tls_verify=False, heartbeat_s=5.0, version="2.1.7")
             t_d2 = threading.Thread(target=daemon2.run_forever, daemon=True)
             t_d2.start()
             reconnected = daemon2.connected_event.wait(timeout=10.0)
@@ -416,6 +427,10 @@ def test_nodes_presence_refresh():
             chip_on = pg.locator(".node-card .node-status").evaluate("el => el.textContent")
             check("#84 panel flips back to online and agrees with fresh /api/nodes",
                   api_on == "online" and chip_on == "online", f"api={api_on} chip={chip_on}")
+
+            check("#138 reconnect shows new package version without discarding pending edits",
+                  "2.1.7" in pg.locator(".node-card").inner_text()
+                  and pg.input_value(".node-card .node-paths__ta") == "/tmp/presence-draft")
 
             # A refresh that cannot reach the server must not leave a stale Online
             pg.route("**/api/nodes", lambda route: route.abort())
