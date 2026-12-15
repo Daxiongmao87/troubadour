@@ -44,7 +44,7 @@ network except the calls you configure.
   interactive declarative chat cards (forms, inputs, selects, choices,
   checkboxes, buttons, charts, tables, and saved templates with server-validated
   submission and replay preservation), image attachments (downscaled before they
-  reach the model), and replay-exact resume after a reload or a dropped
+  reach the model and available to reopen later in the same chat), and replay-exact resume after a reload or a dropped
   connection.
 - **Audio attachments.** In a secure browser, tap the microphone, choose
   Voice or General audio, then Start recording. Stop to listen, delete or

@@ -80,7 +80,8 @@ TOOL = {"role": "assistant", "content": None, "tool_calls": [
 def env_factory(group):
     if group == "approve":
         e = Env(seed=seed, steps=[TOOL, {"role": "assistant", "content": "done"}] * 6)
-        e.store.settings_put(e.uid, {"policy": "cautious"})
+        # A summarizer would consume the next scripted approval response.
+        e.store.settings_put(e.uid, {"policy": "cautious", "context_window": 32768})
         return e
     if group == "stream":
         return Env(seed=seed, steps=[{"role": "assistant", "content": "alpha bravo charlie " * 8}] * 8,

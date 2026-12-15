@@ -33,6 +33,23 @@ cannot replace an existing version. Staging confers no execution rights.
 | `scripts/` | The host prerequisite check (`doctor.py`), sandbox image definition and build script, the run script, a scripted fake LLM used by the tests |
 | `tests/` | Unit, end-to-end, pixel and journey suites, and the runner `tests/run_all.py` |
 
+### Reopening chat pictures
+
+`chat.attachments` lists metadata for files posted in this conversation.
+The store checks the chat and file owners and requires a message or attachment
+event, so drafts stay private. The text-only result marks pictures actually in
+the request with `in_window`. Neither tool requires cross-chat access.
+
+`chat.show_attachment` takes one of those IDs. With vision enabled it reads the
+stored picture, reports the estimated token cost and sends the encoded image
+to the model for this turn. It shares the desktop and sandbox image slot.
+A context rebuild retains the active picture within the same turn. A new
+user turn starts without the recovery slot.
+A configured `TROUBADOUR_IMAGE_TURNS` window counts the recovered picture as
+the newest picture turn. Zero keeps all picture turns. Image bytes stay out
+of tool results and event history. Missing or unreadable images produce a
+status message and a failed tool result.
+
 ## A turn
 
 1. The browser sends a `user_message` frame over `WS /ws/chat/{id}` (or the
