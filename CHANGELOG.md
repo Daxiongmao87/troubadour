@@ -242,6 +242,8 @@ fix bumps the patch.
   Minor.
 
 ### Fixed
+- CI stops when the base branch failure list is missing. A pull request can no longer
+  supply its own list in that case (#141).
 - **The timeout you pass to a remote node is the timeout you get (`#296`):**
   `node.exec` accepted `params.timeout` and the node ran the command for up to
   300 s of it, while `server/node_broker.py:call` abandoned the RPC after a
