@@ -82,6 +82,16 @@ The first build downloads about 1 GB of toolchain and takes several minutes;
 later builds take a minute or two. Gradle's cache lives in
 `data/android/gradle-cache` (`TROUBADOUR_ANDROID_CACHE` to move it).
 
+## Updater unit tests
+
+From `android/`, run `gradle --no-daemon :app:testDebugUnitTest` with the
+JDK 17, Gradle 8.7 and SDK 34 toolchain used by the build image. The Android
+workflow runs this task before starting the emulator. JUnit, Mockito and
+the JVM JSON implementation are test dependencies only. The fixture serves
+bytes over loopback and runs the actual download and verification worker
+against mocked Android services. It stops at the permission boundary.
+The emulator journey covers the installed app separately.
+
 ## For people installing it
 
 Open your Troubadour server in the phone's browser and tap **Get the app** (or
