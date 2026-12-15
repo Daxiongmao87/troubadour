@@ -98,6 +98,7 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 
 | Setting | Default | Kind | Evidence |
 |---|---|---|---|
+| `IntakePolicy.payload_bytes`, `pending`, `per_minute` | No deployment defaults | security | #57 and #166 require bounded event data, queues and admission rates. The trusted caller supplies positive budgets for each ID and body, queued plus running work, and arrivals per account in a rolling minute. Reject and allow retry without truncation or eviction. The scheduled channel serves one run per account at a time. |
 | `TROUBADOUR_SANDBOX_MEMORY`, `TROUBADOUR_SANDBOX_CPUS`, `TROUBADOUR_SANDBOX_PIDS`, `TROUBADOUR_SANDBOX_CPU_SHARES` | none | opt-in | An operator with a shared host sets them; the product imposes none. |
 | `TROUBADOUR_SANDBOX_RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB` | 0 | opt-in | Admission checks an operator turns on for their host. |
 | `TROUBADOUR_SANDBOX_IDLE_S` | 1800 | cadence | Used only in `elastic` mode (the owner's choice to stop idle containers); `always-on` ignores it. |
@@ -117,6 +118,7 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 | `TROUBADOUR_AUTO_TITLE_BACKOFF_S` | 300 | pacing | Spaces retries of a failing title call; the chat is retried indefinitely. |
 | `TROUBADOUR_BACKGROUND_IDLE_S`, `TROUBADOUR_BACKGROUND_RETRIES`, `TROUBADOUR_BACKGROUND_BACKOFF_S`, `TROUBADOUR_BACKGROUND_BACKOFF_MAX_S` | 1800 / 4 / 15 / 120 | transport | Nobody watches a background call, so silence is the only sign a connection died; retries ride out a struggling server. A model that is still producing tokens is never cut off. |
 | `TROUBADOUR_ENDPOINT_COOLDOWN_S`, `TROUBADOUR_ENDPOINT_COOLDOWN_MAX_S` | 60 / 1800 | pacing | Stops background work hammering an endpoint that answers nothing; resumes by itself. |
+| Scheduled recovery (#108) | one retry, one verification | cadence and duplicate prevention | Exponential backoff spaces the two background attempts by one scheduler tick then two. A single run at a time owns the account's shared scheduled channel to keep tool effects attributable. Other tasks stay due. `tests/test_scheduled_recovery.py` checks both delays, overlapping claims, interruption, edits and unsafe replay. |
 | `TROUBADOUR_CRON_TICK_S`, `TROUBADOUR_HEARTBEAT_TICK_S`, `TROUBADOUR_PROJECT_TICK_S` | 30 / 1800 / 15 | cadence | How often a scheduler looks for due work. |
 | `TROUBADOUR_FEED_REFRESH_S`, `TROUBADOUR_FEED_RETRY_S`, `TROUBADOUR_FEED_NOTIFY_BATCH_S` | 14400 / 1800 / 120 | cadence | When the Feed researches, retries a failed pass, and groups notifications. |
 | `TROUBADOUR_FEED_MAX_PAGE` | 500 | security | Bounds what one `?limit=` request may demand; the whole feed stays reachable through the `before` cursor. |

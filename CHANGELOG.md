@@ -14,13 +14,21 @@ fix bumps the patch.
 - **Package SDK (#170).** Validate text packages and keep immutable versions
   per account. No execution or activation. Minor.
 
+### Agent skills
+- **Recorded attachments (#161).** Include a sandbox file reference on
+  audio-only and mixed turns and provide built-in audio guidance.
+  Inspect posted audio tracks with FFprobe in the sandbox. Minor.
+
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
   the partial-output continuation limit are gone (`agentcore/loop.py`,
-  `agentcore/budgets.py`). A scheduled task that fails keeps its own schedule: no
-  doubling backoff, no auto-off after five failures (`CRON_FAIL_LIMIT`,
-  `CRON_BACKOFF_MAX_S`); the owner is still told on the first failure. The nightly
+  `agentcore/budgets.py`). Scheduled tasks no longer stop at five
+  failures (`CRON_FAIL_LIMIT`, `CRON_BACKOFF_MAX_S`). Instead, retry
+  transient failures quietly after one tick and verify in the background
+  after two ticks if the retry fails (#108). Settings shows the pending
+  phase. Ask for help if a previous action might repeat or verification
+  fails. The nightly
   review and cron digests wait for their turn however long it takes
   (`NIGHTLY_WAIT_S`, `CRON_WAIT_S` removed), so a long turn is no longer reported as a
   timeout and its digest is no longer dropped; orphaned run rows are closed
@@ -36,7 +44,14 @@ fix bumps the patch.
   Feed research caps now default to "no limit" and apply only when an operator sets them
   (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
 
+### Audio attachments
+- **Browser audio composer (#159).** Record, preview and replace clips locally,
+  then attach them with the message on Send. Interrupted recordings are
+  discarded. Keyboard focus moves to playback after Stop. Minor.
+
 ### Added
+- **Feathered cap (#194, #195).** Use the same silhouette on the sign-in
+  screen, sidebar, browser tab, home screen and Android notifications. Patch.
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
   that changes the release path, and by hand, building and verifying the release files from that
   commit without tagging or publishing, with read-only access, and keeping them as a workflow
@@ -74,6 +89,9 @@ fix bumps the patch.
   ledger, and `scripts/check_docs.py` fails a limit-like setting with no ledger row
   (`tests/test_docs_gate.py`). Auto-title retries and manual watches no longer give up by default
   (`TROUBADOUR_AUTO_TITLE_MAX_FAILURES`, `TROUBADOUR_WATCH_TTL_S`). Minor.
+- **Signed Python node updates (#137).** Enrolled users can verify and stage
+  an offline-signed release, test its authenticated connection in a fresh
+  process and switch versions without replacing local credentials.
 - **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
   image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
   instead of the agent having to paint the file onto the user's desktop and screenshot it.
@@ -200,6 +218,8 @@ fix bumps the patch.
   builds a test-only APK and walks every J13 edge on an Android 14 emulator for
   pull requests that touch the app, the web UI or the Android build; the job
   summary lists each edge's verdict and a failed or unreached edge fails it.
+  J13-E26 now rejects a Chrome link covered by a bottom tab and continues
+  scrolling. The setup check waits for the address field. Test only.
   New edge J13-E27: an external `https://` link tapped in a chat opens in the
   system browser while the app stays on the chat, with no file preview.
 - **A pull request opened from an issue arrives with a title (`#298`):** automation that copies the
@@ -219,6 +239,11 @@ fix bumps the patch.
   `CONTRIBUTING.md` and `AGENTS.md` state the rule for whoever opens the pull request
   (`tests/test_pr_title.py`). Patch.
 
+### Installation
+- **Host diagnostics (#150, #152).** Check source setup prerequisites,
+  Docker access and the intended loopback port before starting the server.
+  Minor.
+
 ### Fixed
 - **Firewall status reports incomplete enforcement as a failure (`#67`):**
   `scripts/sandbox_firewall.sh status` now reads both IPv4 and IPv6 chains,
@@ -227,6 +252,8 @@ fix bumps the patch.
   `apply` warns when IPv6 rules or bridge netfilter could not be enabled.
   Anything shelling out to `status` must treat a non-zero exit as "incomplete"
   (the command's exit contract changed from always zero). Patch.
+- CI stops when the base branch failure list is missing. A pull request can no longer
+  supply its own list in that case (#141).
 - **The timeout you pass to a remote node is the timeout you get (`#296`):**
   `node.exec` accepted `params.timeout` and the node ran the command for up to
   300 s of it, while `server/node_broker.py:call` abandoned the RPC after a
@@ -304,6 +331,8 @@ fix bumps the patch.
   (3 tries) instead of sitting stale until the next focus, and stops the moment
   a read lands, so a background tab cannot wake every tick during a long
   outage. Patch.
+- **Reply alerts (#146).** A background tab or a delayed read receipt no
+  longer clears a newer reply that the browser has not shown. Patch.
 - **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
   the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
   its hello, so after a version bump Settings -> Nodes would still show v1.0.0.
@@ -328,6 +357,8 @@ fix bumps the patch.
   `server/config.py` defaults both to 7200, so a server started from a copied
   `.env.example` gave up on a still-running nightly or cron digest after one or
   two minutes instead of two hours. An existing `.env` keeps its own values.
+- **Attachment storage (#162).** Clean up failed composer uploads, reject
+  inaccessible chat targets and recheck ownership before sandbox copy. Patch.
 - **External links are no longer read as workspace files (`#47`):** the chat
   file-card extractor (`web/preview.js`) and the project deliverables
   extractor (`server/file_preview.py`) blank every `http(s)://` link, found
@@ -340,6 +371,9 @@ fix bumps the patch.
   workspace paths next to links still resolve under the same owner scoping.
   Regression suites: `tests/test_workspace_path_extract.py` (both extractors,
   red before the fix) and journey J03-E24 (`tests/test_external_links_ui.py`).
+- **Project reports and reviews** now require the current task revision.
+  Rejected stale writes and malformed batches leave evidence unchanged.
+  Dependent tasks wait for revised inputs to be accepted again. Minor.
 - **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
   instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
   configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI
@@ -366,6 +400,9 @@ fix bumps the patch.
   call never ran. A second plain-text tool call in the same turn ends on a
   terminal `error` row that says what happened and to resend, instead of a
   bare `status` row; the model's text is kept on the stored row for review.
+- **Manual node updates (#138, #140).** Settings shows the last reported
+  version after a reconnect without resetting permission edits. Paired devices
+  include instructions for replacing older packages. Patch.
 - **Every way a turn ends writes a closing row (`#22`):** the system prompt now
   says tools run only as structured calls and to say so in words when one
   cannot be made; `subagent.spawn` closes its transcript with an `error` row
@@ -395,6 +432,11 @@ fix bumps the patch.
   heartbeat and others) and every invite-only registration mode; the docs
   skill no longer lists `docs/personas.md`, which is not in the repository (the
   personas are in `docs/journeys/README.md`).
+
+### Event tasks
+- **Event storage (#166).** The server can record and deduplicate scoped
+  trigger deliveries across restarts. This adds storage only. No new
+  network endpoint or background task is active.
 
 ## [1.0.0] - 2026-12-02
 

@@ -118,6 +118,7 @@ and `static analysis` cannot be required yet. The rule meanwhile is that a pull 
 add a failure: `CI no new failures` (`scripts/ci_gate.py`) compares each suite's FAIL names and
 each Bandit finding (test id, file and code line, not line number) with
 `.github/ci-baseline.json` as it stands on the base branch, so a pull request cannot widen it.
+If the base copy is missing, the job exits 2. Restore the file on the base branch before retrying.
 A suite main fails must also pass at least as many checks as it does on main, so a suite that
 stops early cannot hide failures. A pull request that fixes a failure removes its entry; the
 job prints what to remove. Once the file is empty, require `CI ok` and `static analysis` in
@@ -450,3 +451,12 @@ Maintainers:
 ## Security
 
 Please do not open public issues for vulnerabilities; see [SECURITY.md](SECURITY.md).
+
+## App icons
+
+Edit the single path in `web/mark.svg`. The sign-in screen and sidebar use
+it as a mask. With the browser test environment installed, run
+`python3 scripts/build_mark.py` to regenerate the favicon, touch and manifest
+images, Android foreground and notification vectors. Commit those outputs
+together. Run `python3 tests/test_brand_mark.py` to check the shared shape,
+sizes and cropping.
