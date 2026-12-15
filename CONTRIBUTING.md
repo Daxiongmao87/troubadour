@@ -95,7 +95,7 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
 
 ## Continuous integration
 
-Every pull request runs these checks (see `.github/workflows/`). The required ones are listed in
+Every pull request runs these checks (see `.github/workflows/`). A dated inventory of workflows, protection and gaps is in [docs/ci-review-audit.md](docs/ci-review-audit.md). The required ones are listed in
 `.github/rulesets/main.json`:
 
 | Check | What it does | Run it locally |

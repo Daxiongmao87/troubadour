@@ -85,6 +85,10 @@ fix bumps the patch.
   discarded. Keyboard focus moves to playback after Stop. Minor.
 
 ### Added
+- **CI/CD and Review-O-Tron infrastructure audit (#180).** Dated snapshot of
+  workflows, branch protection, local hooks and Review-O-Tron integration
+  points with remaining gaps and tracked issues. Documentation only. No
+  version bump.
 - **Feathered cap (#194, #195).** Use the same silhouette on the sign-in
   screen, sidebar, browser tab, home screen and Android notifications. Patch.
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
