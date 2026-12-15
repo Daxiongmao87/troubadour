@@ -294,6 +294,9 @@ def notifications(request: Request, since: float = 0, limit: int = 20, after_id:
     seen_keys: set[tuple[str, str, str]] = set()
     for r in rows:
         cat = classify_notification(r)
+        # Intentional suppression (muted category or already-read reply) runs
+        # before deduplication so a suppressed row never blocks an eligible
+        # row, and advancing the page cursor past it is deliberate.
         if not prefs["categories"].get(cat, True):
             continue
         if is_reply_notice(r):
@@ -303,7 +306,17 @@ def notifications(request: Request, since: float = 0, limit: int = 20, after_id:
                     chat_last_read_seq=read_seqs.get(where[0], 0)):
                 continue
         view, target, project_id = _notification_route(r, projects)
-        dedup_key = (cat, str(r.get("title") or ""), target)
+        # Per-page dedup collapses repeated non-unique operational/feed rows
+        # without hiding distinct reply turns (whose target already includes
+        # ref_id), distinct non-reply chat notices, or distinct ref_id rows.
+        if is_reply_notice(r):
+            dedup_key = (cat, str(r.get("title") or ""), target)
+        elif r.get("ref_id") is not None:
+            dedup_key = (cat, str(r.get("title") or ""), f"{target}#ref:{r['ref_id']}")
+        elif cat == "chat_reply":
+            dedup_key = (cat, str(r.get("title") or ""), f"{target}#row:{r['id']}")
+        else:
+            dedup_key = (cat, str(r.get("title") or ""), target)
         if dedup_key in seen_keys:
             continue
         seen_keys.add(dedup_key)

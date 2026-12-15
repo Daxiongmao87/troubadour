@@ -45,6 +45,13 @@ def main() -> int:
           and ".putLong(AFTER_ID, nextId)" in src)
     check("private body and stable retry alerts",
           "R.string.reply_body" in src and ".setOnlyAlertOnce(true)" in src)
+    check("64-bit row tags and intent URIs avoid int overflow",
+          "NotificationPoll.rowTag(rowId)" in src
+          and "NotificationPoll.rowIntentUri(rowId)" in src
+          and "100 + it.getInt" not in src)
+    check("large ordinary batches post every item via deliverOrdinary with group summary",
+          "NotificationPoll.deliverOrdinary(" in src
+          and "builder.setGroupSummary(true)" in src)
 
     # 2. the per-turn dedup key gh #70 depends on
     key = re.search(r'String key = cat \+ "\\0" \+ it\.optString\("title", ""\)'

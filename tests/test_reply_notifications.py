@@ -486,6 +486,32 @@ def test_turn(store, uid: int, sess) -> None:
               got == [], str(got)[:140])
     guarded("turn: cross-device read race", late_read_suppresses_the_poll)
 
+    def dedup_and_mixed_read_page() -> None:
+        """Distinct ref_id rows and unread replies survive alongside a later read reply."""
+        unread_chat = store.chat_create(uid, "Unread before read")
+        read_chat = store.chat_create(uid, "Read at end of page")
+        cursor = since()
+        ask(unread_chat["id"], "keep this alert")
+        ask(read_chat["id"], "read this alert")
+        sess.post(f"{BASE}/api/chats/{read_chat['id']}/read", timeout=10)
+        store.feed_add(uid, "needs_you", "Approval needed: shell", "First approval", ref_id=901)
+        store.feed_add(uid, "needs_you", "Approval needed: shell", "Second approval", ref_id=902)
+        got = sess.get(f"{BASE}/api/notifications?since={cursor}", timeout=10).json()["items"]
+        unread_hits = [it for it in got if it["category"] == "chat_reply"
+                       and it["chat_id"] == unread_chat["id"]]
+        read_hits = [it for it in got if it["category"] == "chat_reply"
+                     and it["chat_id"] == read_chat["id"]]
+        approval_refs = sorted(it["ref_id"] for it in got
+                               if it["category"] == "approvals"
+                               and it.get("ref_id") in (901, 902))
+        check("unread reply survives when a later read reply ends the page",
+              len(unread_hits) == 1 and read_hits == [],
+              f"unread={len(unread_hits)} read={len(read_hits)}")
+        check("distinct approval ref_ids with identical titles are both delivered",
+              approval_refs == [901, 902], str(approval_refs))
+    guarded("page dedup preserves unread replies and distinct ref_ids",
+            dedup_and_mixed_read_page)
+
     def stopped_turn_stays_quiet() -> None:
         chat = store.chat_create(uid, "Stopped turn")
         cursor = since()

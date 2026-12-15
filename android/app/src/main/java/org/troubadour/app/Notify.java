@@ -10,6 +10,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -18,7 +19,9 @@ import org.json.JSONObject;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -51,8 +54,9 @@ final class Notify {
     static final String CH_SCHEDULED_UPDATES = "tb_scheduled_updates";
     static final String CH_FEED_ITEMS = "tb_feed_items";
     private static final int JOB_ID = 4201;
+    private static final int NOTIFY_ROW_ID = 100;
     private static final long PERIOD_MS = 15 * 60 * 1000L;
-    /** More new rows than this become one summary notification. */
+    /** More new ordinary rows than this are bundled under a group summary while still posting every item. */
     private static final int MAX_SINGLE = 4;
 
     private Notify() {}
@@ -218,7 +222,7 @@ final class Notify {
 
     private static void deliver(Context c, SharedPreferences p, JSONObject d) throws Exception {
         JSONArray rawItems = d.getJSONArray("items");
-        JSONArray items = new JSONArray();
+        List<JSONObject> items = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < rawItems.length(); i++) {
             JSONObject it = rawItems.getJSONObject(i);
@@ -227,48 +231,63 @@ final class Notify {
             String target = it.optString("target", "");
             if (target.isEmpty()) target = it.optString("view", "chat");
             String key = cat + "\0" + it.optString("title", "") + "\0" + target;
+            if (!"chat_reply".equals(cat) && !it.isNull("ref_id")) {
+                key += "\0ref:" + it.optLong("ref_id");
+            }
             if (!seen.add(key)) continue;
             // The server already filtered read replies using this chat's
             // acknowledged sequence. A foreground app may show another chat.
             String destination = target;
+            long rowId = it.getLong("id");
             NotificationPoll.dispatch(cat, target, MainActivity.foreground,
-                    () -> post(c, 100 + it.getInt("id"), it.getString("title"),
-                            c.getString(R.string.reply_body), destination, CH_CHAT_REPLY),
-                    () -> items.put(it));
+                    () -> postRow(c, rowId, it.getString("title"),
+                            c.getString(R.string.reply_body), destination, CH_CHAT_REPLY, null),
+                    () -> items.add(it));
         }
-        Log.i(TAG, "check: " + items.length() + " new, app in front: " + MainActivity.foreground);
-        if (items.length() == 0) return;
-        if (items.length() > MAX_SINGLE) {
+        Log.i(TAG, "check: " + items.size() + " new, app in front: " + MainActivity.foreground);
+        NotificationPoll.deliverOrdinary(items, MAX_SINGLE, (it, grouped) -> {
+            String target = it.optString("target", "");
+            if (target.isEmpty()) target = it.optString("view", "chat");
+            String channelId = normalizeChannel(it.optString("channel_id", CH_FEED_ITEMS));
+            postRow(c, it.getLong("id"), it.getString("title"),
+                    it.optString("body", ""), target, channelId,
+                    grouped ? NotificationPoll.GROUP_ORDINARY : null);
+        }, () -> {
             String summaryTarget = "chat";
-            String firstView = items.getJSONObject(0).optString("view", "chat");
+            String firstView = items.get(0).optString("view", "chat");
             String firstChannel = normalizeChannel(
-                    items.getJSONObject(0).optString("channel_id", CH_FEED_ITEMS));
+                    items.get(0).optString("channel_id", CH_FEED_ITEMS));
             boolean sameView = true;
             boolean sameChannel = true;
-            for (int i = 1; i < items.length(); i++) {
-                JSONObject it = items.getJSONObject(i);
+            for (int i = 1; i < items.size(); i++) {
+                JSONObject it = items.get(i);
                 if (!firstView.equals(it.optString("view", "chat"))) sameView = false;
                 if (!firstChannel.equals(normalizeChannel(
                         it.optString("channel_id", CH_FEED_ITEMS)))) sameChannel = false;
             }
             if (sameView && !firstView.isEmpty()) summaryTarget = firstView;
             String summaryChannel = sameChannel ? firstChannel : CH_FEED_ITEMS;
-            post(c, 2, c.getString(R.string.more_title, items.length()),
-                    c.getString(R.string.more_body), summaryTarget, summaryChannel);
-            return;
-        }
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject it = items.getJSONObject(i);
-            String target = it.optString("target", "");
-            if (target.isEmpty()) target = it.optString("view", "chat");
-            String channelId = normalizeChannel(it.optString("channel_id", CH_FEED_ITEMS));
-            post(c, 100 + it.getInt("id"), it.getString("title"),
-                    it.optString("body", ""), target, channelId);
-        }
+            post(c, null, 2, null, c.getString(R.string.more_title, items.size()),
+                    c.getString(R.string.more_body), summaryTarget, summaryChannel,
+                    NotificationPoll.GROUP_ORDINARY, true);
+        });
+    }
+
+    private static void postRow(Context c, long rowId, String title, String body,
+                                String view, String channelId, String groupKey) {
+        post(c, NotificationPoll.rowTag(rowId), NOTIFY_ROW_ID,
+                NotificationPoll.rowIntentUri(rowId),
+                title, body, view, channelId, groupKey, false);
     }
 
     private static void post(Context c, int id, String title, String body,
                              String view, String channelId) {
+        post(c, null, id, null, title, body, view, channelId, null, false);
+    }
+
+    private static void post(Context c, String tag, int id, String intentUri,
+                             String title, String body, String view, String channelId,
+                             String groupKey, boolean groupSummary) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) throw new IllegalStateException("Notification service unavailable");
         ensureChannels(c);
@@ -277,16 +296,27 @@ final class Notify {
                 .putExtra("view", view)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if (intentUri != null) {
+            open.setData(Uri.parse(intentUri));
+        }
         PendingIntent pi = PendingIntent.getActivity(c, id, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        nm.notify(id, new Notification.Builder(c, ch)
+        Notification.Builder builder = new Notification.Builder(c, ch)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
-                .setContentIntent(pi)
-                .build());
+                .setContentIntent(pi);
+        if (groupKey != null) {
+            builder.setGroup(groupKey);
+            if (groupSummary) builder.setGroupSummary(true);
+        }
+        if (tag != null) {
+            nm.notify(tag, id, builder.build());
+        } else {
+            nm.notify(id, builder.build());
+        }
     }
 }
