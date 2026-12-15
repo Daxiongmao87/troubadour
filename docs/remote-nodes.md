@@ -4,6 +4,8 @@ Troubadour Remote Execution Nodes allow users to connect their own **Windows,
 macOS, and Linux** machines directly to their Troubadour instance without SSH
 setup, inbound firewall ports, or VPN configuration.
 
+See the [desktop helper experiment](node-desktop-probe.md) for current desktop support gaps and the isolated X11 check.
+
 ## Architecture Evaluation: Transport & Client Stack
 
 We evaluated candidate stacks against Troubadour's existing architecture
