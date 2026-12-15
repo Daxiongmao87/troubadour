@@ -11,7 +11,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from release_artifacts import ArtifactError, COMMIT, VERSION, _git, _write_json, sbom, sha256
 
@@ -133,9 +133,12 @@ def smoke(image: str) -> tuple[str, str]:
 
 def check_anonymous_pull(repository: str, digest: str) -> tuple[bool, str]:
     """Verify whether a GHCR manifest is anonymously pullable (public visibility)."""
-    if not repository.startswith("ghcr.io/"):
+    parsed = urlsplit(f"https://{repository}")
+    if parsed.hostname != "ghcr.io":
         return True, "non-ghcr registry"
-    pkg = repository[len("ghcr.io/"):]
+    pkg = parsed.path.lstrip("/")
+    if not re.fullmatch(r"[a-z0-9._-]+/[a-z0-9._-]+", pkg):
+        return False, f"unexpected package path {pkg!r}"
     token_url = f"https://ghcr.io/token?service=ghcr.io&scope=repository:{pkg}:pull"
     try:
         with urllib.request.urlopen(token_url, timeout=10) as resp:  # nosec B310

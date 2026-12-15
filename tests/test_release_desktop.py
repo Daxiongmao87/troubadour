@@ -109,7 +109,7 @@ def main() -> int:
     with patch.object(desktop, "docker", side_effect=[
         "linux/amd64", "cid1234567890",
         subprocess.CalledProcessError(127, ["docker", "exec"]),
-    ]), patch.object(desktop.subprocess, "run") as sub_run:
+    ]), patch.object(desktop.subprocess, "run"):
         try:
             desktop.smoke(image)
             fail_127 = False
@@ -123,7 +123,7 @@ def main() -> int:
         subprocess.CalledProcessError(1, ["docker", "exec"]),
     ]), patch.object(desktop.time, "monotonic", side_effect=lambda: next(times)), \
             patch.object(desktop.subprocess, "run", return_value=subprocess.CompletedProcess(
-                ["docker"], 0, stdout="daemon log line\n", stderr="")) as sub_run:
+                ["docker"], 0, stdout="daemon log line\n", stderr="")):
         try:
             desktop.smoke(image)
             timeout_ok = False
@@ -140,7 +140,7 @@ def main() -> int:
         root = Path(tmp)
         dist = root / "dist"
         dist.mkdir()
-        (dist / f"troubadour-sandbox-1.2.3-amd64.cdx.json").write_text(
+        (dist / "troubadour-sandbox-1.2.3-amd64.cdx.json").write_text(
             json.dumps(doc), encoding="utf-8")
         summary = root / "summary.md"
         prev = Path.cwd()
