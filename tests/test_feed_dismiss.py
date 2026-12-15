@@ -1,7 +1,7 @@
 """Regression suite for gh #61: a feed row can die, and Undo revives it.
 
 The schema grew ``dismissed_at`` and the server grew two routes
-(``POST /api/feed/{id}/dismiss`` at server/routes.py:424 and
+(``POST /api/feed/{id}/dismiss`` at server/feed_routes.py and
 ``POST /api/feed/{id}/restore`` at :436) so a reader can kill a card the
 way the Feed it copies lets a reader delete a card. Before this suite no
 test posted to either route: the row-death path shipped with only the
