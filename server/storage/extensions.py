@@ -1,0 +1,40 @@
+"""Account-owned inert packages. Staging has no activation or approval side effects."""
+from agentcore.extension_sdk import PackageError, inspect_package
+
+from .base import _rolls_back
+
+
+class ExtensionsMixin:
+    @_rolls_back
+    def extension_import(self, user_id, data):
+        meta = inspect_package(data)
+        self._conn.execute(
+            "INSERT INTO extension_packages(user_id, name, version, digest, data) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(user_id, name, version) DO NOTHING",
+            (user_id, meta["id"], meta["version"], meta["digest"], data))
+        if self.extension_export(user_id, meta["digest"]) != data:
+            raise PackageError("Version already staged with different content")
+        self._conn.commit()
+        return meta
+
+    def extension_export(self, user_id, digest):
+        row = self._conn.execute(
+            "SELECT data FROM extension_packages WHERE user_id=? AND digest=?", (user_id, digest)
+        ).fetchone()
+        if row is None:
+            return None
+        if inspect_package(row["data"])["digest"] != digest:
+            raise PackageError("Stored package digest mismatch")
+        return row["data"]
+
+    def extension_versions(self, user_id):
+        rows = self._conn.execute(
+            "SELECT data, digest FROM extension_packages WHERE user_id=? ORDER BY name, version",
+            (user_id,))
+        versions = []
+        for row in rows:
+            meta = inspect_package(row["data"])
+            if meta["digest"] != row["digest"]:
+                raise PackageError("Stored package digest mismatch")
+            versions.append(meta)
+        return versions

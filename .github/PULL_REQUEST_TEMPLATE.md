@@ -8,6 +8,8 @@
 - [ ] A bug fix has a regression test that failed before the fix
 - [ ] A UI change was looked at at 1280 px and 375 px, light and dark (no screenshots committed)
 - [ ] `CHANGELOG.md` has an entry under *Unreleased* (or this is docs/tests only)
+- [ ] The title is `type(scope): summary (#issue)`; for a pull request opened from an
+      issue `python3 scripts/pr_title.py` composed it (see CONTRIBUTING.md)
 
 <!-- Fill the JSON using CONTRIBUTING.md. Every key must remain present. -->
 ```pr-evidence

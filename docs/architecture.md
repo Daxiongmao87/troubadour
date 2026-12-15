@@ -14,6 +14,13 @@ container per account.
                               └── HTTPS ──► your OpenAI-compatible endpoint
 ```
 
+## Extension packages
+
+The [package SDK](extension-sdk.md) validates manifests without importing
+extension code. The server stores canonical package bytes and their digest
+in SQLite under account, ID and version. Concurrent conflicting imports
+cannot replace an existing version. Staging confers no execution rights.
+
 ## Modules
 
 | Path | Owns |
@@ -82,7 +89,13 @@ Each account has a single container `troubadour-<user id>` built from
 xdotool, scrot). It runs unprivileged with memory, CPU and pid limits, one bind
 mount for the account's files, and primary noVNC (`DISPLAY=:1`) published only
 on `127.0.0.1`. The server reverse-proxies `/desktop/*` to it for the signed-in
-owner. The agent drives the desktop with screenshots (unique per-capture temp
+owner. The web client waits for the packaged noVNC credentials dialog
+before requesting the account's desktop password. It checks the session
+and the exact viewer document again before submitting the form. The
+password stays out of the URL. When updating noVNC, verify the dialog
+contract with `tests/test_viewer_signin.py` and a real sandbox.
+
+The agent drives the desktop with screenshots (unique per-capture temp
 files cleaned up immediately) and xdotool; *Take control* pauses the agent while
 the user drives.
 

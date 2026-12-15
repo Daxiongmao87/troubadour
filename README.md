@@ -37,7 +37,8 @@ network except the calls you configure.
   artifacts, goals, ideas, scheduled tasks and sub-agents. Anything that
   changes something shows an **approval card** first; *Allow always* creates a
   standing grant for that kind of action (there is no screen to revoke it yet).
-- **One long conversation, plus side chats.** Streaming replies, a stop button,
+- **One long conversation, plus side chats.** Streaming replies, a Stop button that
+  returns to Send when the turn ends,
   messages queued behind a running turn, markdown and code rendering,
   interactive declarative chat cards (forms, inputs, selects, choices,
   checkboxes, buttons, charts, tables, and saved templates with server-validated
@@ -233,6 +234,11 @@ tests/       unit, end-to-end, pixel and journey suites
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and
 [CHANGELOG.md](CHANGELOG.md) for what changed.
+
+### Extension development
+
+The [Python package SDK](docs/extension-sdk.md) can validate and stage
+extension source. Execution and activation are unavailable.
 
 ## License
 
