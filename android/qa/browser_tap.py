@@ -1,0 +1,28 @@
+"""Coordinate selection for native UIAutomator and Chrome."""
+import re
+
+
+def center(n) -> tuple[int, int]:
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+    return (x1 + x2) // 2, (y1 + y2) // 2
+
+
+def tap_point(target, area, root):
+    """Chrome exposes scrolled links even underneath the fixed navigation."""
+    x, y = center(target)
+    if not (area[0] < x < area[2] and area[1] < y < area[3]):
+        return None
+    label = target.get("text") or target.get("content-desc") or ""
+    if root is not None and label.strip().lower() == "open the app":
+        for node in root.iter("node"):
+            if node is target or node.get("class") != "android.widget.Button":
+                continue
+            left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+            if left <= x < right and top <= y < bottom:
+                return None
+    return x, y
+
+
+def setup_ready(package, activity, on_setup):
+    """Never send setup input to the launcher or another package."""
+    return activity.startswith(package + "/") and on_setup()

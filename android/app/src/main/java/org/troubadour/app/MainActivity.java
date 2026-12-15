@@ -517,6 +517,32 @@ public class MainActivity extends Activity {
             this.signer = signer;
         }
 
+        /** A JavascriptInterface is reachable from frames. Return the profile
+         * only to the main frame at the configured origin, never to the caller. */
+        @JavascriptInterface
+        public void requestDeviceProfile() {
+            runOnUiThread(() -> {
+                String current = web == null ? null : web.getUrl();
+                if (current == null || !Instance.sameOrigin(MainActivity.this, Uri.parse(current))) {
+                    return;
+                }
+                android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
+                java.util.Map<String, Object> profile = new java.util.HashMap<>();
+                profile.put("sdk", Build.VERSION.SDK_INT);
+                profile.put("abis", java.util.Arrays.asList(Build.SUPPORTED_ABIS));
+                if (manager != null) {
+                    profile.put("lowRam", manager.isLowRamDevice());
+                    profile.put("memoryClassMb", manager.getMemoryClass());
+                }
+                // Check again in the page in case navigation won the race.
+                Uri page = Uri.parse(current);
+                String origin = page.getScheme() + "://" + page.getEncodedAuthority();
+                web.evaluateJavascript("if (location.origin === " + JSONObject.quote(origin)
+                        + " && typeof window.__troubadourDeviceProfile === 'function') {"
+                        + "window.__troubadourDeviceProfile(" + new JSONObject(profile) + ");}", null);
+            });
+        }
+
         @JavascriptInterface
         public long installedVersionCode() {
             return versionCode;

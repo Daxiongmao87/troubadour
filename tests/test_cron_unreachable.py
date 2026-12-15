@@ -10,13 +10,13 @@ CLASSIFIER (agentcore.errtext.is_endpoint_down)
 UNREACHABLE (defect 1)
  2. five consecutive endpoint-down outcomes leave the task enabled,
     failures 0, last_status 'unreachable', its schedule untouched, and
-    nobody is told to fix a task that is not broken; five consecutive
-    genuine errors after that count five failures and leave it enabled.
+    nobody is told to fix a task that is not broken; a normal
+    failure can still start a retry after the outage.
  3. end to end: a cron turn that dies with an endpoint-down error event
     closes its run row 'unreachable' with finished_at set, leaves the
     task enabled with failures 0, and sends no failure notice; a turn
     that dies with a genuine error closes 'error', counts one failure,
-    and its first-failure notice names the task id and the error text.
+    and queues a quiet retry.
 
 RUNS CLOSE (defect 2, acceptance 2)
  4. after a completed run, cron_runs.status is ok/silent/error
@@ -28,8 +28,7 @@ RUNS CLOSE (defect 2, acceptance 2)
     it 'running' forever.
 
 DISABLE CARD (defect 3, acceptance 3)
- 7. the turned-off notice names the task id and carries the last error
-    text, and the task name is cut at a word boundary, never mid-word.
+ 7. the turned-off notice names the task and run without raw diagnostics.
 
 Script-style: PASS/FAIL per check, non-zero exit on any FAIL. Temp DB; no LLM.
 """
@@ -135,7 +134,7 @@ uid = store.create_user("cron90@x.io", "pass-123")
 store.settings_put(uid, {"base_url": "http://127.0.0.1:9/v1", "model": "m"})
 cid = store.cron_add(uid, "check the build", "60")
 for _ in range(5):
-    eng._cron_outcome(uid, row(uid, cid), "unreachable")
+    eng._finish_cron(uid, row(uid, cid), store.cron_run_start(cid, uid), "unreachable")
 mid = dict(row(uid, cid))
 wait = mid["next_run"] - time.time()
 check("2a. five endpoint-down outcomes: still enabled, failures 0, schedule untouched, silent",
@@ -143,12 +142,11 @@ check("2a. five endpoint-down outcomes: still enabled, failures 0, schedule unto
       and mid["last_status"] == "unreachable"
       and abs(wait - 60) <= 5 and not notices(uid),
       f"{mid} wait={wait:.0f} notices={len(notices(uid))}")
-for _ in range(5):
-    eng._cron_outcome(uid, row(uid, cid), "error")
+eng._finish_cron(uid, row(uid, cid), store.cron_run_start(cid, uid), "error")
 after = dict(row(uid, cid))
-check("2b. five genuine errors after that are counted and leave the task enabled",
-      after["active"] == 1 and after["failures"] == 5
-      and after["last_status"] == "error", dict(after))
+check("2b. a genuine failure after the outage starts a quiet retry",
+      after["active"] and after["failures"] == 1 and after["recovery"] == "retry"
+      and after["last_status"] == "error" and not notices(uid), dict(after))
 
 # 3 + 4: end to end, scripted turns (no LLM, no sandbox)
 uid2 = store.create_user("cron90b@x.io", "pass-123")
@@ -189,14 +187,10 @@ eng.fire_cron(uid2, row(uid2, cid2))
 run_err = wait_run_closed(uid2, cid2)
 wait_last_status(uid2, cid2, "error")
 r_err = dict(row(uid2, cid2))
-n_err = wait_notices(uid2)
-check("3b. genuine-error turn closes 'error', counts one failure, notice names task + error",
+check("3b. genuine error closes the run and quietly retries",
       run_err["status"] == "error" and run_err["finished_at"]
-      and r_err["failures"] == 1
-      and len(n_err) == 1 and n_err[0]["title"] == "Scheduled task failed"
-      and f"(task #{cid2})" in n_err[0]["body"]
-      and "The sandbox could not start" in n_err[0]["body"],
-      f"run={run_err} notice={n_err[0]['body'][:160] if n_err else None!r}")
+      and r_err["failures"] == 1 and not notices(uid2) and r_err["recovery"] == "retry",
+      str(run_err))
 
 eng.submit_user_message = scripted_ok
 eng.fire_cron(uid2, row(uid2, cid2))
@@ -241,20 +235,17 @@ check("6. a raising submit closes the run 'error' with finished_at set",
       and row(uid4, cid4)["failures"] == 1, f"run={run_raise}")
 eng.submit_user_message = real_submit
 
-# 7: the failure card names the task and the last error, cut at a word
+# 7: an action may have run. Do not resend it or disclose private content.
 uid5 = store.create_user("cron90e@x.io", "pass-123")
-store.settings_put(uid5, {"base_url": "http://127.0.0.1:9/v1", "model": "m"})
-cid5 = store.cron_add(uid5, "check " + "x" * 100, "60")
-for _ in range(5):
-    eng._cron_outcome(uid5, row(uid5, cid5), "error",
-                      detail="The sandbox could not start: docker CLI not found")
-failed_cards = [r for r in notices(uid5) if r["title"] == "Scheduled task failed"]
-check("7. failure notice names task id + last error, name cut at a word boundary, sent once",
-      len(failed_cards) == 1 and f"(task #{cid5})" in failed_cards[0]["body"]
-      and "Last error: The sandbox could not start" in failed_cards[0]["body"]
-      and "\u201ccheck\u2026\u201d" in failed_cards[0]["body"]
-      and "xxxx" not in failed_cards[0]["body"],
-      f"{failed_cards[0]['body'][:220] if failed_cards else None!r}")
+cid5 = store.cron_add(uid5, "check private details", "60")
+rid = store.cron_run_start(cid5, uid5)
+for _ in range(2):
+    eng._finish_cron(uid5, row(uid5, cid5), rid, "error", unsafe=True)
+failed_cards = notices(uid5)
+check("7. a duplicate completion discloses no task text and sends one actionable notice",
+      len(failed_cards) == 1 and f"task #{cid5}" in failed_cards[0]["body"]
+      and f"run #{rid}" in failed_cards[0]["body"] and "Settings" in failed_cards[0]["body"]
+      and "private" not in failed_cards[0]["body"], str(failed_cards))
 
 failed = [n for n, ok in RESULTS if not ok]
 print(f"TOTAL {len(RESULTS)} FAIL {len(failed)}")

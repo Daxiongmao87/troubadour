@@ -418,6 +418,15 @@ PROJECT_ENABLED = _env("TROUBADOUR_PROJECTS", "on").strip().lower() \
 #: its project finishes or is cancelled, which is what ends its use.
 DESKTOP_IDLE_S = max(0, int(_env("TROUBADOUR_DESKTOP_IDLE_S", "0")))
 DESKTOP_LEASE_S = max(10, int(_env("TROUBADOUR_DESKTOP_LEASE_S", "120")))
+#: gh #296: the most time this server will spend on one remote-node call. 0 (the
+#: default) imposes no ceiling of the server's own: a call is bounded by the
+#: duration its caller declared (`params.timeout`, which the node honours) and by
+#: the ceiling the node advertises for itself (`timeout_max_s`, 300 s in the
+#: shipped node), and a call that declares nothing is bounded by that same
+#: ceiling. An operator who wants a harder bound on the nodes they own opts in
+#: here. A call that asks for more than the smaller of the two is refused the
+#: moment it is made, naming the requested and the permitted number.
+NODE_RPC_MAX_S = max(0.0, float(_env("TROUBADOUR_NODE_RPC_MAX_S", "0")))
 
 
 def ensure_paths():
