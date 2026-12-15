@@ -79,6 +79,7 @@
     Arial, "Noto Sans", sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
+  --fs-3xs: 10px; /* the phone tab bar's labels only */
   --fs-2xs: 11px; --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-base: 15px;
   --fs-lg: 17px; --fs-xl: 21px; --fs-2xl: 26px;
   --fs-3xl: 36px;
