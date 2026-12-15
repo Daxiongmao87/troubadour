@@ -109,6 +109,9 @@ fix bumps the patch.
   The image shares the single slot the desktop frame already maintains, so three reads leave
   one `image_url` part; unreadable bytes and vision-off degrade loudly in-array and as a
   status row (`agentcore/loop.py`, `agentcore/tools.py`, `tests/test_fs_image_read.py`). Minor.
+- **Feed headlines** can show a rolling number of days or all unread posts.
+  Long lists now loop continuously. The independent unread badge setting
+  has a visible switch again (#39, #48, #66). Minor.
 - **A completed reply can finally notify you (gh #70).** A finished direct
   conversation turn -- main or side chat, text-only, tool-assisted or
   attachment-only -- now writes one durable notification, `Reply ready`, on the

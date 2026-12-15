@@ -80,7 +80,16 @@ network except the calls you configure.
   *Ideas* tab, a *Goals* tab, scheduled tasks, long-running *Projects*, a
   nightly review, and a *Proactive* dial (off, important only, all) with quiet
   hours. Topics it infers from your chats are listed in Settings, and removing
-  one sticks.
+  one sticks. In **Settings → Proactive**, switch **Show new Feed item count**
+  on or off independently of **Scrolling headlines**. Set a whole number of
+  days there or in the Feed to show recent unread headlines. Leave it blank
+  for all ages. Each day is the previous 24 hours. The ticker uses the newest
+  valid source publication date (date-only values start at midnight UTC) or
+  the post's creation time if no publication date is valid. Headlines
+  expire automatically while the page stays open. Undated posts with neither timestamp stay out
+  of a time-limited ticker. Pending requests remain visible. Older posts
+  keep their unread state in the Feed. Overflowing headlines loop until
+  paused, hovered or focused. Reduced motion keeps the list still.
 - **Memory you can read and edit.** `MEMORY`, `SOUL`, `IDENTITY`, `AGENTS`,
   `TOOLS`, `USER`, `PROACTIVE_PREFERENCES` and `HEARTBEAT` are plain files the
   agent reads at the start of every conversation.

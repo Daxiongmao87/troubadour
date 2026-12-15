@@ -576,6 +576,7 @@ function connectWs(opts = {}) {
      composer, so a stale Stop outlives the turn by a reconnect instead
      of by every reload after it. */
   ws.onopen = () => {
+    if (opts.resume && feedTickerEnabled()) refreshFeedBadge();
     state.wsTries = 0;
     setConn('');
     outboxFlush();
@@ -605,6 +606,7 @@ window.addEventListener('online', reconnectNow);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     reconnectNow();
+    if (feedTickerEnabled()) refreshFeedBadge();
     if (state.user && state.view === 'chat' && state.chatId
         && typeof markChatRead === 'function') {
       markChatRead(state.chatId);

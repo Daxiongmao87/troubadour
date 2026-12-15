@@ -201,7 +201,8 @@ def settings_put(body: dict, request: Request):
                             # who gets the model first; requests at once
                             "user_first", "llm_concurrency",
                             "subagent_concurrency", "scrolling_headlines",
-                            "scrolling_headlines_chars", "show_feed_count",
+                            "scrolling_headlines_chars", "scrolling_headlines_days",
+                            "show_feed_count",
                             "agent_name", "agent_avatar")
                            if k in body})
     except StoreError as exc:

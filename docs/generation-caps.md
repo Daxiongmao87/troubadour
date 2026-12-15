@@ -125,6 +125,7 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 | `TROUBADOUR_LOGIN_MAX_FAILURES`, `TROUBADOUR_LOGIN_WINDOW_S` | 8 / 600 | security | Credential-guessing throttle on one (client, email). |
 | `TROUBADOUR_SESSION_TTL_S` | 604800 | security | Session cookie lifetime; a day signed users out mid-use. |
 | `TROUBADOUR_WATCH_TTL_S` | 0 | opt-in | A page watch the owner made lasts until retired. |
+| `scrolling_headlines_days` | blank | opt-in | #66 limits only ticker visibility to the selected rolling days. Values must round-trip as positive JavaScript safe integers (up to 2^53 − 1). No data is discarded. |
 | `TROUBADOUR_UPDATE_CHECK_TTL_S` | 3600 | cadence | How often the release check hits GitHub (rate limits). |
 | `TROUBADOUR_COMPACT_CHARS` | 0 | opt-in | Extra history bound; the token trigger alone decides by default. |
 | `TROUBADOUR_COMPACT_IMAGE_TOKENS` | 1024 | technical | What an attached 1024 px frame costs against the context window; about a thousand tokens on the vision encoders this app talks to (`server/config.py`); overridable per deployment. |

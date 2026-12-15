@@ -165,6 +165,7 @@ def me(request: Request):
             "is_owner": user.get("role") == "owner",
             "agent_name": s["agent_name"],
             "agent_avatar": s.get("agent_avatar"),
+            "scrolling_headlines_days": s["scrolling_headlines_days"],
             "scrolling_headlines": s["scrolling_headlines"],
             "scrolling_headlines_chars": s["scrolling_headlines_chars"],
             "show_feed_count": s["show_feed_count"],
