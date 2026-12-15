@@ -62,6 +62,7 @@ import shutil
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter
 from pathlib import Path
@@ -490,7 +491,6 @@ def apply_title(root: Path, slug: str, number: int, title: str, use_gh: bool) ->
         raise ConfigError("no token to retitle with: set GH_TOKEN or GITHUB_TOKEN "
                           "(or install gh and let it use its own login)")
     base = (os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
-    import urllib.parse
     parsed = urllib.parse.urlparse(base)
     loopback = parsed.hostname in ("localhost", "127.0.0.1", "::1")
     if "\n" in base or not (parsed.scheme == "https" or (parsed.scheme == "http" and loopback)):
