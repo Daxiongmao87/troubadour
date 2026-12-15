@@ -20,6 +20,11 @@ fix bumps the patch.
   Inspect posted audio tracks with FFprobe in the sandbox. Minor.
 
 ### Fixed
+- **Node update hardening (#401).** Cap and time out release downloads and
+  extraction against a compromised server, fall back to the bootstrap
+  installation when the active release is missing or corrupt, refuse
+  updates for a paused node, and accept standard ZIP directory entries.
+  Patch.
 - **Event intake hardening (#398).** Bound JSON nesting explicitly (100
   levels) instead of relying on the interpreter recursion threshold, and
   length-check capabilities before hashing. Patch.
