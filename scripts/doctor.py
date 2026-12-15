@@ -120,7 +120,7 @@ def inspect_host(port, service=""):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--port", type=int, default=8123, help="IPv4 loopback port to test")
     parser.add_argument("--json", action="store_true", help="print a structured report")
     parser.add_argument("--service", default="", help="systemd unit expected to hold the port when active")

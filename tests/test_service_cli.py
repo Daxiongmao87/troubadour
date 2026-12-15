@@ -95,7 +95,8 @@ exit 3
         log.unlink()
         bad_ok = True
         for args in ([], ["stop", "another.service"], ["logs", "--unit=other"], ["shell"], ["start;exit"],
-                     ["doctor", "--service", "other.service"], ["doctor", "--service=other.service"]):
+                     ["doctor", "--service", "other.service"], ["doctor", "--service=other.service"],
+                     ["doctor", "--servic=x"], ["doctor", "--s", "x"]):
             r = run(*args)
             if r.returncode != 2 or log.exists():
                 bad_ok = False
