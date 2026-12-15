@@ -12,7 +12,7 @@ import re
 import shlex
 import time
 
-from . import account_settings, builtin_docs, cards, desktop, exec_env, project_tools, web_tools
+from . import account_settings, builtin_docs, cards, chat_images, desktop, exec_env, project_tools, web_tools
 from .web_tools import SCHEMAS as _WEB_SCHEMAS
 from . import skills as skills_mod
 try:
@@ -75,12 +75,20 @@ _CHAT_SCHEMAS = [
 ]
 
 TOOL_SCHEMAS = [
+    _fn("chat.attachments", "List files posted in this chat. in_window means the model has the image now.", {}, []),
+    _fn("chat.show_attachment", "Reopen a picture by id from chat.attachments for vision this turn. Replaces the previous frame.",
+        {"id": _I}, ["id"]),
     _fn("fs.list", "List files at path (default workspace root).",
         {"path": _P}),
     _fn("fs.read", "Read a text file.", {"path": _P}, ["path"]),
     _fn("fs.read_image", "Read an image file so the model can see it "
         "(attached, <=1024px JPEG q85). gh #64.",
         {"path": _P}, ["path"]),
+    _fn("audio.transcribe", "Transcribe posted English speech locally. Sends text to this model.",
+        {"id": _I}, ["id"]),
+    _fn("audio.inspect", "Measure an audio attachment posted by the user in this chat. "
+        "Returns codec, channels, sample rate and duration in seconds when known.",
+        {"id": _I}, ["id"]),
     _fn("fs.write", "Write content to a file (creates dirs).",
         {"path": _P, "content": _P}, ["path", "content"]),
     _fn("shell", "Run a shell command in the sandbox.", {"cmd": _P},
@@ -236,6 +244,8 @@ def schemas_for(cfg):
     "tool schemas rebuilt, not just refused" -- so the model never
     sees a tool it cannot call. Default on; the Settings toggle
     writes the same column."""
+    if cfg.get("_event_task"):
+        return []
     drop = set() if cfg.get("cross_chat_reads", 1) else (set(_CHAT_TOOLS) | {"project.evidence"})
     if cfg.get("_web") is None:
         drop |= _WEB_TOOLS
@@ -244,6 +254,16 @@ def schemas_for(cfg):
         schemas += project_tools.schemas(cfg, SUBAGENT_ENABLED)
         if cfg.get("_project_brief") is None:
             schemas += account_settings.SCHEMAS + _IDENTITY_SCHEMAS + cards.SCHEMAS
+    if cfg.get("_live_trigger_chat"):
+        schemas.append(_fn("trigger.manage",
+                           "Register an event task for a local push source. Scripts run "
+                           "troubadour trigger fire ID --event-id KEY --payload FILE. "
+                           "The task evaluates data without tools and chooses whether to notify. "
+                           "Create requires prompt. Update can change prompt or active. "
+                           "List returns current tasks. Rotate replaces a trigger's capability.",
+                           {"action": {"type": "string", "enum": ["list", "create", "update",
+                                                                  "rotate", "delete"]},
+                            "prompt": _P, "active": {"type": "boolean"}, "id": _I}, ["action"]))
     return schemas
 
 
@@ -466,8 +486,10 @@ def _chat_read_at(store, user_id, a):
 
 TOOL_CLASS = {
     "settings.get": "read", "settings.set": "write",
+    "audio.inspect": "read", "audio.transcribe": "write",
     "fs.list": "read", "fs.read": "read", "fs.read_image": "read",
     "shell.readonly": "read",
+    "chat.attachments": "read", "chat.show_attachment": "read",
     "chat.list": "read", "chat.read": "read",
     "chat.recall": "read", "chat.read_at": "read",
     "desktop.screenshot": "read", "desktop.cursor": "read",
@@ -502,6 +524,8 @@ TOOL_CLASS = {
 
 def tool_class(name, args):
     """Resolve the approval class for a validated call."""
+    if name == "trigger.manage":
+        return "read" if args.get("action") == "list" else "sensitive-write"
     if name in exec_env.NAMES:
         return exec_env.tool_class(name, args)
     if name == "settings.set" and account_settings.sensitive(args):
@@ -517,6 +541,9 @@ def approval_purpose(user_id, name, args, store):
     persona.write replaces a file the user also edits in Settings, so
     its card shows the before/after of SOUL.md; every other tool keeps
     the original name + JSON form verbatim."""
+    if name == "node.exec" and str(args.get("op", "")).strip() == "desktop.screenshot":
+        return (f"Share a screenshot from node {args.get('node_id')} with the configured "
+                "model provider for this turn? It may contain private information.")
     if name == "settings.set":
         return account_settings.purpose(args)
     if name == "persona.write":
@@ -602,6 +629,9 @@ def execute(user_id, name, args, store, sandbox, cfg, chat_id):
 
 def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
     a = args or {}
+    if name == "trigger.manage":
+        from . import trigger_tools
+        return trigger_tools.execute(user_id, a, store, sandbox, cfg)
     if name == cards.NAME:
         return cards.emit_card(user_id, a, store, cfg.get("_card_emit"))
     if name == cards.SAVE_NAME:
@@ -614,6 +644,12 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         return exec_env.execute(name, a, user_id, store, sandbox, cfg)
     if name in project_tools.NAMES:
         return project_tools.execute(name, user_id, a, store, cfg, chat_id)
+    if name == "audio.transcribe":
+        from .builtin_audio import transcribe_attachment
+        return transcribe_attachment(store, sandbox, user_id, chat_id, a.get("id"))
+    if name == "audio.inspect":
+        from .builtin_audio import inspect_attachment
+        return inspect_attachment(store, sandbox, user_id, chat_id, a.get("id"))
     if name == "settings.get":
         return True, json.dumps(account_settings.public(store, user_id))
     if name == "settings.set":
@@ -781,6 +817,8 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         ok, row = publish_file(user_id, sandbox, store, cfg, chat_id,
                                a["path"], a.get("title"))
         return (True, json.dumps(row)) if ok else (False, row)
+    if name in ("chat.attachments", "chat.show_attachment"):
+        return chat_images.execute(store, user_id, chat_id, name, a, cfg)
     if name in _CHAT_TOOLS:
         if not cfg.get("cross_chat_reads", 1):
             return False, "chat reads are off (Settings -> Agent)"

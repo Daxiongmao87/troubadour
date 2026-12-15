@@ -19,14 +19,25 @@ from .keystore import NodeKeystore
 from .ws_proto import SimpleWSClient, WebSocketClosed
 
 
+def instance_server_url(data) -> str:
+    """The normalized server_url a node process would accept from a config.
+
+    Shared by load_instance_config and the active-release launcher, so the
+    launcher falls back to bootstrap instead of exec'ing a child that would
+    reject its own config.
+    """
+    url = str(data.get("server_url") or "").strip().rstrip("/") if isinstance(data, dict) else ""
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise ValueError("instance.json has invalid server_url")
+    return url
+
+
 def load_instance_config(config_path: Path | None = None) -> dict:
     p = Path(config_path) if config_path is not None else (Path.cwd() / "instance.json")
     if not p.is_file():
         raise FileNotFoundError(f"instance.json not found at {p}")
     data = json.loads(p.read_text(encoding="utf-8"))
-    url = str(data.get("server_url") or "").strip().rstrip("/")
-    if not (url.startswith("http://") or url.startswith("https://")):
-        raise ValueError("instance.json has invalid server_url")
+    instance_server_url(data)
     return data
 
 

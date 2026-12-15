@@ -136,6 +136,8 @@ function nodesSettingsGroup() {
         chip.textContent = n.status;
         chip.className = `chip node-status node-status--${n.status}`;
       }
+      const info = card.querySelector('.node-reported');
+      if (info) info.textContent = reportedNodeInfo(n);
       const disc = card.querySelector('[data-node-action="disconnect"]');
       if (disc) disc.disabled = !n.online;
     });
@@ -215,6 +217,12 @@ function nodesSettingsGroup() {
   return g;
 }
 
+function reportedNodeInfo(node) {
+  return `${node.os}/${node.arch}`
+    + (node.version ? ` · last reported v${node.version}` : ' · version unknown')
+    + (node.desktop_lease ? ` · desktop lease: ${node.desktop_lease}` : '');
+}
+
 function renderNodeRow(node, refresh) {
   const card = el('div', 'node-card');
   card.dataset.nodeId = String(node.id);
@@ -227,10 +235,7 @@ function renderNodeRow(node, refresh) {
     el('span', `chip node-status node-status--${node.status}`, node.status));
   titleWrap.append(
     nameRow,
-    el('div', 'field__hint',
-      `${node.os}/${node.arch}`
-      + (node.version ? ` · v${node.version}` : '')
-      + (node.desktop_lease ? ` · desktop lease: ${node.desktop_lease}` : '')));
+    el('div', 'field__hint node-reported', reportedNodeInfo(node)));
 
   const acts = el('div', 'node-card__actions');
   if (!node.revoked_at) {
@@ -275,6 +280,17 @@ function renderNodeRow(node, refresh) {
       'Revoked — this device can no longer connect until explicitly re-enrolled.'));
     return card;
   }
+
+  const guide = el('details', 'node-migration');
+  guide.append(
+    el('summary', null, 'Updating this device manually'),
+    el('p', 'field__hint', 'Use Download Node on this server for the device’s OS and architecture. '
+      + 'Let active sessions finish and stop the old node on that device.'),
+    el('p', 'field__hint', 'Keep the old files for rollback. Preserve the state directory and OS keyring. '
+      + 'Extract the new package into a clean folder at the original path.'),
+    el('p', 'field__hint', 'Start it as the same OS user. Check that this device reconnects with the expected version. '
+      + 'If asked for pairing, stop and check the server URL, account and saved state.'));
+  card.appendChild(guide);
 
   /* Permissions & allowed paths disclosure */
   const details = el('details', 'node-perms');
