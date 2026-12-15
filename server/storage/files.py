@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .. import config
 
+from .extensions import ExtensionsMixin
 from .base import (
     MEMORY_NAMES,
     StoreError,
@@ -18,7 +19,7 @@ from .base import (
 )
 
 
-class FilesMixin:
+class FilesMixin(ExtensionsMixin):
     """Everything stored as a file under an account's sandbox directory, plus its index rows."""
 
     # -- artifacts ----------------------------------------------------------------------
@@ -72,6 +73,22 @@ class FilesMixin:
             self._conn.commit()
             return row
 
+    def chat_attachments(self, user_id, chat_id):
+        """Only posted files belong to a conversation. Uploads can still be drafts."""
+        rows = self._conn.execute("""
+            SELECT a.id, a.name, a.mime, a.size, a.created_at
+              FROM attachments a
+             WHERE a.user_id = ? AND a.id IN (
+                SELECT json_extract(item.value, '$.id')
+                  FROM events e JOIN chats c ON c.id = e.chat_id,
+                       json_each(e.payload, '$.attachments') item
+                 WHERE c.user_id = ? AND c.id = ?
+                   AND e.type IN ('user_message', 'assistant_message', 'attachment')
+             )
+             ORDER BY a.id
+        """, (user_id, user_id, chat_id))
+        return [dict(row) for row in rows]
+
     def attachment_get(self, attachment_id):
         """Return the attachment row dict for ``attachment_id``, or None."""
         row = self._conn.execute(
@@ -83,6 +100,16 @@ class FilesMixin:
     def attachment_abs_path(self, row):
         """Absolute path of an attachment's stored bytes: UPLOAD_ROOT / path."""
         return Path(config.UPLOAD_ROOT) / row["path"]
+
+    def posted_audio_source(self, user_id, chat_id, attachment_id):
+        """A draft or a file posted only to another chat is out of scope."""
+        return self._conn.execute("""
+            SELECT 1 FROM events e JOIN chats c ON c.id = e.chat_id,
+                   json_each(e.payload, '$.attachments') item
+             WHERE c.user_id = ? AND c.id = ? AND e.type = 'user_message'
+               AND json_extract(item.value, '$.id') = ?
+             LIMIT 1
+        """, (user_id, chat_id, attachment_id)).fetchone() is not None
 
     # -- skills ---------------------------------------------------------------------------
 
@@ -173,6 +200,23 @@ class FilesMixin:
             path.write_text(_CONSENT_TEMPLATES.get(
                 name, _MEMORY_TEMPLATE.format(name=name)))
         return path.read_text()
+
+    def _setup_memory(self, user_id, profile):
+        """Only the winning profile transition writes. Retry a partial pair."""
+        fields = (("identity", "IDENTITY"), ("preferences", "USER"))
+        if any(not isinstance(profile.get(key, ""), str) for key, _ in fields):
+            raise StoreError("profile fields must be text")
+        try:
+            for key, name in fields:
+                value = profile.get(key, "").strip().replace("\r\n", "\n").replace("\r", "\n")
+                if not value:
+                    continue
+                previous = self.memory_read(user_id, name).rstrip()
+                if previous == value or previous.endswith("\n\n" + value):
+                    continue
+                self.memory_write(user_id, name, previous + "\n\n" + value + "\n")
+        except (OSError, UnicodeError):
+            raise StoreError("could not save your profile, retry to finish setup") from None
 
     def memory_write(self, user_id, name, text):
         self._memory_path(user_id, name).write_text(text or "")

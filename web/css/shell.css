@@ -471,14 +471,14 @@ html.dark .chip--always { color: #9db8ff; }
 .feed-ticker { display: flex; align-items: center; min-width: 0;
   padding: 0 var(--s3); gap: var(--s2); border-bottom: 1px solid var(--border);
   background: var(--surface); }
-.feed-ticker__scroll { flex: 1 1 auto; min-width: 0; overflow-x: auto;
+.feed-ticker__scroll { display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto;
   scrollbar-width: none; }
-.feed-ticker__list { display: flex; width: max-content; align-items: center; padding: 0;
+.feed-ticker__list { display: flex; flex: none; width: max-content; align-items: center; padding: 0;
   margin: 0; list-style: none; gap: var(--s2); }
-.feed-ticker__item, .feed-ticker__pause { font: inherit; font-size: var(--fs-sm);
+.feed-ticker__item, .feed-ticker__copy, .feed-ticker__pause { font: inherit; font-size: var(--fs-sm);
   background: transparent; color: var(--text); border: 0; padding: 0 var(--s2);
   min-height: 36px; cursor: pointer; }
-.feed-ticker__item { display: inline-flex; align-items: center; gap: 6px;
+.feed-ticker__item, .feed-ticker__copy { display: inline-flex; align-items: center; gap: 6px;
   white-space: nowrap; text-align: start; }
 .feed-ticker__glyph { --tone: var(--primary); display: inline-flex; align-items: center;
   justify-content: center; flex: 0 0 auto; color: var(--tone); }
@@ -488,6 +488,7 @@ html.dark .feed-ticker__glyph[data-tone="primary"] { color: #8fb0ff; }
 html.dark .feed-ticker__glyph[data-tone="violet"] { color: #c4b5fd; }
 html.dark .feed-ticker__glyph[data-tone="success"] { color: #6ee7b7; }
 .feed-ticker__title { min-width: 0; }
+.feed-ticker__scroll.looping .feed-ticker__list::after,
 .feed-ticker__list li + li::before { content: "\00b7"; color: var(--muted-2); margin-right: var(--s2); }
 .feed-ticker__pause { color: var(--muted); }
 .feed-ticker__item:focus-visible { outline-offset: -2px; }
@@ -501,3 +502,10 @@ html.dark .feed-ticker__glyph[data-tone="success"] { color: #6ee7b7; }
   border-radius: var(--radius-sm); border: 1px solid var(--border);
   background: var(--surface); color: var(--text); }
 .pane__session-meta { font-size: var(--fs-xs); color: var(--muted); line-height: 1.35; }
+
+.owner-setup { height: 100dvh; overflow-y: auto; align-items: flex-start; }
+.owner-setup .auth__card { margin: auto; min-width: 0; }
+.owner-setup form > .linkbtn { margin-bottom: var(--s4); }
+.owner-setup .field__hint { overflow-wrap: anywhere; }
+.owner-setup .linkbtn { min-height: 44px; }
+.owner-setup .auth__group input { min-width: 0; width: 100%; }

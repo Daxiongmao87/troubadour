@@ -47,10 +47,11 @@ from .storage.replies import ReplyMixin
 from .storage.schedule import ScheduleMixin
 from .storage.schema import SchemaMixin
 from .storage.settings import SettingsMixin
+from .storage.triggers import TriggersMixin
 from .storage.work_cycles import WorkCyclesMixin
 
 
-class Store(SchemaMixin, AccountsMixin, InvitesMixin, SettingsMixin, ChatsMixin,
+class Store(SchemaMixin, TriggersMixin, AccountsMixin, InvitesMixin, SettingsMixin, ChatsMixin,
             InterestsMixin, PlanningMixin, FeedMixin, ScheduleMixin,
             ProjectsMixin, WorkCyclesMixin, FilesMixin, CardTemplatesMixin,
             CardsMixin, NodesMixin, ApprovalsMixin, ReplyMixin):

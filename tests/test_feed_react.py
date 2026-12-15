@@ -14,7 +14,7 @@ Expected values, written before measuring anything:
    reaction row is gone; a third returns true (full cycle).
 3. cross-account - a peer reacting to my row gets {"ok": false} and
    my like state is untouched (the same scoping discipline as
-   dismiss, server/routes.py:428).
+   dismiss, server/feed_routes.py).
 4. unknown id - {"ok": false} (negative control: dead vs never was).
 5. dead rows do not grade - reacting to a dismissed row is
    {"ok": false}; a heart earned while alive survives a

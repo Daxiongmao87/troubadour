@@ -346,6 +346,26 @@ def run_suite(dbs) -> None:
           bool(BODIES) and not any(has_img(b) for b in BODIES),
           f"calls={len(BODIES)}")
 
+    # #161: exercise the wire payload, not just the history projection.
+    import wave
+    data = io.BytesIO()
+    with wave.open(data, "wb") as wav:
+        wav.setparams((1, 2, 24000, 0, "NONE", ""))
+        wav.writeframes(bytes(48000))
+    s, chat = fresh("audio@example.invalid", "off")
+    aid = upload(s, "clip.wav", data.getvalue(), "audio/wav")
+    for prompt in ("", "What song is this?"):
+        BODIES.clear()
+        turn(dbs, s, chat, prompt, [aid])
+        messages = [m["content"] for b in BODIES for m in b["messages"] if m["role"] == "user"]
+        last = messages[-1] if messages else ""
+        check("audio reference reaches provider with original instructions" if prompt
+              else "audio-only message reaches provider with nonempty content",
+              bool(last) and last.startswith(prompt) and f"/uploads/{aid}-clip.wav" in last
+              and "audio/wav" in last and "troubadour-audio" in last
+              and not any(has_img(b) for b in BODIES))
+
+
 
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="tb-vis-"))

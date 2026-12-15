@@ -3,6 +3,8 @@
 import time
 import uuid
 
+from .openui_stream import Projection
+
 # Coalesce the tiny chunks providers emit without waiting to paint the first one.
 _FRAME_CHARS = 12
 _FRAME_S = 0.17
@@ -15,6 +17,7 @@ class StreamRound:
         self.emit = emit
         self.stop_check = stop_check
         self.blocks = {}
+        self.projection = Projection()
 
     def _append(self, key, kind, text, name=None):
         self.stop_check()
@@ -41,6 +44,10 @@ class StreamRound:
     def _flush(self, block, now):
         if block["pending"]:
             payload = self._id(block, text=block["pending"])
+            if block["kind"] == "text":
+                views = self.projection.update(block["pending"])
+                if views:
+                    payload["openui"] = views
             if block["kind"] == "thinking":
                 payload["channel"] = "reasoning"
             self.emit("block_delta" if block["kind"] == "tool" else "assistant_delta", payload)
@@ -80,4 +87,9 @@ class StreamRound:
         for key, block in self.blocks.items():
             if not discard:
                 self._flush(block, time.monotonic())
-            self.emit("block_end", self._id(block, discard=discard, **self.stats(key)))
+            payload = self._id(block, discard=discard, **self.stats(key))
+            if not discard and block["kind"] == "text":
+                views = self.projection.update("", final=True)
+                if views:
+                    payload["openui"] = views
+            self.emit("block_end", payload)
