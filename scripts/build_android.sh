@@ -94,6 +94,9 @@ CERTS=$(docker run --rm --network none "${AS_ME[@]}" -v "$WORK:/src" "$IMAGE" \
 SIGNER=$(printf '%s\n' "$CERTS" | sed -n 's/^Signer #1 certificate SHA-256 digest: *//p' | head -1)
 [ -n "$SIGNER" ] || { echo "could not read the signing certificate" >&2; exit 1; }
 
+docker run --rm --network none "${AS_ME[@]}" -v "$WORK:/src:ro" "$IMAGE" \
+  aapt dump badging /src/app/build/outputs/apk/release/app-release.apk > "$WORK/badging.txt"
 cp "$APK" "$(python3 "$ROOT/scripts/android_version.py" staged "$OUT" "$VCODE")"
 # Refuses to replace an APK that a newer build has already published.
-python3 "$ROOT/scripts/android_version.py" publish "$OUT" "$VERSION" "$WEB_BUILD" "$VCODE" "$SIGNER"
+python3 "$ROOT/scripts/android_version.py" publish "$OUT" "$VERSION" "$WEB_BUILD" "$VCODE" "$SIGNER" \
+  "$WORK/badging.txt" "$(dirname "$APK")/output-metadata.json"

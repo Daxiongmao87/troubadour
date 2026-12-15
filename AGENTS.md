@@ -25,3 +25,15 @@ that "feels sensible" are not reasons.
 
 Security boundaries (SSRF, login throttling, session lifetime) are limits with
 evidence: they stay, and are in the ledger.
+
+## Title the pull request where you create it
+
+A pull request opened from an issue does not inherit a title from the issue. An issue title is a
+story with no release type, and `conventional title` is a required check that reads the title and
+nothing else, so no commit and no file can save it. Compose the title from the change with
+`python3 scripts/pr_title.py --issue N` and pass it when you open the pull request; if it is
+already open, retitle it in the same step that publishes the description
+(`python3 scripts/pr_title.py --set N`). The rules and the fallbacks are in
+[CONTRIBUTING.md](CONTRIBUTING.md#pull-request-titles). If you have no write access to pull-request
+metadata, report the title you composed and ask for it. Never ask to weaken the check, and never
+open with `[WIP] `.

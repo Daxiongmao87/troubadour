@@ -1,0 +1,68 @@
+#!/bin/bash
+# Operate an existing system service as the caller. Never source the app's .env.
+set -eu
+
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+    RESOLVED="$(readlink -f "$SCRIPT_PATH" 2>/dev/null || true)"
+    if [[ -n "$RESOLVED" ]]; then
+        SCRIPT_PATH="$RESOLVED"
+    fi
+fi
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+
+pick_python() {
+    local exec_line exec_path repo_venv
+    if command -v systemctl >/dev/null 2>&1; then
+        exec_line="$(systemctl show -p ExecStart --value troubadour.service 2>/dev/null || true)"
+        if [[ "$exec_line" =~ path=([^[:space:];]+) ]]; then
+            exec_path="${BASH_REMATCH[1]}"
+            base="${exec_path##*/}"
+            if [[ "$base" =~ ^python([0-9]+(\.[0-9]+)?)?$ && -x "$exec_path" ]]; then
+                printf '%s\n' "$exec_path"
+                return 0
+            fi
+        fi
+    fi
+    repo_venv="${SCRIPT_DIR}/../../.venv/bin/python"
+    if [[ -x "$repo_venv" ]]; then
+        printf '%s\n' "$repo_venv"
+        return 0
+    fi
+    printf '%s\n' "python3"
+}
+
+usage() {
+    printf '%s\n' 'Usage: scripts/host/troubadour {start|stop|restart|status}' \
+                  '       scripts/host/troubadour logs [--follow]' \
+                  '       scripts/host/troubadour doctor [--port PORT] [--json]' \
+                  'Service commands target the system unit troubadour.service.'
+}
+
+case "${1-}" in
+    start|stop|restart|status)
+        if (( $# == 1 )); then
+            exec systemctl --no-pager "$1" troubadour.service
+        fi ;;
+    logs)
+        shift
+        if (( $# == 0 )) || [[ $# == 1 && $1 == --follow ]]; then
+            exec journalctl --no-pager --unit=troubadour.service "$@"
+        fi ;;
+    doctor)
+        shift
+        for arg in "$@"; do
+            case "$arg" in
+                --service|--service=*)
+                    printf '%s\n' 'scripts/host/troubadour doctor manages troubadour.service only; --service cannot be overridden' >&2
+                    exit 2 ;;
+            esac
+        done
+        PYTHON_BIN="$(pick_python)"
+        exec "$PYTHON_BIN" "${SCRIPT_DIR}/../doctor.py" --service troubadour.service "$@" ;;
+    -h|--help)
+        usage
+        exit 0 ;;
+esac
+usage >&2
+exit 2

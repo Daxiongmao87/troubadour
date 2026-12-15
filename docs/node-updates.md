@@ -1,0 +1,105 @@
+# Signed updates for Python nodes
+
+A node owner can update a stopped [remote node](remote-nodes.md) under
+the same user account. The operator publishes a reviewed package for the
+enrolled server and platform. Installing a package grants it the rights
+of the local user, including access to the device credential. Protect the
+signing key accordingly.
+
+This path uses Python 3.11 or later and the OpenSSL 3 command line with
+Ed25519 support. Normal node operation still needs no pip packages.
+Keep the original launcher and installation. Older installations without
+a pinned key, HTTP servers and binary-only distributions still require
+manual replacement. This procedure was exercised on Linux x86-64.
+Service recovery, native signing on other systems, automatic scheduling
+and remote controls are separate work.
+
+## Establish trust before enrollment
+
+On an offline signing machine, create a protected private key and export
+only its public part. For example, on a Unix system run
+
+```sh
+umask 077
+openssl genpkey -algorithm Ed25519 -out signing.pem
+openssl pkey -in signing.pem -pubout -outform DER -out ed25519.der
+openssl dgst -sha256 ed25519.der
+```
+
+Keep the private key offline and back it up securely. Place the public
+file in `node-releases/ed25519.der` beside the server database, inside
+the node-releases directory. Download a fresh Python package through
+Settings over trusted HTTPS. Before running it, verify the original
+distribution and compare the public key fingerprint with the operator
+over an independent channel. In the extracted directory run
+
+```sh
+python3 -c 'import hashlib,json; print(hashlib.sha256(bytes.fromhex(json.load(open("instance.json"))["update_key"])).hexdigest())'
+```
+
+The original distribution is the trust boundary. A compromised first
+download could replace both the verifier and its key. The package HMAC
+cannot independently authenticate an update to the node. Complete normal
+browser enrollment. A later manifest cannot rotate this key. To change it,
+repeat trusted provisioning and retire the old installation.
+
+## Publish an update
+
+Build the platform package from the target server release. On the signing
+machine review the exact ZIP, including the Python sources, launchers,
+server origin, platform, pinned public key and numeric three-part version.
+Use a higher version with changed contents. Prepare plain text release
+notes and sign from the checkout with a new output directory, for example
+
+```sh
+python3 scripts/sign_node_release.py node.zip signing.pem notes.txt linux-x86_64
+```
+
+Transfer only the resulting directory to the server. Stage it alongside
+the existing platform directory and publish it as
+`node-releases/linux-x86_64` beside the database. Keep the previous set
+for recovery. The three files are `release.json`, its detached Ed25519
+signature `release.sig` and `node.zip`. A mixed set during publication
+fails verification. The node authenticates each request with its enrolled
+device token. The server selects the enrolled platform and refuses a
+connected device. The client uses verified HTTPS and follows no redirect.
+
+## Apply and recover
+
+Finish outstanding work, stop the node and suspend any service that
+automatically restarts it. From the original extracted directory run
+
+```sh
+python3 -m troubadour_node --apply-update
+```
+
+The client checks the signed origin, protocol, updater, rollback policy,
+OS, architecture, version, length and SHA-256 before extracting into a
+private staging directory. It checks package identity and file hashes,
+then starts a fresh interpreter from the candidate. That process must
+load the node, discover capabilities and receive an authenticated WSS
+welcome for the existing device. Only then does an atomic rename switch
+the active pointer under the user state directory. The original config,
+credential store and server permissions stay in place.
+
+Restart with the original launcher and confirm the reported version in
+Settings. Re-enable the service if applicable. If verification or startup
+fails, the previous version remains selected. Correct the reported error
+and retry. After a hard interruption, check that the node and updater
+are stopped before removing a stale empty `applying` lock directory under
+the matching user-state `versions` subdirectory. Keep the active pointer
+and release directories intact.
+
+The probe checks startup and the enrolled connection. It cannot detect
+a later runtime regression. Publish a corrected higher version in that
+case. Redelivering an older signed package will fail the replay check.
+
+Downloads are streamed under hard caps (manifest, signature, and the
+signed archive size) under a download deadline a slow drip cannot stretch,
+and extraction refuses oversized packages, so a compromised server cannot
+fill the disk or hang the updater. If the active release directory is
+missing or corrupt, the launcher falls back to the bootstrap installation instead of failing
+forever, and a repair update can then apply. To roll back manually, stop
+the node and rewrite the `active` marker under the matching `versions`
+subdirectory to the digest name of a retained previous release directory,
+then restart with the original launcher.

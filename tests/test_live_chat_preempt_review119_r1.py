@@ -52,6 +52,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 tmp = Path(tempfile.mkdtemp(prefix="tbr119r1-"))
@@ -146,6 +147,21 @@ check("R1a. limit 3, user turn in flight: 2 background requests run, the 3rd wai
       and len(notes3) == 1 and "busy" in notes3[0]
       and "chatting" not in notes3[0],
       f"u={ok_u} bg={ok_bg} why={why3} notes={notes3}")
+# Inspect eligibility under the gate lock, before a notify can let the
+# earlier waiter refresh its state. A later caller can acquire this lock
+# first when the slot frees.
+with llm_gate._cv, patch.dict(llm_gate._inflight, {A: 2}):
+    later = llm_gate._seq
+    check("a later worker cannot jump the queued worker",
+          not llm_gate._first_ready(A, (1, later)))
+    check("a later user still outranks the queued worker",
+          llm_gate._first_ready(A, (0, later)))
+with llm_gate._cv:
+    check("a worker with a higher account limit can use spare capacity",
+          llm_gate._first_ready(A, (1, llm_gate._seq)))
+plain = gate_cfg(A, limit=3)
+check("no subagent settings preserve worker config",
+      loop_subagent.subagent_cfg(plain, allow_main_fallback=False) == plain)
 rel_u.set()  # a slot frees; the user turn is STILL active
 ok_admit = wait_until(acq3.is_set, timeout=5)
 check("R1a2. the waiting request is admitted once a slot frees, although the user turn is still active",
