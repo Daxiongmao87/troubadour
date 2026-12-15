@@ -58,12 +58,15 @@ jobs:
           # committed in this workflow file (it would trip the scan itself).
           cd "$proof"
           # 1. A new secret planted under tests/ must still be caught.
-          python3 -c 'import secrets; print("api_key = \"" + secrets.token_urlsafe(27) + "\"")' > "$proof/tests/planted.py"
-          if gitleaks dir . --config .gitleaks.toml --no-banner --exit-code 1 >/tmp/gitleaks-proof-planted.log 2>&1; then
+          # Keep the positive control reproducible across runs and assert
+          # the expected finding so a scanner error cannot pass the test.
+          python3 -c 'import hashlib; print("api_key = \"" + hashlib.sha256(b"allowlist positive control").hexdigest()[:36] + "\"")' > "$proof/tests/planted.py"
+          if gitleaks dir . --config .gitleaks.toml --no-banner --exit-code 1 --report-format json --report-path /tmp/gitleaks-proof-planted.json >/tmp/gitleaks-proof-planted.log 2>&1; then
             echo "FAIL: planted secret under tests/ was not caught"
             cat /tmp/gitleaks-proof-planted.log
             exit 1
           fi
+          python3 -c 'import json; findings = json.load(open("/tmp/gitleaks-proof-planted.json")); assert any(f.get("RuleID") == "generic-api-key" and f.get("File") == "tests/planted.py" for f in findings), "FAIL: no generic-api-key finding for tests/planted.py in the allowlist scan"'
           # 2. A fixture password under tests/ must be silenced by the
           # allowlist — and the rule must actually fire on it: exit 0 with
           # the allowlist alone would also pass if the rule ever stopped

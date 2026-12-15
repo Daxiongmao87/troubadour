@@ -86,7 +86,15 @@ def main() -> int:
     code = av.allocate(pub, now=NOW)
     apk = b"fake apk bytes"
     av.staged(pub, code).write_bytes(apk)
-    record = av.publish(pub, "1.1.0", "abcd1234abcd1234", code, "AA:BB:CC:DD:EE:FF:00:11:22", now=NOW)
+    meta = {"variantName": "release", "elements": [{"versionCode": code}]}
+    manifest = f"package: name='org.troubadour.app' versionCode='{code}'\nsdkVersion:'27'\n"
+    check("API and CLI refuse a new build without compatibility metadata",
+          refused(av.publish, pub, "1.1.0", "x", code, "aa")
+          and cli("publish", str(pub), "1.1.0", "x", str(code), "aa").returncode == 1
+          and not (pub / av.RECORD).exists() and not (pub / av.APK).exists()
+          and av.staged(pub, code).read_bytes() == apk)
+    record = av.publish(pub, "1.1.0", "abcd1234abcd1234", code, "AA:BB:CC:DD:EE:FF:00:11:22",
+                        now=NOW, badging=manifest, metadata=meta)
     on_disk = json.loads((pub / av.RECORD).read_text())
     check("publish puts the APK in place and removes the staged copy",
           (pub / av.APK).read_bytes() == apk and not av.staged(pub, code).exists())
@@ -94,7 +102,17 @@ def main() -> int:
           on_disk == record and on_disk == {
               "version": "1.1.0", "web_build": "abcd1234abcd1234", "version_code": code,
               "signer": "aabbccddeeff0011", "size": len(apk),
-              "sha256": hashlib.sha256(apk).hexdigest(), "built_at": NOW}, repr(on_disk))
+              "sha256": hashlib.sha256(apk).hexdigest(), "built_at": NOW,
+              "min_sdk": 27, "abis": [], "variant": "release"}, repr(on_disk))
+
+    check("no native libraries means no ABI restriction",
+          av.compatibility(manifest, meta, code) == {"min_sdk": 27, "abis": [], "variant": "release"})
+    check("each ABI comes from the APK",
+          av.compatibility(manifest + "native-code: 'x86' 'x86_64'", meta, code)["abis"]
+          == ["x86", "x86_64"])
+    check("reject a different build or incomplete badging",
+          refused(av.compatibility, manifest, meta, code + 1)
+          and refused(av.compatibility, "", meta, code))
 
     old = code - 1
     av.staged(pub, old).write_bytes(b"older build")

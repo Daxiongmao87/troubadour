@@ -111,14 +111,16 @@ store.settings_put(uid2, {"base_url": "http://127.0.0.1:9/v1", "model": "m"})
 cid2 = store.cron_add(uid2, "summarize", "3600")
 chat2 = store.assistant_chat(uid2)
 for st in ("error", "error"):
-    eng._cron_outcome(uid2, row(uid2, cid2), st)
+    eng._finish_cron(uid2, row(uid2, cid2), store.cron_run_start(cid2, uid2), st)
 mid = dict(row(uid2, cid2))
 SUBMITS.clear()
 
 
 def scripted_turn(user_id, chat_id, text, source="engine", label=None, **kw):
-    store.events_append(chat_id, "user_message", {"text": text, "source": source})
-    store.events_append(chat_id, "assistant_message", {"text": "Build is green."})
+    # Preserve the exact submission metadata used to identify this run.
+    store.events_append(chat_id, "user_message", {"text": text, "source": source,
+                                                  "label": label, "note": kw["note"]})
+    store.events_append(chat_id, "assistant_message", {"text": "Build is green. [verified]"})
 
 
 eng.submit_user_message = scripted_turn

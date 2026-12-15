@@ -12,7 +12,7 @@ and had to read Troubadour's source to find where a skill goes).
 import re
 from pathlib import Path
 
-from . import builtin_docs
+from . import builtin_audio, builtin_docs
 
 #: Where skills live, as the agent sees it inside its sandbox.
 SANDBOX_DIR = "/config/.troubadour/skills"
@@ -110,6 +110,8 @@ def write_skill(sandbox_root, user_id, skill_id, description, body):
     The description is flattened to one line (it sits in front matter, and a
     newline would smuggle keys). Raises ValueError on a bad id or an empty
     description or body; returns the folder as the agent sees it."""
+    if skill_id == builtin_audio.SKILL_ID:
+        raise ValueError("built-in audio guidance is read-only")
     if not valid_id(skill_id):
         raise ValueError("skill id: letters, digits, - and _ only (up to 64), "
                          "e.g. image-generation")
@@ -180,11 +182,18 @@ def list_for_api(store, sandbox_root, user_id):
         "enabled": True,
         "builtin": True,
     }
-    return [builtin_row, *store.skills_all(user_id)]
+    return [builtin_row, _audio_row(), *store.skills_all(user_id)]
+
+
+def _audio_row():
+    return {"skill_id": builtin_audio.SKILL_ID, "description": builtin_audio.SKILL_DESCRIPTION,
+            "path": "built-in", "enabled": True, "builtin": True}
 
 
 def get_for_api(store, sandbox_root, user_id, skill_id):
     """Return one skill (built-in or user) with body for GET /api/skills/{id}."""
+    if skill_id == builtin_audio.SKILL_ID:
+        return {**_audio_row(), "body": builtin_audio.BODY}
     if skill_id == builtin_docs.SKILL_ID:
         return {
             "skill_id": builtin_docs.SKILL_ID,
@@ -211,6 +220,7 @@ def execute(name, a, store, sandbox_root, user_id):
         f"- {builtin_docs.SKILL_ID} [BUILT-IN]: {builtin_docs.SKILL_DESCRIPTION}\n"
         f"  built-in offline skill (use skill.read('{builtin_docs.SKILL_ID}') or {builtin_docs.TOOL_NAME})"
     )
+    builtin_line += f"\n- {builtin_audio.SKILL_ID} [BUILT-IN]: {builtin_audio.SKILL_DESCRIPTION}"
     if name == "skill.list":
         if not rows:
             return True, (
@@ -227,10 +237,12 @@ def execute(name, a, store, sandbox_root, user_id):
         return True, "\n".join(out)
     sid = str(a.get("skill_id") or "").strip()
     if name == "skill.read":
+        if sid == builtin_audio.SKILL_ID:
+            return True, builtin_audio.BODY
         if sid == builtin_docs.SKILL_ID:
             return True, builtin_docs.skill_body(store, user_id)
         if sid not in rows:
-            have = ", ".join([builtin_docs.SKILL_ID, *rows])
+            have = ", ".join([builtin_docs.SKILL_ID, builtin_audio.SKILL_ID, *rows])
             return False, (f"no skill {sid!r} in {SANDBOX_DIR}/ (skills here: {have}). "
                            "skill.list shows them all; skill.write makes one.")
         if not rows[sid]["enabled"]:
