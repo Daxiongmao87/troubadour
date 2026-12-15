@@ -523,7 +523,6 @@ fix bumps the patch.
 - **Pull request evidence (#182).** CI checks the issue links and evidence
   block on edits and pushes. The hook installer adds conventional subject
   checks for local commits. Minor.
-
 ### Documentation
 - CI now publishes suite counts and retry outcomes for the tested commit.
   The regression check rejects missing or mismatched results (#183).
@@ -542,7 +541,6 @@ fix bumps the patch.
 - **OpenUI compatibility study (#174).** The standalone parser check under
   `docs/spikes/openui/` compares streamed and complete responses. It does not
   change the shipped app or its dependencies. No version change (`docs`).
-
 ### Event tasks
 - **Event storage (#166).** The server can record and deduplicate scoped
   trigger deliveries across restarts. This adds storage only. No new
@@ -551,9 +549,7 @@ fix bumps the patch.
   to register a task and approve it once. Sandbox scripts can submit a
   JSON object with `troubadour trigger fire`. Each evaluation runs without
   tools and can request a notification. Minor.
-
 ## [1.0.0] - 2026-12-02
-
 ### Added
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`):** added outbound authenticated WebSocket
   multiplexed RPC (`/ws/nodes`), instance-branded signed package downloads (`GET /api/nodes/package`) with zero
@@ -591,7 +587,6 @@ fix bumps the patch.
   single-line glyph activity status bar, color-only newly-added Feed topic
   highlighting (`POST /api/feed/topics/seen`), and **Settings → Show new Feed
   item count** (`show_feed_count`).
-
 ### Documentation
 - Non-release-affecting: recorded the user-journey coverage backlog, mapped 17
   new executable web journey edges (reconciling `J04-E09`, `J09-E12`, and
