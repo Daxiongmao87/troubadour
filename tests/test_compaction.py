@@ -57,7 +57,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PIL import Image  # noqa: E402
 
-from agentcore import client, loop, fold  # noqa: E402
+from agentcore import client, loop, fold, prompts, tools  # noqa: E402
 from server import config  # noqa: E402
 from server.db import Store  # noqa: E402
 
@@ -338,21 +338,12 @@ try:
     fake = FakeClient(fail_summarizer=True)
     client.chat = fake.chat
     cid9 = store.chat_create(uid, "sumfail")["id"]
-    # The cap has to be one a cut CAN reach for the status to mean
-    # anything: 14500 sits above the floor the fit guards (the agent's
-    # own skeleton -- system prompt plus tool schemas plus the minimal
-    # live turn, ~9.9k chars) and below the seeded request with its
-    # schemas (~21.5k), and the tool group gives the fit a row worth
-    # cutting. The old 12000 was #62-era scale: gh #58's token
-    # accounting moved that floor above it, the fit's unreachable-cap
-    # guard then raised the aim to the floor and nothing cut -- the
-    # same vacuous cap that once made 3000 mean nothing.
-    # 2026-11-30: the system prompt's perseverance paragraph raised the
-    # floor past 14500 (measured: 14800 and below cut nothing; 15000 to
-    # 23000 pass; 26000 is over the request). 19000 is the middle of that
-    # window, so the next prompt line does not silently empty this check.
+    # Leave less than the twelve seeded exchanges above the current
+    # prompt and schemas. The tool result must still need trimming.
+    floor = (len(prompts.system(uid, store, vision="off"))
+             + len(json.dumps(tools.schemas_for({}))))
     seed(cid9, 12, tool_group_at=12)
-    evs = run(cid9, "after failure", fake, compact_chars=19000)
+    evs = run(cid9, "after failure", fake, compact_chars=floor + 2500)
     st = [p for t, p in evs if t == "status"]
     check("9a no summary event when summarizer fails",
           not summaries(cid9))

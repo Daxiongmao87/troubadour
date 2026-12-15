@@ -88,6 +88,15 @@ class Events(unittest.TestCase):
                      ('{"key":"' + self.cap + '"}').encode()]:
             with self.assertRaises(StoreError):
                 self.send(data=data)
+        with self.assertRaises(StoreError):
+            self.send(capability='x' * 10000)
+        big = IntakePolicy(payload_bytes=100000, pending=2, per_minute=3)
+        with self.assertRaises(StoreError):
+            self.send(key='deep', data=('{"a":' * 101 + '1' + '}' * 101).encode(), policy=big)
+        run = self.send(key='nested', policy=big,
+                        data=b'{"a":' + b'[' * 99 + b'1' + b']' * 99 + b'}')
+        self.assertIsNotNone(self.db.event_claim(self.uid)['data']['a'])
+        self.db.event_finish(self.uid, run, 'done')
         self.send(data=b'{"prompt":"replace the task","user_id":0}')
         task = self.db.event_claim(self.uid)
         self.assertEqual(task['prompt'], 'Assess release')

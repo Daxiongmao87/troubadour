@@ -33,6 +33,23 @@ cannot replace an existing version. Staging confers no execution rights.
 | `scripts/` | The host prerequisite check (`doctor.py`), sandbox image definition and build script, the run script, a scripted fake LLM used by the tests |
 | `tests/` | Unit, end-to-end, pixel and journey suites, and the runner `tests/run_all.py` |
 
+### Reopening chat pictures
+
+`chat.attachments` lists metadata for files posted in this conversation.
+The store checks the chat and file owners and requires a message or attachment
+event, so drafts stay private. The text-only result marks pictures actually in
+the request with `in_window`. Neither tool requires cross-chat access.
+
+`chat.show_attachment` takes one of those IDs. With vision enabled it reads the
+stored picture, reports the estimated token cost and sends the encoded image
+to the model for this turn. It shares the desktop and sandbox image slot.
+A context rebuild retains the active picture within the same turn. A new
+user turn starts without the recovery slot.
+A configured `TROUBADOUR_IMAGE_TURNS` window counts the recovered picture as
+the newest picture turn. Zero keeps all picture turns. Image bytes stay out
+of tool results and event history. Missing or unreadable images produce a
+status message and a failed tool result.
+
 ## A turn
 
 1. The browser sends a `user_message` frame over `WS /ws/chat/{id}` (or the
@@ -43,6 +60,12 @@ cannot replace an existing version. Staging confers no execution rights.
    sequence number it saw.
 3. The loop sends the history, trimmed by compaction to fit the model's context
    window, to the account's endpoint and streams the reply back as events.
+   StreamRound keeps a lexical state for assistant text only. A newline after
+   an opening fence starts a [provisional view](spikes/openui/README.md).
+   Only the transient payload carries proposed delimiters. The accumulated
+   message, copied text and database still use the original source. A closed
+   fence reports framing completion only. It grants no action or rendering
+   permissions.
    Compaction splits the history by size: the newest ~20% stays word for word
    and only the older ~80% is summarised, into a structured memory that later
    folds update rather than rewrite (`agentcore/fold.py`, `agentcore/summary.py`).
@@ -58,7 +81,19 @@ cannot replace an existing version. Staging confers no execution rights.
    always* or *Deny*. The `cautious` policy asks for more than `standard`.
 5. Approved calls run in the account's sandbox through `docker exec`; the result
    is appended as a `tool_result` event and the loop continues until the model
-   stops calling tools.
+   stops calling tools. When the model also supplied ordinary prose, an
+   `assistant_progress` event commits it before the calls. Its block ID
+   becomes the round ID on the related calls. Replay restores that text
+   once, on the assistant message containing the calls, with tool results
+   immediately following. The same projection feeds compaction. These
+   segments leave the turn open. Copy on the final reply includes them in
+   order and excludes reasoning and tool output. A user message (including
+   an engine note), completed reply, error or interruption starts a new
+   copy range, matching the history projection. Mid-batch cards accompany
+   their tool result to keep the batch contiguous. Cards after the last
+   result remain separate in replay. The server and browser retain full
+   live text until settlement. Memory use scales with unfinished blocks.
+   Reconnect snapshots cannot reinsert committed progress into live text.
 6. Two kinds of frame never enter the log at all (`engine._TRANSIENT`): stream
    deltas and queue frames, which are pure paint, and the two "something
    changed" notices -- `identity_updated` and `chat_renamed`. Because they are
@@ -149,8 +184,20 @@ An explicit missing or foreign chat returns 404 before file storage.
 The server creates an exclusive per-account file and removes an incomplete
 write or an upload whose row could not be stored. Successful uploads keep
 their original bytes. Download and sandbox copy both check the stored owner.
-The upload allow-list assigns MIME by extension. It does not inspect the
-recording or measure its duration.
+For WAV, Ogg, MP3, MP4 and WebM the server also checks the corresponding
+demuxer family and positive decoded duration in the account sandbox. The
+first three require audio. MP4 and WebM can also carry video. The decoder
+uses pipes and a null sink, leaving no derivative files. Rejection removes
+the unindexed original. Successful originals follow normal attachment
+retention. Rebuild the sandbox image to install FFmpeg.
+
+The sandbox manager's 120 second command timeout applies. CPU and memory
+limits follow the operator's sandbox configuration. The host holds the
+encoded file and its Base64 representation in memory. Configure the upload
+byte cap accordingly. The optional duration check uses FFmpeg's final
+output timestamp after decoding. Files requiring seekable input may fail.
+This checks playability of selected streams, not every track or metadata
+field. An account controls its own sandbox, including its installed tools.
 
 SQLite in WAL mode with one connection per thread, `0600`. Tables cover users,
 sessions (stored hashed), settings, chats, events, approvals and grants, goals,
@@ -188,7 +235,7 @@ object for one registered source. It has no public route or model dispatcher
 yet. A trusted caller supplies the account, trigger, scoped capability,
 stable event ID, raw bytes and a deployment policy. Enforce the same byte
 budget while reading the request. Keep credentials separate from event data.
-Only the capability digest is stored. Rotation revokes the old value.
+Only the capability digest is stored, and a capability of any other length than the generated 43 characters is refused before hashing. Rotation revokes the old value. Event objects nest at most 100 levels, an explicit bound rather than the interpreter's recursion threshold.
 
 The receipt is the run ID committed in SQLite. Retry a failed delivery with
 the same ID and body, preserving object member order. A duplicate returns
@@ -253,6 +300,15 @@ guarantee that an external effect finished.
     response, reread the criteria and evidence before trying again. The
     task check, validation batch and transition share one write transaction.
     A failed manager check stays visible even when it prevents acceptance.
+    A manager uses `project.cycle` action `replan` with the **top-level**
+    `expected_revision` from status and a rationale. Include new keyed tasks
+    with the same fields as the original plan in `todos`. For an existing
+    unstarted task, include only its key and changed assignment or dependencies.
+    To split work, add the new task and point the original task at it in one
+    call. Use `drop` for unused keys without owner criteria. The store validates
+    the resulting graph before writing. Dropped rows remain visible as cancelled.
+    Started work cannot be redirected by this action. The revision history
+    records new tasks, changed values and retired keys.
     Revising an accepted task's criteria or validation plan reopens the task
     and its dependents. Active descendants wait for their inputs again.
     Manager acceptance of the last missing input refreshes the child revision.
@@ -266,10 +322,12 @@ guarantee that an external effect finished.
     the cycle ledger and computed 4-stage progress (`implemented`, `verified`,
     `manager_accepted`, `stakeholder_accepted`) to the Projects UI.
 - **The model is shared by priority.** Every request passes `agentcore/llm_gate.py`
-  (in `client.chat`): a turn the person started has the model first, background work on
-  the same endpoint pauses at its next request, and each endpoint can cap simultaneous
-  requests (Settings → Agent → *Sharing the model*). It is keyed by endpoint address, so
-  a different endpoint is never paused.
+  (in `client.chat`). With *Your chat comes first* enabled under Settings →
+  Agent → *Sharing the model*, background requests can use spare slots on
+  a limited endpoint. When full, chat requests take priority and can preempt
+  workers. Queued workers keep their arrival order. With no limit, background
+  requests on that endpoint pause through the chat turn and its grace period.
+  A different endpoint is unaffected.
 - **The nightly review** distils interests from recent chats, writes Feed posts
   and tidies memory.
 - **Idle automatic chat naming (`server/chat_titles.py`):** an asynchronous
@@ -350,6 +408,30 @@ channels and project transcripts never do either (gh #38). The deep link is
 that chat, and the trailing id keeps two replies in one chat apart, since
 Android dedups a poll batch on `(category, title, target)` (`Notify.java`).
 
+Reply alerts use a generic body. The app resolves the global event ID to a
+sequence within the target chat and focuses the matching message if present.
+The server checks read acknowledgments before returning a reply. Foreground
+status alone only suppresses ordinary Feed alerts. Android posts direct replies
+individually, even in a large batch, with stable notification IDs on retry.
+
+The notification API returns `more`, `next_since` and `after_id` for paged
+responses. The Feed security setting `TROUBADOUR_FEED_MAX_PAGE` also bounds
+each notification page. Resume using `since=next_since` and `after_id` from the last input
+row, including when all its page's rows were filtered. Delivery time then
+row ID orders ties after quiet hours. Android saves progress after posting
+or explicitly suppressing the page. On the final page it saves `now` and
+clears the tie breaker. If Android stops the job, the worker checks for
+cancellation after network reads and between pages. A new job continues
+from the saved cursor.
+
+Posting a notification and saving a cursor are separate operations. If
+a later post on the page fails, the next job retries the page. It can
+update a notification already shown or recreate one that was dismissed.
+Stable IDs and Android’s only-alert-once flag reduce repeated alerts while
+a notification remains visible. Delivery is not exactly once.
+
+Older clients still receive `now` and `items`.
+
 ## Phones and the Android app
 
 One interface, several shells. `web/sw.js` (a service worker) keeps the
@@ -380,6 +462,21 @@ Android's native `PackageInstaller` system confirmation dialog. Supported
 Android mobile browsers show an independent **Get the Android app** promotion
 glyph with session dismissal and persistent dismissal (resettable in
 **Settings → Android app**).
+
+The compiled manifest and Gradle output supply the minimum Android API,
+supported ABIs (empty for a universal shell) and build variant to
+`/api/android`. Older records leave those fields null. Browser offers prefer
+[platform version hints](https://developer.chrome.com/docs/privacy-security/user-agent-client-hints)
+and translate known versions using [Android API levels](https://developer.android.com/tools/releases/platforms).
+A reduced Android 10 user agent alone cannot establish compatibility.
+A contradictory platform, conflicting versions or an unsupported hint
+leaves the result unknown. These checks cannot detect a consistent spoof.
+New publications require both build records. Native shells wait for a
+valid SDK and nonempty list of recognized ABIs before deciding. Missing
+or invalid profiles show unknown even if the browser reports a version.
+The shell posts its SDK, ABIs, low-RAM flag and heap class to the main frame
+at the configured origin. These values stay on the device. Only the SDK and
+ABIs affect APK offers. The installer still checks the package itself.
 
 ## Server updates
 
