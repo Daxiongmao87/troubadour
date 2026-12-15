@@ -35,7 +35,10 @@ def _unique(pairs):
 # recursion threshold, and a stored ~10k-deep object would choke the future
 # dispatcher that traverses it. Ledger: docs/generation-caps.md.
 MAX_DEPTH = 100
-CAPABILITY_CHARS = len(secrets.token_urlsafe())
+# Pinned, not derived from the library default: previously issued
+# capabilities must keep working across upgrades.
+CAPABILITY_BYTES = 32
+CAPABILITY_CHARS = 43  # token_urlsafe(32) length
 
 
 def _depth(obj):
@@ -70,7 +73,7 @@ class TriggersMixin:
     @_rolls_back
     def trigger_create(self, user_id, prompt):
         _text(prompt, "task", MAX_TEXT, required=True)
-        cap = secrets.token_urlsafe()
+        cap = secrets.token_urlsafe(CAPABILITY_BYTES)
         cur = self._conn.execute(
             "INSERT INTO triggers(user_id, prompt, cap_hash) VALUES(?,?,?)",
             (user_id, prompt, _digest(cap)))
@@ -102,7 +105,7 @@ class TriggersMixin:
     @_rolls_back
     def trigger_rotate(self, user_id, trigger_id):
         self._trigger(user_id, trigger_id)
-        cap = secrets.token_urlsafe()
+        cap = secrets.token_urlsafe(CAPABILITY_BYTES)
         self._conn.execute("UPDATE triggers SET cap_hash=? WHERE id=? AND user_id=?",
                            (_digest(cap), trigger_id, user_id))
         self._conn.commit()
