@@ -20,16 +20,33 @@ fix bumps the patch.
   Inspect posted audio tracks with FFprobe in the sandbox. Minor.
 
 ### Fixed
+- **Node update hardening (#401).** Cap and time out release downloads and
+  extraction against a compromised server, fall back to the bootstrap
+  installation when the active release is missing or corrupt, refuse
+  updates for a paused node, and accept standard ZIP directory entries.
+  Patch.
 - **Event intake hardening (#398).** Bound JSON nesting explicitly (100
   levels) instead of relying on the interpreter recursion threshold, and
   length-check capabilities before hashing. Patch.
 
 ### Test maintenance
+- **Android reset sequencing (#397).** Extract the J13 app-reset sequence
+  into an injectable helper and unit-test its adb order, delayed readiness,
+  and fail-closed abort. No version bump.
 
 - **Main CI green again (#444).** Feed routes split from `server/routes.py`
   into `server/feed_routes.py` (the file-size rule), and the projects
   suite's scripted model no longer lets fold summaries consume scripted
   tool rounds. Patch.
+- **Post-merge review fixes (#404, #406, #409).** `pr_title.py` titles from
+  the branch's own commits on a diverged base, keeps breaking-change `!`,
+  and validates slug/API-base/issue inputs; the HTML preview spike shims are
+  linted in CI, its dead font-CORS claim is dropped, and the inline fixture
+  runs at phone width. Patch.
+- **Secret-scan allowlist proof (#106).** The Gitleaks positive control is
+  generated from a fixed public test phrase and asserts the expected rule in
+  the planted file, so the allowlist proof is reproducible and a scanner
+  error cannot satisfy it. CI only. Patch.
 - Check all 900 worker connections directly and count remaining file handles
   after the last database lock is released. The previous mid-run file count
   depended on how many threads overlapped.
