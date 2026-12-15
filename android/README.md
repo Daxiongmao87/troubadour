@@ -3,6 +3,9 @@
 Each Troubadour server builds and serves its own Android app. Nothing about
 it depends on GitHub or an app store once you have cloned the repository.
 
+See the [Android resource measurements](../docs/spikes/android-resources/README.md)
+for tested WebView versions and desktop connection costs.
+
 ## What the app is
 
 One interface, several shells. The app is a thin native shell around the

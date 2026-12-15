@@ -12,6 +12,7 @@ from .deps import engine, hub, node_broker, store
 from .access_routes import router as access_router
 from .account_routes import router as account_router
 from .android import router as android_router
+from .audio_routes import router as audio_router
 from .card_routes import router as card_router
 from .desktop import api_router as desktop_api_router, proxy_ws, router as desktop_router
 from .feed_routes import router as feed_router
@@ -60,8 +61,20 @@ async def lifespan(app: FastAPI):
                               args=(stop,), name="tb-heartbeat",
                               daemon=True)
         ht.start()
-    yield
-    stop.set()
+    from .trigger_runtime import configured
+    engine.triggers = configured(engine)
+    runtime = engine.triggers
+    if runtime:
+        refresh = asyncio.create_task(runtime.reconcile())
+    try:
+        yield
+    finally:
+        stop.set()
+        if runtime:
+            refresh.cancel()
+            await asyncio.gather(refresh, return_exceptions=True)
+            await runtime.close()
+            engine.triggers = None
 
 
 def create_app() -> FastAPI:
@@ -79,6 +92,7 @@ def create_app() -> FastAPI:
     app.include_router(desktop_api_router)
     app.include_router(desktop_router)
     app.include_router(android_router)
+    app.include_router(audio_router)
     app.include_router(card_router)
     app.include_router(node_router)
     app.include_router(node_release_router)

@@ -95,3 +95,22 @@ with tempfile.TemporaryDirectory() as tmp:
             check("track in " + fmt, ok and json.loads(result)["streams"][0]["codec_name"] == expected)
     else:
         print("SKIP synthetic browser media (FFmpeg and FFprobe required)")
+
+    name = "audio.transcribe"
+    sound = original.read_bytes()
+    check("speech uses approval policy", tools.TOOL_CLASS.get(name) == "write" and
+          any(s["function"]["name"] == name for s in tools.TOOL_SCHEMAS))
+    draft = store.attachment_add(uid, chat, "draft.wav", "audio/wav", len(sound), original.name)
+    sandbox.result = {"rc": 0, "out": '{"text":"Open the door."}'}
+    check("only posted speech in this chat", not inspect(draft["id"])[0] and
+          not inspect(cid=second)[0] and not inspect(user=other)[0] and not inspect(True)[0])
+    ok, msg = inspect()
+    check("speech marked untrusted", ok and json.loads(msg) ==
+          {"id": aid, "untrusted_transcript": "Open the door.", "language": "en"})
+    for rc, out, expected in [(75, "", "busy"), (127, "", "unavailable"),
+                              (1, "", "failed"), (0, "broken", "Invalid"),
+                              (0, '{"text":""}', "No speech")]:
+        sandbox.result = {"rc": rc, "out": out, "err": "private"}
+        ok, msg = inspect()
+        check("speech error " + expected, not ok and expected in msg and "private" not in msg)
+    check("preserve original after transcription", sound == original.read_bytes())

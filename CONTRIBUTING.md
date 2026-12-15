@@ -22,12 +22,27 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
 - **User journeys.** When changing a user-facing flow, check the
   [journey coverage backlog](docs/journeys/README.md#journey-coverage-backlog).
   Link its acceptance criteria to existing edges or extend the map where a
-  transition is missing. Install the local pre-commit hook with
+  transition is missing. Install the local Git hooks with
   `./scripts/install-hooks.sh` so file-size, JS syntax, documentation,
   secret-scan, and Playwright journey checks run before each commit.
+  The commit-msg hook checks the first subject against the same types
+  as PR evidence. Use `fix(chat): restore focus` or `feat(api)!: replace endpoint`.
+  Git-generated `Merge ...`, `Revert "..."`, `fixup! ...`, `squash! ...` and
+  `amend! ...` subjects are allowed.
+  Run the installer again to check existing wrappers. If a custom hook
+  differs, retain it and invoke the matching tracked check from that hook.
+  Linked worktrees share hooks and must contain the checker. Local checks
+  cannot enforce protection on the remote.
 - **UI changes are looked at.** Run the page at 1280 px and 375 px, light and
   dark, and look at the result. Screenshots are never committed (`shots/` is
   ignored).
+- **Stylesheets take their values from `web/css/tokens.css`.** Outside that file
+  a color (hex, rgb/hsl/hwb, lab/lch/oklab/oklch/color(), or named), radius, font size,
+  line-height, padding, margin, gap or box-shadow is a `var(--…)`.
+  Snap a size to the nearest step; add a step to tokens.css only when the design
+  needs one. `scripts/check_css_tokens.py` (run by `tests/test_css_tokens.py`)
+  fails on a raw value; a line that truly needs one says why with
+  `/* token-exempt: <reason> */`.
 - **Files stay under 1000 lines**, tests included. Split along a real seam.
 - **No new dependency without a reason** stated in the pull request.
 - **Configuration comes from the environment** (`server/config.py`), never from
@@ -93,6 +108,43 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
   SemVer class (pre-1.0: a new capability or contract is a minor bump, a fix a
   patch).
 
+## PR evidence
+
+Keep the fenced `pr-evidence` JSON in the pull request template. Link each
+issue in the prose, for example **Refs #182**. Use **Fixes** only when the
+change completes the ticket. For multiple issues, provide a list of the
+addressed criterion IDs for each number, for example
+`"issues": {"182": ["AC-1", "AC-2"], "49": ["AC-3"]}`. Use the published IDs
+when available. For an unnumbered checklist use the issue number and item
+position, such as `182:1`, and name the item in the summary.
+
+Leave `maintenance` null for linked changes. A narrow maintenance update of
+type chore, ci, build, style, docs or test may use an empty issues object
+with a specific explanation in `maintenance`. This also applies to dependency
+bot updates. Existing PRs need the block when checked against this workflow.
+
+Describe scope and deviations, actual test command and result, regression
+before and after, journey IDs, documentation changes, security impact,
+dependencies, migration or rollback, known limitations and any new limits.
+Use **none** for absent dependencies or limits. Explain inapplicable checks
+with **N/A** followed by a reason. Keep credentials and private data out.
+The structural check cannot prove the issues exist, that evidence is true,
+or that approvals are current. Review these against the current head. Because
+the job runs the PR's own checker, a change to `scripts/check_pr_evidence.py`
+or the workflow is itself a review item.
+
+Reproduce locally from a saved Markdown body:
+
+```sh
+python3 -I scripts/check_pr_evidence.py --body body.md --title 'ci: validate PR evidence'
+python3 tests/test_pr_evidence.py
+```
+
+The checked-in main ruleset requests stale review dismissal on push and lists
+`PR evidence` among its required checks. The repository owner applies live
+protection separately (`scripts/protect_main.sh`); merging this workflow does
+not change live required checks or approval counts.
+
 ## Continuous integration
 
 Every pull request runs these checks (see `.github/workflows/`). A dated inventory of workflows, protection and gaps is in [docs/ci-review-audit.md](docs/ci-review-audit.md). The required ones are listed in
@@ -111,7 +163,8 @@ Every pull request runs these checks (see `.github/workflows/`). A dated invento
 | `static analysis` | bandit at medium and above | `bandit -r server agentcore sandboxctl scripts -ll` |
 | `dependency review` | a PR that adds a vulnerable dependency fails | |
 | `Analyze (...)` | CodeQL for Python and JavaScript | |
-| `conventional title` | the PR title is `type(scope): summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) -- and only the title, re-read over REST, so no commit can satisfy it | `python3 scripts/pr_title.py` composes one from the branch; see [Pull request titles](#pull-request-titles) |
+| `conventional title` | the PR title is `type(scope): summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`, `build`, `style`, `revert`) -- and only the title, re-read over REST, so no commit can satisfy it | `python3 scripts/pr_title.py` composes one from the branch; see [Pull request titles](#pull-request-titles) |
+| `PR evidence` | a single machine-readable block with linked issues and evidence, checked on edits and pushes | |
 
 Both test jobs publish `evidence-<kind>-<sha>-<run attempt>` on success
 and failure. The SHA identifies the tested checkout (the merge commit on

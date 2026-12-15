@@ -3,22 +3,23 @@
 All notable changes to Troubadour. The project follows [Semantic Versioning](https://semver.org/);
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
-
 ## [Unreleased]
 ### Research
 - **Speech recognition (#160).** Compare local CPU transcribers on the same
   recordings with one and two workers. Documentation only. No version bump.
-
 ### Extension development
 
 - **Package SDK (#170).** Validate text packages and keep immutable versions
   per account. No execution or activation. Minor.
-
+- **Isolated extension tests (#169, #170).** Verify approved account tools
+  in a disposable worker with persistent suspension and cancellation.
+  No new chat tools. Minor.
 ### Agent skills
 - **Recorded attachments (#161).** Include a sandbox file reference on
   audio-only and mixed turns and provide built-in audio guidance.
-  Inspect posted audio tracks with FFprobe in the sandbox. Minor.
-
+  Inspect posted audio tracks with FFprobe in the sandbox. Transcribe
+  English speech locally with Moonshine Tiny in the updated sandbox image.
+  The configured model receives the transcript. Minor.
 ### Fixed
 - **Node update hardening (#401).** Cap and time out release downloads and
   extraction against a compromised server, fall back to the bootstrap
@@ -34,7 +35,6 @@ fix bumps the patch.
 - **Event intake hardening (#398).** Bound JSON nesting explicitly (100
   levels) instead of relying on the interpreter recursion threshold, and
   length-check capabilities before hashing. Patch.
-
 ### Test maintenance
 - **Android reset sequencing (#397).** Extract the J13 app-reset sequence
   into an injectable helper and unit-test its adb order, delayed readiness,
@@ -56,15 +56,6 @@ fix bumps the patch.
 - Check all 900 worker connections directly and count remaining file handles
   after the last database lock is released. The previous mid-run file count
   depended on how many threads overlapped.
-
-### Extension development
-
-- **Package SDK (#170).** Validate text packages and keep immutable versions
-  per account. No automatic activation. Minor.
-- **Isolated extension tests (#169, #170).** Verify approved account tools
-  in a disposable worker with persistent suspension and cancellation.
-  No new chat tools. Minor.
-
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
@@ -92,12 +83,10 @@ fix bumps the patch.
   cap, the image-turn window, the interactive LLM timeout, the warm-start limits and the
   Feed research caps now default to "no limit" and apply only when an operator sets them
   (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
-
 ### Audio attachments
 - **Browser audio composer (#159).** Record, preview and replace clips locally,
   then attach them with the message on Send. Interrupted recordings are
   discarded. Keyboard focus moves to playback after Stop. Minor.
-
 ### Added
 - **Signed release checksums (#149).** The tag job attaches a signed
   provenance bundle for the checksum manifest and verifies the downloaded
@@ -313,6 +302,17 @@ fix bumps the patch.
   and adds no limit; the check itself is unchanged -- no bypass, no second title lint.
   `CONTRIBUTING.md` and `AGENTS.md` state the rule for whoever opens the pull request
   (`tests/test_pr_title.py`). Patch.
+### Changed
+- **Every color and size in the stylesheets comes from `web/css/tokens.css`** (#322). The
+  other stylesheets held 402 raw values (29 colors, 373 px radii, font sizes, spaces and
+  shadow rings); each is now a `var(--…)`. Colors keep their exact values through new
+  named tokens. Sizes snap to the token scale, which gains the steps the design used
+  (`--s0` 2 px, `--s1h` 6, `--s2h` 10, `--s3h` 14, `--fs-3xs` 10, `--fs-2xs` 11, `--fs-3xl` 36,
+  `--radius-2xs` 4, `--radius-lg` 18, `--tabbar-h` 58), so a few paddings, radii and font
+  sizes move by a pixel or two. `scripts/check_css_tokens.py` and `tests/test_css_tokens.py` fail on
+  a new literal unless its line says `/* token-exempt: <reason> */`;
+  `tests/test_css_tokens_ui.py` saves before and after screenshots (CI artifact
+  `css-token-screenshots`). Patch.
 
 ### Installation
 - **Service commands (#152).** Use `scripts/host/troubadour` to check an existing
@@ -438,6 +438,9 @@ fix bumps the patch.
   result. Regression suite: `tests/test_provenance.py` (new check
   `auto_frame_does_not_claim_ui_visibility`, red before the fix, and
   `published_frame_claims_ui_visibility` pinning the explicit case).
+- **Node screenshots (#135).** Ask before sharing a screen with the model
+  provider. Send the image as a vision input and keep only the frame metadata
+  in chat history. Minor.
 - **`.env.example` digest waits matched the source again:** it set
   `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
   `server/config.py` defaults both to 7200, so a server started from a copied
@@ -471,6 +474,10 @@ fix bumps the patch.
   configured and then fail every request with a 500. The test LLM stub
   (`scripts/fake_llm.py`) gets the same switch, since the e2e and browser
   suites talk to it.
+- **Android streaming (#158).** WebView 83 can parse the streaming module.
+  Keep the complete live preview as in #209. The Android resource report
+  compares cold launches, app memory and desktop connections on three
+  emulator images.
 - **Vision `auto` learns when the model cannot see (`#6`):** after an endpoint
   refuses images, the rest of the turn attaches no frame (a second desktop
   action used to attach one, get refused again and fail the turn). A refusal
@@ -511,6 +518,11 @@ fix bumps the patch.
 - **Desktop journey check.** Wait for the session label to reflect the
   selected project before reading it. Test only, no version bump.
 
+### Contributor checks
+- **Pull request evidence (#182).** CI checks the issue links and evidence
+  block on edits and pushes. The hook installer adds conventional subject
+  checks for local commits. Minor.
+
 ### Documentation
 - CI now publishes suite counts and retry outcomes for the tested commit.
   The regression check rejects missing or mismatched results (#183).
@@ -534,6 +546,10 @@ fix bumps the patch.
 - **Event storage (#166).** The server can record and deduplicate scoped
   trigger deliveries across restarts. This adds storage only. No new
   network endpoint or background task is active.
+- **Local event tasks (#163).** With local delivery enabled, ask the agent
+  to register a task and approve it once. Sandbox scripts can submit a
+  JSON object with `troubadour trigger fire`. Each evaluation runs without
+  tools and can request a notification. Minor.
 
 ## [1.0.0] - 2026-12-02
 
@@ -785,7 +801,6 @@ fix bumps the patch.
 - `.env` support: unset `TROUBADOUR_*` settings are read from `./.env` (or
   `TROUBADOUR_ENV_FILE`); the real environment wins.
 - `tests/run_all.py`: one command that runs every suite in isolation.
-
 - **An Android app each server builds for itself.** `scripts/build_android.sh` builds, signs (a key kept in
   `data/android/`) and publishes an APK that wraps the server's own `web/`, bundled so it opens at once even
   offline. The app asks for the server address on first launch (any route: LAN, VPN, domain; `http` with a
