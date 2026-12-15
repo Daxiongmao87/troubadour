@@ -5,6 +5,7 @@
 PROBE = r"""(async () => {
   const sc = document.querySelector('.content');
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  const beforeRows = document.querySelectorAll('.chat__inner > .bubble--agent, .chat__inner > .actgroup').length;
   let seq = state.events.reduce((n, row) => Math.max(n, row.seq), 0);
   function append(type, payload) {
     const event = {type, payload, seq: ++seq, chat_id: state.chatId, created_at: Date.now()/1000};
@@ -41,8 +42,8 @@ PROBE = r"""(async () => {
     window.copyBlock = text => { copied = text; };
     rows[rows.length-1].querySelector('.b__meta .copybtn').click();
   } finally { window.copyBlock = original; }
-  return {held, pinned: atBottom(sc), ordered: rows.length >= 5 && order === 'ProbeA1|tools|ProbeB2|tools|ProbeDone3.',
-          copy: copied === '**ProbeA1**\n\nProbeB2\n\nProbeDone3.', grew: rows.length >= 5};
+  return {held, pinned: atBottom(sc), ordered: rows.length >= beforeRows + 5 && order === 'ProbeA1|tools|ProbeB2|tools|ProbeDone3.',
+          copy: copied === '**ProbeA1**\n\nProbeB2\n\nProbeDone3.'};
 })()"""
 
 
