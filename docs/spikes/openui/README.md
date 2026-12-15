@@ -119,3 +119,10 @@ literal wrappers. It does not implement nested list or blockquote containers.
 It scans the accumulated text per call. Measure incremental cost and implement
 resource accounting before wiring it to live paint. It does not run actions
 or modify the current Markdown renderer.
+
+## Shared component contract (#176)
+
+The registry module exports a library for the pinned upstream parser and a
+validator for a restricted, data-only subset. Web and Android WebView can use
+the same module. Neither shipping client imports the prototype yet. Run the
+same npm test command above to exercise it.

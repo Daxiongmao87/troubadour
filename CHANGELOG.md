@@ -25,6 +25,12 @@ fix bumps the patch.
   installation when the active release is missing or corrupt, refuse
   updates for a paused node, and accept standard ZIP directory entries.
   Patch.
+- **Release gate follow-ups (#76).** A cancelled run is re-run before its
+  waiver is called stale, a skipped job on a failed run blocks instead of
+  being treated as a gate defect, publishing explicitly requires gate success
+  and reports its outcome, a moved tag directs to a new tag, CLI output keeps
+  UTF-8 and single audit/refusal lines, and the workflow catalog is read once
+  per invocation. CI only. Patch.
 - **Event intake hardening (#398).** Bound JSON nesting explicitly (100
   levels) instead of relying on the interpreter recursion threshold, and
   length-check capabilities before hashing. Patch.
@@ -50,6 +56,14 @@ fix bumps the patch.
 - Check all 900 worker connections directly and count remaining file handles
   after the last database lock is released. The previous mid-run file count
   depended on how many threads overlapped.
+
+### Extension development
+
+- **Package SDK (#170).** Validate text packages and keep immutable versions
+  per account. No automatic activation. Minor.
+- **Isolated extension tests (#169, #170).** Verify approved account tools
+  in a disposable worker with persistent suspension and cancellation.
+  No new chat tools. Minor.
 
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
@@ -87,6 +101,10 @@ fix bumps the patch.
 ### Added
 - **Update a node from Settings (#138).** Review the signed release, update
   an idle device and check its reported version after it reconnects.
+- **CI/CD and Review-O-Tron infrastructure audit (#180).** Dated snapshot of
+  workflows, branch protection, local hooks and Review-O-Tron integration
+  points with remaining gaps and tracked issues. Documentation only. No
+  version bump.
 - **Feathered cap (#194, #195).** Use the same silhouette on the sign-in
   screen, sidebar, browser tab, home screen and Android notifications. Patch.
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
@@ -296,6 +314,9 @@ fix bumps the patch.
   (`tests/test_pr_title.py`). Patch.
 
 ### Installation
+- **Service commands (#152).** Use `scripts/host/troubadour` to check an existing
+  system service, read its logs, start, stop or restart it, or run the
+  host diagnostic. Minor.
 - **Host diagnostics (#150, #152).** Check source setup prerequisites,
   Docker access and the intended loopback port before starting the server.
   Minor.
@@ -306,6 +327,16 @@ fix bumps the patch.
   frames while preserving the original reply. Minor.
 
 ### Fixed
+- **Firewall status reports incomplete enforcement as a failure (`#67`):**
+  `scripts/sandbox_firewall.sh status` now reads both IPv4 and IPv6 chains,
+  verifies the parent jumps and bridge netfilter, fails when a chain holds no
+  tagged rules or a tool is missing, and names what it could not verify;
+  `apply` now fails closed too: it exits non-zero and does not claim the
+  firewall was applied when IPv6 rules could not be installed or bridge
+  netfilter could not be enabled, while still installing the other family for
+  inspection. Anything shelling out to `status` or `apply` must treat a
+  non-zero exit as "incomplete" (both commands' exit contract changed from
+  always zero). Patch.
 - CI stops when the base branch failure list is missing. A pull request can no longer
   supply its own list in that case (#141).
 - **The timeout you pass to a remote node is the timeout you get (`#296`):**
@@ -412,7 +443,9 @@ fix bumps the patch.
   `.env.example` gave up on a still-running nightly or cron digest after one or
   two minutes instead of two hours. An existing `.env` keeps its own values.
 - **Attachment storage (#162).** Clean up failed composer uploads, reject
-  inaccessible chat targets and recheck ownership before sandbox copy. Patch.
+  inaccessible chat targets and recheck ownership before sandbox copy.
+  Decode media in the account sandbox and check duration before indexing.
+  Rebuild the sandbox image for FFmpeg. Patch.
 - **External links are no longer read as workspace files (`#47`):** the chat
   file-card extractor (`web/preview.js`) and the project deliverables
   extractor (`server/file_preview.py`) blank every `http(s)://` link, found
@@ -428,6 +461,8 @@ fix bumps the patch.
 - **Project reports and reviews** now require the current task revision.
   Rejected stale writes and malformed batches leave evidence unchanged.
   Dependent tasks wait for revised inputs to be accepted again. Minor.
+- **Work cycle editing.** Managers can add tasks, split unstarted work,
+  change dependencies and retire unused tasks with a recorded reason. Minor.
 - **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
   instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
   configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI

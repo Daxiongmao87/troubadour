@@ -11,11 +11,11 @@ from server import config, uploads
 from server.engine import Engine
 
 
-def clip():
+def clip(seconds=1):
     data = io.BytesIO()
     with wave.open(data, 'wb') as wav:
         wav.setparams((1, 2, 24000, 0, 'NONE', ''))
-        wav.writeframes(bytes(48000))
+        wav.writeframes(bytes(48000 * seconds))
     return data.getvalue()
 
 
@@ -45,9 +45,12 @@ def collision(root):
 
 def failed_insert(root):
     store = Mock()
+    store.paused.return_value = False
+    manager = Mock()
+    manager.run.return_value = {"rc": 0, "out": "out_time_us=1000000\nprogress=end"}
     store.attachment_add.side_effect = RuntimeError('store unavailable')
     try:
-        uploads.save_attachment(store, 1, 7, 'recording.wav', io.BytesIO(clip()))
+        uploads.save_attachment(store, 1, 7, 'recording.wav', io.BytesIO(clip()), manager=manager)
     except RuntimeError as exc:
         assert str(exc) == 'store unavailable'
     else:
