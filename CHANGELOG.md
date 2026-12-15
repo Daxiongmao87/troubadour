@@ -21,6 +21,10 @@ fix bumps the patch.
 
 ### Test maintenance
 
+- **Secret-scan allowlist proof (#106).** The Gitleaks positive control is
+  generated from a fixed public test phrase and asserts the expected rule in
+  the planted file, so the allowlist proof is reproducible and a scanner
+  error cannot satisfy it. CI only. Patch.
 - Check all 900 worker connections directly and count remaining file handles
   after the last database lock is released. The previous mid-run file count
   depended on how many threads overlapped.
