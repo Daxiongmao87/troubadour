@@ -761,7 +761,12 @@ def j08_e09(ctx):
                 timeout=8000,
             )
             pg.select_option(".pane__session-select", sid)
-            pg.wait_for_timeout(250)
+            # The selector changes before the refresh request updates the label.
+            pg.wait_for_function(
+                """sid => document.querySelector('.pane__session-select')?.value === sid
+                  && document.querySelector('.pane__session-meta')?.textContent.includes(':2 (')""",
+                arg=sid, timeout=8000,
+            )
             meta = pg.locator(".pane__session-meta").inner_text()
             ov = pg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
             ctx.shot(pg)
@@ -791,6 +796,12 @@ def j09_e14(ctx):
         pg.wait_for_function("() => document.querySelector('.avatar__name')?.textContent === 'Lyra'", timeout=8000)
     else:
         pg.wait_for_selector(".avatar .avatar__circle img", timeout=10000)
+    # The name can repaint before the new image has finished downloading.
+    # A broken image also reaches complete, so keep the naturalWidth assertion.
+    pg.wait_for_function("""() => {
+      const img = document.querySelector('.avatar .avatar__circle img');
+      return img?.getAttribute('src') && img.complete;
+    }""")
     av = pg.evaluate("""() => {
       const img = document.querySelector('.avatar .avatar__circle img');
       const r = document.querySelector('.avatar .avatar__circle')?.getBoundingClientRect();

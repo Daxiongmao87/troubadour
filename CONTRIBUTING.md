@@ -75,6 +75,20 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
   `TROUBADOUR_*` setting the runtime reads (and only those) at its source
   default, and the journey maps are well-formed. A new setting goes in
   `.env.example` in the same change.
+  On pull requests, `scripts/doc_impact.py` compares the branch to its merge
+  base. Its `SURFACES` table maps source paths to documentation. For example,
+  web changes need the README or a journey map, server API changes need the
+  README or architecture guide, and workflow changes need contributor, setup,
+  security or Android testing guidance. Deleting a guide does not count as
+  updating one. When any affected area needs no documentation, add a visible
+  line to the PR body explaining every exception, for example
+
+  > Documentation: N/A — The refactor preserves the existing API and behavior.
+
+  Put the line outside quotes, comments and code blocks. After editing the
+  body, rerun the check on the current commit. This rationale cannot waive
+  broken links, configuration drift or invalid journeys. Reviewers verify the
+  explanation and whether the changed sections actually cover the work.
 - **Changelog.** Add a short entry under *Unreleased* in `CHANGELOG.md`, with the
   SemVer class (pre-1.0: a new capability or contract is a minor bump, a fix a
   patch).
