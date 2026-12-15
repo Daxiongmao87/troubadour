@@ -426,6 +426,8 @@ fix bumps the patch.
   selected project before reading it. Test only, no version bump.
 
 ### Documentation
+- CI now publishes suite counts and retry outcomes for the tested commit.
+  The regression check rejects missing or mismatched results (#183).
 - Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard
   library only, also run by the pre-commit hook) fails a change whose relative
   links or `#anchors` do not resolve, whose docs name a repository path that
