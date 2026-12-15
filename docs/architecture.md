@@ -424,7 +424,8 @@ alone does not start a sandbox or keep one alive.
     the manager reports a new immutable `deliverable_ref` with action
     `revise`, the task's `expected_revision`, `todo_key` and a rationale.
     A different reference records both versions in the plan history and
-    reopens the task and dependent work. Unrelated branches keep their
+    reopens the task and dependent work; the Work cycle modal shows the
+    replacement (`Deliverable: before → after`). Unrelated branches keep their
     evidence. Repeating the current reference alone leaves the plan alone.
     File edits under an unchanged reference cannot be detected this way.
     A manager uses `project.cycle` action `replan` with the **top-level**

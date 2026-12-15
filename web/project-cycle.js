@@ -285,6 +285,10 @@ async function openProjectCycle(p) {
       const row = el('div', 'cycle-history__row');
       row.textContent = `Rev ${rv.revision} · ${rv.actor}${rv.created_at ? ' (' + ago(rv.created_at) + ')' : ''}: ${rv.rationale || ''}`;
       const diff = rv.diff || {};
+      if (diff.deliverable_after !== undefined) {
+        row.appendChild(el('div', 'cycle-owner',
+          `Deliverable: ${diff.deliverable_before || 'none'} → ${diff.deliverable_after}`));
+      }
       if (diff.event === 'graph_revised') {
         const changes = [];
         for (const key of Object.keys(diff.added || {})) changes.push(`Added ${key}`);

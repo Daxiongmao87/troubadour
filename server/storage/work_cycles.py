@@ -736,22 +736,35 @@ class WorkCyclesMixin:
             diff: dict = {"todo_key": td["key"]}
             new_cver = int(td["criteria_version"])
             plan_changed = False
+            deliverable_status: str | None = None
+
+            from ..work_cycle_engine import task_revision
+            if expected_revision is not None and task_revision(td) != expected_revision:
+                raise StoreError(
+                    "stale TODO revision, read the current task and evidence before reporting")
 
             if deliverable_ref is not None:
-                from ..work_cycle_engine import task_revision
                 latest = self.cycle_latest(td["project_id"])
-                if (not latest or latest["id"] != td["cycle_id"] or latest["status"] not in ("active", "remediation")
-                        or td["state"] != "accepted" or task_revision(td) != expected_revision):
-                    raise StoreError("artifact revision requires a current accepted task in an active cycle")
+                if (not latest or latest["id"] != td["cycle_id"]
+                        or latest["status"] not in ("active", "remediation")):
+                    raise StoreError(
+                        "artifact replacement requires an active or remediation work cycle; "
+                        "if the cycle is closed, reopen the task with project.cycle reopen_todo")
+                if td["state"] != "accepted":
+                    raise StoreError(
+                        f"artifact replacement requires an accepted task; {td['key']} is {td['state']}")
                 if not isinstance(deliverable_ref, str) or not deliverable_ref.strip():
                     raise StoreError("a replacement needs a nonempty deliverable_ref")
-                if deliverable_ref == td["deliverable_ref"]:
+                normalized = deliverable_ref.strip()
+                if normalized == str(td["deliverable_ref"] or "").strip():
+                    deliverable_status = "unchanged"
                     if acceptance_criteria is None and validation_plan is None:
-                        return td
+                        return {**td, "deliverable_status": deliverable_status}
                 else:
-                    diff.update(deliverable_before=td["deliverable_ref"], deliverable_after=deliverable_ref)
+                    diff.update(deliverable_before=td["deliverable_ref"], deliverable_after=normalized)
                     self._conn.execute("UPDATE project_todos SET deliverable_ref = ? WHERE id = ?",
-                                       (deliverable_ref, todo_id))
+                                       (normalized, todo_id))
+                    deliverable_status = "replaced"
 
             if acceptance_criteria is not None:
                 new_crit = _norm_criteria(acceptance_criteria)
@@ -855,7 +868,10 @@ class WorkCyclesMixin:
                                               or "deliverable_after" in diff):
                 self.cycle_reopen_todos(td["cycle_id"], [td["key"]], rat, actor, _commit=False)
             self._conn.commit()
-        return self.todo_get(todo_id)
+        result = self.todo_get(todo_id)
+        if deliverable_status:
+            result["deliverable_status"] = deliverable_status
+        return result
 
     @_rolls_back
     def cycle_reopen_todos(self, cycle_id: int, todo_keys: list[str], reason: str,

@@ -164,8 +164,11 @@ def execute(name: str, user_id: int, a: dict, store, cfg: dict, chat_id: int) ->
             )
         except StoreError as exc:
             return False, str(exc)
-        return True, json.dumps({"todo_key": updated["key"], "criteria_version": updated["criteria_version"],
-                                 "expected_revision": wce.task_revision(updated)})
+        payload = {"todo_key": updated["key"], "criteria_version": updated["criteria_version"],
+                   "expected_revision": wce.task_revision(updated)}
+        if updated.get("deliverable_status"):
+            payload["deliverable"] = updated["deliverable_status"]
+        return True, json.dumps(payload)
     if action == "review_todo":
         return wce.manager_review_todo(
             store, engine, row, chat_id, a.get("todo_key") or "",

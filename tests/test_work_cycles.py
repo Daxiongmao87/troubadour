@@ -595,24 +595,52 @@ def main():
             "rationale": "Upstream release rebuilt", "deliverable_ref": ref,
             "expected_revision": revision}, store, {"_engine": engine}, chat)
 
+    before_stale = graph()
+    try:
+        store.todo_revise(snapshot["root"]["id"], rationale="criteria change with a stale token",
+                          expected_revision="old",
+                          acceptance_criteria=[{"origin": "agent", "text": "Stale change"}])
+        stale_ok, stale_msg = False, ""
+    except StoreError as exc:
+        stale_ok, stale_msg = True, str(exc)
+    check("a stale token is refused on criteria and plan changes, not only artifact changes",
+          stale_ok and "stale TODO revision" in stale_msg and graph() == before_stale, stale_msg)
+
     for label, opts in [("stale", {"revision": "old"}), ("worker", {"chat": fork["chat_id"]}),
                         ("no engine", {"engine": None})]:
-        ok, _ = replace("git:replacement", **opts)
-        check(label + " cannot replace an accepted artifact", not ok and graph() == snapshot)
-    ok, _ = replace("git:verified")
-    check("same artifact keeps the task and sibling unchanged", ok and graph() == snapshot)
-    ok, _ = replace("git:replacement")
+        ok, msg = replace("git:replacement", **opts)
+        check(label + " cannot replace an accepted artifact", not ok and graph() == snapshot, msg)
+    ok, stale_msg = replace("git:replacement", revision="old")
+    check("a stale artifact token says to re-read rather than blaming the task state",
+          not ok and "stale TODO revision" in stale_msg and graph() == snapshot, stale_msg)
+    ok, msg = replace(" git:verified ")
+    check("a whitespace variant of the current reference is the same reference, reported as unchanged",
+          ok and graph() == snapshot and json.loads(msg).get("deliverable") == "unchanged", msg[:140])
+    ok, msg = replace("git:replacement")
     changed = graph()
     check("changed artifact reopens the root, its child and waiting leaf",
-          ok and changed["root"]["deliverable_ref"] == "git:replacement"
+          ok and json.loads(msg).get("deliverable") == "replaced"
+          and changed["root"]["deliverable_ref"] == "git:replacement"
           and changed["root"]["state"] == changed["child"]["state"] == "remediation"
           and changed["leaf"]["state"] == "pending" and changed["other"] == snapshot["other"]
-          and all(v["status"] == "stale" for key in ("root", "child") for v in changed[key]["validations"]))
+          and all(v["status"] == "stale" for key in ("root", "child") for v in changed[key]["validations"]),
+          msg[:140])
     diff = store.cycle_latest(fork["id"])["revisions"][-1]["diff"]
     check("revision records both immutable references",
           diff.get("deliverable_before") == "git:verified" and diff.get("deliverable_after") == "git:replacement")
-    ok, _ = replace("git:obsolete")
-    check("replaying a replacement does not alter the graph", not ok and graph() == changed)
+    ok, stale_again = replace("git:obsolete")
+    check("replaying a replacement with the old token does not alter the graph",
+          not ok and "stale TODO revision" in stale_again and graph() == changed, stale_again)
+    wce.reconcile_on_boot(store)
+    finish("root")
+    fresh = wce.task_revision(graph()["root"])
+    ok, msg = replace("git:obsolete", revision=fresh)
+    second = graph()
+    check("a further replacement with the current token reopens the branch again, leaving the sibling",
+          ok and json.loads(msg).get("deliverable") == "replaced"
+          and second["root"]["deliverable_ref"] == "git:obsolete"
+          and second["root"]["state"] == "remediation"
+          and second["other"] == snapshot["other"], msg[:140])
 
     # 22. Owner scoping
     check("owner scoping blocks foreign user from Alice's project",
