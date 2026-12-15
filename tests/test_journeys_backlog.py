@@ -791,6 +791,12 @@ def j09_e14(ctx):
         pg.wait_for_function("() => document.querySelector('.avatar__name')?.textContent === 'Lyra'", timeout=8000)
     else:
         pg.wait_for_selector(".avatar .avatar__circle img", timeout=10000)
+    # The name can repaint before the new image has finished downloading.
+    # A broken image also reaches complete, so keep the naturalWidth assertion.
+    pg.wait_for_function("""() => {
+      const img = document.querySelector('.avatar .avatar__circle img');
+      return img?.getAttribute('src') && img.complete;
+    }""")
     av = pg.evaluate("""() => {
       const img = document.querySelector('.avatar .avatar__circle img');
       const r = document.querySelector('.avatar .avatar__circle')?.getBoundingClientRect();
