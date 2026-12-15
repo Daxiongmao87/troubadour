@@ -312,6 +312,16 @@ fix bumps the patch.
   frames while preserving the original reply. Minor.
 
 ### Fixed
+- **Firewall status reports incomplete enforcement as a failure (`#67`):**
+  `scripts/sandbox_firewall.sh status` now reads both IPv4 and IPv6 chains,
+  verifies the parent jumps and bridge netfilter, fails when a chain holds no
+  tagged rules or a tool is missing, and names what it could not verify;
+  `apply` now fails closed too: it exits non-zero and does not claim the
+  firewall was applied when IPv6 rules could not be installed or bridge
+  netfilter could not be enabled, while still installing the other family for
+  inspection. Anything shelling out to `status` or `apply` must treat a
+  non-zero exit as "incomplete" (both commands' exit contract changed from
+  always zero). Patch.
 - CI stops when the base branch failure list is missing. A pull request can no longer
   supply its own list in that case (#141).
 - **The timeout you pass to a remote node is the timeout you get (`#296`):**
