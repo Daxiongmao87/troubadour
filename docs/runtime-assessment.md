@@ -25,9 +25,11 @@ with the sandbox network name. It lists the input and egress chains for
 IPv4 and IPv6 and checks for the tagged bridge jumps. A nonzero exit means
 at least one lookup failed, including when the family or tool is unavailable.
 Keep the error. Missing privilege, missing rules and an unavailable backend
-require different follow-up. Even a zero exit only verifies those queries.
-Review the contents, parent rule order, bridge filtering and effective policy
-on the actual host. No packet filtering changes are made by status.
+require different follow-up. Even a zero exit only verifies those queries: it
+does not prove every expected rule is present (one tagged rule per chain is
+enough to pass) or prove the rule order. Review the contents, parent rule
+order, bridge filtering and effective policy on the actual host. No packet
+filtering changes are made by status.
 
 ## Deployment choices
 

@@ -15,6 +15,9 @@
 # `status` is a verification command: it exits non-zero when any lookup is
 # incomplete (tool missing, lookup denied, jump absent, chain empty of the
 # tagged rules, bridge netfilter not active) and names what it could not verify.
+# A zero exit verifies chain existence, at least one tagged rule per chain, the
+# bridge jump and bridge netfilter; it does NOT verify that every expected rule
+# is present (a single tagged rule satisfies it), rule order or traffic policy.
 set -euo pipefail
 
 ACTION="${1:-status}"
@@ -126,8 +129,8 @@ apply_v4() {
 apply_v6() {
   local br="$1"
   if ! command -v ip6tables >/dev/null 2>&1; then
-    echo "WARNING: IPv6 rules not applied (ip6tables not installed); IPv6 egress to fc00::/7 and fe80::/10 is unfiltered" >&2
-    return 0
+    echo "ERROR: IPv6 rules not applied (ip6tables not installed); IPv6 egress to fc00::/7 and fe80::/10 is unfiltered" >&2
+    return 1
   fi
   ip6tables -N DOCKER-USER 2>/dev/null || true
   clear_chain ip6tables INPUT TB_SB_INPUT "$br"
@@ -161,20 +164,27 @@ enable_bridge_netfilter() {
   if [[ -e /proc/sys/net/bridge/bridge-nf-call-ip6tables ]]; then
     sysctl -qw net.bridge.bridge-nf-call-ip6tables=1 || true
   fi
-  # Every above step ignores failure on purpose; say so when the result is not
-  # active, because the bridge drops only bind once the sysctl reads 1.
-  verify_bridge_netfilter net.bridge.bridge-nf-call-iptables || true
+  # The enabling steps ignore failure so both families still get written; the
+  # verification below reports the incomplete state to apply's caller.
+  local rc=0
+  verify_bridge_netfilter net.bridge.bridge-nf-call-iptables || rc=1
   if command -v ip6tables >/dev/null 2>&1; then
-    verify_bridge_netfilter net.bridge.bridge-nf-call-ip6tables || true
+    verify_bridge_netfilter net.bridge.bridge-nf-call-ip6tables || rc=1
   fi
+  return "$rc"
 }
 
 case "$ACTION" in
   apply)
     BR="$(detect_bridge)"
-    enable_bridge_netfilter
+    rc=0
+    enable_bridge_netfilter || rc=1
     apply_v4 "$BR"
-    apply_v6 "$BR"
+    apply_v6 "$BR" || rc=1
+    if (( rc != 0 )); then
+      echo "ERROR: sandbox firewall apply incomplete; the rules above are not full isolation. Run: $0 status $NET_NAME" >&2
+      exit 1
+    fi
     echo "Applied sandbox egress + host isolation firewall on bridge $BR ($NET_NAME)."
     ;;
   remove)

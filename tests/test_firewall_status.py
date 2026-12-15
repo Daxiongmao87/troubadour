@@ -174,17 +174,29 @@ def main():
     check("the jumps apply inserts are exactly the jumps status checks",
           len(inserted) == 4 and derived == status_c, f"inserted={len(inserted)}")
 
-    apply_no6, _, _ = runs["apply_no6"]
-    check("apply without ip6tables warns that IPv6 rules were not applied",
-          apply_no6.returncode == 0
+    apply_no6, apply_no6_calls, _ = runs["apply_no6"]
+    check("apply without ip6tables fails closed and does not claim applied",
+          apply_no6.returncode != 0
           and "IPv6 rules not applied (ip6tables not installed)" in apply_no6.stdout
-          + apply_no6.stderr, apply_no6.stderr[-140:])
+          + apply_no6.stderr
+          and "ERROR: sandbox firewall apply incomplete" in apply_no6.stderr
+          and "Applied sandbox egress" not in apply_no6.stdout,
+          apply_no6.stderr[-160:])
+    check("apply without ip6tables still installs IPv4 jumps",
+          sum(1 for c in apply_no6_calls if " -I " in f" {c} ") == 2,
+          str(len(apply_no6_calls)))
 
-    apply_nondf, _, _ = runs["apply_nondf"]
-    check("apply warns when bridge netfilter could not be enabled",
-          apply_nondf.returncode == 0
+    apply_nondf, apply_nondf_calls, _ = runs["apply_nondf"]
+    check("apply fails closed when bridge netfilter could not be enabled",
+          apply_nondf.returncode != 0
           and "net.bridge.bridge-nf-call-iptables is not 1" in apply_nondf.stdout
-          + apply_nondf.stderr, apply_nondf.stderr[-140:])
+          + apply_nondf.stderr
+          and "ERROR: sandbox firewall apply incomplete" in apply_nondf.stderr
+          and "Applied sandbox egress" not in apply_nondf.stdout,
+          apply_nondf.stderr[-160:])
+    check("apply with inactive bridge netfilter still installs both families' jumps",
+          sum(1 for c in apply_nondf_calls if " -I " in f" {c} ") == 4,
+          str(len(apply_nondf_calls)))
 
     failed = sum(1 for ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")
