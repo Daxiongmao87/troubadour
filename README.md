@@ -58,8 +58,10 @@ network except the calls you configure.
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`).** Connect
   your own Windows, macOS, and Linux machines from **Settings → Nodes** without
   SSH, inbound ports, or VPN configuration. Instance-branded packages carry
-  only the server endpoint (zero credentials), pair once through your browser
-  (`/#enroll=<code>`), store a revocable device token in OS credential storage,
+  the server endpoint and optional public key for
+  [signed Python node updates](docs/node-updates.md). They contain no
+  device credentials. Nodes pair once through the browser (`/#enroll=<code>`),
+  store a revocable device token in OS credential storage,
   support optional `systemd`/`launchd`/Windows startup services, and expose
   least-privilege, audited capabilities (`env.list`, `node.exec`) with
   exclusive desktop leases and immediate local interruption. Each active

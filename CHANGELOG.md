@@ -89,6 +89,9 @@ fix bumps the patch.
   ledger, and `scripts/check_docs.py` fails a limit-like setting with no ledger row
   (`tests/test_docs_gate.py`). Auto-title retries and manual watches no longer give up by default
   (`TROUBADOUR_AUTO_TITLE_MAX_FAILURES`, `TROUBADOUR_WATCH_TTL_S`). Minor.
+- **Signed Python node updates (#137).** Enrolled users can verify and stage
+  an offline-signed release, test its authenticated connection in a fresh
+  process and switch versions without replacing local credentials.
 - **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
   image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
   instead of the agent having to paint the file onto the user's desktop and screenshot it.
