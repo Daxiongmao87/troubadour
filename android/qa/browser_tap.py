@@ -26,3 +26,18 @@ def tap_point(target, area, root):
 def setup_ready(package, activity, on_setup):
     """Never send setup input to the launcher or another package."""
     return activity.startswith(package + "/") and on_setup()
+
+
+def reset_setup(adb, wait, resumed, on_setup, package):
+    """Back to first launch, notifications allowed; abort if setup never shows.
+
+    Injectable so the sequencing is unit-tested: callers type the setup
+    address only after this returns, so a timeout must raise before any
+    further adb call could deliver input to the wrong screen.
+    """
+    adb("shell", "am", "force-stop", package)
+    adb("shell", "pm", "clear", package)
+    adb("shell", "pm", "grant", package, "android.permission.POST_NOTIFICATIONS")
+    result = adb("shell", "am", "start", "-n", f"{package}/.MainActivity")
+    if not wait(lambda: setup_ready(package, resumed(), on_setup)):
+        raise AssertionError(f"setup unavailable, foreground={resumed()}, launch={result}")

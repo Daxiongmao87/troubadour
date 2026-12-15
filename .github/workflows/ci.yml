@@ -27,9 +27,9 @@ jobs:
       - name: Install ruff
         run: pip install ruff==0.17.6
       - name: Python errors and undefined names
-        run: ruff check --select E9,F --output-format github server agentcore sandboxctl scripts tests
+        run: ruff check --select E9,F --output-format github server agentcore sandboxctl scripts tests docs/spikes/html
       - name: Python compiles
-        run: python -m compileall -q server agentcore sandboxctl scripts tests
+        run: python -m compileall -q server agentcore sandboxctl scripts tests docs/spikes/html
       - name: JavaScript syntax
         run: for f in web/*.js; do node --check "$f"; done
 
