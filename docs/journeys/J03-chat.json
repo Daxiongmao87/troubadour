@@ -340,7 +340,7 @@
    "from": "J03-V03",
    "to": "J03-V06",
    "trigger": "queue a follow-up message during a running turn, cancel one queued item, then press Stop on the active reply",
-   "expected_before_capture": "queued row appears with Cancel/Send now controls; cancelled row vanishes cleanly; Stop preserves partial streamed text and settles the composer back to Send",
+   "expected_before_capture": "queued row appears with Cancel/Send now controls; cancelled row vanishes cleanly; Stop preserves partial streamed text and settles the composer back to Send even when an older chat list arrives late",
    "oracle": [
     "structural",
     "pixel"

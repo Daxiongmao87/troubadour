@@ -154,8 +154,9 @@ function drawChat(root) {
             { method: 'POST' });
           toast(r && r.stopped ? 'stopping the turn'
             : 'nothing was running');
-          await loadChats();
-          refreshSend();
+          // Acknowledgement only signals cancellation. The live terminal
+          // event ends the turn. A reconnect refreshes missed frames.
+          if (!r?.stopped) await loadChats();
         } catch (e) { toast(String(e.message || e), { error: true }); }
       });
     } else submit();

@@ -554,8 +554,14 @@ function updateChatTitleInSidebar(chatId, newTitle) {
 }
 
 async function loadChats() {
+  const before = new Map(busyFrames);
   state.chats = await api('/api/chats');
+  // A newer live frame wins over the older snapshot for that chat only.
+  for (const c of state.chats) {
+    if (before.get(c.id) !== busyFrames.get(c.id)) c.busy = !!state.busy[c.id];
+  }
   state.busy = Object.fromEntries(state.chats.map((c) => [c.id, !!c.busy]));
+  state.refreshSend?.();
   const list = draw._list;
   if (!list) return;
   list.textContent = '';
