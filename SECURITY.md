@@ -35,7 +35,7 @@ Troubadour is designed for **one household or team on a network they trust**.
 |---|---|
 | One account from another | The account: every query is scoped by the signed-in user, WebSocket chats refuse foreign chat ids, the secret vault is keyed by account. Model endpoints are SSRF-guarded for every account including the owner by default (`TROUBADOUR_ALLOW_PRIVATE_LLM_ENDPOINTS=none`, redirects disabled; specific local hosts require an explicit host-side `TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS` allowlist). |
 | Account creation | `TROUBADOUR_REGISTRATION` (`open`, `invite-owner`, `invite-user`, `closed`) plus a live owner-only control in **Settings → Access & invites**; invite tokens are single- or bounded-use, expiring, revocable, and stored SHA-256 hashed. |
-| The agent from the host & LAN | A single Docker container per account (not privileged, no Docker socket, memory/CPU/pids limits, `enable_icc=false`, explicit public DNS, one bind mount for that account's files, primary noVNC published on `127.0.0.1` only). Isolated per-project desktop sessions (`DISPLAY=:2..:N`) run inside the same account container with separate `Xauthority`, `XDG_RUNTIME_DIR`, D-Bus, and browser profiles, proxied only through owner-authenticated `/desktop/sessions/{session_id}/...` routes over the internal container bridge with zero new host-exposed ports. Optional VM-backed runtime (`TROUBADOUR_SANDBOX_RUNTIME=kata` or `runsc`) and host-side `scripts/sandbox_firewall.sh` isolate sandboxes from the host, sibling containers, LAN, and host overlay/VPN subnets while still allowing outbound internet. |
+| The agent from the host & LAN | A single Docker container per account (not privileged, no Docker socket, memory/CPU/pids limits, `enable_icc=false`, explicit public DNS, one bind mount for that account's files, primary noVNC published on `127.0.0.1` only). Isolated per-project desktop sessions (`DISPLAY=:2..:N`) run inside the same account container with separate `Xauthority`, `XDG_RUNTIME_DIR`, D-Bus, and browser profiles, proxied only through owner-authenticated `/desktop/sessions/{session_id}/...` routes over the internal container bridge with zero new host-exposed ports. Runtime selection and host firewall rules are separate controls. Verify both on the target host using the [runtime assessment](docs/runtime-assessment.md). |
 | A web page from your session | The session cookie is `HttpOnly` and `SameSite=Lax` (and `Secure` over https). State-changing requests and WebSocket handshakes from another origin or site are refused; the app's pages carry a Content-Security-Policy; user-uploaded files and HTML/SVG workspace previews are served under `Content-Security-Policy: sandbox`. |
 | Password guessing | scrypt password hashes; wrong passwords are throttled per client and email (default 8 per 10 minutes). |
 | Data at rest | The SQLite database, the vault and each sandbox's VNC password are mode `0600`. |
@@ -71,11 +71,15 @@ public search engines (Bing, Yahoo and others) from this server's address.
 ## Known limits (read these before exposing it)
 
 - **The agent runs untrusted code.** It reads web pages and files, so a prompt
-  injection can make it run commands. Inside its container it is root. Container
-  isolation is the only wall unless you enable a VM-backed runtime
-  (`TROUBADOUR_SANDBOX_RUNTIME=kata` or `runsc`) and run
-  `sudo ./scripts/sandbox_firewall.sh apply` on the host so sandboxes cannot
-  reach host services, sibling sandboxes, your LAN, or host overlay networks.
+  injection can make it run commands. Inside its container it is root. The default deployment shares the host kernel.
+  Kata uses a virtual machine. gVisor (`runsc`) supplies a userspace
+  application kernel and can run without virtualization. Neither choice
+  alone establishes a network policy or hides credentials supplied to a process:
+  set `TROUBADOUR_SANDBOX_RUNTIME` to the strongest runtime the host supports
+  and verify what each container actually got (`docs/runtime-assessment.md`),
+  run `sudo ./scripts/sandbox_firewall.sh apply` for the host-side network
+  policy (rule order matters), and see `docs/credential-broker-spike.md` (#20)
+  for the credential question.
 - **Approval cards are the main control, and *Allow always* is permanent.** It
   grants a tool (for example `shell`) for the account with no screen to revoke
   it yet. Prefer *Allow once*, or the `cautious` policy, for shell and
@@ -115,7 +119,9 @@ public search engines (Bing, Yahoo and others) from this server's address.
   token stored hashed (`SHA-256`) in SQLite and persisted in the host OS
   credential store (`0600` fallback). Permissions default to least privilege
   (`sysinfo` only) and are enforced both server-side and node-side with audit
-  logging. Enabling **Unrestricted shell** on a remote node allows commands
+  logging. Sharing a node screenshot with the model provider requires
+  one-time permission in a live chat. Treat the screen as untrusted input.
+  A provider may retain images under its own terms. Enabling **Unrestricted shell** on a remote node allows commands
   that can bypass filesystem-level `allowed_paths` restrictions unless
   OS-enforced isolation is used.
 - **Dependencies:** `requirements.txt` pins the direct dependencies; run
@@ -134,8 +140,11 @@ public search engines (Bing, Yahoo and others) from this server's address.
    sandbox-to-LAN/overlay traffic while keeping outbound internet open.
 4. Run the server as an unprivileged user; keep `data/` and the sandbox root on
    a disk only that user can read.
-5. Docker: enable a VM-backed runtime (`TROUBADOUR_SANDBOX_RUNTIME=kata` or
-   `runsc`) or rootless Docker where available; keep the host patched.
+5. Choose the strongest sandbox runtime the host supports - Kata where
+   virtualization is available, otherwise gVisor (`runsc`), otherwise rootless
+   Docker - with `TROUBADOUR_SANDBOX_RUNTIME`, then verify the runtime each account
+   container actually got and review firewall rules for both address families
+   (`docs/runtime-assessment.md`). Keep the host patched.
 6. Install from `requirements.txt` into a virtualenv and re-audit it regularly.
 7. Back up `data/` (database and vault) and the sandbox root.
 
@@ -157,3 +166,14 @@ declarations are requests. The digest identifies content and does not
 prove provenance. Keep the API private until worker isolation, resource
 enforcement and emergency shutdown are verified. Package parsing and
 inventory use server memory and database space.
+
+The internal extension dispatcher needs a trusted local image with no
+embedded credentials or untrusted entrypoint dependencies. It rejects
+mounts, runs without network access beyond loopback and receives no
+desktop files or host service credentials. Treat returned JSON as data.
+The Docker daemon, host kernel, selected image and approval callback
+remain trusted. Resource enforcement depends on working Linux cgroups.
+A daemon outage can prevent confirmation of container removal. A server
+crash loses its in-memory worker list. Review remaining containers before
+resuming after a crash. Suspension cannot undo a committed external effect.
+There is no public execution endpoint or privileged capability broker.

@@ -28,8 +28,8 @@ permissions: {}
 env:
   # The workflows that must have succeeded on the tagged commit before anything
   # is published (#76). CI is lint, docs, the suites and the no-new-failures
-  # gate; Security is the secret scan, pip-audit and Bandit. Between them they
-  # are what gates a merge to main, and a release that skipped them would be
+  # gate; Security is the secret scan, pip-audit and Bandit. CodeQL and J13 gate merges only.
+  # A release that skipped CI and Security would be
   # handed to every instance by the updater (#43). A tag release refuses a name
   # no workflow in this repository defines, so a rename cannot silently stop
   # gating.
@@ -101,6 +101,7 @@ jobs:
   # cannot cost a release-writing token (review round 12).
   gate:
     name: Release gate
+    timeout-minutes: 360  # Existing job budget for the wait and its report.
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
@@ -174,7 +175,7 @@ jobs:
   github-release:
     name: GitHub release
     needs: gate
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && needs.gate.result == 'success'
     runs-on: ubuntu-24.04
     # Publishing is the only write in this workflow, and it is the only grant
     # this job holds: the gate above ran on a read-only token, and the artifact
@@ -222,7 +223,7 @@ jobs:
           fi
           test "$tagged" = "$COMMIT" || {
             echo "tag $GITHUB_REF_NAME now points at $tagged, but the gate accepted $COMMIT"
-            echo "the tag moved after the gate ran; re-run the gate (re-run this run) or cut a new tag"
+            echo "the tag moved after the gate ran. Check the ref and cut a new tag." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1; }
           # A draft first, so a half-uploaded release is never public. A draft left by
           # an earlier failed attempt was never published and is replaced.
@@ -235,3 +236,14 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/published"
           (cd "$RUNNER_TEMP/published" && sha256sum -c SHA256SUMS)
           gh release edit "$GITHUB_REF_NAME" --draft=false
+
+      - name: Report publication outcome
+        if: always()
+        env:
+          OUTCOME: ${{ job.status }}
+        run: |
+          if [ "$OUTCOME" = success ]; then
+            echo "Published $COMMIT at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME"
+          else
+            echo "Publication $OUTCOME for $COMMIT. Inspect the failed step and any draft before retrying."
+          fi >> "$GITHUB_STEP_SUMMARY"

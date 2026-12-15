@@ -1,19 +1,8 @@
 """The rules the fifth review round of #76 found, each checked until it bites.
 
-This suite is the regression half of the round, and the red-before-fix claim is
-scoped to what was actually demonstrated: `evidence/round5/mutation-battery.txt`
-lists nine mutations of the round-5 fixes, each applied to the working tree and
-the suite re-run, and names the checks that went red for each (the proxy opener,
-the paging progress guard, `clean()`'s Cc/Cf filter, the issue-link repository
-scope, the not-waited-on marking, the bad-input annotation, `--lint-required`'s
-unresolved names, the Bearer header, and `push_jobs`' second-`name:` flush).
-The remaining checks are companion assertions that were green before those fixes
-and exist to stop the fixes over-reaching - that normal paging still terminates
-when the pages move, that a transport error without a policy marker is not
-permanent, that a same-repository link is still accepted, and so on. Each check
-names the rule it pins. It shares `tests/_releasegate_kit.py` with the other two
-gate suites and stays a file of its own because that file is at the 1000-line
-limit the repository keeps (`tests/test_file_sizes.py`).
+See docs/release-gate-regressions.md for the independent mutation checks.
+The original review logs are unavailable. These tests use _releasegate_kit.py
+and include controls for normal paging, transient errors and valid links.
 
 What it pins, and why each one was a hole:
 
@@ -266,6 +255,18 @@ def main() -> int:
     check("and the token never appears in the log", secret not in proc.stdout,
           proc.stdout[-160:])
 
+    server, api_base = serve(green_api())
+    try:
+        proc = subprocess.run(gate_command(api_base), capture_output=True, text=True,
+                              env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": secret,
+                                   "GITHUB_STEP_SUMMARY": str(summary)})
+        check("GH_TOKEN supplies the header when GITHUB_TOKEN is empty",
+              proc.returncode == 0 and f"Bearer {secret}" in server.auth
+              and secret not in proc.stdout, proc.returncode)
+    finally:
+        server.shutdown()
+        server.server_close()
+
     # --- push_jobs: the shapes the parser must not silently misread ----------
     check("a second `name:` closes the block it was in instead of overwriting the job before it",
           gate_mod.push_jobs(["jobs:", "  a:", "    name: first",
@@ -293,7 +294,9 @@ def main() -> int:
     # operator down the revert-and-re-tag route over a self-healing blip.
     server, api_base = serve(green_api(), handler=RudeHandler)
     try:
-        proc = subprocess.run(gate_command(api_base), capture_output=True, text=True)
+        proc = subprocess.run(gate_command(api_base), capture_output=True, text=True,
+                              env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": "",
+                                   "GITHUB_STEP_SUMMARY": str(summary)})
     finally:
         server.shutdown()
         server.server_close()

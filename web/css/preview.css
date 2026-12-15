@@ -1,8 +1,8 @@
 /* Troubadour web UI - Detected artifact thumbnail strip & unified file preview modal. */
 
 .file-strip {
-  display: flex; flex-wrap: wrap; gap: 10px;
-  margin-top: 10px; max-width: 100%;
+  display: flex; flex-wrap: wrap; gap: var(--s2h);
+  margin-top: var(--s2h); max-width: 100%;
 }
 
 .file-card {
@@ -29,15 +29,15 @@
   width: 100%; height: 100%; object-fit: cover; display: block;
 }
 .file-card__tile {
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  display: flex; flex-direction: column; align-items: center; gap: var(--s1h);
 }
 .file-card__glyph {
-  font-size: 24px; line-height: 1; color: var(--muted);
+  font-size: var(--fs-2xl); line-height: 1; color: var(--muted);
 }
 .file-card__badge {
   display: inline-flex; align-items: center; justify-content: center;
-  padding: 2px 8px; border-radius: var(--pill);
-  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  padding: var(--s0) var(--s2); border-radius: var(--pill);
+  font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.04em;
   background: var(--surface-2); color: var(--text);
 }
 .file-card--html .file-card__badge { background: var(--primary-soft); color: var(--primary); }
@@ -51,16 +51,16 @@
 
 .file-card__pill {
   position: absolute; bottom: 6px; right: 6px;
-  padding: 2px 7px; border-radius: var(--pill);
+  padding: var(--s0) var(--s1h); border-radius: var(--pill);
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   border: 1px solid var(--border); backdrop-filter: blur(4px);
-  font-size: 10.5px; font-weight: 600; color: var(--muted);
+  font-size: var(--fs-2xs); font-weight: 600; color: var(--muted);
   opacity: 0.92;
 }
 .file-card:hover .file-card__pill { color: var(--primary); border-color: var(--primary); }
 
 .file-card__foot {
-  display: flex; align-items: center; gap: 6px; padding: 7px 8px 8px 10px; min-width: 0;
+  display: flex; align-items: center; gap: var(--s1h); padding: var(--s1h) var(--s2) var(--s2) var(--s2h); min-width: 0;
 }
 .file-card__info { flex: 1 1 auto; min-width: 0; }
 .file-card__name {
@@ -68,7 +68,7 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .file-card__sub {
-  font-size: 11px; color: var(--muted-2);
+  font-size: var(--fs-2xs); color: var(--muted-2);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .file-card__dl {
@@ -94,16 +94,16 @@
 }
 .fprev__head {
   display: flex; align-items: center; justify-content: space-between;
-  gap: var(--s3); padding: 12px var(--s4);
+  gap: var(--s3); padding: var(--s3) var(--s4);
   border-bottom: 1px solid var(--border); background: var(--surface);
   flex: 0 0 auto; flex-wrap: wrap;
 }
 .fprev__titlewrap {
-  display: flex; align-items: center; gap: 10px; flex: 1 1 200px; min-width: 0;
+  display: flex; align-items: center; gap: var(--s2h); flex: 1 1 200px; min-width: 0;
 }
 .fprev__badge {
-  flex: 0 0 auto; padding: 3px 8px; border-radius: var(--pill);
-  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  flex: 0 0 auto; padding: var(--s0) var(--s2); border-radius: var(--pill);
+  font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.04em;
   background: var(--surface-2); color: var(--text);
 }
 .fprev__badge--html { background: var(--primary-soft); color: var(--primary); }
@@ -118,16 +118,16 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .fprev__sub {
-  font-size: 11.5px; color: var(--muted);
+  font-size: var(--fs-xs); color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .fprev__acts {
-  display: flex; align-items: center; gap: 6px; flex: 0 0 auto; flex-wrap: wrap;
+  display: flex; align-items: center; gap: var(--s1h); flex: 0 0 auto; flex-wrap: wrap;
 }
 .fprev__acts .copybtn { opacity: 1; }
 a.fprev__dl, html.dark a.fprev__dl { text-decoration: none; color: var(--primary-ink); }
 a.fprev__acts-link, html.dark .fprev__acts a.btn--ghost { text-decoration: none; color: var(--text); }
-.fprev__close { min-width: 30px; padding: 0 8px; }
+.fprev__close { min-width: 30px; padding: 0 var(--s2); }
 
 .fprev__stage {
   flex: 1 1 auto; min-height: 0; overflow: auto;
@@ -140,17 +140,17 @@ a.fprev__acts-link, html.dark .fprev__acts a.btn--ghost { text-decoration: none;
 }
 .fprev__frame {
   flex: 1 1 auto; width: 100%; min-height: 300px; border: none;
-  background: #ffffff;
+  background: var(--paper);
 }
 .fprev__frame--pdf { background: var(--surface-2); }
 .fprev__note {
-  flex: 0 0 auto; padding: 6px var(--s4);
+  flex: 0 0 auto; padding: var(--s1h) var(--s4);
   font-size: var(--fs-xs); color: var(--muted);
   background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .fprev__code {
   margin: 0; padding: var(--s4); flex: 1 1 auto; overflow: auto;
-  font: 12.5px/1.6 var(--mono); color: var(--text);
+  font: var(--fs-sm)/1.6 var(--mono); color: var(--text);
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .fprev__md { padding: var(--s4) var(--s5); max-width: 100%; }
@@ -161,11 +161,11 @@ a.fprev__acts-link, html.dark .fprev__acts a.btn--ghost { text-decoration: none;
   display: flex; flex-direction: column; align-items: center; gap: var(--s3);
   max-width: 100%;
 }
-.fprev__media-glyph { font-size: 36px; color: var(--primary); line-height: 1; }
+.fprev__media-glyph { font-size: var(--fs-3xl); color: var(--primary); line-height: 1; }
 .fprev__media-name { font-weight: 650; font-size: var(--fs-base); overflow-wrap: anywhere; }
 .fprev__media-sub { font-size: var(--fs-sm); color: var(--muted); max-width: 42ch; }
 .fprev__audio { width: min(420px, 100%); }
-.fprev__video { margin: auto; max-width: 100%; max-height: 100%; background: #000; }
+.fprev__video { margin: auto; max-width: 100%; max-height: 100%; background: var(--video-bg); }
 .fprev__loading, .fprev__err {
   margin: auto; padding: var(--s6); color: var(--muted); font-size: var(--fs-md);
 }
@@ -174,16 +174,16 @@ a.fprev__acts-link, html.dark .fprev__acts a.btn--ghost { text-decoration: none;
 @media (max-width: 520px) {
   .file-card { flex: 1 1 140px; width: auto; max-width: 100%; }
   .modal__card.fprev { width: calc(100vw - 12px); height: calc(100dvh - 12px); max-height: calc(100dvh - 12px); }
-  .fprev__head { padding: 10px 12px; gap: 8px; }
+  .fprev__head { padding: var(--s2h) var(--s3); gap: var(--s2); }
   .fprev__frame { min-height: 220px; }
 }
 
 @media (max-height: 520px) {
   .modal__card.fprev {
     width: calc(100vw - 16px); height: calc(100dvh - 16px);
-    max-height: calc(100dvh - 16px); border-radius: 10px;
+    max-height: calc(100dvh - 16px); border-radius: var(--radius-sm);
   }
-  .fprev__head { padding: 6px 12px; gap: 6px; }
+  .fprev__head { padding: var(--s1h) var(--s3); gap: var(--s1h); }
   .fprev__sub { display: none; }
   .fprev__frame { min-height: 160px; }
 }

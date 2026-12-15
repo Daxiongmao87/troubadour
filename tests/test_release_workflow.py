@@ -1,5 +1,5 @@
 """The release workflow's dry run builds what a tag would, and a tag publishes
-only after CI and Security passed on the commit it points at (troubadour-ops#7, #76).
+only after CI and Security passed on the commit it points at (#76).
 
 Reads .github/workflows/release.yml as text (CI has no YAML parser installed),
 so it checks the few properties that matter, not the whole file: what the tag
@@ -49,6 +49,60 @@ def permissions(job: str) -> list[list[str]]:
                 entries.append(entry)
         found.append(entries)
     return found
+
+
+def rehearse_publish(release):
+    """Run the workflow shell against a disposable ref and a local gh stand-in."""
+    import os
+    import subprocess
+    import tempfile
+    import textwrap
+
+    publish = next(block for block in run_blocks(release) if "gh release create" in block)
+    notes = next(block for block in run_blocks(release) if "> notes.md" in block)
+    for kind, moved in (("commit", False), ("tag", False), ("tag", True), ("commit", True)):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "dist").mkdir()
+            (root / "dist" / "archive").write_text("fixture")
+            stub = root / "gh"
+            stub.write_text("""#!/bin/bash
+set -eu
+echo "$*" >> calls
+case "$*" in
+  "api repos/test/app/git/ref/tags/v1.2.3")
+    ref=$TARGET
+    if [[ $KIND == tag ]]; then ref=annotation; fi
+    jq -n --arg type "$KIND" --arg sha "$ref" '{object: {type:$type,sha:$sha}}' ;;
+  "api repos/test/app/git/tags/annotation --jq .object.sha") echo "$TARGET" ;;
+  "release view "*) echo false ;;
+  "release create v1.2.3 --draft --verify-tag --target $COMMIT "*) test -s notes.md ;;
+  "release download v1.2.3 --dir "*)
+    mkdir "$5"
+    cp dist/archive "$5/"
+    (cd "$5" && sha256sum archive > SHA256SUMS) ;;
+  "release edit v1.2.3 --draft=false") ;;
+  *) exit 91 ;;
+esac
+""")
+            stub.chmod(0o700)
+            env = dict(PATH=tmp + os.pathsep + os.defpath, KIND=kind, RUNNER_TEMP=tmp,
+                       GITHUB_REPOSITORY="test/app", GITHUB_REF_NAME="v1.2.3",
+                       COMMIT="a" * 40, TARGET=("b" if moved else "a") * 40,
+                       NOTES="one\ntwo", GITHUB_STEP_SUMMARY=str(root / "summary"))
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c",
+                                     textwrap.dedent(notes) + "\n" + textwrap.dedent(publish)],
+                                    cwd=tmp, env=env, capture_output=True, text=True)
+            calls = (root / "calls").read_text()
+            if moved:
+                check(f"moved {kind} refuses before any release operation",
+                      result.returncode == 1 and "tag moved" in result.stdout
+                      and "release " not in calls, result.stderr)
+            else:
+                check(f"{kind} verifies downloads before publishing the gated commit",
+                      result.returncode == 0 and calls.endswith("release edit v1.2.3 --draft=false\n")
+                      and (root / "notes.md").read_text() == env["NOTES"] + "\n",
+                      result.stderr)
 
 
 def run_blocks(text: str) -> list[str]:
@@ -182,8 +236,11 @@ def main() -> int:
                                   "      - .github/actions/release-build/**\n",
                                   "      - scripts/release_artifacts.py\n",
                                   "  workflow_dispatch:\n")))
+    gate_executed = "\n".join(
+        "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("#"))
+        for block in run_blocks(gate))
     check("the tag release still checks main, CI and the checksums GitHub holds",
-          "git merge-base --is-ancestor" in gate and "scripts/release_ci_gate.py" in gate
+          "git merge-base --is-ancestor" in gate_executed and "scripts/release_ci_gate.py" in gate_executed
           and "gh release download" in release and "--draft --verify-tag" in release)
     # Round 13: the tag is a mutable ref. The gate audits one SHA (steps.main),
     # but `gh release create "$GITHUB_REF_NAME"` resolved the name again at
@@ -192,6 +249,11 @@ def main() -> int:
     # to a commit no one audited. The publish step now re-reads the tag's remote
     # target, dereferences an annotated tag, requires it to equal the gated
     # commit, and pins the release to that SHA; the checkout is pinned too.
+    rehearse_publish(release)
+    check("publish explicitly requires a successful gate", "needs.gate.result == 'success'" in release)
+    checkouts = re.findall(r"^      - uses: actions/checkout@.*(?:\n        .*)*", text, re.M)
+    check("every checkout drops its credentials", bool(checkouts) and
+          all("persist-credentials: false" in step for step in checkouts))
     release_executed = "\n".join(
         "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("#"))
         for block in run_blocks(release))
@@ -206,9 +268,6 @@ def main() -> int:
     # Round 13: the notes value comes from CHANGELOG.md, so a fixed heredoc
     # delimiter could occur inside it - GitHub's guidance is a delimiter that
     # cannot appear on a line of the value, i.e. a runtime-unique one.
-    gate_executed = "\n".join(
-        "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("#"))
-        for block in run_blocks(gate))
     check("the notes output uses a runtime-unique delimiter, not a fixed one",
           "notes<<$delim" in gate_executed and 'echo "$delim"' in gate_executed
           and "notes<<GATE_NOTES" not in text
@@ -231,6 +290,12 @@ def main() -> int:
             declared[m.group(1)] = (m.group(2), m.group(3))
     step_ids = set(re.findall(r"^        id: ([A-Za-z0-9_-]+)$", gate, re.MULTILINE))
     bodies = step_bodies(gate)
+    local_refs = set(re.findall(r"steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)", gate))
+    check("gate step references resolve to outputs the named step writes",
+          ("main", "commit") in local_refs and all(
+              step in step_ids and step in bodies and
+              any(f'echo "{key}{sep}' in bodies[step] for sep in ("=", "<<"))
+              for step, key in local_refs), sorted(local_refs))
     problems = [f"output line is not a steps reference: {ln.strip()}"
                 for ln in bad_lines]
     problems += [f"`{key}`: step `{step}` is not an `id:` this job declares"
@@ -274,7 +339,7 @@ def main() -> int:
     # the only one that builds, wired to the gate across the job boundary
     # (review round 13).
     check("the gate job runs the gate and builds or publishes nothing itself",
-          "python3 scripts/release_ci_gate.py" in gate
+          "python3 scripts/release_ci_gate.py" in gate_executed
           and "release-build" not in gate and "gh release" not in gate,
           "a build or publish step in the gate job would run before the audit")
     check("and the publish job is the only one that builds, waiting on the gate "
@@ -283,8 +348,8 @@ def main() -> int:
           and "needs: gate" in release and "needs: gate" not in gate,
           "the dry run builds too, on its own pull-request path")
     check("the gate is asked about the tagged commit, not about the branch head",
-          '--sha "$COMMIT"' in gate and "--sha HEAD" not in text
-          and "$GITHUB_SHA" not in text, "--sha" in gate)
+          '--sha "$COMMIT"' in gate_executed and "--sha HEAD" not in text
+          and "$GITHUB_SHA" not in text, "--sha" in gate_executed)
     check("the known-failures file it honours is the tagged commit's own copy",
           "github.workspace }}/.github/release-known-failures.json" in gate)
     # The gate reads GITHUB_TOKEN, then GH_TOKEN (scripts/release_ci_gate.py, main()).
@@ -342,8 +407,8 @@ def main() -> int:
           "the env value stays authoritative for --workflows; only the sentence "
           "changes (review round 9)")
     check("the gate is asked about exactly the workflows the workflow names, by flag",
-          '--workflows "$REQUIRED_WORKFLOWS"' in gate
-          and '--known-failures "$KNOWN_FAILURES"' in gate, "the env value is authoritative")
+          '--workflows "$REQUIRED_WORKFLOWS"' in gate_executed
+          and '--known-failures "$KNOWN_FAILURES"' in gate_executed, "the env value is authoritative")
     check("a change to the gate or the accepted-failures list runs the dry run",
           all(p in text for p in ("      - scripts/release_ci_gate.py\n",
                                   "      - .github/release-known-failures.json\n")))
@@ -376,6 +441,8 @@ def main() -> int:
         # spelling, or a `branches-ignore:` sibling - is unproven scope, not
         # "unscoped, therefore covers main".
         wf_text = Path(found[0]).read_text() if found is not None else ""
+        check(f"{name} permits missing-run recovery by dispatch",
+              bool(re.search(r"^  workflow_dispatch:", wf_text, re.M)))
         scoped, why = push_covers_main(wf_text)
         check(f"and `{name}`'s `push:` trigger covers main, which is what a tag commit gets",
               scoped, why or (found[0] if found else "not found"))

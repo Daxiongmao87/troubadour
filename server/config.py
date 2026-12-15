@@ -166,6 +166,9 @@ MAX_UPLOAD_MB = int(_env("TROUBADOUR_MAX_UPLOAD_MB", "0"))
 MAX_MEDIA_SECONDS = int(_env("TROUBADOUR_MAX_MEDIA_SECONDS", "0"))
 
 # --- Sandbox image / lifecycle ----------------------------------------------
+#: Server-wide recovery override for package imports and extension work.
+EXTENSIONS_DISABLED = _env("TROUBADOUR_EXTENSIONS_DISABLED", "0") == "1"
+
 #: Container image name for the virtualized Linux desktop.
 SANDBOX_IMAGE = _env("TROUBADOUR_SANDBOX_IMAGE", "troubadour-sandbox:latest")
 #: Seconds of inactivity before an idle container is stopped. Only used
@@ -299,6 +302,9 @@ SANDBOX_ENV = {
 ENABLE_MESSAGE_ECHO = _env("TROUBADOUR_ENABLE_MESSAGE_ECHO", "true") == "true"
 
 #: When true, the cron runner thread starts with the app.
+EVENT_PAYLOAD_BYTES = int(_env("TROUBADOUR_EVENT_PAYLOAD_BYTES", "0"))
+EVENT_PENDING = int(_env("TROUBADOUR_EVENT_PENDING", "0"))
+EVENT_PER_MINUTE = int(_env("TROUBADOUR_EVENT_PER_MINUTE", "0"))
 CRON_ENABLED = _env("TROUBADOUR_CRON_ENABLED", "true") == "true"
 #: Seconds between cron runner passes.
 CRON_TICK_S = int(_env("TROUBADOUR_CRON_TICK_S", "30"))
