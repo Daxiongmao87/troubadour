@@ -17,38 +17,45 @@ establish access to the logged-in user's desktop.
 ## Reproduce the Linux journey
 
 Install the development requirements and the [X11 prerequisites](remote-nodes.md).
-Run as an ordinary user. The test starts its own X server with TCP disabled.
+For the simulated Wayland portal and GStreamer checks, also install the system
+GI/portal bindings (`python3-gi`, `gir1.2-xdp-1.0`, `gir1.2-gstreamer-1.0`,
+`gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good`, `gstreamer1.0-pipewire`).
+Run as an ordinary user. The X11 test starts its own X server with TCP disabled.
 Do not reuse a login display.
 
 ```sh
 python tests/desktop/test_attended_x11.py
+python tests/desktop/test_wayland.py
 python tests/test_node_frame.py
 python tests/test_node_coordinates.py
 python tests/test_attended_native.py
 python tests/test_attended_mac.py
 ```
 
-J09-E20 covers the sharing and control settings. J09-E21 covers a private
-red test window. A local refusal leaves it red. A confirmed click turns
-it green. A new observation confirms the pixel independently of the click
-receipt. The fixture types into its focused window and checks the input.
-A live chat with a scripted model receives an untrusted image part showing
-the green window. Chat history and audit rows must omit image data. The
-screen lease must be released. The fixture supplies the lock state and
-local approval decisions. It does not use a live inference provider.
+J09-E20 covers the sharing and control settings. J09-E21 covers an attended
+desktop session on a private Xvfb display: local confirmation names the server,
+display and action; a local refusal leaves the desktop untouched; a confirmed
+click and text entry execute and return a fresh frame; a live chat with a
+scripted model receives an untrusted image part; chat history and audit rows
+omit image data (verified on both base64 and decoded frame bytes); and the
+screen lease is released. Each capture prints `MEASURE <step> frame=<id> ...`
+so every table row ties back to its specific frame ID. The fixture supplies the
+lock state and local approval decisions. It does not use a live inference
+provider.
 
-Two runs measured the following elapsed times from the tool call through
-the returned model image. Each action includes a fresh capture. The PNG is
-the compressed node payload before base64. The JPEG is the encoded image
-before wrapping it in a data URL.
+Two local Linux Xvfb runs (same host) measured the following elapsed times from
+the tool call through the returned model image, compared against the GitHub
+Actions `ubuntu-24.04` runner (20.1–30.3 ms across the same five operations).
+Each action includes a fresh capture. The PNG is the compressed node payload
+before base64. The JPEG is the encoded image before wrapping it in a data URL.
 
-| Operation | First run (ms) | Second run (ms) | PNG bytes | JPEG bytes |
-| --- | ---: | ---: | ---: | ---: |
-| First view | 191.3 | 148.8 | 10623 | 22856 |
-| View after denial | 141.7 | 583.5 | 10623 | 22856 |
-| Click | 209.9 | 120.0 | 10488 | 22860 |
-| Independent verification | 149.8 | 116.3 | 10623 | 23274 |
-| Type | 144.1 | 128.0 | 10488 | 22860 |
+| Operation | Local Xvfb run 1 (ms) | Local Xvfb run 2 (ms) | GitHub `ubuntu-24.04` runner | PNG bytes | JPEG bytes |
+| --- | ---: | ---: | --- | ---: | ---: |
+| `first_view` | 191.3 | 148.8 | 20.1–30.3 ms range | 10623 | 22856 |
+| `view_after_denial` | 141.7 | 583.5 | 20.1–30.3 ms range | 10623 | 22856 |
+| `click` | 209.9 | 120.0 | 20.1–30.3 ms range | 10488 | 22860 |
+| `independent_verification` | 149.8 | 116.3 | 20.1–30.3 ms range | 10623 | 23274 |
+| `type` | 144.1 | 128.0 | 20.1–30.3 ms range | 10488 | 22860 |
 
 These observations use a local TLS connection and a simple test window.
 They exclude human and inference latency. The two runs do not establish
@@ -66,10 +73,17 @@ The test used a temporary profile and signing key. It did not approve
 screen access or install a startup service.
 
 On Linux, run `xvfb-run -a python tests/desktop/test_node_panel.py` to
-check local stop and idle process termination. The child sends itself
-SIGTERM after the window appears. It needs no desktop input or server
-traffic to exit. The panel checks the worker at the interpreter's Tk
-thread polling interval so an idle window can handle Python signals.
+check local stop and idle process termination. The child installs the shared
+`install_signal_handlers` handler from `nodes/troubadour_node/__main__.py`,
+samples 200 ms of idle CPU time (`MEASURE idle_panel poll_ms=... idle_cpu_ms=...`),
+and sends itself SIGTERM after the window appears. It needs no desktop input
+or server traffic to exit. `nodes/troubadour_node/panel.py:_panel_poll_ms()`
+reads `tk._tkinter.getbusywaitinterval()` (CPython default 20 ms) and falls
+back to 20 ms if the interpreter returns `<= 0` or omits the helper, preventing
+a tight `after(0, ...)` busy-spin while bounding signal reaction latency. The
+child subprocess watchdog (`IDLE_PANEL_TIMEOUT_S = 30.0` in
+`tests/desktop/test_node_panel.py`) is sized independently of WebSocket
+transport defaults to cover Python/Tk startup, the idle sample, and teardown.
 
 ## Physical acceptance checklist
 

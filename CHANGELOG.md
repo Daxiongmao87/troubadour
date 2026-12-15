@@ -427,6 +427,11 @@ fix bumps the patch.
   away at the deadline, and `env.list` reports each node's `timeouts` so the
   limit is read rather than guessed (`docs/remote-nodes.md`, `.env.example`,
   `tests/test_node_timeout.py`). Patch.
+- **Idle attended desktop panel shutdown (`#136`):** `nodes/troubadour_node/panel.py`
+  now polls `daemon.stop_event` on a positive Tk timer cadence (`_panel_poll_ms()`,
+  defaulting to 20 ms when `getbusywaitinterval()` is non-positive or absent) so
+  an idle foreground panel honors `SIGTERM` cleanly without busy-spinning. Patch.
+
 - **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
 - **Stop returns to Send after interruption (`#191`).** A delayed list of chats
   could put Stop back after the final event arrived. New live turn events now

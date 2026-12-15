@@ -224,8 +224,8 @@
    "id": "J09-E21",
    "from": "J09-V01",
    "to": "J09-V01",
-   "trigger": "grant an attended node view, deny a click, approve a click, then inspect the selected screen from a live chat",
-   "expected_before_capture": "the denied click leaves the window red, the approved click turns it green and the model receives the verified screen without storing image bytes in history or audit",
+   "trigger": "grant an attended node screen sharing and control, deny a requested click locally, approve a subsequent click, then observe the screen from a live chat",
+   "expected_before_capture": "local confirmation names the server, display and action; denying leaves the desktop untouched; an approved input executes and the subsequent live-chat observation delivers an untrusted frame to the model while chat history and audit rows keep metadata only and the screen lease releases",
    "oracle": [
     "structural",
     "pixel"

@@ -8,6 +8,10 @@ on:
       - nodes/troubadour_node/x11.py
       - nodes/troubadour_node/wayland.py
       - nodes/troubadour_node/panel.py
+      - nodes/troubadour_node/client.py
+      - nodes/troubadour_node/ws_proto.py
+      - nodes/troubadour_node/keystore.py
+      - nodes/troubadour_node/__main__.py
       - nodes/troubadour_node/attended.py
       - nodes/troubadour_node/windows.py
       - nodes/troubadour_node/macos.py

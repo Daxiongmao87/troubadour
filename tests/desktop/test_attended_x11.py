@@ -110,11 +110,11 @@ def run(tmp):
 
         panel_module.messagebox.askyesno = ask
         native_run = daemon.attended.run
-        sizes = []
+        sizes_by_frame = {}
 
         def measure(*args, **kwargs):
             result = native_run(*args, **kwargs)
-            sizes.append(result["size"])
+            sizes_by_frame[result["screen"]["frame_id"]] = result["size"]
             return result
 
         daemon.attended.run = measure
@@ -159,7 +159,7 @@ def run(tmp):
         display, = caps["displays"]
         print("PASS enrolled packaged user node via HTTPS and WSS, display", display)
 
-        def request(op, params, prior=None):
+        def request(op, params, prior=None, step=None):
             cfg = dict(_chat_id=1, _approved_frame=True, _node_broker=node_broker, _observed_node=prior)
             start = time.perf_counter()
             ok, result = exec_env.execute("node.exec", dict(op=op, params=params, node_id=nid),
@@ -167,7 +167,10 @@ def run(tmp):
             if ok:
                 elapsed = (time.perf_counter() - start) * 1000
                 jpeg = base64.b64decode(result.url.partition(",")[2])
-                print(f"MEASURE {params.get('action', op)} {elapsed:.1f} ms PNG {sizes[-1]} JPEG {len(jpeg)}")
+                fid = result.screen["frame_id"]
+                png_bytes = sizes_by_frame[fid]
+                label = step or params.get("action", op)
+                print(f"MEASURE {label} frame={fid} {elapsed:.1f} ms PNG {png_bytes} JPEG {len(jpeg)}")
             return ok, result
 
         def color(frame):
@@ -178,13 +181,13 @@ def run(tmp):
 
         def exercise():
             try:
-                ok, first = request("desktop.screenshot", dict(display=display))
+                ok, first = request("desktop.screenshot", dict(display=display), step="first_view")
                 assert ok and color(first)[0] > 240, first
                 allow[0] = False
                 params = dict(action="click", frame_id=first.screen["frame_id"], x=610, y=400)
-                assert not request("desktop.input", params, first)[0] and not clicked.is_set()
+                assert not request("desktop.input", params, first, step="denied_click")[0] and not clicked.is_set()
                 allow[0] = True
-                ok, first = request("desktop.screenshot", dict(display=display))
+                ok, first = request("desktop.screenshot", dict(display=display), step="view_after_denial")
                 assert ok and color(first)[0] > 240, first
                 # A click point over the always-topmost panel is refused
                 # before any confirmation or XTEST event.
@@ -194,15 +197,15 @@ def run(tmp):
                 ok, first = request("desktop.screenshot", dict(display=display))
                 assert ok and color(first)[0] > 240, first
                 params["frame_id"] = first.screen["frame_id"]
-                ok, after = request("desktop.input", params, first)
+                ok, after = request("desktop.input", params, first, step="click")
                 assert ok and clicked.wait(5), after
                 assert after.screen["frame_id"] != first.screen["frame_id"]
-                ok, final = request("desktop.screenshot", dict(display=display))
+                ok, final = request("desktop.screenshot", dict(display=display), step="independent_verification")
                 assert ok and color(final)[1] > 240, final
                 assert len(prompts) == 6 and all(t is main_thread for t in prompt_threads), (len(prompts), prompt_threads)
                 print("PASS denied/panel click, approved XTEST click, new frame and green verification")
                 ok, typed_frame = request("desktop.input", dict(action="type", text="abc",
-                                          frame_id=final.screen["frame_id"]), final)
+                                          frame_id=final.screen["frame_id"]), final, step="type")
                 assert ok and entered.wait(5), (typed_frame, typed)
                 assert typed_frame.screen["frame_id"] != final.screen["frame_id"]
                 print("PASS typed text into the observed test window")
@@ -213,6 +216,7 @@ def run(tmp):
                 chat = store.chat_create(uid, "View test window", "side")["id"]
                 store.events_append(chat, "user_message", {"text": "Check the test window"})
                 calls = []
+                model_urls = []
 
                 def model(cfg, messages, tools=None, **kw):
                     calls.append(len(messages))
@@ -223,6 +227,7 @@ def run(tmp):
                     part, = [m["content"] for m in messages if isinstance(m["content"], list)]
                     assert "untrusted" in part[0]["text"]
                     url = part[1]["image_url"]["url"]
+                    model_urls.append(url)
                     with Image.open(io.BytesIO(base64.b64decode(url.partition(",")[2]))) as frame:
                         assert frame.getpixel((610, 400))[1] > 240
                     return dict(content="Green", reasoning=None, usage={}, tool_calls=[])
@@ -236,13 +241,20 @@ def run(tmp):
                                   gate=lambda *args: "allow_once")
                 history = json.dumps(store.events_after(chat, 0))
                 audit = json.dumps(store.node_audit_list(uid, nid))
+                persisted = history + audit
+                persisted_bytes = persisted.encode()
                 assert len(calls) == 2 and "Green" in history
-                assert "data:image" not in history + audit and "image_b64" not in history + audit
+                assert "data:image" not in persisted and "image_b64" not in persisted
+                for frame_url in (final.url, *model_urls):
+                    b64 = frame_url.partition(",")[2]
+                    raw_frame = base64.b64decode(b64)
+                    assert b64[:100] not in persisted
+                    assert raw_frame[:64] not in persisted_bytes
                 assert node_broker.node_status(store.node_get(uid, nid))["desktop_lease"] is None
                 print("PASS J09-E21 packaged screen reaches multimodal request with metadata-only history")
                 active[0] = False
                 assert not daemon.capabilities()["desktop_control"]
-                assert not request("desktop.screenshot", dict(display=display))[0]
+                assert not request("desktop.screenshot", dict(display=display), step="locked_view")[0]
                 print("PASS locked session refuses capture and withdraws control")
             except BaseException as exc:
                 errors.append(exc)
