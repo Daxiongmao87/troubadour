@@ -68,8 +68,10 @@ Based on observed GitHub pull request and issue interactions on
 - **PR review surface:** Submits structured pull request reviews (`APPROVED`,
   `CHANGES_REQUESTED`, `COMMENTED`) with inline review threads keyed by
   severity and review scope labels (`domain:*`, `workflow:*`, `test:*`).
-  Re-reviews automatically on new commits (`synchronize`) and on explicit
-  `@review-o-tron review` mentions for unchanged heads.
+  The bot has been observed to re-review on new commits (`synchronize`) and on
+  explicit `@review-o-tron review` mentions for unchanged heads; its queue is
+  best-effort (it posted no review in this repository between 2026-12-14
+  23:56Z and the measurement time).
 - **Issue triage surface:** Applies priority/domain/workflow/test labels and
   decomposes large stories into INVEST sub-issues (`story: split`).
 - **Enforcement boundary:** Because `required_approving_review_count` is `0` on
@@ -92,7 +94,7 @@ Based on observed GitHub pull request and issue interactions on
    now runs in the `docs` job on `pull_request`, requiring a documentation change or a
    justified `Documentation: N/A` line for mapped paths; it does not yet enforce a
    structured PR evidence manifest or broader code-to-doc completeness checks
-   (tracked in sibling sub-issues #182 and #183).
+   (the PR evidence manifest is tracked in #182; documentation completeness has no tracking issue yet).
 4. **No local `commit-msg` hook:** Local commits are not checked against
    conventional commit syntax before push; only PR titles are checked in CI.
 5. **Release gating and orchestration:** Tag publication now runs `Release gate`
