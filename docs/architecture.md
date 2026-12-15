@@ -60,6 +60,12 @@ status message and a failed tool result.
    sequence number it saw.
 3. The loop sends the history, trimmed by compaction to fit the model's context
    window, to the account's endpoint and streams the reply back as events.
+   StreamRound keeps a lexical state for assistant text only. A newline after
+   an opening fence starts a [provisional view](spikes/openui/README.md).
+   Only the transient payload carries proposed delimiters. The accumulated
+   message, copied text and database still use the original source. A closed
+   fence reports framing completion only. It grants no action or rendering
+   permissions.
    Compaction splits the history by size: the newest ~20% stays word for word
    and only the older ~80% is summarised, into a structured memory that later
    folds update rather than rewrite (`agentcore/fold.py`, `agentcore/summary.py`).
@@ -380,6 +386,30 @@ channels and project transcripts never do either (gh #38). The deep link is
 `chat/<chat id>/<event id>`: `parseDeepLink` (`web/android.js`) opens exactly
 that chat, and the trailing id keeps two replies in one chat apart, since
 Android dedups a poll batch on `(category, title, target)` (`Notify.java`).
+
+Reply alerts use a generic body. The app resolves the global event ID to a
+sequence within the target chat and focuses the matching message if present.
+The server checks read acknowledgments before returning a reply. Foreground
+status alone only suppresses ordinary Feed alerts. Android posts direct replies
+individually, even in a large batch, with stable notification IDs on retry.
+
+The notification API returns `more`, `next_since` and `after_id` for paged
+responses. The Feed security setting `TROUBADOUR_FEED_MAX_PAGE` also bounds
+each notification page. Resume using `since=next_since` and `after_id` from the last input
+row, including when all its page's rows were filtered. Delivery time then
+row ID orders ties after quiet hours. Android saves progress after posting
+or explicitly suppressing the page. On the final page it saves `now` and
+clears the tie breaker. If Android stops the job, the worker checks for
+cancellation after network reads and between pages. A new job continues
+from the saved cursor.
+
+Posting a notification and saving a cursor are separate operations. If
+a later post on the page fails, the next job retries the page. It can
+update a notification already shown or recreate one that was dismissed.
+Stable IDs and Android’s only-alert-once flag reduce repeated alerts while
+a notification remains visible. Delivery is not exactly once.
+
+Older clients still receive `now` and `items`.
 
 ## Phones and the Android app
 

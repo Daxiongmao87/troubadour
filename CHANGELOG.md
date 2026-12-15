@@ -109,6 +109,9 @@ fix bumps the patch.
   The image shares the single slot the desktop frame already maintains, so three reads leave
   one `image_url` part; unreadable bytes and vision-off degrade loudly in-array and as a
   status row (`agentcore/loop.py`, `agentcore/tools.py`, `tests/test_fs_image_read.py`). Minor.
+- **Feed headlines** can show a rolling number of days or all unread posts.
+  Long lists now loop continuously. The independent unread badge setting
+  has a visible switch again (#39, #48, #66). Minor.
 - **A completed reply can finally notify you (gh #70).** A finished direct
   conversation turn -- main or side chat, text-only, tool-assisted or
   attachment-only -- now writes one durable notification, `Reply ready`, on the
@@ -132,12 +135,16 @@ fix bumps the patch.
   `tests/test_feed_signal.py` that a text-only reply and a watched chat earn
   nothing are replaced -- they were the defect. Minor: `GET /api/notifications`
   items now carry `ref_id`, and a new notification path exists.
+  The emulator test now drives the engine over the chat socket and checks
+  the API response, Android notification and focused message after a tap (#148).
 - **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
   now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
   every code the signing directory has used (a clock set back, or two builds in one minute,
   no longer reuse one), allocates it under a lock, and refuses to publish an APK over one a
   newer build already published (`tests/test_android_version.py`). Codes still start from the
   minutes since the epoch, so installed apps keep updating. Patch.
+- **Issue drafts (#44).** Agents can offer to draft a sanitized issue for
+  your review. You decide whether to file it on GitHub. Minor.
 - **Verified release files (troubadour-ops `#7`):** the *Release* workflow now publishes, beside
   the notes, a source archive built from the tagged commit, a CycloneDX SBOM of what a server
   installs, SLSA provenance and `SHA256SUMS` (`scripts/release_artifacts.py`,
@@ -147,6 +154,9 @@ fix bumps the patch.
   need a relevant documentation change or a justified exception. The existing
   link, configuration and journey checks still run independently. Minor.
 - **Acceptance ledger (`#93`):** every acceptance is listed on the Projects tab with the evidence claimed at submit time (criterion verdicts and cited command output), the owner's mark per acceptance (`good` / `reopened` / `overclaimed`), and a visible overclaim rate (overclaimed over marked). Acceptances are snapshotted in `project_acceptances` at accept time (`server/storage/schema.py`, `server/storage/projects.py`), served by `GET /api/projects/acceptance-ledger` and marked via `POST /api/projects/acceptances/{id}/mark` (`server/project_routes.py`); marks come from the owner only, and a mark is a record, not a status transition. A project already done when the ledger appears is backfilled from its retained proposal at its retained acceptance time, and the snapshot keeps the disclosed caveats (`not_done`, `notes`), shown on the ledger row beside the evidence. Tests: `tests/test_acceptance_ledger.py`, `tests/test_acceptance_ledger_ui.py`.
+- **Android reply delivery (#146–148).** Unread replies can alert while
+  another chat is open. Notifications hide reply text and link to the final
+  message. Paging preserves equal delivery timestamps. Patch.
 - **CI merge gate while main is red (`#83`):** the `CI no new failures` job
   (`scripts/ci_gate.py`) fails a pull request on any test failure or Bandit
   finding that main does not already have, against `.github/ci-baseline.json`
@@ -273,6 +283,11 @@ fix bumps the patch.
 - **Host diagnostics (#150, #152).** Check source setup prerequisites,
   Docker access and the intended loopback port before starting the server.
   Minor.
+
+### Inline cards
+
+- **OpenUI framing (#175).** Report provisional closures on live text
+  frames while preserving the original reply. Minor.
 
 ### Fixed
 - CI stops when the base branch failure list is missing. A pull request can no longer
@@ -459,6 +474,9 @@ fix bumps the patch.
   heartbeat and others) and every invite-only registration mode; the docs
   skill no longer lists `docs/personas.md`, which is not in the repository (the
   personas are in `docs/journeys/README.md`).
+- **OpenUI compatibility study (#174).** The standalone parser check under
+  `docs/spikes/openui/` compares streamed and complete responses. It does not
+  change the shipped app or its dependencies. No version change (`docs`).
 
 ### Event tasks
 - **Event storage (#166).** The server can record and deduplicate scoped

@@ -351,6 +351,7 @@ function startShellPollers() {
     if (linked) {
       state.view = linked.view;
       if (linked.chatId) state.pendingChatId = linked.chatId;
+      if (linked.eventId) state.replyTarget = linked;
       if (linked.projectId) state.focusProjectId = linked.projectId;
       if (linked.enrollCode) state.pendingEnrollCode = linked.enrollCode;
     }

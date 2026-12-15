@@ -230,7 +230,7 @@ def main() -> int:
     from journey_kit import Env
 
     os.environ["TROUBADOUR_ANDROID_DIR"] = str(APKDIR)
-    env = Env(email="phone@e.dev", steps=[{"role": "assistant", "content": "hi"}])
+    env = Env(email="phone@e.dev", steps=[{"role": "assistant", "content": "Lima."}])
     env.port, env.base = A_PORT, f"http://127.0.0.1:{A_PORT}"
     env.start()
     os.environ["TROUBADOUR_ANDROID_DIR"] = str(SHOTS / "server-b-android")
