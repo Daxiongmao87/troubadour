@@ -373,16 +373,20 @@ on `main` and cut a new tag; an entry whose job reported a bad state no waiver c
 it reported and routes to the re-run, because `gh run rerun <run id>` reports `failure`, which an
 entry lifts, or `success`, which retires it. And the committed file has to describe the commit
 being published. What the gate cannot do is prove a human made the decision - it checks the shape of an
-entry, not who wrote it - and today nothing else enforces it either: `.github/rulesets/main.json`
-sets `required_approving_review_count: 0` and `require_code_owner_review: false`, so an entry can
-reach `main` with no approving review, even though `.github/CODEOWNERS` claims `/.github/`. That
+entry, not who wrote it - so the ruleset enforces the review instead:
+`.github/rulesets/main.json` sets `required_approving_review_count: 1`, so an entry
+cannot reach `main` without an approving review once `scripts/protect_main.sh` has
+applied the ruleset. `require_code_owner_review` stays false deliberately:
+`.github/CODEOWNERS` names the same account that authors agent pull requests, and
+GitHub does not let an author approve their own pull request, so that flag would
+block every merge rather than enforce review of this file. That
 is why the one class of entry that must never ride on a convention is refused outright: `secrets`,
 `dependencies`, `static analysis` and `dependency review` are non-waivable (`NON_WAIVABLE` in
 `scripts/release_gate_list.py`), because a failed job there means a leaked secret or a
 known-vulnerable dependency, and no acceptance turns that into something shippable - both the
 gate and the `--lint-known-failures` dry run refuse an entry naming one as bad input, on the pull
-request that would have needed it. Treat the human-decision property of the remaining entries as a
-convention until that enforcement is turned on, not as a control the repository has. A path that
+request that would have needed it. Once the ruleset is applied, the human-decision property of the remaining entries rests on that enforced
+approving review, not on convention. A path that
 is named and is not there is bad input too, rather than an empty list: the documented opt-out is
 `--known-failures ""`, and the run prints which list it read. Nothing in the release path uses
 `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of

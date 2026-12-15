@@ -325,6 +325,9 @@ fix bumps the patch.
 - **OpenUI framing (#175).** Report provisional closures on live text
   frames while preserving the original reply. Minor.
 ### Fixed
+- The main ruleset now requires one approving review (#372), so a
+  release known-failures entry cannot reach main on convention alone.
+  `scripts/protect_main.sh` applies the spec as written. Patch.
 - **Firewall status reports incomplete enforcement as a failure (`#67`):**
   `scripts/sandbox_firewall.sh status` now reads both IPv4 and IPv6 chains,
   verifies the parent jumps and bridge netfilter, fails when a chain holds no
