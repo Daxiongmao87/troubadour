@@ -26,6 +26,13 @@ runs:
         python -m venv "$RUNNER_TEMP/venv"
         "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements.txt
         "$RUNNER_TEMP/venv/bin/python" scripts/release_artifacts.py dist "$VERSION" "$COMMIT"
+    - name: Build and check the desktop image and inventory its packages
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        python3 scripts/release_desktop.py build
     - name: Verify the files
       shell: bash
       env:

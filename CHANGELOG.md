@@ -19,6 +19,9 @@ fix bumps the patch.
   English speech locally with Moonshine Tiny in the updated sandbox image.
   The configured model receives the transcript. Minor.
 ### Fixed
+- **Desktop readiness probe (#149).** `SandboxManager._vncd_ready` now waits
+  for the RFB greeting over a bounded one-second socket instead of parsing
+  `ss`/`netstat`, which the slim sandbox image does not install. Patch.
 - **Node update hardening (#401).** Cap and time out release downloads and
   extraction against a compromised server, fall back to the bootstrap
   installation when the active release is missing or corrupt, refuse
@@ -86,6 +89,16 @@ fix bumps the patch.
   then attach them with the message on Send. Interrupted recordings are
   discarded. Keyboard focus moves to playback after Stop. Minor.
 ### Added
+- **Release archive boot check (#153).** The read-only dry run now boots the verified release
+  archive twice with disposable storage (`scripts/release_smoke.py`): packaged page and assets,
+  packaged sign-in, session expiry, database health and the default endpoint policy, with the
+  import origin pinned to the extracted tree; a fixture archive missing `web/index.html` must
+  fail the check (`tests/test_release_workflow.py`). The same dry run also runs weekly on the
+  default branch. CI only. No version bump.
+- **Release desktop image (#149).** Check the Linux amd64 desktop and
+  record its Debian packages. The gated release pushes the image to GHCR,
+  verifies the digest and includes the pull reference in the signed checksums.
+  CI only. No version bump.
 - **Signed release checksums (#149).** The tag job attaches a signed
   provenance bundle for the checksum manifest and verifies the downloaded
   draft against the gated commit before publication. CI only. No version bump.
@@ -510,6 +523,7 @@ fix bumps the patch.
   interrupted turn at every restart. `tests/test_turn_tails.py` pins the class:
   every `return` in `run_turn` follows a terminal emit, and every `run_turn`
   call site writes an `error` row if it raises.
+- CI rejects release known-failures changes when the last base author matches the PR author (#201). No version bump.
 - **Secrets scan for this change (`#43`):** `security.yml` passes
   `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
   the two inert fixture-password findings left in this change's own commit
@@ -978,7 +992,6 @@ fix bumps the patch.
 - Tests no longer sleep and hope after starting a server; browser suites bypass
   the CSP (Playwright evaluates strings) and one suite, `tests/test_csp_app.py`,
   runs the real front end under the policy.
-
 ## [0.1.0] - 2026-11-19
 First release. Accounts and sessions; one persistent Docker desktop per account,
 streamed live with take-over; an agent loop with shell, filesystem and desktop

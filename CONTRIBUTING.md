@@ -392,6 +392,21 @@ is named and is not there is bad input too, rather than an empty list: the docum
 `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
 this.
 
+The `release waiver review` check compares the pull request author with the
+GitHub author of the last base-branch commit that touched
+`.github/release-known-failures.json`. Any edit to the file, including only its
+explanation, fails when those authors match or when the previous commit cannot
+be attributed. The workflow checks out the pull request head through
+`refs/pull/<number>/head` with full history so fork pull requests and deleted
+head branches still have the commits the check needs, and it runs the policy
+script from the base revision once that revision contains it. If the last
+base-branch commit that touched the file is unattributed or belongs to a
+deleted account, the check fails closed and blocks all edits to the file; a
+maintainer must restore attribution or use the repository-admin route to
+update the file, recording the recovery reason in the pull request. The check
+becomes a merge requirement when the maintainer applies the updated ruleset;
+it does not change the review count for other PRs.
+
 Five files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
 that talks to GitHub (paging, what a rate limit means, and the check that the runner's token is
 only ever sent to an https root it was allowed to be sent to), `scripts/release_ci_gate.py` is the
@@ -526,7 +541,42 @@ Maintainers:
     sha256sum -c SHA256SUMS
   ```
 
-  The dry run skips signing. It does the same build and checksum verification
+  Both jobs build the desktop from the exact commit on Linux amd64.
+  The container has no external network, published ports or mounted data.
+  The probe checks the display, XFCE, noVNC and the VNC greeting using
+  the existing sandbox manager readiness window. The desktop CycloneDX
+  file lists installed Debian packages and records the image ID.
+  This smoke check cannot establish full host or arm64 support.
+
+  Only the gated job has `packages: write`. It checks the tag before
+  pushing to `ghcr.io/<owner>/<repo>-sandbox`, pulls the registry digest to
+  confirm the image ID, writes the pushed tag and digest into
+  `$GITHUB_STEP_SUMMARY`, and probes anonymous pull readability (emitting a
+  workflow warning if the package is still private). The signed checksums
+  cover both the desktop inventory and `sandbox-amd64.txt`. After verifying
+  the manifest and checksums above, pull the digest and pass it to the server
+  (without setting `TROUBADOUR_SANDBOX_IMAGE` or retagging, the server keeps
+  using the local `troubadour-sandbox:latest` image):
+
+  ```sh
+  docker pull "$(cat sandbox-amd64.txt)"
+  TROUBADOUR_SANDBOX_IMAGE="$(cat sandbox-amd64.txt)" scripts/run.sh
+  # Or retag as the default local image name:
+  # docker tag "$(cat sandbox-amd64.txt)" troubadour-sandbox:latest
+  ```
+
+  A failed release can leave an image in the registry; the exact tag and
+  digest appear in the job's step summary so an operator can remove an
+  abandoned version via GitHub Packages settings or `gh api -X DELETE
+  /users/<owner>/packages/container/<repo>-sandbox/versions/<version-id>`.
+  Never infer a release from an image tag. Check [package access and visibility](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+  before rollout. This job does not change package visibility. A package
+  already present but unlinked to the repository can refuse the upload; set
+  repository variable `TROUBADOUR_SKIP_DESKTOP_PUBLISH=true` to bypass
+  registry publication and still ship signed server artifacts while the
+  package link is fixed. The local source build remains available.
+
+  The dry run skips signing and registry access. It does the same build and checksum verification
   on any pull request that changes the release
   path (`.github/actions/release-build/action.yml`, the gate or the accepted-failures list), or
   when run by hand from the Actions tab, and keeps the files as a workflow artifact; it also
@@ -535,6 +585,12 @@ Maintainers:
   and extension rules, and that no two workflow files claim one required name, and that
   `.github/release-known-failures.json` is well-formed - and it
   publishes nothing and can write nothing.
+
+  The dry run then boots the verified archive twice with disposable storage
+  (`scripts/release_smoke.py`), checking packaged assets, sign-in, session
+  expiry and private-endpoint defaults; it also runs weekly on the default
+  branch. Its bounds are in `docs/generation-caps.md` and the regression
+  record is [docs/release-gate-regressions.md](docs/release-gate-regressions.md).
 
 ## Security
 
