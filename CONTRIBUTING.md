@@ -28,6 +28,12 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
 - **UI changes are looked at.** Run the page at 1280 px and 375 px, light and
   dark, and look at the result. Screenshots are never committed (`shots/` is
   ignored).
+- **Stylesheets take their values from `web/css/tokens.css`.** Outside that file
+  a color, radius, font size, padding, margin, gap or box-shadow is a `var(--…)`.
+  Snap a size to the nearest step; add a step to tokens.css only when the design
+  needs one. `scripts/check_css_tokens.py` (run by `tests/test_css_tokens.py`)
+  fails on a raw value; a line that truly needs one says why with
+  `/* token-exempt: <reason> */`.
 - **Files stay under 1000 lines**, tests included. Split along a real seam.
 - **No new dependency without a reason** stated in the pull request.
 - **Configuration comes from the environment** (`server/config.py`), never from
