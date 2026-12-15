@@ -310,7 +310,6 @@ fix bumps the patch.
   a new literal unless its line says `/* token-exempt: <reason> */`;
   `tests/test_css_tokens_ui.py` saves before and after screenshots (CI artifact
   `css-token-screenshots`). Patch.
-
 ### Installation
 - **Service commands (#152).** Use `scripts/host/troubadour` to check an existing
   system service, read its logs, start, stop or restart it, or run the
@@ -318,12 +317,10 @@ fix bumps the patch.
 - **Host diagnostics (#150, #152).** Check source setup prerequisites,
   Docker access and the intended loopback port before starting the server.
   Minor.
-
 ### Inline cards
 
 - **OpenUI framing (#175).** Report provisional closures on live text
   frames while preserving the original reply. Minor.
-
 ### Fixed
 - The main ruleset now requires one approving review (#372), so a
   release known-failures entry cannot reach main on convention alone.
@@ -517,7 +514,6 @@ fix bumps the patch.
   history.
 - **Desktop journey check.** Wait for the session label to reflect the
   selected project before reading it. Test only, no version bump.
-
 ### Contributor checks
 - **Pull request evidence (#182).** CI checks the issue links and evidence
   block on edits and pushes. The hook installer adds conventional subject
