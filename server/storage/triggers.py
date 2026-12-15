@@ -178,6 +178,7 @@ class TriggersMixin(ListenerMixin):
         # A source ID must be printable. A test can never consume its receipt.
         return self._enqueue_event(row, _digest("\0" + request_id), data, policy, external=False)
 
+    @_rolls_back
     def _enqueue_event(self, row, key, data, policy, *, external):
         user_id, trigger_id = row["user_id"], row["id"]
         body = _digest(data)
