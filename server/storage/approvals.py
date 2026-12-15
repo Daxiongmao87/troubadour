@@ -105,6 +105,8 @@ class ApprovalsMixin:
             self._conn.commit()
 
     def grant_check(self, user_id, tool):
+        if tool == "trigger.manage":
+            return False  # every new or edited automation needs its own approval
         row = self._conn.execute(
             "SELECT 1 FROM grants WHERE user_id = ? AND tool = ?",
             (user_id, tool)).fetchone()

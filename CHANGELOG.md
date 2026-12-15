@@ -437,6 +437,9 @@ fix bumps the patch.
   result. Regression suite: `tests/test_provenance.py` (new check
   `auto_frame_does_not_claim_ui_visibility`, red before the fix, and
   `published_frame_claims_ui_visibility` pinning the explicit case).
+- **Node screenshots (#135).** Ask before sharing a screen with the model
+  provider. Send the image as a vision input and keep only the frame metadata
+  in chat history. Minor.
 - **`.env.example` digest waits matched the source again:** it set
   `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
   `server/config.py` defaults both to 7200, so a server started from a copied
@@ -510,6 +513,11 @@ fix bumps the patch.
 - **Desktop journey check.** Wait for the session label to reflect the
   selected project before reading it. Test only, no version bump.
 
+### Contributor checks
+- **Pull request evidence (#182).** CI checks the issue links and evidence
+  block on edits and pushes. The hook installer adds conventional subject
+  checks for local commits. Minor.
+
 ### Documentation
 - CI now publishes suite counts and retry outcomes for the tested commit.
   The regression check rejects missing or mismatched results (#183).
@@ -533,6 +541,10 @@ fix bumps the patch.
 - **Event storage (#166).** The server can record and deduplicate scoped
   trigger deliveries across restarts. This adds storage only. No new
   network endpoint or background task is active.
+- **Local event tasks (#163).** With local delivery enabled, ask the agent
+  to register a task and approve it once. Sandbox scripts can submit a
+  JSON object with `troubadour trigger fire`. Each evaluation runs without
+  tools and can request a notification. Minor.
 
 ## [1.0.0] - 2026-12-02
 

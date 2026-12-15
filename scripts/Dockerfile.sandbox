@@ -15,6 +15,7 @@
 # the next build. No build is performed as part of development.
 
 FROM debian:bookworm-slim
+COPY --chmod=0755 troubadour /usr/local/bin/troubadour
 
 LABEL org.opencontainers.image.description="Troubadour virtual desktop sandbox"
 

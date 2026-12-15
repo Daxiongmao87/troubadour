@@ -119,7 +119,9 @@ public search engines (Bing, Yahoo and others) from this server's address.
   token stored hashed (`SHA-256`) in SQLite and persisted in the host OS
   credential store (`0600` fallback). Permissions default to least privilege
   (`sysinfo` only) and are enforced both server-side and node-side with audit
-  logging. Enabling **Unrestricted shell** on a remote node allows commands
+  logging. Sharing a node screenshot with the model provider requires
+  one-time permission in a live chat. Treat the screen as untrusted input.
+  A provider may retain images under its own terms. Enabling **Unrestricted shell** on a remote node allows commands
   that can bypass filesystem-level `allowed_paths` restrictions unless
   OS-enforced isolation is used.
 - **Dependencies:** `requirements.txt` pins the direct dependencies; run

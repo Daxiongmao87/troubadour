@@ -60,8 +60,20 @@ async def lifespan(app: FastAPI):
                               args=(stop,), name="tb-heartbeat",
                               daemon=True)
         ht.start()
-    yield
-    stop.set()
+    from .trigger_runtime import configured
+    engine.triggers = configured(engine)
+    runtime = engine.triggers
+    if runtime:
+        refresh = asyncio.create_task(runtime.reconcile())
+    try:
+        yield
+    finally:
+        stop.set()
+        if runtime:
+            refresh.cancel()
+            await asyncio.gather(refresh, return_exceptions=True)
+            await runtime.close()
+            engine.triggers = None
 
 
 def create_app() -> FastAPI:
