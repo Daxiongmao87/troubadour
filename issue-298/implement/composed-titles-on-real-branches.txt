@@ -1,0 +1,50 @@
+What scripts/pr_title.py composes from this repository's own merged branches, and the title
+the pull request actually merged under. The `(#PR)` suffix is added by the squash merge, so
+a composed title ending in `(#70)` merges as `... (#70) (#121)`, which is main's house style.
+Base branch: upstream/main (this repository's main).
+
+branch    work-o-tron/issue-296
+composed  fix(nodes): stop a timed-out command completely and say what became of it
+merged as (the branch is merged: nothing ahead)
+why       3 fix commit(s) decide the release type
+
+branch    fix/70-reply-notify
+composed  fix(notify): let a completed direct reply actually reach you
+merged as fix(notify): let a completed direct reply actually reach you (#70) (#121)
+why       3 fix commit(s) decide the release type
+
+branch    vesper/64-image-read
+composed  feat(agent): let the agent see sandbox image files via fs.read_image
+merged as feat(agent): let the agent see sandbox image files via fs.read_image (#64) (#120)
+why       2 feat and 2 fix commit(s): feat wins the tie because it sets the SemVer class
+
+branch    docs/changelog-wrapping
+composed  docs: rewrap historical release notes within the file size limit
+merged as (the branch is merged: nothing ahead)
+why       no fix or feat commit: docs is the most frequent type (1)
+
+branch    ci/pr-evidence
+composed  ci: check linked issues and structured PR evidence on every edit
+merged as (the branch is merged: nothing ahead)
+why       no fix or feat commit: ci is the most frequent type (2)
+
+branch    fix/node-migration
+composed  fix(nodes): refresh reported versions and explain manual migration
+merged as (the branch is merged: nothing ahead)
+why       1 fix commit(s) decide the release type
+
+branch    test/reconnect-jitter
+composed  test(ci): verify each reconnect delay within its jitter range
+merged as (the branch is merged: nothing ahead)
+why       no fix or feat commit: test is the most frequent type (2)
+
+branch    fix/gate-review
+composed  fix(release): wait out a rate limit, bound a run that never started, name the bound that fired
+merged as (the branch is merged: nothing ahead)
+why       17 fix commit(s) decide the release type
+
+branch    dependabot/pip/python-minor-and-patch-3311a89120
+composed  refused: nothing to title: HEAD is not ahead of upstream/main
+merged as (the branch is merged: nothing ahead)
+why       
+

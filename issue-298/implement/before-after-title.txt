@@ -1,0 +1,11 @@
+The pull request that started this (issue #297, for issue #296), replayed.
+
+TITLE AS IT WAS OPENED   node.exec ignores the timeout you pass: any remote command over ~30s always fails
+conventional title       FAILS - no release type found (the title must read `type: summary` or `type(scope): summary`, with a space after the colon)
+  which is the action's error: `No release type found in pull request title "...". Add a prefix to indicate what kind
+  of release this pull request corresponds to.'  (issue #298 quotes run 49406085849)
+
+COMPOSED FROM THE BRANCH fix(nodes): stop a timed-out command completely and say what became of it (#296)
+conventional title       PASSES - 3 fix commit(s) decide the release type
+
+on main after the squash merge it reads: fix(nodes): stop a timed-out command completely and say what became of it (#296) (#122)

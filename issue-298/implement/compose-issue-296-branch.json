@@ -1,0 +1,14 @@
+{
+  "title": "fix(nodes): stop a timed-out command completely and say what became of it",
+  "type": "fix",
+  "scope": "nodes",
+  "summary": "stop a timed-out command completely and say what became of it",
+  "issue": null,
+  "source": "commit subject 'stop a timed-out command completely and say what became of i'",
+  "parses": true,
+  "reasons": [
+    "8 commit(s) and 9 file(s) on upstream/main...HEAD",
+    "3 fix commit(s) decide the release type",
+    "type and scope from the commit 'stop a timed-out command completely and say what became of i'"
+  ]
+}

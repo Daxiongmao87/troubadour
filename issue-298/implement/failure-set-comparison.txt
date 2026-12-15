@@ -1,0 +1,11 @@
+Same VM, same virtual environment: main checked out in /tmp/mainbase, the branch in the
+worktree, both run with `python3 tests/run_all.py --fast`; FAIL names compared the way
+scripts/ci_gate.py compares them.
+
+suites only on the branch : ['test_pr_title.py'] (the new suite: 51 PASS, 0 FAIL)
+suites only on main       : []
+FAIL names the branch adds: none
+FAIL names main has that the branch does not: none
+failing suites            : main 11 | branch 11 -- the same 11 suites, all needing a real sandbox container this VM does not have
+totals                    : main 116 suites / 2263 pass / 76 fail | branch 117 suites /
+                            2314 pass / 76 fail (the +51 passes are the new suite)

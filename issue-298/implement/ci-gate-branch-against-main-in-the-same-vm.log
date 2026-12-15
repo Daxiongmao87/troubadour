@@ -1,0 +1,142 @@
+No new failures. What this run saw, in baseline form:
+{
+ "suites": {
+  "e2e.py": {
+   "failed": [
+    "(exited non-zero)",
+    "approval_request raised",
+    "assistant finished after approval",
+    "assistant_message",
+    "goal persisted",
+    "tool_call shell",
+    "tool_result ok w/ hi"
+   ],
+   "min_pass": 7
+  },
+  "test_attach_tool_server.py": {
+   "failed": [
+    "(exited non-zero)",
+    "assistant_message carries attachment row",
+    "attached bytes match sandbox file",
+    "dead sandbox attach errors with container message",
+    "escape hatch",
+    "message.attach tool_result ok",
+    "missing file -> tool error naming the file",
+    "over-cap attach rejected naming the cap",
+    "row stored with direction assistant",
+    "tool output names the attachment id"
+   ],
+   "min_pass": 4
+  },
+  "test_blank_completion.py": {
+   "failed": [
+    "(exited non-zero)",
+    "always_error_names_finish_reason The sandbox could not start",
+    "always_named_error The sandbox could not start",
+    "always_retry_capped",
+    "control_plain_no_error_status",
+    "control_plain_one_message",
+    "once_message_not_empty None",
+    "once_one_message 0",
+    "once_two_upstream_calls",
+    "pseudo_always_model_text_stored",
+    "pseudo_always_named_error The sandbox could not start",
+    "pseudo_always_retry_capped",
+    "pseudo_note_reaches_next_turn",
+    "pseudo_once_agent_answers",
+    "pseudo_once_model_text_stored none",
+    "pseudo_once_named_kept_row",
+    "pseudo_once_not_an_error",
+    "pseudo_once_resend_differs",
+    "pseudo_once_two_upstream_calls",
+    "stream_error_names_length The sandbox could not start",
+    "stream_two_upstream_calls"
+   ],
+   "min_pass": 5
+  },
+  "test_feed_signal.py": {
+   "failed": [
+    "(exited non-zero)",
+    "control",
+    "routine cron does not post unrequested digest rows"
+   ],
+   "min_pass": 31
+  },
+  "test_lifecycle.py": {
+   "failed": [
+    "(exited non-zero)",
+    "B control",
+    "C reset",
+    "C restart",
+    "C restart -> 200 with status 500",
+    "E warm start"
+   ],
+   "min_pass": 40
+  },
+  "test_persona.py": {
+   "failed": [
+    "(exited non-zero)",
+    "greeting produced an assistant reply"
+   ],
+   "min_pass": 35
+  },
+  "test_proactive.py": {
+   "failed": [
+    "(exited non-zero)",
+    "cron run finished in the internal Scheduled tasks channel",
+    "cron-completion stays quiet in internal channel",
+    "nightly fires"
+   ],
+   "min_pass": 38
+  },
+  "test_signed_tag_verification.py": {
+   "failed": [
+    "(exited non-zero)"
+   ],
+   "min_pass": 0
+  },
+  "test_thinking.py": {
+   "failed": [
+    "(exited non-zero)",
+    "control",
+    "non-stream",
+    "reload",
+    "stream"
+   ],
+   "min_pass": 5
+  },
+  "test_uploads_server.py": {
+   "failed": [
+    "(exited non-zero)",
+    "bogus attachment id -> stored error",
+    "queued event carries attachment ids"
+   ],
+   "min_pass": 10
+  },
+  "test_vault.py": {
+   "failed": [
+    "(exited non-zero)",
+    "assistant completed the turn",
+    "revoked secret exec refused none",
+    "secret never on the exec argv",
+    "secret.exec reached the sandbox once 0->0",
+    "tool result masked, value absent",
+    "tool_call secret.exec fired"
+   ],
+   "min_pass": 30
+  },
+  "test_vision_payload_server.py": {
+   "failed": [
+    "(exited non-zero)",
+    "auto+always-400",
+    "auto+reject",
+    "big image downscaled",
+    "pdf never becomes an image part",
+    "vision off",
+    "vision on"
+   ],
+   "min_pass": 5
+  }
+ },
+ "bandit": {}
+}

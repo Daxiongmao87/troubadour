@@ -1,0 +1,8 @@
+$ gitleaks git --config .gitleaks.toml --log-opts='--no-merges --first-parent main..HEAD'   (the secrets check)
+7:53AM INF 1 commits scanned.
+7:53AM INF scanned ~60854 bytes (60.85 KB) in 364ms
+7:53AM INF no leaks found
+
+$ gitleaks dir . --config .gitleaks.toml   (the whole tree, for good measure)
+7:53AM INF scanned ~7007877 bytes (7.01 MB) in 549ms
+7:53AM INF no leaks found

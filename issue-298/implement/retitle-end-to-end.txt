@@ -1,0 +1,16 @@
+1) what the opener composes for the branch of issue #296 (the PR that was red):
+    fix(nodes): stop a timed-out command completely and say what became of it (#296) 
+
+2) the retitle step, on the already-open pull request #122:
+    $ python3 scripts/pr_title.py --set 122 --slug Daxiongmao87/troubadour --no-gh
+    exit 0; stdout 'fix(nodes): stop a timed-out command completely and say what became of it (#296)'
+    stderr "pr_title: pull request Daxiongmao87/troubadour#122 is titled 'fix(nodes): stop a timed-out command completely and say what became of it (#296)'"
+    the request that left the machine: PATCH /repos/Daxiongmao87/troubadour/pulls/122
+    body   {"title": "fix(nodes): stop a timed-out command completely and say what became of it (#296)"}
+    auth   Bearer ghp_example_... (length 42), api-version None
+    the token appears in neither stdout nor stderr: True
+
+3) the same step when the token cannot write (a GitHub App without pull-requests:write):
+    exit 1 (the step fails, instead of the pull request staying red with a republished description)
+    stderr pr_title: GitHub refused the title (HTTP 403): {"number": 122, "title": ""}
+    token leaked: False

@@ -1,0 +1,13 @@
+python3 tests/run_all.py --fast /tmp/fastout2   (this branch, commit abdfdeb)
+base server on 21000 logs in /tmp/fastout2
+DONE suites=117 pass=2314 fail=76 skip=3 nonzero_rc=12
+test_acceptance_ledger.py                  rc=0 pass=26 fail=0 skip=0 1s
+test_ci_gate.py                            rc=0 pass=14 fail=0 skip=0 0s
+test_docs_gate.py                          rc=0 pass=102 fail=0 skip=0 5s
+test_file_sizes.py                         rc=0 pass=1 fail=0 skip=0 0s
+test_pr_title.py                           rc=0 pass=51 fail=0 skip=0 13s
+test_release_workflow.py                   rc=0 pass=10 fail=0 skip=0 0s
+
+python3 tests/run_all.py --fast /tmp/mainout   (main f3f2be3 cloned to /tmp/mainbase, same VM, same venv, same stub docker)
+base server on 21000 logs in /tmp/mainout
+DONE suites=116 pass=2263 fail=76 skip=3 nonzero_rc=12

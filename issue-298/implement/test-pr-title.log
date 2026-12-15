@@ -1,0 +1,52 @@
+PASS the release types are read from the check's own workflow ['feat', 'fix', 'docs', 'refactor', 'test', 'chore', 'ci', 'perf', 'security']
+PASS the issue's story is what the check fails: no release type no release type found (the title must read `type: summary` or `type(scope): summary`, with a space after the colon)
+PASS a bare type with no subject fails 
+PASS an unknown release type fails with the list named 
+PASS the house title parses 
+PASS the type, scope and summary come from the branch's own commits feat(cards): secret_input capture card that vaults without entering the event log (#55)
+PASS a feat and a fix tie goes to feat, because the capability sets the class ['4 commit(s) and 2 file(s) on main...HEAD', '1 feat and 1 fix commit(s): feat wins the tie because it sets the SemVer class', "type and scope from the commit 'secret_input capture card that vaults without entering the e
+PASS 'wip' and a review follow-up are never the source of the title feat(cards): secret_input capture card that vaults without entering the event log (#55)
+PASS the dominant fix/feat type wins, not the first commit feat(cards): a card gallery that shows card 2 (#101)
+PASS conventional test commits still title a test change test(identity): fake store resolves only the chats the test made (#125)
+PASS the commit's own scope beats anything derived from the paths fix(notify): the completed reply reaches you (#70)
+PASS the one conventional commit among the noise is the source fix(nodes): poll keeps its place when the endpoint is down (#199)
+PASS documentation-only change is a docs title docs: expand the broker spike with the OpenShell evaluation
+PASS tests-only change is a test title, and never test(tests) test: fake store resolves only the chats the test made (#125)
+PASS workflow-only change is a ci title, and never ci(ci) ci: add a dry run that builds and verifies without publishing
+PASS a dependency-only change is a chore title chore(deps): bump fastapi to the release that fixes the header leak
+PASS a new product file is a feat title feat: let the agent see sandbox image files
+PASS a change to existing product code is a fix title fix: the reply dial rings once per reply
+PASS the scope is learned from the titles this repository has already used fix(notify): the completed reply never reaches the phone (#70)
+PASS a directory whose name is the scope gives the scope fix(nodes): the agent keeps its place when a node drops (#84)
+PASS no scope is invented where the repository has no name for the area fix: the reply and the poll agree on one clock
+PASS a change that splits between two known areas takes no scope fix: the dial and the card agree
+PASS the story title is not the title (issue #297) fix(nodes): node.exec ignores the timeout you pass: any remote command over ~30s always fails (#296)
+PASS it becomes the summary, with a release type and the issue named fix(nodes): node.exec ignores the timeout you pass: any remote command over ~30s always fails (#296)
+PASS a branch's own prose wins over the issue's words fix(nodes): make the exec call honour the timeout you pass (#296)
+PASS a branch with nothing to say is refused, not titled from the issue cannot compose a title: no commit on this branch describes the change (saw: 'wip') and no issue title was given with --issue-title
+PASS a branch with no commits is a refusal, not an empty title nothing to title: HEAD is not ahead of main
+PASS the (#issue) reference is added once, and the squash title reads right fix(notify): let a completed direct reply actually reach you (#70)
+PASS a reference inside the sentence is not the issue suffix fix(cards): the card that follows #101 lands (#105)
+PASS --issue names the issue when the branch cannot fix(cards): the card opens once (#137)
+PASS an all-caps first word keeps its case; a sentence loses its capital ci: CI must not swallow the allowlist proof
+PASS a sentence-cased subject is lower-cased the way main writes it fix: the reply dial rings once
+PASS all 14 titles composed here parse under the check []
+PASS the last 20 non-merge titles on main parse under the same grammar []
+PASS --set patches exactly the pull request asked for [0, [{'path': '/repos/octo/troubadour/pulls/298', 'body': '{"title": "fix: the dial rings for a reply that is already read (#70)"}', 'auth': 'Bearer ghp_realtoken-looking-string', 'api': '2022-11-28'}]]
+PASS the retitle sends the composed title, the bearer token and the API version [{'path': '/repos/octo/troubadour/pulls/298', 'body': '{"title": "fix: the dial rings for a reply that is already read (#70)"}', 'auth': 'Bearer ghp_realtoken-looking-string', 'api': '2022-11-28'}]
+PASS the token never reaches the output fix: the dial rings for a reply that is already read (#70) | pr_title: pull request octo/troubadour#298 is titled 'fix: the dial rings for a reply that is already read (#70)' | 
+PASS a refused retitle fails the step instead of leaving the story title (issue #297) pr_title: GitHub refused the title (HTTP 403): {"message": "Resource not accessible by integration"} | 
+PASS a refusal still does not print the token pr_title: GitHub refused the title (HTTP 403): {"message": "Resource not accessible by integration"} | 
+PASS a title the pull request did not take is reported, not assumed pr_title: the pull request still reads 'node.exec ignores the timeout you pass: any remote command over ~30s always fails', not 'fix: the dial rings for a reply that is already read (#70)' | 
+PASS no token to retitle with is bad input, said at once [2, 'pr_title: no token to retitle with: set GH_TOKEN or GITHUB_TOKEN (or install gh and let it use its own login)\n']
+PASS an API base that is not http(s) is refused before anything is sent [2, "pr_title: the API base must be an http(s) URL, GITHUB_API_URL is 'file:///tmp'\n"]
+PASS with no owner/repo to retitle the step fails rather than guessing one [2, 'pr_title: no owner/repo to retitle (pass --slug owner/repo, or set GITHUB_REPOSITORY on a runner)\n']
+PASS gh patches the same endpoint with the composed title ['api', '--method', 'PATCH', 'repos/octo/troubadour/pulls/298', '-f', 'title=fix: the dial rings for a reply that is already read (#70)']
+PASS gh is called with the token in the environment, never in the arguments ['api', '--method', 'PATCH', 'repos/octo/troubadour/pulls/298', '-f', 'title=fix: the dial rings for a reply that is already read (#70)']
+PASS a gh that fails fails the step, with gh's own reason pr_title: gh api could not set the title: gh: could not authenticate | 
+PASS the plain run prints the title and nothing else fix: the dial rings for a reply that is already read (#70) | 
+PASS --json explains every part of the title it composed { |   "title": "fix: the dial rings for a reply that is already read (#70)", |   "type": "fix", |   "scope": "", |   "summary": "the dial rings for a reply that is already read", |   "issue": 70, |   "source": "commit su
+PASS a refusal is exit 1 with the reason on stderr, and no title on stdout [1, "pr_title: cannot compose a title: no commit on this branch describes the change (saw: 'wip') and no issue title was given with --issue-title\n"]
+PASS a directory that is not a repository is exit 2 [2, 'pr_title: /tmp/pr-title-k7p86go7/nowhere is not a git repository\n']
+PASS a base branch that does not exist is exit 2 and names --base [2, "pr_title: base branch 'no-such-branch' does not exist in this repository; pass one with --base (or leave it empty to use $GITHUB_BASE_REF or main)\n"]
+TOTAL 51 FAIL 0

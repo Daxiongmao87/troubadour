@@ -1,0 +1,28 @@
+$ ruff check --select E9,F server agentcore sandboxctl scripts tests
+All checks passed!
+
+$ python3 -m compileall -q scripts/pr_title.py tests/test_pr_title.py
+(no output: compiled)
+
+$ bandit -r server agentcore sandboxctl scripts -ll   (the project's static-analysis command)
+	Total issues (by severity):
+		Undefined: 0
+		Low: 71
+		Medium: 0
+		High: 0
+	Total issues (by confidence):
+		Undefined: 0
+		Low: 0
+		Medium: 3
+		High: 68
+Files skipped (0):
+$ bandit -r scripts/pr_title.py -ll
+Test results:
+	No issues identified.
+
+Code scanned:
+	Total lines of code: 463
+	Total lines skipped (#nosec): 0
+	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 1
+
+Run metrics:

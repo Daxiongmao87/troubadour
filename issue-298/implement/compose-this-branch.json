@@ -1,0 +1,15 @@
+{
+  "title": "ci(pr): compose the conventional title where the pull request is created (#298)",
+  "type": "ci",
+  "scope": "pr",
+  "summary": "compose the conventional title where the pull request is created",
+  "issue": 298,
+  "source": "commit subject 'compose the conventional title where the pull request is cre'",
+  "parses": true,
+  "reasons": [
+    "1 commit(s) and 6 file(s) on main...HEAD",
+    "no fix or feat commit: ci is the most frequent type (1)",
+    "type and scope from the commit 'compose the conventional title where the pull request is cre'",
+    "issue 298 read from branch 'work-o-tron/issue-298'"
+  ]
+}

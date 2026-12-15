@@ -1,0 +1,1 @@
+ci(pr): compose the conventional title where the pull request is created (#298)
