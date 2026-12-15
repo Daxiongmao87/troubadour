@@ -12,7 +12,7 @@ import re
 import shlex
 import time
 
-from . import account_settings, builtin_docs, cards, desktop, exec_env, project_tools, web_tools
+from . import account_settings, builtin_docs, cards, chat_images, desktop, exec_env, project_tools, web_tools
 from .web_tools import SCHEMAS as _WEB_SCHEMAS
 from . import skills as skills_mod
 try:
@@ -75,6 +75,9 @@ _CHAT_SCHEMAS = [
 ]
 
 TOOL_SCHEMAS = [
+    _fn("chat.attachments", "List files posted in this chat. in_window means the model has the image now.", {}, []),
+    _fn("chat.show_attachment", "Reopen a picture by id from chat.attachments for vision this turn. Replaces the previous frame.",
+        {"id": _I}, ["id"]),
     _fn("fs.list", "List files at path (default workspace root).",
         {"path": _P}),
     _fn("fs.read", "Read a text file.", {"path": _P}, ["path"]),
@@ -474,6 +477,7 @@ TOOL_CLASS = {
     "audio.inspect": "read", "audio.transcribe": "write",
     "fs.list": "read", "fs.read": "read", "fs.read_image": "read",
     "shell.readonly": "read",
+    "chat.attachments": "read", "chat.show_attachment": "read",
     "chat.list": "read", "chat.read": "read",
     "chat.recall": "read", "chat.read_at": "read",
     "desktop.screenshot": "read", "desktop.cursor": "read",
@@ -793,6 +797,8 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         ok, row = publish_file(user_id, sandbox, store, cfg, chat_id,
                                a["path"], a.get("title"))
         return (True, json.dumps(row)) if ok else (False, row)
+    if name in ("chat.attachments", "chat.show_attachment"):
+        return chat_images.execute(store, user_id, chat_id, name, a, cfg)
     if name in _CHAT_TOOLS:
         if not cfg.get("cross_chat_reads", 1):
             return False, "chat reads are off (Settings -> Agent)"

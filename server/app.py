@@ -15,7 +15,9 @@ from .android import router as android_router
 from .audio_routes import router as audio_router
 from .card_routes import router as card_router
 from .desktop import api_router as desktop_api_router, proxy_ws, router as desktop_router
+from .feed_routes import router as feed_router
 from .file_preview import router as files_router
+from .node_releases import router as node_release_router
 from .node_routes import router as node_router, ws_node
 from .project_routes import router as project_router
 from .routes import router
@@ -70,6 +72,7 @@ def create_app() -> FastAPI:
     app.include_router(account_router)
     app.include_router(access_router)
     app.include_router(router)
+    app.include_router(feed_router)
     app.include_router(files_router)
     app.include_router(project_router)
     app.include_router(desktop_api_router)
@@ -78,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(audio_router)
     app.include_router(card_router)
     app.include_router(node_router)
+    app.include_router(node_release_router)
     app.include_router(update_router)
 
     @app.websocket("/ws/chat/{chat_id}")

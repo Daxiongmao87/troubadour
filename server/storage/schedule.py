@@ -31,9 +31,6 @@ class ScheduleMixin:
             new_next = self._next_run(cron)
         if active is not None:
             sets.append("active = ?"); vals.append(1 if active else 0)
-            if active:
-                # gh #12: turning a task back on is a fresh start
-                sets.append("failures = 0")
             if active and new_next is None:
                 # re-enable must not replay the missed backlog: an inactive
                 # cron's next_run was never advanced (#39 skip-advance rule)
@@ -47,6 +44,15 @@ class ScheduleMixin:
             sets.append("next_run = ?"); vals.append(new_next)
         if not sets:
             return
+        sets.extend(["revision = revision + 1", "recovery = NULL", "recovery_run = NULL"])
+        if active or prompt is not None or cron is not None:
+            sets.extend(["failures = 0", "last_status = NULL"])
+            if new_next is None:
+                old = self._conn.execute("SELECT cron FROM crons WHERE user_id=? AND id=?",
+                                         (user_id, cron_id)).fetchone()
+                if old:
+                    sets.append("next_run = ?")
+                    vals.append(self._next_run(old["cron"]))
         with self._lock:
             cur = self._conn.execute(
                 f"UPDATE crons SET {', '.join(sets)} "  # SET fragments are literals built above; values are bound  # nosec B608
@@ -100,7 +106,7 @@ class ScheduleMixin:
     def cron_list(self, user_id):
         rows = self._conn.execute(
             "SELECT id, prompt, cron, next_run, expires, created_at, "
-            "active, failures, last_status, once FROM crons WHERE user_id = ? "
+            "active, failures, last_status, once, revision, recovery, recovery_run FROM crons WHERE user_id = ? "
             "ORDER BY next_run",
             (user_id,)).fetchall()
         return [dict(r) for r in rows]
@@ -123,9 +129,9 @@ class ScheduleMixin:
     def crons_due(self, now=None):
         now = now or time.time()
         rows = self._conn.execute(
-            "SELECT id, user_id, prompt, cron, next_run, expires, once "
+            "SELECT id, user_id, prompt, cron, next_run, expires, once, revision, recovery, recovery_run "
             "FROM crons WHERE next_run <= ? AND active = 1 AND "
-            "(expires IS NULL OR expires > ?)",
+            "(expires IS NULL OR expires > ?) ORDER BY next_run, id",
             (now, now)).fetchall()
         return [dict(r) for r in rows]
 
@@ -139,6 +145,81 @@ class ScheduleMixin:
                 "UPDATE crons SET next_run = ? WHERE id = ?",
                 (self._next_run(spec), cron_id))
             self._conn.commit()
+
+    @_rolls_back
+    def cron_claim(self, user_id, cron, trigger):
+        """Claim the shared scheduled-task channel before starting any turn."""
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO cron_runs (cron_id,user_id,triggered_by,started_at,status) "
+                "SELECT id,user_id,?,?,'running' FROM crons "
+                "WHERE id=? AND user_id=? AND revision=? AND recovery IS ? "
+                "AND ((active=1 AND (expires IS NULL OR expires > ?)) OR ?='manual') "
+                "AND NOT EXISTS (SELECT 1 FROM cron_runs WHERE user_id=? AND status='running')",
+                (trigger, self._now(), cron["id"], user_id, cron["revision"],
+                 cron.get("recovery"), time.time(), trigger, user_id))
+            if cur.rowcount and trigger == "scheduler":
+                self._conn.execute(
+                    "UPDATE crons SET next_run=?,active=CASE WHEN once THEN 0 ELSE active END WHERE id=?",
+                    (self._next_run(cron["cron"]), cron["id"]))
+            self._conn.commit()
+            return cur.lastrowid if cur.rowcount else None
+
+    @_rolls_back
+    def cron_complete(self, cron, run_id, status, tick, unsafe=False):
+        """Close history and replace the pending retry atomically (#108).
+
+        A task owns one due timestamp. During recovery it names the next
+        background attempt instead of a regular occurrence. An edit cancels
+        that attempt and invalidates the previous watcher.
+        """
+        with self._lock:
+            now = time.time()
+            run = self._conn.execute(
+                "UPDATE cron_runs SET status=?, finished_at=? "
+                "WHERE id=? AND cron_id=? AND status='running' RETURNING triggered_by",
+                (status, int(now), run_id, cron["id"])).fetchone()
+            row = self._conn.execute(
+                "SELECT * FROM crons WHERE id=? AND revision=?",
+                (cron["id"], cron["revision"])).fetchone()
+            if not run or not row:
+                self._conn.commit()
+                return None
+            attempts = row["failures"]
+            active, due = row["active"], row["next_run"]
+            phase, previous_run = row["recovery"], row["recovery_run"]
+            message = None
+            if status in ("ok", "silent"):
+                if phase:
+                    due = self._next_run(row["cron"])
+                attempts, phase, previous_run = 0, None, None
+            elif status == "unreachable":
+                if phase:
+                    due = now + tick * (2 if phase == "recovery" else 1)
+            else:
+                attempts += 1
+                if status == "misconfigured":
+                    if row["last_status"] != status:
+                        message = "No model is configured. Set the model in Settings."
+                    if phase:
+                        due = self._next_run(row["cron"])
+                    phase, previous_run = None, None
+                elif unsafe or phase == "recovery" or row["once"] or not active:
+                    active, phase, previous_run = 0, None, None
+                    reason = ("A tool or approval may already have taken effect. No replay was attempted."
+                              if unsafe else "The verification run failed." if run[0] == "recovery"
+                              else "The run failed and cannot be repeated automatically.")
+                    message = reason + " Inspect the run in Settings before restarting the task."
+                else:
+                    phase = "recovery" if phase == "retry" else "retry"
+                    previous_run = run_id
+                    due = now + tick * (2 if phase == "recovery" else 1)
+            self._conn.execute(
+                "UPDATE crons SET last_status=?, failures=?, active=?, next_run=?, "
+                "recovery=?, recovery_run=?, revision=revision+1 WHERE id=?",
+                (status, attempts, active, due, phase, previous_run, cron["id"]))
+            self._conn.commit()
+            return message
 
     @_rolls_back
     def cron_run_start(self, cron_id, user_id, triggered_by="scheduler"):
@@ -167,7 +248,7 @@ class ScheduleMixin:
             return cur.rowcount > 0
 
     @_rolls_back
-    def cron_runs_close_orphans(self):
+    def cron_runs_close_orphans(self, interrupted=None):
         """gh #90: close run rows whose watcher died with the old process.
 
         A watcher is a daemon thread, so a run opened before a restart
@@ -178,39 +259,25 @@ class ScheduleMixin:
         were closed.
         """
         with self._lock:
+            stopped = self._conn.execute(
+                "UPDATE crons SET active=0, recovery=NULL, recovery_run=NULL, "
+                "last_status='interrupted', revision=revision+1 "
+                "WHERE recovery IS NOT NULL AND id IN "
+                "(SELECT cron_id FROM cron_runs WHERE status='running') RETURNING user_id, id"
+            ).fetchall()
+            if interrupted is not None:
+                interrupted.extend(stopped)
             cur = self._conn.execute(
                 "UPDATE cron_runs SET status = 'interrupted', finished_at = ? "
                 "WHERE status = 'running'", (self._now(),))
             self._conn.commit()
             return cur.rowcount
 
-    @_rolls_back
-    def cron_outcome(self, cron_id, status):
-        """gh #12: record how a run ended and return what that means.
-
-        ok/silent reset the failure count. error/misconfigured add one.
-        'unreachable' (the model endpoint is down, not the task) leaves
-        the count as it was. The task keeps its own schedule either way:
-        a failing task is reported, never slowed down or turned off.
-        Returns {"failures", "previous"} (previous: the last status
-        before this one), or None when the cron is gone."""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT failures, last_status FROM crons WHERE id = ?",
-                (cron_id,)).fetchone()
-            if row is None:
-                return None
-            if status in ("ok", "silent"):
-                fails = 0
-            elif status == "unreachable":
-                fails = int(row["failures"] or 0)
-            else:
-                fails = int(row["failures"] or 0) + 1
-            self._conn.execute(
-                "UPDATE crons SET failures = ?, last_status = ? WHERE id = ?",
-                (fails, status, cron_id))
-            self._conn.commit()
-            return {"failures": fails, "previous": row["last_status"]}
+    def cron_recovery_source(self, uid, cron):
+        return self._conn.execute(
+            "SELECT id, started_at, finished_at, status FROM cron_runs "
+            "WHERE user_id=? AND cron_id=? AND id=? AND status='error'",
+            (uid, cron["id"], cron["recovery_run"])).fetchone()
 
     def cron_runs(self, user_id, cron_id, limit=20):
         """Run history for one cron, newest first (gh #69)."""

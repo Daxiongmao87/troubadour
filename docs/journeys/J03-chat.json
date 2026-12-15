@@ -84,7 +84,7 @@
    "from": "J03-V02",
    "to": "J03-V03",
    "trigger": "agent starts replying",
-   "expected_before_capture": "live bubble grows; composer button becomes Stop",
+   "expected_before_capture": "live bubble grows; composer button becomes Stop; inline OpenUI preview suffixes stay in transient frames and clear on completion",
    "oracle": [
     "structural"
    ],
@@ -210,8 +210,8 @@
    "id": "J03-E11",
    "from": "J03-V02",
    "to": "J03-V08",
-   "trigger": "pick a file",
-   "expected_before_capture": "chip with name and remove control; upload errors toast the server message",
+   "trigger": "pick a file or record audio, stop, listen and send with or without a draft",
+   "expected_before_capture": "files have removable chips. Live waveform and timer become local playback with delete and re-record. Audio uploads only on Send. A failed upload keeps the draft for retry.",
    "oracle": [
     "structural",
     "pixel"
@@ -340,7 +340,7 @@
    "from": "J03-V03",
    "to": "J03-V06",
    "trigger": "queue a follow-up message during a running turn, cancel one queued item, then press Stop on the active reply",
-   "expected_before_capture": "queued row appears with Cancel/Send now controls; cancelled row vanishes cleanly; Stop preserves partial streamed text and settles the composer back to Send",
+   "expected_before_capture": "queued row appears with Cancel/Send now controls; cancelled row vanishes cleanly; Stop preserves partial streamed text and settles the composer back to Send even when an older chat list arrives late",
    "oracle": [
     "structural",
     "pixel"
@@ -368,7 +368,7 @@
    "from": "J03-V08",
    "to": "J03-V08",
    "trigger": "open file preview/download for an owned upload, a missing attachment ID, and a second account's attachment ID",
-   "expected_before_capture": "owned file previews and downloads cleanly; missing and foreign attachment IDs both return 404 without leaking cross-account bytes or metadata",
+   "expected_before_capture": "owned file previews and downloads cleanly; missing and foreign attachment IDs and foreign upload targets return 404 without leaking cross-account bytes or metadata, and rejected media leave no attachment or original",
    "oracle": [
     "structural",
     "pixel"
@@ -394,11 +394,38 @@
    ]
   },
   {
+   "id": "J03-E25",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "ask about a picture from an earlier turn outside the vision window",
+   "expected_before_capture": "the agent lists posted attachments and reopens the matching picture without a new upload; the answer matches its pixels or a status explains why the picture could not be read",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
    "id": "J03-E24",
    "from": "J03-V09",
    "to": "J03-V09",
    "trigger": "render a reply and a card whose http(s) links contain workspace-looking paths (bare, Markdown destination with a query, fragment) while the sandbox holds that same local file, next to one genuine workspace path; click the external link, then the genuine file card",
    "expected_before_capture": "no file probe or thumbnail comes from a URL; only the genuine file gets a card; the link opens in a new browsing context with no file preview and the chat stays put; the genuine card still opens the in-app preview",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J03-E26",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "stream prose between tool calls, refresh during the turn and copy the completed reply",
+   "expected_before_capture": "each segment appears once above its tool group, groups expand by keyboard, and final Copy includes the prose in order without tool output",
    "oracle": [
     "structural",
     "pixel"

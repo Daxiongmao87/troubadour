@@ -31,13 +31,14 @@ FAKE_WS = """
   window.__ws = { attempts: [], mode: 'real', code: 1006, dead: null };
   window.WebSocket = function (url, p) {
     const id = Number((url.match(/\\/ws\\/chat\\/(\\d+)/) || [])[1]);
-    window.__ws.attempts.push({ url, id, t: Date.now() });
+    const attempt = { url, id, t: Date.now() };
+    window.__ws.attempts.push(attempt);
     const w = window.__ws;
     const refuse = w.mode === 'fail' || (w.mode === 'chat' && id === w.dead);
     if (!refuse) return new Real(url, p);
     const f = { readyState: 0, close() {}, send() {}, onopen: null,
                 onclose: null, onmessage: null };
-    setTimeout(() => { f.readyState = 3;
+    setTimeout(() => { f.readyState = 3; attempt.closed = Date.now();
       if (f.onclose) f.onclose({ code: w.mode === 'chat' ? 4404 : w.code }); }, 0);
     return f; };
   window.WebSocket.prototype = Real.prototype; })();
@@ -105,8 +106,24 @@ def open_chat(ctx, pg, title):
     pg.wait_for_selector(".sidebar", state="attached", timeout=10000)
     if ctx.vp == "m":
         pg.click(".hamburger")
-    pg.click(f".thread__title:text-is('{title}')")
-    pg.wait_for_timeout(600)
+    already = pg.evaluate(
+        "(t) => { const c = (state.chats || []).find((x) => x.title === t);"
+        " return !!(c && state.view === 'chat' && state.chatId === c.id); }",
+        title,
+    )
+    if already:
+        pg.click(f".thread__title:text-is('{title}')")
+    else:
+        with pg.expect_response(
+                lambda r: "/api/chats/" in r.url and "/events" in r.url and r.ok):
+            pg.click(f".thread__title:text-is('{title}')")
+    pg.wait_for_function(
+        """(t) => {
+            const c = (state.chats || []).find((x) => x.title === t);
+            return !!(c && state.chatId === c.id && !filling && document.querySelector('.chat__inner'));
+        }""",
+        arg=title,
+    )
 
 
 def idle(ctx, secs=60):
@@ -252,8 +269,11 @@ def j01_e11(ctx):
 @edge("J01-E12", vps=("m",))
 def j01_e12(ctx):
     pg = ctx.page(signed_in=False)
+    # DOMContentLoaded can precede the signed-out account response.
+    email = pg.locator("#auth-email")
+    email.wait_for(state="visible")
     sw = pg.evaluate("document.documentElement.scrollWidth")
-    h = pg.evaluate("document.getElementById('auth-email').getBoundingClientRect().height")
+    h = email.evaluate("field => field.getBoundingClientRect().height")
     ctx.shot(pg)
     return sw <= 375 and h >= 44, f"scrollWidth={sw} input h={h:.0f}"
 
@@ -282,10 +302,18 @@ def j02_e01(ctx):
     pg.wait_for_selector(".sidebar")
     pg.clock.run_for(40000)
     at = attempts(pg)
-    gaps = [at[i + 1]["t"] - at[i]["t"] for i in range(len(at) - 1)]
+    # Time the wait from the simulated close, excluding the fake socket's
+    # own timer. Five waits always fit in 40 s even at +20% (36 s).
+    # Six never fit even at -20% (48 s). Independent jitter means the
+    # ratio of the first two waits can be as low as 1600/1200.
+    gaps = [b["t"] - a["closed"] for a, b in zip(at, at[1:])]
+    ladder = (1000, 2000, 4000, 8000, 15000)
+    timing = len(gaps) == len(ladder) and all(
+        0.8 * base <= gap <= 1.2 * base for gap, base in zip(gaps, ladder)
+    )
     ctx.shot(pg)
     banner = pg.text_content("#conn-banner") or ""
-    return (len(at) <= 7 and gaps[1] > 1.4 * gaps[0] and "reconnecting" in banner), f"{len(at)} attempts gaps={[round(x) for x in gaps]}"
+    return (timing and "reconnecting" in banner), f"{len(at)} attempts gaps={[round(x) for x in gaps]}"
 
 
 @edge("J02-E02", vps=("d",))
@@ -492,11 +520,15 @@ def j03_e06(ctx):
 @edge("J03-E08", vps=("d",))
 def j03_e08(ctx):
     pg = ctx.page(); open_chat(ctx, pg, "think-chat")
-    det = pg.locator("details.think")
-    ok = det.count() == 1 and det.first.get_attribute("open") is None
+    pg.wait_for_function(
+        "() => document.querySelectorAll('.chat__inner details.think:not(.think--stream)').length === 1")
+    det = pg.locator(".chat__inner details.think:not(.think--stream)")
+    n = det.count()
+    opened = det.first.get_attribute("open")
     txt = det.first.locator("summary").text_content()
     ctx.shot(pg)
-    return ok and "Thought for" in txt, repr(txt)
+    ok = n == 1 and opened is None and "Thought for" in txt
+    return ok, f"count={n} open={opened!r} label={txt!r}"
 
 
 @edge("J03-E09")
@@ -796,6 +828,7 @@ not_run({eid: "owned by tests/test_journeys_backlog.py" for eid in (
     "J02-E12", "J02-E13",
     "J03-E19", "J03-E20", "J03-E21", "J03-E22", "J03-E23",
 )})
+not_run({"J01-E16": "owned by tests/test_owner_setup_ui.py"})
 not_run({"J03-E24": "owned by tests/test_external_links_ui.py"})
 
 

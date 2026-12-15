@@ -1,34 +1,16 @@
-"""Android's own foreground rule, measured against the requirement (gh #70).
+"""Native wiring for the per-reply server read test (#146, #147).
 
-The issue's wording is "Suppress intrusive alerts only when the specific reply
-has actually been viewed", and its acceptance line says "different foreground
-chat ... receive appropriate alert". ``Notify.java`` does not implement that: it
-drops the *entire* batch when the app is in the foreground, regardless of which
-chat is open. So a phone sitting open on chat A does not alert for a reply that
-landed in chat B. That is a real gap, and it belongs to the Android app, not to
-the server -- which is why it is written down here rather than quietly "fixed"
-by a heuristic.
-
-Deciding it per-chat on the phone would need the WebView to tell native code
-which chat is open. The app already reads the page URL
-(``MainActivity.currentPageUrl``, volatile, updated in
-``WebViewClient.onPageStarted``), but the SPA changes chat without a page load,
-so a reliable per-chat foreground signal is a new bridge, not a one-line change.
-The cheap alternative -- suppress only when the URL matches -- would silently
-suppress nothing at all, because the URL does not track in-app navigation.
-Shipping that as a fix would be worse than recording the gap.
-
-This test therefore pins what the code promises TODAY, so a later change to that
-rule is a decision and not a surprise. It greps the shipped Java: no JDK or
-Gradle exists in this sandbox (measured: ``javac`` and ``gradle`` are absent and
-there is no Android SDK), so behaviour on a real device is NOT verified here --
-``tests/test_reply_notifications.py`` covers the server half, and J13-E28/E29
-cover the device half in CI.
+The API filters specific read events. The Android client can still suppress
+ordinary Feed alerts while in front. A reply to another chat stays eligible.
+See test_reply_notifications.py for the API and J13-E28/E29 on the emulator.
 """
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,15 +30,28 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 def main() -> int:
     src = NOTIFY.read_text(encoding="utf-8")
 
-    # 1. the batch-wide foreground suppression, quoted exactly
-    fg = re.search(r"if \(items\.length\(\) == 0 \|\| MainActivity\.foreground\)\s*return;",
-                   src)
-    check("Android drops the whole batch when the app is in the foreground",
-          fg is not None, str(fg.group(0))[:120] if fg else "pattern gone")
-    check("that suppression is NOT per chat: no open-chat comparison exists",
-          "foreground" in src and not re.search(
-              r"foreground.*chat|chat.*foreground", src, re.I),
-          "gap #70-a, see this module's docstring")
+    check("the live foreground flag reaches the dispatch rule",
+          "NotificationPoll.dispatch(cat, target, MainActivity.foreground," in src)
+    if shutil.which("javac") and shutil.which("java"):
+        with tempfile.TemporaryDirectory() as classes:
+            subprocess.run(["javac", "-d", classes, NOTIFY.with_name("NotificationPoll.java"),
+                            ROOT / "android/qa/NotificationPollTest.java"], check=True)
+            subprocess.run(["java", "-cp", classes, "org.troubadour.app.NotificationPollTest"],
+                           check=True)
+    else:
+        print("SKIP native dispatch and cancellation checks require a JDK")
+    check("commit cursor only after delivery",
+          src.index("deliver(c, p, d)") < src.index("putLong(SINCE")
+          and ".putLong(AFTER_ID, nextId)" in src)
+    check("private body and stable retry alerts",
+          "R.string.reply_body" in src and ".setOnlyAlertOnce(true)" in src)
+    check("64-bit row tags and intent URIs avoid int overflow",
+          "NotificationPoll.rowTag(rowId)" in src
+          and "NotificationPoll.rowIntentUri(rowId)" in src
+          and "100 + it.getInt" not in src)
+    check("large ordinary batches post every item via deliverOrdinary with group summary",
+          "NotificationPoll.deliverOrdinary(" in src
+          and "builder.setGroupSummary(true)" in src)
 
     # 2. the per-turn dedup key gh #70 depends on
     key = re.search(r'String key = cat \+ "\\0" \+ it\.optString\("title", ""\)'
@@ -75,11 +70,6 @@ def main() -> int:
     check("MainActivity owns the foreground flag the rule reads",
           "static volatile boolean foreground" in act
           and "foreground = false" in act, "onPause")
-    check("native code has NO per-chat signal (why the gap is not a one-liner)",
-          "currentPageUrl" in act
-          and not re.search(r"static.*currentChat|openChatId", act),
-          "would need a new JS bridge")
-
     fails = [n for n, ok in RESULTS if not ok]
     print(f"TOTAL {len(RESULTS)} FAIL {len(fails)}")
     for n in fails:
