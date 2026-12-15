@@ -586,6 +586,12 @@ Maintainers:
   `.github/release-known-failures.json` is well-formed - and it
   publishes nothing and can write nothing.
 
+  The dry run then boots the verified archive twice with disposable storage
+  (`scripts/release_smoke.py`), checking packaged assets, sign-in, session
+  expiry and private-endpoint defaults; it also runs weekly on the default
+  branch. Its bounds are in `docs/generation-caps.md` and the regression
+  record is [docs/release-gate-regressions.md](docs/release-gate-regressions.md).
+
 ## Security
 
 Please do not open public issues for vulnerabilities; see [SECURITY.md](SECURITY.md).
