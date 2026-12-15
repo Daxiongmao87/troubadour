@@ -12,6 +12,12 @@
    "invariant": "next run in words"
   },
   {
+   "id": "J07-V07",
+   "name": "local-event",
+   "desc": "Event task in live chat",
+   "invariant": "Only an approved task can receive events from its source"
+  },
+  {
    "id": "J07-V02",
    "name": "projects",
    "desc": "Projects tab",
@@ -49,6 +55,19 @@
    "to": "J07-V01",
    "trigger": "add a task with a bad schedule",
    "expected_before_capture": "field-level message, nothing saved",
+   "oracle": [
+    "structural"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
+   "id": "J07-E13",
+   "from": "J07-V07",
+   "to": "J07-V07",
+   "trigger": "Approve an event task, submit the same release twice with the sandbox CLI, then submit an irrelevant release",
+   "expected_before_capture": "The first two calls return the same receipt and one notification. The irrelevant event stays silent. No event may invoke a tool.",
    "oracle": [
     "structural"
    ],

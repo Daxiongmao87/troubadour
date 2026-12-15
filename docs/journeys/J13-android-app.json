@@ -85,7 +85,7 @@
    "id": "J13-V13",
    "name": "update offered",
    "desc": "the server built a newer APK signed with the same key as the installed app",
-   "invariant": "an 'Update' offer; tapping it downloads through the browser and Android installs it over the app"
+   "invariant": "Install update uses the native installer. Without that bridge, Download APK offers a manual download. Closing or downloading alone retains the badge."
   },
   {
    "id": "J13-V14",
@@ -375,7 +375,7 @@
    "from": "J13-V06",
    "to": "J13-V13",
    "trigger": "the server rebuilt its APK with the same key",
-   "expected_before_capture": "an Update offer inside the app",
+   "expected_before_capture": "an update offer for the matching device profile. Settings explains known incompatibility and offers web access. Unknown compatibility is labeled.",
    "oracle": [
     "structural",
     "pixel"
@@ -517,8 +517,8 @@
    "id": "J13-E28",
    "from": "J13-V06",
    "to": "J13-V11",
-   "trigger": "a direct reply completes while the app is in the background (gh #70: text-only, no tool call, proactive dial off)",
-   "expected_before_capture": "one notification titled 'Reply ready' whose body previews the reply; the same turn posted twice still shows one",
+   "trigger": "a message sent over the chat socket produces one engine reply in the notification API while the app is in the background (gh #70: text-only, no tool call, proactive dial off)",
+   "expected_before_capture": "one notification titled 'Reply ready' with a generic body that omits the reply text; the same turn posted twice still shows one",
    "oracle": [
     "structural",
     "pixel"
@@ -532,7 +532,7 @@
    "from": "J13-V11",
    "to": "J13-V12",
    "trigger": "tap the 'Reply ready' notification",
-   "expected_before_capture": "the app opens on that conversation, not on Feed and not on a different chat",
+   "expected_before_capture": "the app focuses the exact closing assistant message in that conversation",
    "oracle": [
     "structural",
     "pixel"
@@ -540,6 +540,15 @@
    "personas": [
     "P3"
    ]
+  },
+  {
+   "id": "J13-E30",
+   "from": "J13-V06",
+   "to": "J13-V06",
+   "trigger": "in the signed-in APK WebView, inject two tool rounds, read earlier chat, return to the bottom and tap Copy",
+   "expected_before_capture": "the WebView stays anchored while reading, follows at the bottom and passes all prose in order without tool rows to the clipboard adapter. This probe does not verify the Android system clipboard",
+   "oracle": ["structural", "pixel"],
+   "personas": ["P1", "P2"]
   }
  ],
  "not_applicable": {

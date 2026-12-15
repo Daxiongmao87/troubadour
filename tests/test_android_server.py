@@ -126,11 +126,14 @@ try:
     (adir / "troubadour.apk").write_bytes(b"PK-fake-apk-bytes")
     (adir / "build.json").write_text(json.dumps({
         "version": "0.1.0", "web_build": info["web_build"], "size": 17,
+        "min_sdk": 28, "variant": "release", "abis": ["arm64-v8a"],
         "signer": "0123456789abcdef", "sha256": "ab" * 32, "built_at": time.time()}))
     info2 = requests.get(f"{BASE}/api/android", timeout=10).json()
     check("after a build the server offers it, with its record",
           info2["available"] and info2["url"] == "/android/troubadour.apk"
           and info2["app_build"] == info["web_build"] and info2["size"] == 17
+          and info2["min_sdk"] == 28 and info2["abis"] == ["arm64-v8a"]
+          and info2["variant"] == "release"
           and info2["signer"] == "0123456789abcdef",
           json.dumps(info2)[:160])
     r = requests.get(f"{BASE}/android/troubadour.apk", timeout=10)

@@ -13,11 +13,12 @@ managed-cycle invariant:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 
 from . import acceptance
-from .storage.base import StoreError
+from .storage.base import StoreError, _rolls_back
 
 
 def _find_todo(cyc: dict, todo_key: str) -> dict | None:
@@ -60,9 +61,19 @@ def plan_cycle(store, row: dict, *, scope: str, todos: list[dict],
         "cycle_id": cyc["id"], "cycle_num": cyc["cycle_num"],
         "status": cyc["status"],
         "todos": [{"id": t["id"], "key": t["key"], "state": t["state"],
-                   "dependencies": t["dependencies"]} for t in cyc["todos"]],
+                   "expected_revision": task_revision(t), "dependencies": t["dependencies"]} for t in cyc["todos"]],
         "progress": cyc["progress"],
     })
+
+
+def task_revision(td):
+    """Version a single persisted task, including its inputs and evidence."""
+    return hashlib.sha256(json.dumps({k: v for k, v in td.items() if k != "expected_revision"}, sort_keys=True).encode()).hexdigest()
+
+
+def _check_revision(td, expected):
+    if expected is not None and expected != task_revision(td):
+        raise StoreError("stale TODO revision, read the current task and evidence before reporting")
 
 
 def worker_report_todo(store, engine, row: dict, todo_key: str, *,
@@ -70,48 +81,16 @@ def worker_report_todo(store, engine, row: dict, todo_key: str, *,
                        deliverable_ref: str = "",
                        validations: list[dict] | None = None,
                        blocked_reason: str = "",
-                       expected_attempt: int | None = None) -> tuple[bool, str]:
+                       expected_attempt: int | None = None, expected_revision=None) -> tuple[bool, str]:
     """Worker reports a TODO's implementation/verification state (never accepted)."""
     st = str(status or "manager_review").strip().lower()
     if st == "accepted":
         return False, "workers cannot accept their own TODO; report manager_review for manager review"
     if st not in ("verification", "manager_review", "blocked"):
         return False, "worker status must be 'verification', 'manager_review', or 'blocked'"
-    cyc = store.cycle_latest(row["id"])
-    if cyc is None:
-        return False, "project has no active work cycle"
-    td = _find_todo(cyc, todo_key)
-    if td is None:
-        return False, f"unknown todo {todo_key!r}"
-    if td["state"] in ("accepted", "cancelled"):
-        return False, f"todo {td['key']} is already {td['state']}"
-
     try:
-        # Advance ready/remediation -> in_progress if worker skipped explicit claim
-        if td["state"] in ("ready", "queued", "remediation"):
-            td = store.todo_transition(td["id"], "in_progress")
-        for v in (validations or []):
-            if not isinstance(v, dict) or not v.get("category"):
-                continue
-            store.todo_record_validation(
-                td["id"], v["category"], v.get("status", "passed"),
-                evidence_refs=v.get("evidence_refs") or [],
-                deliverable_state=str(v.get("deliverable_state") or deliverable_ref or ""),
-                checked_by="worker",
-                na_reason=str(v.get("na_reason") or ""),
-                audited_revision=False,
-            )
-        td = store.todo_transition(
-            td["id"], st,
-            expected_attempt=expected_attempt,
-            blocked_reason=blocked_reason if st == "blocked" else None,
-            deliverable_ref=deliverable_ref or None,
-            evidence=[{"kind": "worker_report", "summary": str(summary),
-                       "deliverable_ref": str(deliverable_ref),
-                       "at": time.time()}] if summary else None,
-            review_entry={"event": f"worker_{st}", "actor": "worker",
-                          "summary": str(summary)},
-        )
+        cyc, td = _apply_worker_report(store, row, todo_key, st, summary, deliverable_ref,
+                                       validations, blocked_reason, expected_attempt, expected_revision)
     except StoreError as exc:
         return False, str(exc)
 
@@ -120,10 +99,52 @@ def worker_report_todo(store, engine, row: dict, todo_key: str, *,
         _wake_manager_for_todo(store, engine, row, cyc, td, summary)
     return True, json.dumps({
         "todo_key": td["key"], "state": td["state"],
-        "attempts": td["attempts"],
+        "attempts": td["attempts"], "expected_revision": task_revision(td),
         "validations": [{"category": v["category"], "status": v["status"]}
                         for v in td["validations"]],
     })
+
+
+@_rolls_back
+def _apply_worker_report(store, row, todo_key, st, summary, deliverable_ref,
+                         validations, blocked_reason, expected_attempt, expected_revision):
+    """Share the write fence and transaction through the final state transition."""
+    cyc = store.cycle_latest(row["id"])
+    if cyc is None:
+        raise StoreError("project has no active work cycle")
+    td = _find_todo(cyc, todo_key)
+    if td is None:
+        raise StoreError(f"unknown todo {todo_key!r}")
+    if td["state"] in ("accepted", "cancelled"):
+        raise StoreError(f"todo {td['key']} is already {td['state']}")
+
+    _check_revision(td, expected_revision)
+    # Advance ready/remediation -> in_progress if worker skipped explicit claim
+    if td["state"] in ("ready", "queued", "remediation"):
+        td = store.todo_transition(td["id"], "in_progress", _commit=False)
+    for v in (validations or []):
+        if not isinstance(v, dict) or not v.get("category"):
+            raise StoreError("each validation requires a category")
+        store.todo_record_validation(
+            td["id"], v["category"], v.get("status", "passed"),
+            evidence_refs=v.get("evidence_refs") or [],
+            deliverable_state=str(v.get("deliverable_state") or deliverable_ref or ""),
+            checked_by="worker",
+            na_reason=str(v.get("na_reason") or ""),
+            audited_revision=False, _commit=False,
+        )
+    td = store.todo_transition(
+        td["id"], st,
+        expected_attempt=expected_attempt,
+        blocked_reason=blocked_reason if st == "blocked" else None,
+        deliverable_ref=deliverable_ref or None,
+        evidence=[{"kind": "worker_report", "summary": str(summary),
+                   "deliverable_ref": str(deliverable_ref),
+                   "at": time.time()}] if summary else None,
+        review_entry={"event": f"worker_{st}", "actor": "worker",
+                      "summary": str(summary)},
+    )
+    return cyc, td
 
 
 def _wake_manager_for_todo(store, engine, row: dict, cyc: dict, td: dict, summary: str) -> None:
@@ -141,7 +162,8 @@ def _wake_manager_for_todo(store, engine, row: dict, cyc: dict, td: dict, summar
         f"Worker summary: {summary or '(none)'}\n"
         f"Validations:\n{vals}\n"
         f"Inspect evidence and call project.cycle action='review_todo' "
-        f"(project_id={row['id']}, todo_key='{td['key']}', decision='accept'|'remediate')."
+        f"(project_id={row['id']}, todo_key='{td['key']}', expected_revision='{task_revision(td)}', "
+        "decision='accept'|'remediate')."
     )
     try:
         engine.submit_user_message(
@@ -154,40 +176,51 @@ def _wake_manager_for_todo(store, engine, row: dict, cyc: dict, td: dict, summar
 
 def manager_review_todo(store, engine, row: dict, chat_id: int, todo_key: str,
                         decision: str, feedback: str = "",
-                        validations: list[dict] | None = None) -> tuple[bool, str]:
+                        validations: list[dict] | None = None, expected_revision=None) -> tuple[bool, str]:
     """Manager reviews one TODO: accept (with strict evidence gate) or send to remediation."""
     if engine is not None and chat_id != engine._manager_chat(row):
         return False, "only the project manager chat can review or accept TODO items"
     dec = str(decision or "").strip().lower()
     if dec not in ("accept", "remediate", "reject"):
         return False, "decision must be 'accept' or 'remediate'"
-    cyc = store.cycle_latest(row["id"])
-    if cyc is None:
-        return False, "project has no active work cycle"
-    td = _find_todo(cyc, todo_key)
-    if td is None:
-        return False, f"unknown todo {todo_key!r}"
-
     try:
-        # Apply any manager-run validation results before evaluating acceptance gate.
-        for v in (validations or []):
-            if not isinstance(v, dict) or not v.get("category"):
-                continue
-            store.todo_record_validation(
-                td["id"], v["category"], v.get("status", "passed"),
-                evidence_refs=v.get("evidence_refs") or [],
-                deliverable_state=str(v.get("deliverable_state") or td.get("deliverable_ref") or ""),
-                checked_by="manager",
-                na_reason=str(v.get("na_reason") or ""),
-                audited_revision=False,
-            )
-        td = store.todo_get(td["id"])
+        ok, message, note = _apply_manager_review(store, row, todo_key, dec, feedback, validations, expected_revision)
     except StoreError as exc:
         return False, str(exc)
+    if note and engine is not None:
+        engine.project_note(row, note)
+    return ok, message
+
+
+@_rolls_back
+def _apply_manager_review(store, row, todo_key, dec, feedback, validations, expected_revision):
+    cyc = store.cycle_latest(row["id"])
+    if cyc is None:
+        raise StoreError("project has no active work cycle")
+    td = _find_todo(cyc, todo_key)
+    if td is None:
+        raise StoreError(f"unknown todo {todo_key!r}")
+
+    _check_revision(td, expected_revision)
+    if dec == "accept" and td["state"] != "manager_review":
+        raise StoreError(f"todo {td['key']} is {td['state']}; must be in manager_review to accept")
+    if dec != "accept" and len(str(feedback or "").strip()) < 8:
+        raise StoreError("remediation requires actionable feedback (>= 8 chars)")
+    # Apply any manager-run validation results before evaluating acceptance gate.
+    for v in (validations or []):
+        if not isinstance(v, dict) or not v.get("category"):
+            raise StoreError("each validation requires a category")
+        store.todo_record_validation(
+            td["id"], v["category"], v.get("status", "passed"),
+            evidence_refs=v.get("evidence_refs") or [],
+            deliverable_state=str(v.get("deliverable_state") or td.get("deliverable_ref") or ""),
+            checked_by="manager",
+            na_reason=str(v.get("na_reason") or ""),
+            audited_revision=False, _commit=False,
+        )
+    td = store.todo_get(td["id"])
 
     if dec == "accept":
-        if td["state"] != "manager_review":
-            return False, f"todo {td['key']} is {td['state']}; must be in manager_review to accept"
         # Strict validation gate: ZERO missing, pending, running, failed, blocked, or stale checks.
         bad = []
         for v in td["validations"]:
@@ -199,10 +232,12 @@ def manager_review_todo(store, engine, row: dict, chat_id: int, todo_key: str,
             elif not v.get("evidence_refs") or not v.get("deliverable_state"):
                 bad.append(f"{v['category']}: missing evidence_refs or deliverable_state")
         if bad:
+            # Preserve a completed manager check that refused acceptance.
+            store._conn.commit()
             return False, (
                 f"cannot accept todo {td['key']}: required validations unmet: "
                 + "; ".join(bad)
-            )
+            ), None
         td = store.todo_transition(
             td["id"], "accepted",
             review_entry={"event": "manager_accepted", "actor": "manager",
@@ -212,24 +247,18 @@ def manager_review_todo(store, engine, row: dict, chat_id: int, todo_key: str,
         return True, json.dumps({
             "todo_key": td["key"], "state": td["state"],
             "progress": updated_cyc["progress"],
-        })
+        }), None
 
     # Remediation path: preserve full history and actionable feedback
     fb = str(feedback or "").strip()
-    if len(fb) < 8:
-        return False, "remediation requires actionable feedback (>= 8 chars)"
-    try:
-        td = store.todo_transition(
-            td["id"], "remediation",
-            review_entry={"event": "manager_rejected", "actor": "manager", "feedback": fb},
-        )
-    except StoreError as exc:
-        return False, str(exc)
-    if engine is not None:
-        engine.project_note(row, f"Remediation required for TODO {td['key']} ({td['title']}): {fb}")
+    td = store.todo_transition(
+        td["id"], "remediation",
+        review_entry={"event": "manager_rejected", "actor": "manager", "feedback": fb},
+    )
+    note = f"Remediation required for TODO {td['key']} ({td['title']}): {fb}"
     return True, json.dumps({
         "todo_key": td["key"], "state": td["state"], "feedback": fb,
-    })
+    }), note
 
 
 def manager_final_review(store, engine, row: dict, chat_id: int, *,
@@ -375,8 +404,10 @@ def worker_cycle_context(store, row: dict) -> str:
     cyc = store.cycle_latest(row["id"])
     if cyc is None:
         return ""
+    accepted = {t["key"] for t in cyc["todos"] if t["state"] == "accepted"}
     actionable = [t for t in cyc["todos"]
-                  if t["state"] in ("ready", "queued", "in_progress", "remediation")]
+                  if t["state"] in ("ready", "queued", "in_progress", "remediation")
+                  and accepted.issuperset(t["dependencies"])]
     if not actionable:
         return ""
     lines = [
@@ -393,7 +424,7 @@ def worker_cycle_context(store, row: dict) -> str:
         )
         lines.append(
             f"- {t['key']} [{t['state']}] {t['title']}: {t['assignment']} | "
-            f"Criteria: {crit} | Validations: {vals}"
+            f"Criteria: {crit} | Validations: {vals} | expected_revision={task_revision(t)}"
         )
     return "\n".join(lines) + "\n"
 

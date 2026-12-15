@@ -22,12 +22,27 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
 - **User journeys.** When changing a user-facing flow, check the
   [journey coverage backlog](docs/journeys/README.md#journey-coverage-backlog).
   Link its acceptance criteria to existing edges or extend the map where a
-  transition is missing. Install the local pre-commit hook with
+  transition is missing. Install the local Git hooks with
   `./scripts/install-hooks.sh` so file-size, JS syntax, documentation,
   secret-scan, and Playwright journey checks run before each commit.
+  The commit-msg hook checks the first subject against the same types
+  as PR evidence. Use `fix(chat): restore focus` or `feat(api)!: replace endpoint`.
+  Git-generated `Merge ...`, `Revert "..."`, `fixup! ...`, `squash! ...` and
+  `amend! ...` subjects are allowed.
+  Run the installer again to check existing wrappers. If a custom hook
+  differs, retain it and invoke the matching tracked check from that hook.
+  Linked worktrees share hooks and must contain the checker. Local checks
+  cannot enforce protection on the remote.
 - **UI changes are looked at.** Run the page at 1280 px and 375 px, light and
   dark, and look at the result. Screenshots are never committed (`shots/` is
   ignored).
+- **Stylesheets take their values from `web/css/tokens.css`.** Outside that file
+  a color (hex, rgb/hsl/hwb, lab/lch/oklab/oklch/color(), or named), radius, font size,
+  line-height, padding, margin, gap or box-shadow is a `var(--…)`.
+  Snap a size to the nearest step; add a step to tokens.css only when the design
+  needs one. `scripts/check_css_tokens.py` (run by `tests/test_css_tokens.py`)
+  fails on a raw value; a line that truly needs one says why with
+  `/* token-exempt: <reason> */`.
 - **Files stay under 1000 lines**, tests included. Split along a real seam.
 - **No new dependency without a reason** stated in the pull request.
 - **Configuration comes from the environment** (`server/config.py`), never from
@@ -75,13 +90,64 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
   `TROUBADOUR_*` setting the runtime reads (and only those) at its source
   default, and the journey maps are well-formed. A new setting goes in
   `.env.example` in the same change.
+  On pull requests, `scripts/doc_impact.py` compares the branch to its merge
+  base. Its `SURFACES` table maps source paths to documentation. For example,
+  web changes need the README or a journey map, server API changes need the
+  README or architecture guide, and workflow changes need contributor, setup,
+  security or Android testing guidance. Deleting a guide does not count as
+  updating one. When any affected area needs no documentation, add a visible
+  line to the PR body explaining every exception, for example
+
+  > Documentation: N/A — The refactor preserves the existing API and behavior.
+
+  Put the line outside quotes, comments and code blocks. After editing the
+  body, rerun the check on the current commit. This rationale cannot waive
+  broken links, configuration drift or invalid journeys. Reviewers verify the
+  explanation and whether the changed sections actually cover the work.
 - **Changelog.** Add a short entry under *Unreleased* in `CHANGELOG.md`, with the
   SemVer class (pre-1.0: a new capability or contract is a minor bump, a fix a
   patch).
 
+## PR evidence
+
+Keep the fenced `pr-evidence` JSON in the pull request template. Link each
+issue in the prose, for example **Refs #182**. Use **Fixes** only when the
+change completes the ticket. For multiple issues, provide a list of the
+addressed criterion IDs for each number, for example
+`"issues": {"182": ["AC-1", "AC-2"], "49": ["AC-3"]}`. Use the published IDs
+when available. For an unnumbered checklist use the issue number and item
+position, such as `182:1`, and name the item in the summary.
+
+Leave `maintenance` null for linked changes. A narrow maintenance update of
+type chore, ci, build, style, docs or test may use an empty issues object
+with a specific explanation in `maintenance`. This also applies to dependency
+bot updates. Existing PRs need the block when checked against this workflow.
+
+Describe scope and deviations, actual test command and result, regression
+before and after, journey IDs, documentation changes, security impact,
+dependencies, migration or rollback, known limitations and any new limits.
+Use **none** for absent dependencies or limits. Explain inapplicable checks
+with **N/A** followed by a reason. Keep credentials and private data out.
+The structural check cannot prove the issues exist, that evidence is true,
+or that approvals are current. Review these against the current head. Because
+the job runs the PR's own checker, a change to `scripts/check_pr_evidence.py`
+or the workflow is itself a review item.
+
+Reproduce locally from a saved Markdown body:
+
+```sh
+python3 -I scripts/check_pr_evidence.py --body body.md --title 'ci: validate PR evidence'
+python3 tests/test_pr_evidence.py
+```
+
+The checked-in main ruleset requests stale review dismissal on push and lists
+`PR evidence` among its required checks. The repository owner applies live
+protection separately (`scripts/protect_main.sh`); merging this workflow does
+not change live required checks or approval counts.
+
 ## Continuous integration
 
-Every pull request runs these checks (see `.github/workflows/`). The required ones are listed in
+Every pull request runs these checks (see `.github/workflows/`). A dated inventory of workflows, protection and gaps is in [docs/ci-review-audit.md](docs/ci-review-audit.md). The required ones are listed in
 `.github/rulesets/main.json`:
 
 | Check | What it does | Run it locally |
@@ -97,13 +163,29 @@ Every pull request runs these checks (see `.github/workflows/`). The required on
 | `static analysis` | bandit at medium and above | `bandit -r server agentcore sandboxctl scripts -ll` |
 | `dependency review` | a PR that adds a vulnerable dependency fails | |
 | `Analyze (...)` | CodeQL for Python and JavaScript | |
-| `conventional title` | the PR title is `type: summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) | |
+| `conventional title` | the PR title is `type(scope): summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`, `build`, `style`, `revert`) -- and only the title, re-read over REST, so no commit can satisfy it | `python3 scripts/pr_title.py` composes one from the branch; see [Pull request titles](#pull-request-titles) |
+| `PR evidence` | a single machine-readable block with linked issues and evidence, checked on edits and pushes | |
+
+Both test jobs publish `evidence-<kind>-<sha>-<run attempt>` on success
+and failure. The SHA identifies the tested checkout (the merge commit on
+a pull request). Download `evidence.json` for per-suite exit codes and
+counts from every attempt. A recovered failure is `flaky`. A timeout
+or silent zero exit is `inconclusive`, a skip-only suite is `not-run`,
+and partial skips retain their count. Logs and individual failure text
+stay out of this file. To reproduce, run `python3 tests/run_all.py --fast
+/tmp/run-fast` or use `--browser`. Local evidence describes HEAD, so
+use a clean checkout for comparison. Outside Git the SHA is null.
+The regression gate still reads `results.json` and verifies the SHA,
+exact suite membership for each job, exit status, nonnegative counts and
+failure names. Focused local runs still work but cannot stand in for a
+complete CI group.
 
 **While main is red.** Main fails some suites and Bandit findings today (issue #77), so `CI ok`
 and `static analysis` cannot be required yet. The rule meanwhile is that a pull request may not
 add a failure: `CI no new failures` (`scripts/ci_gate.py`) compares each suite's FAIL names and
 each Bandit finding (test id, file and code line, not line number) with
 `.github/ci-baseline.json` as it stands on the base branch, so a pull request cannot widen it.
+If the base copy is missing, the job exits 2. Restore the file on the base branch before retrying.
 A suite main fails must also pass at least as many checks as it does on main, so a suite that
 stops early cannot hide failures. A pull request that fixes a failure removes its entry; the
 job prints what to remove. Once the file is empty, require `CI ok` and `static analysis` in
@@ -291,20 +373,39 @@ on `main` and cut a new tag; an entry whose job reported a bad state no waiver c
 it reported and routes to the re-run, because `gh run rerun <run id>` reports `failure`, which an
 entry lifts, or `success`, which retires it. And the committed file has to describe the commit
 being published. What the gate cannot do is prove a human made the decision - it checks the shape of an
-entry, not who wrote it - and today nothing else enforces it either: `.github/rulesets/main.json`
-sets `required_approving_review_count: 0` and `require_code_owner_review: false`, so an entry can
-reach `main` with no approving review, even though `.github/CODEOWNERS` claims `/.github/`. That
+entry, not who wrote it - so the ruleset enforces the review instead:
+`.github/rulesets/main.json` sets `required_approving_review_count: 1`, so an entry
+cannot reach `main` without an approving review once `scripts/protect_main.sh` has
+applied the ruleset. `require_code_owner_review` stays false deliberately:
+`.github/CODEOWNERS` names the same account that authors agent pull requests, and
+GitHub does not let an author approve their own pull request, so that flag would
+block every merge rather than enforce review of this file. That
 is why the one class of entry that must never ride on a convention is refused outright: `secrets`,
 `dependencies`, `static analysis` and `dependency review` are non-waivable (`NON_WAIVABLE` in
 `scripts/release_gate_list.py`), because a failed job there means a leaked secret or a
 known-vulnerable dependency, and no acceptance turns that into something shippable - both the
 gate and the `--lint-known-failures` dry run refuse an entry naming one as bad input, on the pull
-request that would have needed it. Treat the human-decision property of the remaining entries as a
-convention until that enforcement is turned on, not as a control the repository has. A path that
+request that would have needed it. Once the ruleset is applied, the human-decision property of the remaining entries rests on that enforced
+approving review, not on convention. A path that
 is named and is not there is bad input too, rather than an empty list: the documented opt-out is
 `--known-failures ""`, and the run prints which list it read. Nothing in the release path uses
 `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
 this.
+
+The `release waiver review` check compares the pull request author with the
+GitHub author of the last base-branch commit that touched
+`.github/release-known-failures.json`. Any edit to the file, including only its
+explanation, fails when those authors match or when the previous commit cannot
+be attributed. The workflow checks out the pull request head through
+`refs/pull/<number>/head` with full history so fork pull requests and deleted
+head branches still have the commits the check needs, and it runs the policy
+script from the base revision once that revision contains it. If the last
+base-branch commit that touched the file is unattributed or belongs to a
+deleted account, the check fails closed and blocks all edits to the file; a
+maintainer must restore attribution or use the repository-admin route to
+update the file, recording the recovery reason in the pull request. The check
+becomes a merge requirement when the maintainer applies the updated ruleset;
+it does not change the review count for other PRs.
 
 Five files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
 that talks to GitHub (paging, what a rate limit means, and the check that the runner's token is
@@ -319,6 +420,60 @@ half is re-exported by `release_ci_gate.py`, so the workflow, the tests and the 
 module for the gate. The test harness - the stand-in API and the two ways to run
 the gate against it - is `tests/_releasegate_kit.py`, which `run_all.py` does not collect because
 of its leading underscore.
+
+### Pull request titles
+
+The title is the squash-merge commit message on main, so it is what the changelog and the
+SemVer class are built from. The house shape is `type(scope): summary (#issue)`: a release type
+the check accepts, the area the change touches (`nodes`, `notify`, `cards`, `broker`, ...), a
+lower-case summary of the change, and the issue it resolves named at the end --
+`fix(notify): let a completed direct reply actually reach you (#70) (#121)`.
+
+`conventional title` can only be satisfied by the title itself. The action re-fetches the pull
+request over REST and validates `pull_request.title` and nothing else, so no commit, no workflow
+step and no file in this repository can make a wrong title pass. That matters most for a pull
+request **opened from an issue**, which otherwise inherits the issue's title: issue titles are
+written as stories ("node.exec ignores the timeout you pass: any remote command over ~30s always
+fails") and a story carries no release type, so the check is red at `opened`, before anyone can
+react, and red again on `edited`.
+
+So compose the title where the pull request is created:
+
+```sh
+TITLE=$(python3 scripts/pr_title.py --issue 70)     # --json also says why each part was chosen
+gh pr create --title "$TITLE" --body-file description.md
+```
+
+`scripts/pr_title.py` reads the change, never the issue's prose: the release type comes from the
+dominant `fix`/`feat` commit among the branch's own conventional subjects (or, when none of them
+is conventional, from the changelog class of the changed paths: `chore` for dependency pins, `ci`
+for `.github/`, `docs`, `test`, `feat` for a new product file, `fix` otherwise), the scope from the
+commit or from the scopes this repository's own titles have already used for the paths the change
+touches -- and left out rather than invented when nobody has named that area, because
+`requireScope` is false -- and the summary from the chosen commit's subject. `(#issue)` comes from
+`--issue`, or from a branch named `issue-298`, `fix/70-reply-notify` or `vesper/101-card-preflight`.
+
+It composes only what it can read. A branch whose commits say nothing usable (`wip`, `address
+review`) exits 1 and names what is missing rather than inventing a title: pass the issue's words
+with `--issue-title "..."` and the script supplies the type and scope that make them a title. If
+even that is unavailable, say so in the report and ask for the title; do not open with the story.
+
+If the pull request is already open, retitle it in the same step that publishes its description --
+a description written after the title leaves the title alone, which is exactly how `#297` stayed
+red while its description was republished:
+
+```sh
+python3 scripts/pr_title.py --set "$PR_NUMBER" --slug owner/repo    # gh, or REST with GH_TOKEN
+```
+
+`--set` checks the answer against what it asked for and fails with GitHub's own reason when the
+write does not land, so the step fails instead of a merge blocking quietly later. Automation with
+no write access to pull-request metadata cannot retitle anything either; it reports the title it
+wanted (`--json`) and asks for it.
+
+The check is not where this is fixed, and it is not to be relaxed: no `[WIP] ` titles, no
+`ignoreLabels`, no `continue-on-error`, and no second repository-side title lint -- the check can
+already fail, and a second one changes nothing (see [AGENTS.md](AGENTS.md)).
 
 The `Android emulator journey (J13)` check (`.github/workflows/android.yml`) reports on every
 pull request and push to `main`, and walks the journey only when one touches `android/`, `web/`,
@@ -434,3 +589,12 @@ Maintainers:
 ## Security
 
 Please do not open public issues for vulnerabilities; see [SECURITY.md](SECURITY.md).
+
+## App icons
+
+Edit the single path in `web/mark.svg`. The sign-in screen and sidebar use
+it as a mask. With the browser test environment installed, run
+`python3 scripts/build_mark.py` to regenerate the favicon, touch and manifest
+images, Android foreground and notification vectors. Commit those outputs
+together. Run `python3 tests/test_brand_mark.py` to check the shared shape,
+sizes and cropping.

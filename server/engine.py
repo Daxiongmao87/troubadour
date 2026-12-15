@@ -384,6 +384,9 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         # engine starts on its own (a scheduled task, a check-in, a project
         # report) yields to it. Subagents inherit this through the cfg.
         cfg["_priority"] = "user" if source == "user" else "background"
+        cfg["_event_task"] = source == "engine" and label == "Event task"
+        cfg["_live_trigger_chat"] = (source == "user" and getattr(self, "triggers", None) is not None
+                                     and not self._is_internal_chat(user_id, chat_id))
         if not cfg["base_url"] or not cfg["model"]:
             # #110 r6: the report runs before the main try/finally.
             self._fail_turn_before_loop(
@@ -476,8 +479,8 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
                 # The turn carries the client projection {id,name,mime,
                 # size}; the storage fields come from the store itself.
                 row = self.store.attachment_get(att["id"])
-                if row is None:
-                    raise KeyError(f"attachment {att['id']} gone")
+                if row is None or row["user_id"] != user_id:
+                    raise KeyError("attachment not found")
                 data = self.store.attachment_abs_path(row).read_bytes()
                 q = shlex.quote(f"{WS}/uploads/{row['id']}-{row['name']}")
                 res = self.manager.run(
@@ -597,6 +600,34 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         if ev is not None and running:
             ev.set()
         return True
+
+    def start_event(self, uid, run_id, chat_id, build_note, stopping):
+        """Reserve an idle chat before claiming. Never enter the message queue."""
+        chat = self.store.chat_get(uid, chat_id)
+        if not chat or stopping() or self.user_busy(uid):
+            return False
+        with self._lock:
+            if chat_id in self._busy or self._fence_refusal() is not None:
+                return False
+            self._busy.add(chat_id)
+            self._stops[chat_id] = threading.Event()
+        task = None
+        launched = False
+        try:
+            task = self.store.event_claim(uid, expected=run_id)
+            if not task or stopping() or self.store.paused(uid):
+                return False
+            self._start_turn(uid, chat_id, task["prompt"], chat, source="engine",
+                             label="Event task", note=build_note(task["data"]))
+            launched = True
+            return True
+        finally:
+            if not launched:
+                try:
+                    if task:
+                        self.store.event_defer(uid, run_id)
+                finally:
+                    self._release(chat_id)
 
     def is_busy(self, chat_id: int) -> bool:
         with self._lock:
@@ -798,8 +829,12 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         row = self.store.approvals_get(approval_id)
         if row is None or row["user_id"] != user_id:
             raise LookupError("approval not found")
+        if row["tool"] == "trigger.manage" and decision == "always":
+            raise StoreError("trigger changes require one-time approval")
         fresh_settings = row["tool"] == "settings.set" and row["class"] == "sensitive-write"
         capture = fresh_settings and row["args"].get("capture_key")
+        if row["tool"] == "node.exec" and row["class"] == "sensitive-write" and decision == "always":
+            raise StoreError("screen sharing needs one-time approval")
         if fresh_settings and decision == "always":
             raise StoreError("this settings change needs one-time approval")
         if secret is not None or (capture and decision == "allow_once"):
