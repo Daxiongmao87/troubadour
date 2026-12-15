@@ -162,7 +162,13 @@ UPLOAD_ROOT = _env("TROUBADOUR_UPLOAD_ROOT",
 #: enforced while streaming: the instant a body crosses it, it is discarded.
 MAX_UPLOAD_MB = int(_env("TROUBADOUR_MAX_UPLOAD_MB", "0"))
 
+#: Optional decoded media duration ceiling in seconds.
+MAX_MEDIA_SECONDS = int(_env("TROUBADOUR_MAX_MEDIA_SECONDS", "0"))
+
 # --- Sandbox image / lifecycle ----------------------------------------------
+#: Server-wide recovery override for package imports and extension work.
+EXTENSIONS_DISABLED = _env("TROUBADOUR_EXTENSIONS_DISABLED", "0") == "1"
+
 #: Container image name for the virtualized Linux desktop.
 SANDBOX_IMAGE = _env("TROUBADOUR_SANDBOX_IMAGE", "troubadour-sandbox:latest")
 #: Seconds of inactivity before an idle container is stopped. Only used

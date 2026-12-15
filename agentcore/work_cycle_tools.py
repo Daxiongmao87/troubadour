@@ -13,10 +13,13 @@ from server.storage.base import StoreError
 MANAGER_SCHEMA = {"type": "function", "function": {
     "name": "project.cycle",
     "description": (
-        "Manage a project's TODO work cycle: action=plan|revise|review_todo|"
+        "Manage a project's TODO work cycle: action=plan|replan|revise|review_todo|"
         "reopen_todo|final_review|status. Plans require 5 baseline validation "
         "categories per TODO (local, holistic, scope, security, journey_map) "
-        "plus optional custom categories or justified N/A. For review_todo, pass expected_revision from the reviewed task in status."
+        "plus optional custom categories or justified N/A. "
+        "To replan, pass status top-level expected_revision and rationale. Use todos for new keyed "
+        "tasks or unstarted key/assignment/dependencies edits, drop for retired keys. "
+        "For review_todo, pass expected_revision from the reviewed task in status."
     ),
     "parameters": {
         "type": "object",
@@ -24,7 +27,7 @@ MANAGER_SCHEMA = {"type": "function", "function": {
         "properties": {
             "project_id": {"type": "integer"},
             "action": {"type": "string", "enum": [
-                "plan", "revise", "review_todo", "reopen_todo",
+                "plan", "replan", "revise", "review_todo", "reopen_todo",
                 "final_review", "status",
             ]},
             "scope": {"type": "string"},
@@ -33,6 +36,7 @@ MANAGER_SCHEMA = {"type": "function", "function": {
             "todos": {"type": "array"},
             "todo_key": {"type": "string"},
             "expected_revision": {"type": "string"},
+            "drop": {"type": "array", "items": {"type": "string"}},
             "todo_keys": {"type": "array", "items": {"type": "string"}},
             "decision": {"type": "string"},
             "feedback": {"type": "string"},
@@ -105,11 +109,23 @@ def execute(name: str, user_id: int, a: dict, store, cfg: dict, chat_id: int) ->
     action = str(a.get("action") or "").strip().lower()
     if action == "status":
         cyc = store.cycle_latest(pid)
+        if cyc:
+            cyc["expected_revision"] = store.cycle_revision(cyc)
         for task in (cyc or {}).get("todos", []):
             task["expected_revision"] = wce.task_revision(task)
         return True, json.dumps(cyc or {"cycle": None})
     if engine is not None and chat_id != engine._manager_chat(row):
         return False, "only the project manager chat can manage work cycles"
+    if action == "replan":
+        if engine is None:
+            return False, "replanning requires the project manager"
+        try:
+            updated = store.cycle_replan(pid, a.get("expected_revision"), a.get("todos", []),
+                                         a.get("drop", []), a.get("rationale"))
+        except StoreError as exc:
+            return False, str(exc)
+        return True, json.dumps({"revision": updated["revision"], "progress": updated["progress"],
+                                 "expected_revision": store.cycle_revision(updated)})
     if action == "plan":
         return wce.plan_cycle(
             store, row,

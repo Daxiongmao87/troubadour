@@ -20,6 +20,7 @@ from .node_releases import router as node_release_router
 from .node_routes import router as node_router, ws_node
 from .project_routes import router as project_router
 from .routes import router
+from .sandbox_routes import router as sandbox_router
 from .security import SecurityMiddleware
 from .static import CACHE_CONTROL, web_app
 from .update_routes import router as update_router
@@ -71,6 +72,7 @@ def create_app() -> FastAPI:
     app.include_router(account_router)
     app.include_router(access_router)
     app.include_router(router)
+    app.include_router(sandbox_router)
     app.include_router(feed_router)
     app.include_router(files_router)
     app.include_router(project_router)

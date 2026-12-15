@@ -19,7 +19,11 @@ container per account.
 The [package SDK](extension-sdk.md) validates manifests without importing
 extension code. The server stores canonical package bytes and their digest
 in SQLite under account, ID and version. Concurrent conflicting imports
-cannot replace an existing version. Staging confers no execution rights.
+cannot replace an existing version. Staging confers no execution rights. An internal dispatcher checks an
+account generation before and after approval and at completion. Its
+per-invocation Docker worker is separate from the account desktop.
+SQLite holds the suspension flag and generation. The active set belongs
+to a single runtime in the server process.
 
 ## Modules
 
@@ -30,7 +34,7 @@ cannot replace an existing version. Staging confers no execution rights.
 | `agentcore/` | The OpenAI-compatible client, the tool loop, tool definitions and safety checks (`project_tools.py`, `work_cycle_tools.py`, `desktop.py`), prompts, history compaction, vision encoding |
 | `sandboxctl/` | Container lifecycle (create, start, stop, reset, delete), `docker exec`, port/IP lookup, and isolated project desktop session brokering (`desktop_sessions.py`) |
 | `web/` | The front end: classic scripts and stylesheets served as files, no build step |
-| `scripts/` | The host prerequisite check (`doctor.py`), sandbox image definition and build script, the run script, a scripted fake LLM used by the tests |
+| `scripts/` | The systemd and journal wrapper (`host/troubadour`), host prerequisite check (`doctor.py`), sandbox image definition and build script, the run script, a scripted fake LLM used by the tests |
 | `tests/` | Unit, end-to-end, pixel and journey suites, and the runner `tests/run_all.py` |
 
 ### Reopening chat pictures
@@ -184,8 +188,20 @@ An explicit missing or foreign chat returns 404 before file storage.
 The server creates an exclusive per-account file and removes an incomplete
 write or an upload whose row could not be stored. Successful uploads keep
 their original bytes. Download and sandbox copy both check the stored owner.
-The upload allow-list assigns MIME by extension. It does not inspect the
-recording or measure its duration.
+For WAV, Ogg, MP3, MP4 and WebM the server also checks the corresponding
+demuxer family and positive decoded duration in the account sandbox. The
+first three require audio. MP4 and WebM can also carry video. The decoder
+uses pipes and a null sink, leaving no derivative files. Rejection removes
+the unindexed original. Successful originals follow normal attachment
+retention. Rebuild the sandbox image to install FFmpeg.
+
+The sandbox manager's 120 second command timeout applies. CPU and memory
+limits follow the operator's sandbox configuration. The host holds the
+encoded file and its Base64 representation in memory. Configure the upload
+byte cap accordingly. The optional duration check uses FFmpeg's final
+output timestamp after decoding. Files requiring seekable input may fail.
+This checks playability of selected streams, not every track or metadata
+field. An account controls its own sandbox, including its installed tools.
 
 SQLite in WAL mode with one connection per thread, `0600`. Tables cover users,
 sessions (stored hashed), settings, chats, events, approvals and grants, goals,
@@ -288,6 +304,15 @@ guarantee that an external effect finished.
     response, reread the criteria and evidence before trying again. The
     task check, validation batch and transition share one write transaction.
     A failed manager check stays visible even when it prevents acceptance.
+    A manager uses `project.cycle` action `replan` with the **top-level**
+    `expected_revision` from status and a rationale. Include new keyed tasks
+    with the same fields as the original plan in `todos`. For an existing
+    unstarted task, include only its key and changed assignment or dependencies.
+    To split work, add the new task and point the original task at it in one
+    call. Use `drop` for unused keys without owner criteria. The store validates
+    the resulting graph before writing. Dropped rows remain visible as cancelled.
+    Started work cannot be redirected by this action. The revision history
+    records new tasks, changed values and retired keys.
     Revising an accepted task's criteria or validation plan reopens the task
     and its dependents. Active descendants wait for their inputs again.
     Manager acceptance of the last missing input refreshes the child revision.

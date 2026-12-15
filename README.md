@@ -27,7 +27,9 @@ network except the calls you configure.
   is exposed to the network), and you can switch sessions or click *Take
   control* at any time.
 - **Managed projects with work cycles and dynamic validation.** Long-running
-  projects reject stale reports and decisions, preserving evidence. They
+  projects reject stale reports and decisions, preserving evidence. Managers
+  can split unstarted work, change dependencies or retire unused tasks. Open
+  **Plan revisions** in the work cycle to see why the plan changed. They
   support persisted dependency-aware TODO cycles (`project.cycle`,
   `project.todo_report`) with dynamic evidence-based validation (`local`,
   `holistic`, `scope`, `security`, `journey_map`, custom categories, and
@@ -239,6 +241,28 @@ TROUBADOUR_BIND=127.0.0.1
 TROUBADOUR_REGISTRATION=closed        # or keep it open on a trusted LAN
 ```
 
+### Manage an existing service
+
+For a system unit named `troubadour.service`, use the checkout's
+`scripts/host/troubadour` command from an account authorized to manage it.
+The wrapper does not install a service or request elevated privileges
+on your behalf. The host's normal systemd authorization applies.
+
+| Command | Effect |
+| --- | --- |
+| `scripts/host/troubadour status` | Show systemd state and recent journal entries. |
+| `scripts/host/troubadour logs` | Read the unit journal. Add `--follow` for new entries. Reading the system journal also requires journal read access (for example membership in `systemd-journal` or `adm`). |
+| `scripts/host/troubadour start` | Start the configured server. |
+| `scripts/host/troubadour stop` | Stop the server. Active turns can be interrupted; do not stop while an in-app update is applying. |
+| `scripts/host/troubadour restart` | Stop and start the service, or start it if inactive. Do not restart while an in-app update is applying; set `TROUBADOUR_UPDATE_RESTART_CMD` and `TROUBADOUR_UPDATE_LAUNCHER_CMD` so in-app updates restart through an external transient scope. |
+| `scripts/host/troubadour doctor` | Check host prerequisites using the service's virtualenv Python when present. When `troubadour.service` is active, an occupied port is reported as `in_use_by_service` (`assumed`: the unit is active, but doctor does not read its configured port). |
+
+The caller gets the underlying command's exit status. If the unit is
+missing, check its installation and name. For a custom unit use the
+system tools directly. Review journal output for private data before
+sharing it. This wrapper manages the systemd unit only; backup, restore,
+uninstall, update and Compose support are tracked separately (`#350`).
+
 A minimal systemd unit:
 
 ```ini
@@ -310,6 +334,13 @@ publishes each sandbox's desktop on loopback only. It is still a tool for a
 trusted network: see [SECURITY.md](SECURITY.md) for the threat model, what is
 and is not protected, and a hardening checklist.
 
+### Media uploads
+
+Rebuild the sandbox image for FFmpeg before uploading media. Resume a
+paused sandbox first. Set `TROUBADOUR_MAX_UPLOAD_MB` to cap input size and
+`TROUBADOUR_MAX_MEDIA_SECONDS` to cap decoded duration. Both default to
+zero for unlimited uploads. See [storage details](docs/architecture.md).
+
 ## Development
 
 ```sh
@@ -347,7 +378,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and
 ### Extension development
 
 The [Python package SDK](docs/extension-sdk.md) can validate and stage
-extension source. Execution and activation are unavailable.
+extension source. A separate Docker worker can exercise approved packages
+in an explicit integration test. Chat activation is unavailable. Set
+`TROUBADOUR_EXTENSIONS_DISABLED=1` before starting the server to block
+package imports and the extension dispatcher.
 
 ## License
 

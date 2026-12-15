@@ -11,7 +11,10 @@ so that flag would block every merge instead of enforcing review.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,9 +39,33 @@ def main():
     check("CODEOWNERS claims /.github/",
           any(line.split()[:1] == ["/.github/"] for line in owners.splitlines()
               if line.strip() and not line.startswith("#")))
-    protect = (ROOT / "scripts/protect_main.sh").read_text()
-    check("protect_main applies the spec approval count by default",
-          'REVIEWS="${REVIEWS:-}"' in protect and "if sys.argv[2]:" in protect)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        body_out = root / "body.json"
+        gh = bin_dir / "gh"
+        gh.write_text("""#!/bin/bash
+if [[ "$1" == "api" && "$2" == "repos/test/app/rulesets" ]]; then exit 0; fi
+if [[ "$1" == "api" && "$2" == "--method" && "$3" == "POST" ]]; then cat > "$BODY_OUT"; exit 0; fi
+exit 1
+""")
+        gh.chmod(0o700)
+        def run(reviews=None):
+            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+                       BODY_OUT=str(body_out))
+            env.pop("REVIEWS", None)
+            if reviews is not None:
+                env["REVIEWS"] = reviews
+            result = subprocess.run(["bash", str(ROOT / "scripts/protect_main.sh"), "test/app"],
+                                    env=env, capture_output=True, text=True)
+            assert result.returncode == 0, result.stderr
+            payload = json.loads(body_out.read_text())
+            return next(r for r in payload["rules"] if r["type"] == "pull_request")[
+                "parameters"]["required_approving_review_count"]
+        check("protect_main applies the spec approval count by default", run() == 1, run())
+        check("REVIEWS=2 overrides the count", run("2") == 2, run("2"))
+        check("REVIEWS=0 can still opt out explicitly", run("0") == 0, run("0"))
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")
     return 1 if failed else 0
