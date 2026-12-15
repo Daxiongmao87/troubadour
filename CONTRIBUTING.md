@@ -586,6 +586,12 @@ Maintainers:
   `.github/release-known-failures.json` is well-formed - and it
   publishes nothing and can write nothing.
 
+  The dry run then boots the verified archive twice with disposable storage
+  (`scripts/release_smoke.py`), checking packaged assets, sign-in, session
+  expiry and private-endpoint defaults; it also runs weekly on the default
+  branch. Its bounds are in `docs/generation-caps.md` and the regression
+  record is [docs/release-gate-regressions.md](docs/release-gate-regressions.md).
+
 - When a release is published, move its released section to a versioned file under
   `docs/changelog/` and leave the release heading with a link. Archive only after
   publication: the release workflow reads the tagged section from `CHANGELOG.md`.

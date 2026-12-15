@@ -91,6 +91,12 @@ fix bumps the patch.
   then attach them with the message on Send. Interrupted recordings are
   discarded. Keyboard focus moves to playback after Stop. Minor.
 ### Added
+- **Release archive boot check (#153).** The read-only dry run now boots the verified release
+  archive twice with disposable storage (`scripts/release_smoke.py`): packaged page and assets,
+  packaged sign-in, session expiry, database health and the default endpoint policy, with the
+  import origin pinned to the extracted tree; a fixture archive missing `web/index.html` must
+  fail the check (`tests/test_release_workflow.py`). The same dry run also runs weekly on the
+  default branch. CI only. No version bump.
 - **Release desktop image (#149).** Check the Linux amd64 desktop and
   record its Debian packages. The gated release pushes the image to GHCR,
   verifies the digest and includes the pull reference in the signed checksums.
