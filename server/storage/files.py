@@ -201,6 +201,23 @@ class FilesMixin(ExtensionsMixin):
                 name, _MEMORY_TEMPLATE.format(name=name)))
         return path.read_text()
 
+    def _setup_memory(self, user_id, profile):
+        """Only the winning profile transition writes. Retry a partial pair."""
+        fields = (("identity", "IDENTITY"), ("preferences", "USER"))
+        if any(not isinstance(profile.get(key, ""), str) for key, _ in fields):
+            raise StoreError("profile fields must be text")
+        try:
+            for key, name in fields:
+                value = profile.get(key, "").strip().replace("\r\n", "\n").replace("\r", "\n")
+                if not value:
+                    continue
+                previous = self.memory_read(user_id, name).rstrip()
+                if previous == value or previous.endswith("\n\n" + value):
+                    continue
+                self.memory_write(user_id, name, previous + "\n\n" + value + "\n")
+        except (OSError, UnicodeError):
+            raise StoreError("could not save your profile, retry to finish setup") from None
+
     def memory_write(self, user_id, name, text):
         self._memory_path(user_id, name).write_text(text or "")
 

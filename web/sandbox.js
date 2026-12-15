@@ -344,6 +344,7 @@ function startShellPollers() {
   const linked = parseDeepLink(location.hash);
   try {
     state.user = await api('/api/me');
+    if (state.user.setup_step) return renderOwnerSetup(state.user.setup_step);
     const saved = localStorage.getItem('tb-view');
     if (saved && (TABS.includes(saved) || saved === 'settings')) state.view = saved;
     /* a notification (or any #projects/<id> / #chat/<id> link) names where to open */
