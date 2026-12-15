@@ -92,6 +92,7 @@ exit 3
                   and log.read_text().splitlines() == ["journalctl", "--no-pager", "--unit=troubadour.service", *extra])
             check(f"logs {' '.join(extra) or 'default'} forwards journalctl args", ok)
 
+        (root / "python3").symlink_to(sys.executable)
         log.unlink()
         bad_ok = True
         for args in ([], ["stop", "another.service"], ["logs", "--unit=other"], ["shell"], ["start;exit"],
@@ -104,8 +105,6 @@ exit 3
         help_r = run("--help")
         check("help and malformed requests invoke no service command",
               bad_ok and help_r.returncode == 0 and not log.exists())
-
-        (root / "python3").symlink_to(sys.executable)
 
         # Invoke through a symlink outside the repo to verify normalized script lookup.
         symlink_cli = root / "troubadour"
