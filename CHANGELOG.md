@@ -539,6 +539,10 @@ fix bumps the patch.
 - **Event storage (#166).** The server can record and deduplicate scoped
   trigger deliveries across restarts. This adds storage only. No new
   network endpoint or background task is active.
+- **Local event tasks (#163).** With local delivery enabled, ask the agent
+  to register a task and approve it once. Sandbox scripts can submit a
+  JSON object with `troubadour trigger fire`. Each evaluation runs without
+  tools and can request a notification. Minor.
 
 ## [1.0.0] - 2026-12-02
 

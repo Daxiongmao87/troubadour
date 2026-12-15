@@ -235,12 +235,68 @@ account.
 ## Event intake
 
 The storage interface in `server/storage/triggers.py` accepts a UTF-8 JSON
-object for one registered source. It has no public route or model dispatcher
-yet. A trusted caller supplies the account, trigger, scoped capability,
-stable event ID, raw bytes and a deployment policy. Enforce the same byte
-budget while reading the request. Keep credentials separate from event data.
-Only the capability digest is stored, and a capability of any other length than the generated 43 characters is refused before hashing. Rotation revokes the old value. Event objects nest at most 100 levels, an explicit bound rather than the interpreter's recursion threshold.
+object for one registered source. A trusted local caller supplies the account,
+trigger, scoped capability, stable event ID, raw bytes and a deployment
+policy. Enforce the same byte budget while reading the request. Keep
+credentials separate from event data. Only the capability digest is stored;
+a capability of any other length than the generated 43 characters is refused
+before hashing, and rotation revokes the old value. Event objects nest at
+most 100 levels, an explicit bound rather than the interpreter's recursion
+threshold. A scheduled channel serves one run per account at a time.
 
+### Turn on local delivery
+
+Leave the three event settings at zero to disable local delivery. To opt in,
+set all three to positive integers for the host. Choose
+`TROUBADOUR_EVENT_PAYLOAD_BYTES` for the largest UTF-8 JSON object or event
+ID you want to accept. Set `TROUBADOUR_EVENT_PENDING` for concurrent input
+connections and queued plus running jobs per account, and
+`TROUBADOUR_EVENT_PER_MINUTE` for new jobs per account per rolling minute.
+Send the complete request and close its write side within one intake
+window (60 seconds). Partial requests expire without a receipt. Retry
+unconfirmed requests with the same event ID.
+Restart the server. Rebuild the sandbox image with
+`scripts/build_sandbox_image.sh` and use that image for the sandbox.
+Existing containers need the new `scripts/troubadour` executable installed
+at `/usr/local/bin/troubadour`. The server and sandbox share the Linux
+`/config` volume. No TCP listener or web session is involved.
+
+### Register a local source
+
+In a live chat, ask "Create an event trigger to assess incoming release
+announcements and notify me of important updates." The agent proposes
+`trigger.manage` with action `create` and the task prompt. Review the prompt
+and approve once. Ask to list triggers to see IDs, prompts and active state.
+Use `update` to change the prompt or set `active` to pause or resume, `rotate`
+to replace a capability, or `delete` to remove the trigger. Each change needs
+fresh approval. This registers a receiver. The sending script still needs
+a real event source. Prefer a source's push signal. If polling is required,
+compare the previous state and send only changes.
+
+For example, for trigger 1, run the following inside the sandbox.
+
+```sh
+printf '%s\n' '{"tag":"v2.0"}' > event.json
+troubadour trigger fire 1 --event-id release-v2 --payload event.json
+```
+
+A successful exit prints a durable run ID. Without `--event-id` the script
+uses the SHA-256 digest of the file, so identical files represent the same
+event. Use a stable upstream ID for distinct occurrences. A failed or lost
+reply can be retried with the same file and ID. Never include credentials
+in the file. The event is sent to the configured background model and the
+internal run transcript retains it. The capability file lives in the
+account sandbox, separate from the payload. Any script with access to the
+file can submit to that trigger until revocation. The database stores only
+its digest.
+
+The engine evaluates each event in a separate internal chat without tools.
+It treats event data as untrusted and uses the normal notification verdict.
+Data can still influence the model's judgment. The engine waits behind
+interactive work and checks for queued work after restart or account resume
+at the existing scheduler cadence. No model runs for an idle trigger.
+This does not install a persistent listener, public webhook or mobile push
+provider.
 The receipt is the run ID committed in SQLite. Retry a failed delivery with
 the same ID and body, preserving object member order. A duplicate returns
 the first receipt even under backpressure. Reusing an ID with changed data
