@@ -337,6 +337,8 @@ fix bumps the patch.
   `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
   the two inert fixture-password findings left in this change's own commit
   history.
+- **Desktop journey check.** Wait for the session label to reflect the
+  selected project before reading it. Test only, no version bump.
 
 ### Documentation
 - Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard

@@ -761,7 +761,12 @@ def j08_e09(ctx):
                 timeout=8000,
             )
             pg.select_option(".pane__session-select", sid)
-            pg.wait_for_timeout(250)
+            # The selector changes before the refresh request updates the label.
+            pg.wait_for_function(
+                """sid => document.querySelector('.pane__session-select')?.value === sid
+                  && document.querySelector('.pane__session-meta')?.textContent.includes(':2 (')""",
+                arg=sid, timeout=8000,
+            )
             meta = pg.locator(".pane__session-meta").inner_text()
             ov = pg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
             ctx.shot(pg)
