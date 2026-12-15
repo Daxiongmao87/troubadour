@@ -65,3 +65,12 @@ with tempfile.TemporaryDirectory() as tmp:
     check("base advancing does not turn unrelated PRs into waiver changes",
           not gate.check(dict(pr, base={"sha": head}, head={"sha": note}),
                          "owner", git, Mock(return_value={"author": owner})))
+workflow = (ROOT / ".github/workflows/waiver-review.yml").read_text()
+check("workflow fetches the PR head ref explicitly for fork/review events",
+      "ref: refs/pull/${{ github.event.pull_request.number }}/head" in workflow
+      and "fetch-depth: 0" in workflow)
+check("workflow runs the base-revision policy script when present",
+      'git show "$BASE:scripts/waiver_review.py"' in workflow)
+guide = (ROOT / "CONTRIBUTING.md").read_text()
+check("recovery note covers unattributed/deleted base author",
+      "deleted account" in guide and "fails closed" in guide)
