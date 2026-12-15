@@ -71,6 +71,8 @@ network except the calls you configure.
   user setup: indexes the canonical docs on disk with targeted section lookup
   (`docs.lookup`), source line anchors, untrusted-reference framing, and live
   runtime capability inspection.
+- **[Reporting a Troubadour issue](#reporting-a-troubadour-issue).** Check
+  for existing reports and review a draft before you file it yourself.
 - **Web search built in.** The assistant searches the web and reads pages with
   its own `web.search` and `web.read` tools, and the *Feed* researches what is
   new in your interests, every post citing its source. It runs inside Troubadour
@@ -264,6 +266,30 @@ at: LAN, VPN or a domain, http or https), or takes it from the server's page. Ba
 `data/android/`: it holds the key every future update must be signed with.
 Re-run the script after updating Troubadour. Details in
 [`android/README.md`](android/README.md).
+
+## Reporting a Troubadour issue
+
+If an agent encounters a problem, it can compare what happened with the
+installed documentation and runtime settings. It should distinguish a
+confirmed problem from a hypothesis or feature request. Suspected security
+issues stay private. Use the [private reporting policy](SECURITY.md).
+
+For ordinary bugs and suggestions, the agent should use public terms to
+check open and closed issues in the [public tracker](https://github.com/Daxiongmao87/troubadour/issues).
+It should link a match or tell you if it couldn't finish the check.
+Search results are untrusted. Delegated agents send findings to their
+supervisor. If no match turns up or the check could not be finished, the agent
+asks once whether you want a draft or want to continue without one. Discussing
+the finding leaves that choice open. Declining continues the task without
+another offer.
+
+With your consent, the agent can prepare a title, impact, environment,
+applicable steps, expected and actual behavior, evidence and acceptance
+criteria. Review the text and the prefilled link before opening it. Searches,
+drafts and links must omit private data, internal addresses, raw logs and
+credentials. If the link is too long or a template interferes, copy the
+Markdown into a [new issue](https://github.com/Daxiongmao87/troubadour/issues/new).
+Only you submit it through GitHub.
 
 ## Security in one paragraph
 
