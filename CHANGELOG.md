@@ -35,6 +35,12 @@ fix bumps the patch.
   artifact. The tag release and the dry run share one build-and-verify action
   (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
   it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
+- **Release archive boot check (#153).** The read-only dry run now boots the verified release
+  archive twice with disposable storage (`scripts/release_smoke.py`): packaged page and assets,
+  packaged sign-in, session expiry, database health and the default endpoint policy, with the
+  import origin pinned to the extracted tree; a fixture archive missing `web/index.html` must
+  fail the check (`tests/test_release_workflow.py`). The same dry run also runs weekly on the
+  default branch. CI only. No version bump.
 - **Release gate (#76).** Tag publication requires CI and Security evidence
   for the exact commit. The gate names blocking jobs, distinguishes failed
   prerequisites from skipped jobs on green runs and checks the tag again

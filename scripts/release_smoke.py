@@ -1,7 +1,9 @@
 """Boot the already verified release archive twice in the read-only CI dry run."""
 import argparse
 import asyncio
+import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -9,54 +11,87 @@ import sys
 import tarfile
 import tempfile
 
+#: Per-probe request timeout: the 10 s the journey suites pass to requests, so a
+#: handler blocked on the store lock fails a named check instead of holding the
+#: dry-run job open for GitHub's six-hour default.
+REQUEST_TIMEOUT_S = 10
+#: The readiness window the sandbox manager waits for its containers
+#: (``SandboxManager._wait_ports``: 60 s at 0.25 s), reused rather than invented.
+STARTUP_WINDOW_S = 60
+STARTUP_POLL_S = 0.25
+
 
 def require(ok, message):
     if not ok:
         raise RuntimeError(message)
 
 
-def probe(port, restart):
+def probe(port, restart, source):
     import requests
-    from agentcore.account_settings import can_use_private_endpoints, check_public_endpoint
     from server import config
     from server.deps import store
-    from server.storage.base import StoreError
 
-    require(not can_use_private_endpoints("owner"), "private model access enabled")
-    try:
-        check_public_endpoint("http://127.0.0.1/")
-    except StoreError:
-        pass
-    else:
-        raise RuntimeError("loopback model endpoint accepted by default")
+    source = Path(source).resolve()
+    for module in ("server.app", "server.config", "server.deps"):
+        origin = Path(sys.modules[module].__file__).resolve()
+        require(origin.is_relative_to(source),
+                f"{module} imported from the checkout, not the archive: {origin}")
 
     email = "archive@example.invalid"
+    password_file = Path(os.environ["HOME"]) / "smoke-password"
     row = store.get_user_by_email(email)
     require(bool(row) == restart, "unexpected account state after boot")
-    uid = row["id"] if restart else store.create_user(email, secrets.token_urlsafe())
+    if restart:
+        uid = row["id"]
+        password = password_file.read_text()
+    else:
+        password = secrets.token_urlsafe()
+        uid = store.create_user(email, password)
+        password_file.write_text(password)
+
     base = f"http://127.0.0.1:{port}"
     with requests.Session() as client:
         client.trust_env = False
 
         def get(path):
-            return client.get(base + path, allow_redirects=False)
+            return client.get(base + path, allow_redirects=False, timeout=REQUEST_TIMEOUT_S)
 
         health = get("/healthz")
         require(health.status_code == 200 and health.json() == {"ok": True, "store": "ok"},
                 "archive database not healthy")
         home = get("/")
-        require(home.status_code == 200 and home.content == Path("web/index.html").read_bytes(),
+        page = Path("web/index.html")
+        require(home.status_code == 200 and page.is_file()
+                and home.content == page.read_bytes(),
                 "packaged web entry point missing")
-        client.cookies.set(config.COOKIE_NAME, store.new_session(uid))
+        for ref in sorted(set(re.findall(r'(?:src|href)="([^"]+)"', home.text))):
+            if ref.startswith(("http://", "https://", "//", "#", "data:")):
+                continue
+            asset = get("/" + ref.lstrip("/"))
+            require(asset.status_code == 200, f"packaged web asset missing: {ref}")
+
+        # The packaged sign-in path, not a session minted in the harness: the
+        # response is what applies the cookie attributes a browser checks.
+        login = client.post(base + "/api/login", json={"email": email, "password": password},
+                            allow_redirects=False, timeout=REQUEST_TIMEOUT_S)
+        require(login.status_code == 200 and login.cookies.get(config.COOKIE_NAME)
+                and "httponly" in (login.headers.get("set-cookie") or "").lower(),
+                "packaged sign-in did not issue an httponly session cookie")
         current = get("/api/me")
-        require(current.status_code == 200 and current.json()["email"] == email, "fresh session rejected")
+        require(current.status_code == 200 and current.json()["email"] == email,
+                "fresh session rejected")
+        private = client.put(base + "/api/settings",
+                             json={"base_url": "http://127.0.0.1:11434/v1"},
+                             allow_redirects=False, timeout=REQUEST_TIMEOUT_S)
+        require(private.status_code == 400,
+                "packaged server accepted a private model endpoint by default")
         with store._lock:
             store._conn.execute("UPDATE sessions SET created_at = 0 WHERE user_id = ?", (uid,))
             store._conn.commit()
         require(get("/api/me").status_code == 401, "expired session did not return 401")
 
 
-async def boot(restart):
+async def boot(restart, source):
     import uvicorn
     from server.app import app
 
@@ -64,18 +99,26 @@ async def boot(restart):
         listener.bind(("127.0.0.1", 0))
         server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))
         task = asyncio.create_task(server.serve(sockets=[listener]))
-        try:
+
+        async def wait_started():
             while not server.started and not task.done():
-                await asyncio.sleep(0)
+                await asyncio.sleep(STARTUP_POLL_S)
+
+        try:
+            try:
+                await asyncio.wait_for(wait_started(), timeout=STARTUP_WINDOW_S)
+            except asyncio.TimeoutError:
+                require(False, "server did not start within the sandbox readiness window")
             require(server.started, "server did not start")
-            await asyncio.to_thread(probe, listener.getsockname()[1], restart)
+            await asyncio.to_thread(probe, listener.getsockname()[1], restart, source)
         finally:
             server.should_exit = True
             await task
 
 
-# Only the extracted application is on the child import path besides Python
-# and the server dependencies. The test harness stays outside the archive.
+# The archive is a `git archive` of the whole commit, tests/ included; what keeps
+# the checkout off the import path is -I plus cwd=source, so server, agentcore
+# and sandboxctl resolve inside the extracted tree.
 CHILD = """
 import asyncio
 import os
@@ -84,7 +127,7 @@ import sys
 
 sys.path.insert(0, os.getcwd())
 smoke = runpy.run_path(sys.argv[1])
-asyncio.run(smoke['boot'](sys.argv[2] == 'restart'))
+asyncio.run(smoke['boot'](sys.argv[2] == 'restart', sys.argv[3]))
 """
 
 
@@ -107,9 +150,13 @@ def main():
                    TROUBADOUR_SEARCH="off", TROUBADOUR_CRON_ENABLED="false",
                    TROUBADOUR_NIGHTLY_ENABLED="false", TROUBADOUR_HEARTBEAT_ENABLED="false")
         for phase in ("initial", "restart"):
-            subprocess.run([sys.executable, "-I", "-c", CHILD, str(Path(__file__).resolve()), phase],
-                           check=True, cwd=source, env=env)
-            print(f"PASS {phase}: database, web, account, session expiry, default endpoint policy")
+            subprocess.run([sys.executable, "-I", "-c", CHILD, str(Path(__file__).resolve()),
+                            phase, str(source)], check=True, cwd=source, env=env)
+            require((state / "db.sqlite").is_file(),
+                    "the configured database path was not used")
+            require(not (source / "data").exists(),
+                    "the archive wrote state into the extracted tree")
+            print(f"PASS {phase}: database, web assets, sign-in, session expiry, default policy")
 
 
 if __name__ == "__main__":

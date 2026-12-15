@@ -251,6 +251,13 @@ def main() -> int:
                                   "      - .github/actions/release-build/**\n",
                                   "      - scripts/release_artifacts.py\n",
                                   "  workflow_dispatch:\n")))
+    # The by-hand and release-path triggers leave the archive unbooted between
+    # release-path changes; the weekly schedule is the standing coverage, and
+    # the dry run's own `if:` is what lets it run outside pull_request.
+    check("the dry run also runs on a weekly schedule, booting the default branch archive",
+          re.search(r"^  schedule:\n    - cron: \"[0-9*/,-]+ [0-9*/,-]+ \* \* [0-9*/,-]+\"\n",
+                    text, re.M) is not None
+          and "if: github.event_name != 'push'" in dry)
     gate_executed = "\n".join(
         "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("#"))
         for block in run_blocks(gate))
@@ -508,12 +515,43 @@ def main() -> int:
     check("the verified archive runs in the read-only dry run before upload",
           smoke in dry and smoke not in release and smoke not in action
           and dry.index("uses: ./.github/actions/release-build") < dry.index(smoke)
-          < dry.index("uses: actions/upload-artifact")
-          and '      - scripts/release_smoke.py\n' in text
-          and '"$RUNNER_TEMP/venv/bin/python" -I scripts/release_smoke.py "dist/troubadour-$VERSION.tar.gz"' in dry)
+          < dry.index("uses: actions/upload-artifact"))
     scripts = run_blocks(action) + run_blocks(text)
     check("no run script interpolates an expression; values arrive through the environment",
           scripts and not any("${{" in block for block in scripts), f"{len(scripts)} scripts")
+
+    # A boot check that only ever passes on a good archive is wiring, not a
+    # contract: run it against an archive built from this checkout with the
+    # packaged entry page removed and require it to fail on the named check.
+    import shutil
+    import subprocess
+    import tarfile
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="smoke-neg-") as folder:
+        tmp = Path(folder)
+        staged = tmp / "troubadour-0.0.0"
+        staged.mkdir()
+        listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"],
+                                check=True, capture_output=True).stdout.split(b"\0")
+        for rel in listed:
+            if not rel:
+                continue
+            src = ROOT / rel.decode()
+            if not src.is_file():
+                continue
+            dest = staged / rel.decode()
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+        shutil.copy2(ROOT / smoke, staged / smoke)
+        (staged / "web" / "index.html").unlink()
+        archive = tmp / "troubadour-0.0.0.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(staged, arcname="troubadour-0.0.0")
+        proc = subprocess.run([sys.executable, "-I", str(ROOT / smoke), str(archive)],
+                              cwd=ROOT, capture_output=True, text=True, timeout=240)
+    check("the boot check fails an archive that is missing the packaged entry page",
+          proc.returncode != 0 and "packaged web entry point missing" in proc.stderr,
+          f"rc={proc.returncode} {proc.stderr[-160:]}")
 
     failed = RESULTS.count(False)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

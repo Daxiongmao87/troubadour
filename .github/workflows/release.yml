@@ -27,6 +27,11 @@ on:
       - tests/test_release_desktop.py
       - requirements.txt
       - pyproject.toml
+  # Weekly rehearsal on the default branch: a packaging regression that never
+  # touches the release path would otherwise reach main with the boot unchecked
+  # until the next release-path pull request or a tag needs it.
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 # Each job asks for what it needs; the dry run can write nothing.
