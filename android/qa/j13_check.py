@@ -32,7 +32,7 @@ from urllib.parse import quote
 import apk_offer
 import reply_notice
 from cdp import Page
-from browser_tap import center, setup_ready, tap_point
+from browser_tap import center, reset_setup, tap_point
 
 REPO = Path(__file__).resolve().parents[2]
 APKDIR = Path(sys.argv[1]).resolve()
@@ -277,12 +277,7 @@ def main() -> int:
 
         def reset_app() -> None:
             """Back to first launch, notifications allowed."""
-            adb("shell", "am", "force-stop", PKG)
-            adb("shell", "pm", "clear", PKG)
-            adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
-            result = adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
-            if not wait(lambda: setup_ready(PKG, resumed(), on_setup)):
-                raise AssertionError(f"setup unavailable, foreground={resumed()}, launch={result}")
+            reset_setup(adb, wait, resumed, on_setup, PKG)
 
         def signed_in():
             """First launch -> set up against server A -> signed in."""

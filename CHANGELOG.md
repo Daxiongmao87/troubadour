@@ -20,6 +20,9 @@ fix bumps the patch.
   Inspect posted audio tracks with FFprobe in the sandbox. Minor.
 
 ### Test maintenance
+- **Android reset sequencing (#397).** Extract the J13 app-reset sequence
+  into an injectable helper and unit-test its adb order, delayed readiness,
+  and fail-closed abort. No version bump.
 
 - Check all 900 worker connections directly and count remaining file handles
   after the last database lock is released. The previous mid-run file count
