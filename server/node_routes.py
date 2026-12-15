@@ -264,16 +264,7 @@ async def ws_node(ws: WebSocket):
                     os_name=frame.get("os"),
                     arch=frame.get("arch"),
                 )
-                pending = store.node_release_status(node_id)
-                if pending.get("phase") == "installing":
-                    healthy = (frame.get("update_error") != pending["target"]
-                               and frame.get("installed_digest") == pending["target"]
-                               and frame.get("version") == pending["version"]
-                               and isinstance(frame.get("capabilities"), dict)
-                               and bool(frame["capabilities"]))
-                    store.node_release_finish(node_id, pending["target"], healthy)
-                    store.node_audit_add(user_id, node_id, "node.release", "admin", healthy,
-                                         "verified reconnect" if healthy else "target not running")
+                node_broker.confirm_release_hello(node_id, ws, frame, user_id)
                 continue
             if isinstance(frame, dict) and frame.get("type") == "release_offer":
                 node_broker.release_offer(node_id, ws, frame.get("offer"))

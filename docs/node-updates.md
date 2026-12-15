@@ -125,3 +125,13 @@ and release directories intact.
 The probe checks startup and the enrolled connection. It cannot detect
 a later runtime regression. Publish a corrected higher version in that
 case. Redelivering an older signed package will fail the replay check.
+
+Downloads are streamed under hard caps (manifest, signature, and the
+signed archive size) under a download deadline a slow drip cannot stretch,
+and extraction refuses oversized packages, so a compromised server cannot
+fill the disk or hang the updater. If the active release directory is
+missing or corrupt, the launcher falls back to the bootstrap installation instead of failing
+forever, and a repair update can then apply. To roll back manually, stop
+the node and rewrite the `active` marker under the matching `versions`
+subdirectory to the digest name of a retained previous release directory,
+then restart with the original launcher.

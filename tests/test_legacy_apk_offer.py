@@ -162,6 +162,30 @@ def main() -> int:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             try:
+                probe = browser.new_page()
+                probe.evaluate("window.TroubadourApp = {requestDeviceProfile() {}}")
+                probe.add_script_tag(path=str(ROOT / "web" / "updates.js"))
+                probe.evaluate("""window.dispatchEvent(new MessageEvent('message', {
+                    origin:'https://other.invalid', data:'tb-device:{"sdk":12,"abis":["x86"]}'}))""")
+                check("unrelated message cannot set device profile", probe.evaluate("_apkDevice === null"))
+                check("pending native profile ignores the browser estimate", probe.evaluate("""() => {
+                    const fit = apkFit({min_sdk:35, abis:[], platformVersion:'7.0.0'});
+                    return !fit.blocked && fit.note.includes('unknown');
+                }"""))
+                check("malformed SDK and ABI reports stay unknown", probe.evaluate("""() => {
+                    for (const profile of [{sdk:0, abis:['x86']}, {sdk:34, abis:[]},
+                        {sdk:34, abis:[null]}, {sdk:34, abis:['arm64-v8a', 'bogus']}]) {
+                        window.__troubadourDeviceProfile(profile);
+                        const fit = apkFit({min_sdk:26, abis:['x86'], platformVersion:'7.0.0'});
+                        if (_apkDevice || fit.blocked || !fit.note.includes('unknown')) return false;
+                    }
+                    return true;
+                }"""))
+                probe.evaluate("window.__troubadourDeviceProfile({sdk:34, abis:['arm64-v8a']})")
+                check("shell can deliver profile once", probe.evaluate(
+                    "_apkDevice.sdk === 34 && !window.__troubadourDeviceProfile"))
+                probe.close()
+
                 # 1. Installed build differs from the published one -> offer it.
                 c1, p1 = open_ctx(browser, route_same_build=False)
                 ind = p1.locator(app_sel)
@@ -169,9 +193,29 @@ def main() -> int:
                       ind.is_visible(),
                       "hidden means compareApkUpdate fell through to 'current'")
                 p1.screenshot(path=str(SHOTS / "07-legacy-apk-indicator.png"))
+                p1.evaluate("""() => {
+                    _updState.nativeJob = {status:'install_failed', retryable:true};
+                }""")
+                ind.click()
+                action = p1.locator(".update-modal .btn--primary")
+                check("missing installer overrides stale retry", action.inner_text() == "Download APK")
+                with p1.expect_download(timeout=5000) as event:
+                    action.click()
+                check("download contains the served APK", event.value.path().read_bytes() == apk)
+                check("manual steps without simulated install progress",
+                      "Downloads" in p1.locator(".update-modal").inner_text()
+                      and not p1.locator(".update-modal__bar").is_visible()
+                      and action.is_enabled())
+                p1.screenshot(path=str(SHOTS / "07d-legacy-download.png"))
+                p1.get_by_role("button", name="Close", exact=True).last.click()
+                check("manual download and close retain badge", ind.is_visible())
+                ind.click()
+                check("reopening still offers download", action.inner_text() == "Download APK")
+                p1.locator(".update-modal .btn--ghost").click()
                 p1.goto(f"{base}/#settings", wait_until="networkidle")
                 p1.wait_for_selector(".settings-android", timeout=8000)
                 grp = p1.locator(".settings-android")
+                grp.get_by_text("This server offers", exact=False).wait_for(timeout=10000)
                 btns = grp.locator("a.btn, button.btn")
                 link_txt = " / ".join(btns.nth(k).inner_text() for k in range(btns.count()))
                 grp_txt = grp.inner_text().lower()
@@ -190,6 +234,58 @@ def main() -> int:
                       "visible means equal builds compared as 'newer'")
                 p2.screenshot(path=str(SHOTS / "07c-legacy-apk-matching.png"))
                 c2.close()
+
+                # New build metadata is advisory. Check both entry points on real pages.
+                for name, version, hint, blocked, uncertain, width, theme in (
+                    ("old", "7.1", "", True, False, 375, "light"),
+                    ("hints", "10", "7.0.0", True, False, 1280, "dark"),
+                    ("conflict", "7.1", "14.0.0", False, True, 375, "light"),
+                    ("invalid", "7.1", "1.0.0", False, True, 1280, "light"),
+                    ("foreign", "7.1", "14.0.0", False, True, 375, "dark"),
+                    ("frozen", "10", "", False, True, 375, "dark"),
+                    ("tablet", "10", "14.0.0", False, False, 1280, "light"),
+                    ("unknown", "X", "", False, True, 375, "light"),
+                ):
+                    ctx = browser.new_context(viewport={"width": width, "height": 812},
+                                              user_agent=f"Mozilla/5.0 (Linux; Android {version}; K)")
+                    ctx.add_cookies([{"name": "tb_session", "value": cookie, "url": base}])
+                    ctx.add_init_script(f"""localStorage.setItem('tb-theme', '{theme}');
+                        Object.defineProperty(navigator, 'userAgentData', {{value: {{
+                            platform:'{"Windows" if name == "foreign" else "Android"}', getHighEntropyValues: async () =>
+                                ({{platformVersion:'{hint}'}})
+                        }}}});""")
+
+                    def metadata(route):
+                        payload = route.fetch().json()
+                        payload.update(min_sdk=26, abis=[], variant="release")
+                        route.fulfill(status=200, json=payload)
+
+                    ctx.route("**/api/android", metadata)
+                    page = ctx.new_page()
+                    page.goto(f"{base}/#settings", wait_until="networkidle")
+                    group = page.locator(".settings-android")
+                    group.get_by_text("This server offers", exact=False).wait_for(timeout=10000)
+                    page.evaluate("refreshUpdateIndicators()")
+                    check(name + " navbar reflects compatibility",
+                          page.locator(app_sel).is_visible() == (not blocked))
+                    check(name + " Settings offers only eligible downloads",
+                          group.locator('a[href$=".apk"]').count() == int(not blocked)
+                          and ("requires Android" in group.inner_text()) == blocked
+                          and ("Compatibility is unknown" in group.inner_text()) == uncertain)
+                    group.scroll_into_view_if_needed()
+                    page.screenshot(path=str(SHOTS / f"compat-{name}.png"))
+                    if uncertain:
+                        page.locator(app_sel).click()
+                        check(name + " modal explains uncertainty",
+                              "Compatibility is unknown" in page.locator(".update-modal").inner_text())
+                    if name == "tablet":
+                        check("native SDK and ABI override browser evidence", page.evaluate("""() => {
+                            _apkDevice = {sdk: 30, abis: ['arm64-v8a']};
+                            return apkFit({min_sdk:31, abis:[]}).blocked &&
+                                apkFit({min_sdk:26, abis:['x86']}).blocked &&
+                                !apkFit({min_sdk:26, abis:['arm64-v8a']}).blocked;
+                        }"""))
+                    ctx.close()
             finally:
                 browser.close()
     finally:
