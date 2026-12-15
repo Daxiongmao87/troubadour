@@ -88,6 +88,9 @@ fix bumps the patch.
   then attach them with the message on Send. Interrupted recordings are
   discarded. Keyboard focus moves to playback after Stop. Minor.
 ### Added
+- **Signed release checksums (#149).** The tag job attaches a signed
+  provenance bundle for the checksum manifest and verifies the downloaded
+  draft against the gated commit before publication. CI only. No version bump.
 - **Update a node from Settings (#138).** Review the signed release, update
   an idle device and check its reported version after it reconnects.
 - **CI/CD and Review-O-Tron infrastructure audit (#180).** Dated snapshot of
@@ -324,6 +327,9 @@ fix bumps the patch.
 - **OpenUI framing (#175).** Report provisional closures on live text
   frames while preserving the original reply. Minor.
 ### Fixed
+- The main ruleset now requires one approving review (#372), so a
+  release known-failures entry cannot reach main on convention alone.
+  `scripts/protect_main.sh` applies the spec as written. Patch.
 - **Firewall status reports incomplete enforcement as a failure (`#67`):**
   `scripts/sandbox_firewall.sh status` now reads both IPv4 and IPv6 chains,
   verifies the parent jumps and bridge netfilter, fails when a chain holds no
@@ -513,7 +519,6 @@ fix bumps the patch.
   history.
 - **Desktop journey check.** Wait for the session label to reflect the
   selected project before reading it. Test only, no version bump.
-
 ### Contributor checks
 - **Pull request evidence (#182).** CI checks the issue links and evidence
   block on edits and pushes. The hook installer adds conventional subject

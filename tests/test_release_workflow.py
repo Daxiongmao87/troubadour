@@ -60,15 +60,20 @@ def rehearse_publish(release):
 
     publish = next(block for block in run_blocks(release) if "gh release create" in block)
     notes = next(block for block in run_blocks(release) if "> notes.md" in block)
-    for kind, moved in (("commit", False), ("tag", False), ("tag", True), ("commit", True)):
+    for kind, problem in (("commit", ""), ("tag", ""), ("tag", "moved"), ("commit", "moved"),
+                          ("tag", "untrusted"), ("tag", "missing"), ("tag", "changed")):
+        moved = problem == "moved"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "dist").mkdir()
             (root / "dist" / "archive").write_text("fixture")
+            import hashlib
+            (root / "dist" / "SHA256SUMS").write_text(hashlib.sha256(b"fixture").hexdigest() + "  archive\n")
+            (root / "dist" / "release.sigstore.json").write_text("example")
             stub = root / "gh"
             stub.write_text("""#!/bin/bash
 set -eu
-echo "$*" >> calls
+echo "$*" >> "$RUNNER_TEMP/calls"
 case "$*" in
   "api repos/test/app/git/ref/tags/v1.2.3")
     ref=$TARGET
@@ -79,28 +84,38 @@ case "$*" in
   "release create v1.2.3 --draft --verify-tag --target $COMMIT "*) test -s notes.md ;;
   "release download v1.2.3 --dir "*)
     mkdir "$5"
-    cp dist/archive "$5/"
-    (cd "$5" && sha256sum archive > SHA256SUMS) ;;
+    cp dist/* "$5/"
+    if [[ $PROBLEM == changed ]]; then
+      echo modified > "$5/archive"
+      (cd "$5" && sha256sum archive > SHA256SUMS)
+    elif [[ $PROBLEM == missing ]]; then rm "$5/release.sigstore.json"; fi ;;
+  "attestation verify SHA256SUMS --bundle release.sigstore.json --repo test/app --signer-workflow test/app/.github/workflows/release.yml --source-ref refs/tags/v1.2.3 --source-digest $COMMIT")
+    test -s release.sigstore.json && test "$PROBLEM" != untrusted || exit 92 ;;
   "release edit v1.2.3 --draft=false") ;;
   *) exit 91 ;;
 esac
 """)
             stub.chmod(0o700)
-            env = dict(PATH=tmp + os.pathsep + os.defpath, KIND=kind, RUNNER_TEMP=tmp,
+            env = dict(PATH=tmp + os.pathsep + os.defpath, KIND=kind, PROBLEM=problem, RUNNER_TEMP=tmp,
                        GITHUB_REPOSITORY="test/app", GITHUB_REF_NAME="v1.2.3",
                        COMMIT="a" * 40, TARGET=("b" if moved else "a") * 40,
                        NOTES="one\ntwo", GITHUB_STEP_SUMMARY=str(root / "summary"))
             result = subprocess.run(["bash", "-eo", "pipefail", "-c",
                                      textwrap.dedent(notes) + "\n" + textwrap.dedent(publish)],
-                                    cwd=tmp, env=env, capture_output=True, text=True)
+                                    cwd=tmp, env=env, capture_output=True, text=True, check=False)
             calls = (root / "calls").read_text()
             if moved:
                 check(f"moved {kind} refuses before any release operation",
                       result.returncode == 1 and "tag moved" in result.stdout
                       and "release " not in calls, result.stderr)
+            elif problem:
+                check(f"{problem} release proof blocks publication",
+                      result.returncode != 0 and "release download" in calls and "release edit" not in calls,
+                      result.stderr)
             else:
                 check(f"{kind} verifies downloads before publishing the gated commit",
                       result.returncode == 0 and calls.endswith("release edit v1.2.3 --draft=false\n")
+                      and "attestation verify SHA256SUMS" in calls
                       and (root / "notes.md").read_text() == env["NOTES"] + "\n",
                       result.stderr)
 
@@ -206,22 +221,22 @@ def main() -> int:
           re.search(r"^permissions: \{\}$", text, re.MULTILINE) is not None)
     check("the dry run only reads: its one permission is contents: read",
           permissions(dry) == [["contents: read"]], repr(permissions(dry)))
-    # A grant list is only a cap if an unexpected key is noticed: `id-token: write` would
-    # be as well-formed as the rest and would let a job mint an attestation identity.
-    # Over every job the file holds - `found.values()`, not a named pair - so a
-    # job a future commit adds cannot smuggle a `packages: read` past a check
-    # whose name says "no job" (review round 13).
+    # No other job may publish or request a signing identity.
+    signing = ["contents: write", "id-token: write", "attestations: write"]
     granted = {entry.split(":")[0].strip()
-               for job in found.values() for entry in sum(permissions(job), [])}
-    check("no job asks for a permission key outside the three this workflow needs",
-          granted <= {"contents", "actions", "checks"}, repr(sorted(granted)))
-    # The rule the name states, checked over every grant in the file rather than
-    # re-asserting the dry run's own list (which the check above already pins
-    # exactly): the only write in this workflow is the one that publishes.
+               for job in found.values() for grants in permissions(job) for entry in grants}
+    check("only the release and signing permissions are available",
+          granted == {"contents", "actions", "checks", "id-token", "attestations"}, repr(sorted(granted)))
     writes = [(job_name, entry) for job_name, job in found.items()
-              for entry in sum(permissions(job), []) if entry.endswith(": write")]
-    check("nothing is granted write access except publishing",
-          writes == [("github-release", "contents: write")], repr(writes))
+              for grants in permissions(job) for entry in grants if entry.endswith(": write")]
+    check("only the gated publisher can sign and publish",
+          writes == [("github-release", grant) for grant in signing], repr(writes))
+    check("the publisher signs exactly the manifest and attaches the bundle before creating the release",
+          release.count("uses: actions/attest@") == 1
+          and re.search(r"uses: actions/attest@[a-f0-9]{40} .*?subject-path: dist/SHA256SUMS", release, re.DOTALL)
+          and "steps.manifest.outputs.bundle-path" in release
+          and release.index("uses: ./.github/actions/release-build") < release.index("uses: actions/attest@")
+          < release.index('cp "$BUNDLE" dist/release.sigstore.json') < release.index("gh release create"))
     check("the dry run never runs on a tag push and the release only does",
           "if: github.event_name != 'push'" in dry
           and "if: github.event_name == 'push'" in release)
@@ -324,8 +339,8 @@ def main() -> int:
     check("the gate job holds exactly the two reads it needs plus its checkout",
           permissions(gate) == [["contents: read", "actions: read", "checks: read"]],
           repr(permissions(gate)))
-    check("the publish job holds the write it publishes with, and nothing else",
-          permissions(release) == [["contents: write"]], repr(permissions(release)))
+    check("the publish job holds only the grants for signing and publication",
+          permissions(release) == [signing], repr(permissions(release)))
     check("the publish job needs the gate job, so nothing is built or published "
           "before the gate has run",
           re.search(r"^    needs: gate$", gate + release, re.MULTILINE) is not None
