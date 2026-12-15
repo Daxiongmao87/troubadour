@@ -188,6 +188,57 @@ def run(tmp):
         thread.join()
 
 
+def slow_drip(tmp):
+    # A compromised server dripping one byte at a time must not hold the
+    # download past TIMEOUT_S: read(n) blocks until n bytes or EOF, so the
+    # deadline has to be enforced between single-recv reads.
+    import socket
+    import ssl
+    tls, cert = tmp / 'drip-tls', tmp / 'drip-cert'
+    openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost',
+            '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', tls, '-out', cert)
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, tls)
+
+    def serve():
+        try:
+            with listener, context.wrap_socket(listener.accept()[0], server_side=True) as conn:
+                conn.settimeout(5)
+                request = b''
+                while b'\r\n\r\n' not in request:
+                    request += conn.recv(4096)
+                conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 65536\r\n'
+                             b'Connection: close\r\n\r\n')
+                for _ in range(30):  # ~4.5 s of drip if the client lets it
+                    conn.sendall(b'x')
+                    time.sleep(.15)
+        except OSError:
+            pass  # client hung up at the deadline, as it should
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    cfg = {'server_url': f'https://127.0.0.1:{port}', 'tls_verify': True,
+           'platform': '-'.join(detect_os_arch())}
+    started = time.monotonic()
+    try:
+        with patch.object(updates, 'TIMEOUT_S', 1), \
+                patch.dict(os.environ, SSL_CERT_FILE=str(cert)):
+            updates.download(cfg, {'device_token': 'test'}, 'node.zip',
+                             tmp / 'drip.bin', expected=65536)
+    except ValueError as exc:
+        assert 'timed out' in str(exc), exc
+    else:
+        raise AssertionError('slow-drip download was accepted')
+    elapsed = time.monotonic() - started
+    assert .8 <= elapsed < 2.5, f'download held {elapsed:.2f}s against a 1s deadline'
+    thread.join(timeout=2)
+    print('PASS slow-drip download refused at the deadline')
+
+
 def hardening(tmp):
     # Directory entries from a rezip are accepted; a zip bomb is refused
     # before extraction; a missing active release falls back to bootstrap.
@@ -215,15 +266,24 @@ def hardening(tmp):
     root.mkdir()
     (root / 'active').write_text('a' * 64, encoding='ascii')
     store = type('S', (), {'state_dir': tmp})()
-    cfg = {'update_key': 'ab' * 44, 'server_url': 'https://example.test'}
-    with patch.object(updates, 'root_for', return_value=root):
+    cfg = {'update_key': 'ab' * 44, 'server_url': 'https://example.test',
+           'platform': '-'.join(detect_os_arch()), 'tls_verify': True}
+    # Guard execv: a fallback regression must fail here, not replace the runner.
+    with patch.object(updates, 'root_for', return_value=root), \
+            patch.object(os, 'execv', side_effect=AssertionError('must fall back, not exec')):
         assert updates.launch_active(store, cfg, []) is None  # no exec, no crash
         (root / ('a' * 64)).mkdir()
         (root / ('a' * 64) / 'instance.json').write_text('{corrupt', encoding='utf-8')
         assert updates.launch_active(store, cfg, []) is None  # corrupt config falls back
         (root / 'active').write_text('not-a-digest', encoding='ascii')
         assert updates.launch_active(store, cfg, []) is None  # corrupt marker falls back
+        (root / 'active').write_text('a' * 64, encoding='ascii')
+        for bad in ({}, {'server_url': 'ftp://example.test'},
+                    {'server_url': 'https://other.example.test'}):
+            (root / ('a' * 64) / 'instance.json').write_text(json.dumps(bad), encoding='utf-8')
+            assert updates.launch_active(store, cfg, []) is None  # bad server_url falls back
     print('PASS directory entries, zip-bomb refusal, missing-active fallback')
+    slow_drip(tmp)
 
 
 if __name__ == '__main__':

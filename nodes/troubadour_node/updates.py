@@ -53,6 +53,7 @@ def download(cfg, credential, part, dest, expected=None, limit=None):
     url = validate_origin(cfg)
     cap = limit if limit is not None else expected
     conn = http.client.HTTPSConnection(url.hostname, url.port, timeout=TIMEOUT_S)
+    deadline = time.monotonic() + TIMEOUT_S
     try:
         conn.request("GET", url.path.rstrip("/") + "/api/nodes/release/" + part,
                      headers={"Authorization": "Bearer " + credential["device_token"]})
@@ -62,11 +63,27 @@ def download(cfg, credential, part, dest, expected=None, limit=None):
             if expected is not None and res.length != expected:
                 raise ValueError("wrong release length")
             total = 0
-            deadline = time.monotonic() + TIMEOUT_S
             with dest.open("xb") as out:
-                while chunk := res.read(65536):
-                    if time.monotonic() > deadline:
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
                         raise ValueError("release download timed out")
+                    if conn.sock is not None:
+                        conn.sock.settimeout(remaining)
+                    try:
+                        # read1 returns after at most one underlying recv;
+                        # read(65536) blocks until 65536 bytes or EOF, so a
+                        # slow drip would hold the download past the deadline
+                        # between checks (each drip resets the socket timeout).
+                        chunk = res.read1(65536)
+                    except TimeoutError as exc:
+                        raise ValueError("release download timed out") from exc
+                    except OSError as exc:
+                        if time.monotonic() >= deadline:
+                            raise ValueError("release download timed out") from exc
+                        raise
+                    if not chunk:
+                        break
                     total += len(chunk)
                     if cap is not None and total > cap:
                         raise ValueError("release part too large")
@@ -297,11 +314,15 @@ def apply_release(store, cfg):
 def launch_active(store, cfg, args):
     if not cfg.get("update_key"):
         return
+    from .client import instance_server_url
     try:
         dest = active(root_for(store, cfg))
         if dest is not None:
             config = json.loads((dest / "instance.json").read_bytes())
-            if not isinstance(config, dict):
+            # The child rejects a missing/non-http server_url, and the
+            # active root is keyed by the enrolled origin, so anything but
+            # that exact origin is corrupt: fall back, do not exec.
+            if instance_server_url(config) != instance_server_url(cfg):
                 raise ValueError("corrupt active config")
     except (OSError, ValueError):
         # Missing/corrupt marker or active release must not brick the node:
