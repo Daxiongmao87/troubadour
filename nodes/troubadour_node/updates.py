@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 import zipfile
 
@@ -61,8 +62,11 @@ def download(cfg, credential, part, dest, expected=None, limit=None):
             if expected is not None and res.length != expected:
                 raise ValueError("wrong release length")
             total = 0
+            deadline = time.monotonic() + TIMEOUT_S
             with dest.open("xb") as out:
                 while chunk := res.read(65536):
+                    if time.monotonic() > deadline:
+                        raise ValueError("release download timed out")
                     total += len(chunk)
                     if cap is not None and total > cap:
                         raise ValueError("release part too large")
@@ -288,14 +292,18 @@ def apply_release(store, cfg):
 def launch_active(store, cfg, args):
     if not cfg.get("update_key"):
         return
-    dest = active(root_for(store, cfg))
-    if dest is None or dest.resolve() == Path(__file__).resolve().parents[1]:
-        return
-    if not (dest / "instance.json").is_file():
-        # Missing/corrupt active release must not brick the node: fall back
-        # to the bootstrap daemon, from which a repair update can apply.
-        print(f"active release {dest} is missing; starting the bootstrap "
+    try:
+        dest = active(root_for(store, cfg))
+        if dest is not None:
+            json.loads((dest / "instance.json").read_bytes())
+    except (OSError, ValueError):
+        # Missing/corrupt marker or active release must not brick the node:
+        # fall back to the bootstrap daemon, from which a repair update
+        # can apply.
+        print("active release is missing or corrupt; starting the bootstrap "
               "installation instead", file=sys.stderr)
+        return
+    if dest is None or dest.resolve() == Path(__file__).resolve().parents[1]:
         return
     validate_origin(cfg)
     os.execv(sys.executable, [sys.executable, "-I", "-c",

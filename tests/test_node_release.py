@@ -218,6 +218,11 @@ def hardening(tmp):
     cfg = {'update_key': 'ab' * 44, 'server_url': 'https://example.test'}
     with patch.object(updates, 'root_for', return_value=root):
         assert updates.launch_active(store, cfg, []) is None  # no exec, no crash
+        (root / ('a' * 64)).mkdir()
+        (root / ('a' * 64) / 'instance.json').write_text('{corrupt', encoding='utf-8')
+        assert updates.launch_active(store, cfg, []) is None  # corrupt config falls back
+        (root / 'active').write_text('not-a-digest', encoding='ascii')
+        assert updates.launch_active(store, cfg, []) is None  # corrupt marker falls back
     print('PASS directory entries, zip-bomb refusal, missing-active fallback')
 
 
