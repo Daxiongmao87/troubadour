@@ -121,7 +121,7 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 | Scheduled recovery (#108) | one retry, one verification | cadence and duplicate prevention | Exponential backoff spaces the two background attempts by one scheduler tick then two. A single run at a time owns the account's shared scheduled channel to keep tool effects attributable. Other tasks stay due. `tests/test_scheduled_recovery.py` checks both delays, overlapping claims, interruption, edits and unsafe replay. |
 | `TROUBADOUR_CRON_TICK_S`, `TROUBADOUR_HEARTBEAT_TICK_S`, `TROUBADOUR_PROJECT_TICK_S` | 30 / 1800 / 15 | cadence | How often a scheduler looks for due work. |
 | `TROUBADOUR_FEED_REFRESH_S`, `TROUBADOUR_FEED_RETRY_S`, `TROUBADOUR_FEED_NOTIFY_BATCH_S` | 14400 / 1800 / 120 | cadence | When the Feed researches, retries a failed pass, and groups notifications. |
-| `TROUBADOUR_FEED_MAX_PAGE` | 500 | security | Bounds what one `?limit=` request may demand; the whole feed stays reachable through the `before` cursor. |
+| `TROUBADOUR_FEED_MAX_PAGE` | 500 | security | Bounds the rows one Feed or notification response can return. Feed uses `before`. Notifications use `next_since` and `after_id`. The reply suite retrieves 52 tied rows with the maximum set to 51. |
 | `TROUBADOUR_LOGIN_MAX_FAILURES`, `TROUBADOUR_LOGIN_WINDOW_S` | 8 / 600 | security | Credential-guessing throttle on one (client, email). |
 | `TROUBADOUR_SESSION_TTL_S` | 604800 | security | Session cookie lifetime; a day signed users out mid-use. |
 | `TROUBADOUR_WATCH_TTL_S` | 0 | opt-in | A page watch the owner made lasts until retired. |
