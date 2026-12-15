@@ -386,6 +386,9 @@ fix bumps the patch.
   call never ran. A second plain-text tool call in the same turn ends on a
   terminal `error` row that says what happened and to resend, instead of a
   bare `status` row; the model's text is kept on the stored row for review.
+- **Manual node updates (#138, #140).** Settings shows the last reported
+  version after a reconnect without resetting permission edits. Paired devices
+  include instructions for replacing older packages. Patch.
 - **Every way a turn ends writes a closing row (`#22`):** the system prompt now
   says tools run only as structured calls and to say so in words when one
   cannot be made; `subagent.spawn` closes its transcript with an `error` row

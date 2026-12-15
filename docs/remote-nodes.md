@@ -29,8 +29,8 @@ over `/ws/nodes` (`wss://` in production with TLS verification).
 
 **Client decision:** Ship a **zero-dependency cross-platform Python node
 daemon** (`nodes/troubadour_node/`) with native OS keystore and service
-installers, served via an instance-branded signed packager
-(`server/node_packages.py`) that also supports bundling signed native binaries
+installers, served via an instance-branded packager
+(`server/node_packages.py`) that also supports bundling operator-supplied native binaries
 from `TROUBADOUR_NODES_BIN_DIR/<platform>/` without per-instance compilation.
 
 ## Instance-Branded Distribution & One-Time Enrollment
@@ -40,7 +40,8 @@ from `TROUBADOUR_NODES_BIN_DIR/<platform>/` without per-instance compilation.
    `macos-x86_64`, `windows-x86_64`) and downloads `troubadour-node-<platform>.zip`.
 2. The archive bundles `instance.json` containing **only** the canonical server
    endpoint (`server_url`), TLS verification flag, platform metadata, SHA-256
-   file checksums, and an instance-signed HMAC-SHA256 manifest signature.
+   file checksums, and an HMAC-SHA256 manifest tag. The server holds the
+   secret. A client cannot independently authenticate updates with this tag.
    **No user credentials, cookies, passwords, or device tokens are ever
    packaged.**
 3. On first launch, the node calls `POST /api/nodes/enroll/start` to obtain a
@@ -59,6 +60,32 @@ from `TROUBADOUR_NODES_BIN_DIR/<platform>/` without per-instance compilation.
    heartbeats without repeating account login. Revoking a node in **Settings →
    Nodes** closes the socket immediately (`4001`) and rejects future
    connections until explicit re-enrollment.
+
+## Updating a paired node manually
+
+Settings → Nodes shows the last version reported on connection. An offline
+device may have changed since then. An unknown version means the server
+has no version to display. Neither value indicates update availability.
+
+1. Use **Download Node** on the same trusted instance. Match the OS and CPU
+   architecture. Keep the previous package and record its installation path,
+   server URL and OS user. Wait for active work to finish.
+2. Stop the node on the device, including its startup service if used. If
+   Windows still locks a file, leave the installation intact and check for
+   another running copy before retrying.
+3. Preserve the credential store and state directory. Check for an explicit
+   `TROUBADOUR_NODE_STATE_DIR` before using these defaults.
+   - Windows uses `%LOCALAPPDATA%\TroubadourNode`.
+   - macOS uses `~/Library/Application Support/TroubadourNode`.
+   - Linux uses `$XDG_CONFIG_HOME/troubadour-node` or `~/.config/troubadour-node`.
+4. Keep state outside any folder being replaced. Unpack into a clean folder
+   at the original path so the existing service can find the launcher.
+   Start the node under the same OS user with the same URL. On macOS check
+   desktop permissions again before resuming desktop work.
+5. Verify that the same device returns online with the expected reported
+   version and permissions. If prompted to pair again, stop and check the
+   URL, account and state path. If startup fails, stop the new copy and
+   restore the previous package at its original path with the preserved state.
 
 ## Security Model & Least Privilege
 

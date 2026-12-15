@@ -62,7 +62,8 @@ network except the calls you configure.
   (`/#enroll=<code>`), store a revocable device token in OS credential storage,
   support optional `systemd`/`launchd`/Windows startup services, and expose
   least-privilege, audited capabilities (`env.list`, `node.exec`) with
-  exclusive desktop leases and immediate local interruption.
+  exclusive desktop leases and immediate local interruption. Each active
+  device card shows its last reported version and manual update instructions.
 - **Built-in offline Troubadour documentation skill (`troubadour-docs`).**
   Shipped automatically with every installation and available offline without
   user setup: indexes the canonical docs on disk with targeted section lookup
