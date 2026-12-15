@@ -235,6 +235,11 @@ tests/       unit, end-to-end, pixel and journey suites
 See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and
 [CHANGELOG.md](CHANGELOG.md) for what changed.
 
+### Extension development
+
+The [Python package SDK](docs/extension-sdk.md) can validate and stage
+extension source. Execution and activation are unavailable.
+
 ## License
 
 [MIT](LICENSE).

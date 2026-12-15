@@ -9,6 +9,11 @@ fix bumps the patch.
 - **Speech recognition (#160).** Compare local CPU transcribers on the same
   recordings with one and two workers. Documentation only. No version bump.
 
+### Extension development
+
+- **Package SDK (#170).** Validate text packages and keep immutable versions
+  per account. No execution or activation. Minor.
+
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
