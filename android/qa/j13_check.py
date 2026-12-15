@@ -289,6 +289,7 @@ def main() -> int:
             time.sleep(5)       # the app writes its session to disk every 3 s while in front
             return page
 
+        # ---------------------------------------------- S1: the setup screen
         def seg_setup():
             reset_app()
             root = ui()
