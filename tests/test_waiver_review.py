@@ -55,8 +55,13 @@ with tempfile.TemporaryDirectory() as tmp:
     note = commit(folder, [], "new guidance")
     check("explanation edit also requires an independent author", bool(
         gate.check(dict(pr, head={"sha": note}), git, Mock(return_value={"author": user}))))
-    check("base advancing does not turn unrelated PRs into waiver changes",
-          not gate.check(dict(pr, base={"sha": head}, head={"sha": note}),
+    git("checkout", "-q", "--detach", base)
+    (folder / "unrelated.txt").write_text("x")
+    git("add", "unrelated.txt")
+    git("-c", "user.name=Bot", "-c", "user.email=bot@local", "commit", "-qm", "unrelated")
+    unrelated = git("rev-parse", "HEAD")
+    check("unrelated PR needs no waiver API access",
+          not gate.check(dict(pr, base={"sha": head}, head={"sha": unrelated}),
                          git, Mock(side_effect=AssertionError)))
 
 workflow = (ROOT / ".github/workflows/waiver-review.yml").read_text()
