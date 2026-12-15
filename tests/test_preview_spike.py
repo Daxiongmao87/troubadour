@@ -149,6 +149,7 @@ def main() -> int:
             # 1. Desktop light (mouse click) + Mobile dark 375x812 (keyboard Enter)
             cases = [
                 ("inline", INLINE, {"width": 1280, "height": 800}, "light", "click"),
+                ("inline-mobile-dark", INLINE, {"width": 375, "height": 812}, "dark", "keyboard"),
                 ("relative-desktop", MULTI, {"width": 1280, "height": 800}, "light", "click"),
                 ("relative-mobile-dark", MULTI, {"width": 375, "height": 812}, "dark", "keyboard"),
             ]

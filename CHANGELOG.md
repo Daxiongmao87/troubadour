@@ -21,6 +21,11 @@ fix bumps the patch.
 
 ### Test maintenance
 
+- **Post-merge review fixes (#404, #406, #409).** `pr_title.py` titles from
+  the branch's own commits on a diverged base, keeps breaking-change `!`,
+  and validates slug/API-base/issue inputs; the HTML preview spike shims are
+  linted in CI, its dead font-CORS claim is dropped, and the inline fixture
+  runs at phone width. Patch.
 - **Secret-scan allowlist proof (#106).** The Gitleaks positive control is
   generated from a fixed public test phrase and asserts the expected rule in
   the planted file, so the allowlist proof is reproducible and a scanner

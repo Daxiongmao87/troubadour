@@ -18,7 +18,7 @@ description must also do (issue #297 published the description and left the titl
 
 What it composes, in this order (CONTRIBUTING.md, "Pull request titles"):
 
-1. **The branch's own commits.** Subjects on `BASE...HEAD` that already parse as
+1. **The branch's own commits.** Subjects on `BASE..HEAD` that already parse as
    `type(scope): summary` are the cheapest reliable source. The type is the dominant
    `fix`/`feat` one (a tie goes to `feat`, because a new capability is what decides
    the release class); with neither, the most frequent type. Merge commits and
@@ -74,12 +74,12 @@ API_VERSION = "2022-11-28"
 # conventional-changelog-conventionalcommits defines it, which is what
 # amannn/action-semantic-pull-request parses the title with (its
 # src/validatePrTitle.js) when the workflow sets no headerPattern.
-HEADER_RE = re.compile(r"^(?P<type>\w*)(?:\((?P<scope>[\w$.\-*\s]*)\))?: (?P<subject>.*)$")
+HEADER_RE = re.compile(r"^(?P<type>\w*)(?:\((?P<scope>[\w$.\-*\s]*)\))?(?P<breaking>!)?: (?P<subject>.*)$")
 ISSUE_REF_RE = re.compile(r"\s*\(#\d+\)\s*$")
 BRANCH_ISSUE_RES = (re.compile(r"issue-(\d+)"), re.compile(r"(?:^|/)(\d+)[-_]"),
                     re.compile(r"-(\d+)$"))
 # a dependabot branch ends in an abbreviated commit SHA, which is not an issue number
-NO_ISSUE_BRANCHES = ("dependabot/",)
+NO_ISSUE_BRANCHES = ("dependabot/", "renovate/", "release-", "release/")
 # A subject that names no change at all; the description lives elsewhere on the branch.
 NOISE_RES = (
     re.compile(r"^(fixup|squash)!\s", re.I),
@@ -135,7 +135,10 @@ def release_types(root: Path = ROOT) -> list[str]:
     follows it without a second edit, and a title composed here cannot drift from the
     check that has to accept it.
     """
-    text = (root / TITLE_WORKFLOW).read_text(encoding="utf-8")
+    path = root / TITLE_WORKFLOW
+    if not path.exists():
+        path = ROOT / TITLE_WORKFLOW
+    text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
     types: list[str] = []
     for i, line in enumerate(lines):
@@ -155,12 +158,13 @@ def release_types(root: Path = ROOT) -> list[str]:
     return types
 
 
-def parse_conventional(subject: str, types: list[str]) -> tuple[str, str, str] | None:
-    """``(type, scope, summary)`` when the subject is a conventional header of a known type."""
+def parse_conventional(subject: str, types: list[str]) -> tuple[str, str, str, bool] | None:
+    """``(type, scope, summary, breaking)`` for a conventional header of a known type."""
     m = HEADER_RE.match(subject)
     if not m or m.group("type") not in types or not m.group("subject").strip():
         return None
-    return m.group("type"), (m.group("scope") or "").strip(), m.group("subject").strip()
+    return (m.group("type"), (m.group("scope") or "").strip(),
+            m.group("subject").strip(), bool(m.group("breaking")))
 
 
 def is_descriptive(subject: str) -> bool:
@@ -173,7 +177,7 @@ def is_descriptive(subject: str) -> bool:
 
 def commit_subjects(root: Path, base: str) -> list[str]:
     """This branch's own commit subjects, oldest first, merge commits left out."""
-    out = git(root, "log", "--reverse", "--no-merges", "--format=%s", f"{base}...HEAD")
+    out = git(root, "log", "--reverse", "--no-merges", "--format=%s", f"{base}..HEAD")
     return [line for line in out.splitlines() if line.strip()]
 
 
@@ -304,14 +308,18 @@ def drop_echoed_scope(kind: str, scope: str) -> tuple[str, str]:
     return scope, ""
 
 
-def clean_summary(text: str) -> str:
+def clean_summary(text: str, types: list[str] | None = None) -> str:
     """A commit or issue subject as a conventional-commit summary, in main's voice.
 
     Off comes the conventional prefix, any trailing ``(#12)`` reference (the
     ``(#issue)`` suffix is added once, at the end), trailing punctuation and the
     sentence capital. An all-caps first word ("CI", "SSRF") keeps its case.
     """
-    text = re.sub(r"^\w*(\([\w$.\-*\s]*\))?!?:\s*", "", text.strip())
+    m = HEADER_RE.match(text.strip())
+    if m and (types is None or m.group("type") in types):
+        text = m.group("subject")
+    else:
+        text = text.strip()
     text = ISSUE_REF_RE.sub("", text).strip()
     while ISSUE_REF_RE.search(text):
         text = ISSUE_REF_RE.sub("", text).strip()
@@ -355,13 +363,13 @@ def issue_number(root: Path, branch: str) -> int | None:
 def compose(root: Path, base: str = "", issue: int | None = None, branch: str = "",
             issue_title: str = "") -> dict:
     """The title this change deserves, with the reason for each of its parts."""
-    types = release_types()
+    types = release_types(root)
     base = resolve_base(root, base)
     subjects = commit_subjects(root, base)
     entries = changed_paths(root, base)
     if not entries:
         raise ComposeError(f"nothing to title: HEAD is not ahead of {base}")
-    reasons: list[str] = [f"{len(subjects)} commit(s) and {len(entries)} file(s) on {base}...HEAD"]
+    reasons: list[str] = [f"{len(subjects)} commit(s) and {len(entries)} file(s) on {base}..HEAD"]
 
     usable = [s for s in subjects if is_descriptive(s)]
     conventional = [parse_conventional(s, types) for s in usable]
@@ -371,8 +379,9 @@ def compose(root: Path, base: str = "", issue: int | None = None, branch: str = 
         if "fix" in counts and "feat" in counts:
             # a new capability decides the release class, so a tie is a minor bump
             winner = "feat" if counts["feat"] >= counts["fix"] else "fix"
-            reasons.append(f"{counts['feat']} feat and {counts['fix']} fix commit(s): feat wins "
-                           f"the tie because it sets the SemVer class")
+            tie = "feat wins the tie" if counts["feat"] == counts["fix"] else "feat decides"
+            reasons.append(f"{counts['feat']} feat and {counts['fix']} fix commit(s): {tie} "
+                           f"because it sets the SemVer class")
         else:
             winner = next((t for t in ("fix", "feat") if t in counts), None)
             if winner:
@@ -389,18 +398,18 @@ def compose(root: Path, base: str = "", issue: int | None = None, branch: str = 
         else:
             scope, why = scope_from_paths(entries, root, types)
             reasons.append(why)
-        summary = clean_summary(chosen[2])
+        summary = clean_summary(chosen[2], types)
         source = f"commit subject {chosen[2][:60]!r}"
     else:
         kind = class_from_paths(entries)
-        reasons.append(f"no commit subject of {base}...HEAD parses as conventional: the release "
+        reasons.append(f"no commit subject of {base}..HEAD parses as conventional: the release "
                        f"type {kind} comes from the class of the change")
         scope, why = scope_from_paths(entries, root, types)
         reasons.append(why)
-        summary = clean_summary(usable[0]) if usable else ""
+        summary = clean_summary(usable[0], types) if usable else ""
         source = f"commit subject {usable[0][:60]!r}" if usable else ""
         if not summary and issue_title.strip():
-            summary = clean_summary(issue_title)
+            summary = clean_summary(issue_title, types)
             source = f"issue title {issue_title[:60]!r}, with the release type composed here"
             reasons.append("no commit subject says anything usable: the summary words come from "
                            "the issue title, which is why the type and scope were composed")
@@ -410,6 +419,9 @@ def compose(root: Path, base: str = "", issue: int | None = None, branch: str = 
                 f"(saw: {', '.join(repr(s[:40]) for s in subjects[:5]) or 'no commits'}) and no "
                 "issue title was given with --issue-title")
 
+    breaking = any(c[3] for c in conventional) if conventional else False
+    if breaking:
+        reasons.append("a branch commit is marked breaking (!), so the title keeps it")
     kept, why = drop_echoed_scope(kind, scope)
     if why:
         reasons.append(why)
@@ -419,13 +431,15 @@ def compose(root: Path, base: str = "", issue: int | None = None, branch: str = 
         issue = issue_number(root, branch)
         if issue:
             reasons.append(f"issue {issue} read from branch {name_of(root, branch)!r}")
-    title = f"{kind}({scope}): {summary}" if scope else f"{kind}: {summary}"
+    bang = "!" if breaking else ""
+    title = f"{kind}({scope}){bang}: {summary}" if scope else f"{kind}{bang}: {summary}"
     if issue:
         title = f"{title} (#{issue})"
     ok, why = parses(title, types)
     if not ok:
         raise ComposeError(f"the composed title {title!r} would not pass the check: {why}")
-    return {"title": title, "type": kind, "scope": scope, "summary": summary, "issue": issue,
+    return {"title": title, "type": kind, "scope": scope, "breaking": breaking,
+            "summary": summary, "issue": issue,
             "source": source, "parses": True, "reasons": reasons}
 
 
@@ -453,7 +467,8 @@ def repo_slug(root: Path, slug: str) -> str:
         m = re.search(r"[:/]([^/:]+)/([^/]+?)(?:\.git)?$", url)
         if m:
             slug = f"{m.group(1)}/{m.group(2)}"
-    if not re.fullmatch(r"[^/\s]+/[^/\s]+", slug):
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/"
+                        r"[A-Za-z0-9._-]+", slug) or ".." in slug.split("/")[1]:
         raise ConfigError("no owner/repo to retitle (pass --slug owner/repo, or set "
                           "GITHUB_REPOSITORY on a runner)")
     return slug
@@ -475,8 +490,12 @@ def apply_title(root: Path, slug: str, number: int, title: str, use_gh: bool) ->
         raise ConfigError("no token to retitle with: set GH_TOKEN or GITHUB_TOKEN "
                           "(or install gh and let it use its own login)")
     base = (os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
-    if not base.startswith(("https://", "http://")) or "\n" in base:
-        raise ConfigError(f"the API base must be an http(s) URL, GITHUB_API_URL is {base!r}")
+    import urllib.parse
+    parsed = urllib.parse.urlparse(base)
+    loopback = parsed.hostname in ("localhost", "127.0.0.1", "::1")
+    if "\n" in base or not (parsed.scheme == "https" or (parsed.scheme == "http" and loopback)):
+        raise ConfigError(f"the API base must be https (http only to loopback, so the "
+                          f"bearer token never travels in cleartext), GITHUB_API_URL is {base!r}")
     request = urllib.request.Request(f"{base}/repos/{slug}/pulls/{number}", method="PATCH",
                                      data=json.dumps({"title": title}).encode(),
                                      headers={"Accept": "application/vnd.github+json",
@@ -517,6 +536,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--no-gh", action="store_true", help="retitle over the REST API "
                                                              "directly, not through gh")
     args = parser.parse_args(argv)
+    for flag, value in (("--issue", args.issue), ("--set", args.set)):
+        if value is not None and value <= 0:
+            print(f"pr_title: {flag} must be a positive number, got {value}", file=sys.stderr)
+            return 2
     root = Path(args.root).resolve()
     if not (root / ".git").exists() and git(root, "rev-parse", "--show-toplevel",
                                             required=False).strip() == "":
