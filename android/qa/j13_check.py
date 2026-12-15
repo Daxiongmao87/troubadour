@@ -31,6 +31,7 @@ from urllib.parse import quote
 
 import apk_offer
 import reply_notice
+import round_prose
 from cdp import Page
 from browser_tap import center, reset_setup, tap_point
 
@@ -926,6 +927,7 @@ def main() -> int:
                 ("notify", ["E16", "E17", "E28", "E29", "E15"], seg_notify),
                 ("updates", ["E18", "E19", "E20", "E21"], seg_updates),
                 ("links", ["E22", "E23", "E24", "E25"], seg_links),
+                ("prose", ["E30"], partial(round_prose.walk, signed_in, edge, shot)),
                 ("external", ["E27"], seg_external),
                 ("browser", ["E26"], seg_browser)):
             if only and name not in only:

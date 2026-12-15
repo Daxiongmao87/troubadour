@@ -540,6 +540,15 @@
    "personas": [
     "P3"
    ]
+  },
+  {
+   "id": "J13-E30",
+   "from": "J13-V06",
+   "to": "J13-V06",
+   "trigger": "in the signed-in APK WebView, inject two tool rounds, read earlier chat, return to the bottom and tap Copy",
+   "expected_before_capture": "the WebView stays anchored while reading, follows at the bottom and passes all prose in order without tool rows to the clipboard adapter. This probe does not verify the Android system clipboard",
+   "oracle": ["structural", "pixel"],
+   "personas": ["P1", "P2"]
   }
  ],
  "not_applicable": {
