@@ -109,7 +109,9 @@ network except the calls you configure.
   (`scripts/build_android.sh`): the same interface, opening at once even
   offline, and notifying you when the app is closed -- Feed posts, and the
   replies you asked for (gh #70). No app store, no push service, no GitHub
-  involved. See [`android/README.md`](android/README.md).
+  involved. Streaming keeps the complete live preview on Android WebView 83+
+  ([resource measurements](docs/spikes/android-resources/README.md)). See
+  [`android/README.md`](android/README.md).
 - **No build step.** The front end is vanilla HTML, CSS and JavaScript served
   from `web/`.
 
