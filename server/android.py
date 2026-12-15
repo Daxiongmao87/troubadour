@@ -72,6 +72,8 @@ def android_info():
         out.update(version=rec.get("version"),
                    version_code=rec.get("version_code"),
                    app_build=rec.get("web_build"),
+                   min_sdk=rec.get("min_sdk"), abis=rec.get("abis"),
+                   variant=rec.get("variant"),
                    signer=rec.get("signer"),
                    size=rec.get("size"), sha256=rec.get("sha256"),
                    built_at=rec.get("built_at"),
