@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import tempfile
+import uuid
 import time
 
 from . import account_settings, budgets, cards, client, llm_gate, prompts, skills as skills_mod, tools, vision
@@ -755,8 +756,13 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 payload["attachments"] = turn_atts
             emit("assistant_message", payload)
             return
-        if blocks.id("text"):
-            emit("block_end", {"block_id": blocks.id("text"), "kind": "text", "discard": True})
+        round_id = blocks.id("text") or uuid.uuid4().hex
+        if (content or "").strip() and not _PSEUDO_TC.search(content):
+            emit("assistant_progress", {"text": content, "block_id": round_id})
+        else:
+            if blocks.id("text"):
+                emit("block_end", {"block_id": round_id, "kind": "text", "discard": True})
+            content = None
         messages.append({"role": "assistant", "content": content,
                          "tool_calls": [
                              {"id": c["id"], "type": "function",
@@ -777,7 +783,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if not isinstance(args, dict):
                 result = budgets.incomplete_tool_feedback(
                     name, resp.get("finish_reason"))
-                emit("tool_call", {"call_id": c["id"], "name": name,
+                emit("tool_call", {"round_id": round_id, "call_id": c["id"], "name": name,
                                    "args": {}, "invalid_arguments": (
                                        "[invalid card schema]" if name == cards.NAME else raw[:4000]),
                                    "block_id": block_id})
@@ -798,7 +804,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             try:
                 cls = tools.tool_class(name, args)
             except (StoreError, ValueError):
-                emit("tool_call", {"call_id": c["id"], "name": name, "args": {},
+                emit("tool_call", {"round_id": round_id, "call_id": c["id"], "name": name, "args": {},
                                    "block_id": block_id})
                 result = "Invalid settings proposal. Use only fields in the tool schema."
                 emit("tool_result", {"call_id": c["id"], "ok": False, "output": result})
@@ -819,7 +825,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                             decision = "deny"
                         else:
                             store.grant_add(user_id, name)
-            emit("tool_call", {"call_id": c["id"], "name": name,
+            emit("tool_call", {"round_id": round_id, "call_id": c["id"], "name": name,
                                "args": cards.replay_args(args) if name == cards.NAME else args,
                                "block_id": block_id})
             pending_cards.clear()
