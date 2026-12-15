@@ -508,6 +508,11 @@ fix bumps the patch.
 - **Desktop journey check.** Wait for the session label to reflect the
   selected project before reading it. Test only, no version bump.
 
+### Contributor checks
+- **Pull request evidence (#182).** CI checks the issue links and evidence
+  block on edits and pushes. The hook installer adds conventional subject
+  checks for local commits. Minor.
+
 ### Documentation
 - CI now publishes suite counts and retry outcomes for the tested commit.
   The regression check rejects missing or mismatched results (#183).
