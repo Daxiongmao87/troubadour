@@ -106,9 +106,13 @@ longer for a reply nobody is listening for.
 
 - **The caller declares the duration.** `node.exec` passes `params.timeout`
   (seconds) to the node, and the broker waits that long too, plus a grace of
-  `RPC_TIMEOUT_GRACE_S` (5 s) that covers only the node stopping the command and
-  reporting what it did. A programmatic caller may declare the same thing with
-  `NodeBroker.call(timeout=...)`; if both are given, the longer intent wins.
+  `RPC_TIMEOUT_GRACE_S` (5 s) for the node to stop the command and report what
+  it did; if that deadline passes without a reply, the broker sends `rpc_cancel`
+  and waits up to one more `RPC_TIMEOUT_GRACE_S` (5 s) for the node's stop
+  report before declaring the disposition unconfirmed (so an unresponsive node
+  can spend up to two grace windows beyond the declared timeout). A programmatic
+  caller may declare the same thing with `NodeBroker.call(timeout=...)`; if both
+  are given, the longer intent wins and is forwarded to the node.
 - **A call that declares nothing is bounded by the node, not by a broker
   default.** Every node advertises its own timing policy in its capabilities -
   `timeout_max_s` (300 s in the shipped node, `handlers.py:

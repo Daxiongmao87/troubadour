@@ -51,6 +51,7 @@ os.environ.setdefault("TROUBADOUR_CRON_ENABLED", "false")
 os.environ.setdefault("TROUBADOUR_NIGHTLY_ENABLED", "false")
 os.environ.setdefault("TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS", "127.0.0.1,localhost")
 os.environ.setdefault("TROUBADOUR_NODE_FILE_KEYSTORE", "1")
+os.environ["TROUBADOUR_NODE_RPC_MAX_S"] = "0"   # pin the shipped default regardless of caller env
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -59,7 +60,8 @@ sys.path.insert(0, str(ROOT / "nodes"))
 
 from server import config, deps  # noqa: E402
 from server.db import Store  # noqa: E402
-from server.node_broker import NodeBroker, NodeError  # noqa: E402
+from server.node_broker import (ASSUMED_NODE_TIMEOUT_CEILING_S, NodeBroker,  # noqa: E402
+                                NodeError, node_timeout_ceiling)
 from agentcore import exec_env, tools  # noqa: E402
 from troubadour_node import handlers  # noqa: E402
 from troubadour_node.client import NodeDaemon  # noqa: E402
@@ -199,10 +201,12 @@ def broker_with_loop(store: Store, uid: int, node_id: int, node: SimNode) -> Nod
 
 
 def call(broker: NodeBroker, uid: int, nid: int, op: str, params: dict | None = None,
+         timeout: float | None = None,
          cancel_event: threading.Event | None = None) -> tuple[bool, str, float]:
     t0 = time.monotonic()
     try:
-        res = broker.call(uid, nid, op, params or {}, cancel_event=cancel_event)
+        res = broker.call(uid, nid, op, params or {}, timeout=timeout,
+                          cancel_event=cancel_event)
         return True, json.dumps(res, ensure_ascii=False), time.monotonic() - t0
     except NodeError as exc:
         return False, str(exc), time.monotonic() - t0
@@ -239,6 +243,18 @@ def test_broker_honours_the_declared_timeout():
     ok, msg, _ = call(broker, uid, nid, "shell", {"cmd": "echo hi", "timeout": "soon"})
     check("#296 a timeout that is not a number is refused by name, not by the node",
           not ok and "params.timeout" in msg, msg[:140])
+    for bad_label, bad_val in [("negative", -5), ("bool", True), ("inf", float("inf"))]:
+        ok, msg, _ = call(broker, uid, nid, "shell", {"cmd": "echo hi", "timeout": bad_val})
+        check(f"#296 a {bad_label} timeout is refused by name",
+              not ok and "params.timeout" in msg, msg[:140])
+
+    # Programmatic timeout= argument reaches the node in params.timeout.
+    frames_before = len(node.call_frames())
+    ok, msg, _ = call(broker, uid, nid, "shell", {"cmd": "sleep 1; echo OK-ARG"}, timeout=8)
+    forwarded = node.call_frames()[frames_before:]
+    check("#296 programmatic call(timeout=...) is forwarded to the node as params.timeout",
+          ok and "OK-ARG" in msg and forwarded and forwarded[-1]["params"].get("timeout") == 8.0,
+          f"msg={msg[:80]} forwarded={forwarded[-1:]}")
 
     # AC2: an over-ceiling request is refused when it is made, not after 30 s.
     before = len(node.call_frames())
@@ -274,6 +290,32 @@ def test_broker_honours_the_declared_timeout():
     check("#296 env.list reports the minimum of the node ceiling and the server ceiling",
           float(caps2.get("max_timeout_s") or 0) == 20.0, json.dumps(caps2)[:160])
 
+    # When broker_max > node_max, the node ceiling is binding, so hint points at the node.
+    broker2.rpc_max_s = 600.0
+    ok, msg, _ = call(broker2, uid2, nid2, "shell", {"cmd": "echo hi", "timeout": 900})
+    check("#296 when the node ceiling binds, over-ceiling error does not blame TROUBADOUR_NODE_RPC_MAX_S",
+          not ok and "300" in msg and "raise TROUBADOUR_NODE_RPC_MAX_S" not in msg
+          and "MAX_COMMAND_TIMEOUT_S" in msg, msg[:220])
+
+    # Upgrade case: a legacy node advertising no timeout_max_s (or junk) falls back to
+    # ASSUMED_NODE_TIMEOUT_CEILING_S, which matches handlers.MAX_COMMAND_TIMEOUT_S.
+    check("#296 assumed legacy node ceiling matches handlers.MAX_COMMAND_TIMEOUT_S",
+          ASSUMED_NODE_TIMEOUT_CEILING_S == handlers.MAX_COMMAND_TIMEOUT_S,
+          f"{ASSUMED_NODE_TIMEOUT_CEILING_S} vs {handlers.MAX_COMMAND_TIMEOUT_S}")
+    store_leg = Store(str(tmp / "leg.db"))
+    uid_leg, nid_leg = enroll(store_leg, "Legacy Box", {"sysinfo": True, "shell": True}, [str(tmp)])
+    broker_leg = broker_with_loop(store_leg, uid_leg, nid_leg, SimNode(nid_leg))
+    caps_leg = next((e for e in exec_env.list_environments(uid_leg, store_leg, None, broker_leg)
+                     if e.get("node_id") == nid_leg), {}).get("timeouts") or {}
+    check("#296 legacy node without timeout_max_s advertises assumed ceiling + grace",
+          float(caps_leg.get("max_timeout_s") or 0) == ASSUMED_NODE_TIMEOUT_CEILING_S
+          and float(caps_leg.get("undeclared_timeout_s") or 0) == ASSUMED_NODE_TIMEOUT_CEILING_S + GRACE_S,
+          json.dumps(caps_leg)[:160])
+    check("#296 junk timeout_max_s advertisements fall back to assumed ceiling",
+          all(node_timeout_ceiling({"timeout_max_s": junk}) == ASSUMED_NODE_TIMEOUT_CEILING_S
+              for junk in ("300", 0, -1, True, float("inf"))),
+          "junk check")
+
     # AC4 + AC6: a command that outlives what it asked for is stopped, and the
     # report says what was actually done to it.
     sleeper = unique_sleep(20)
@@ -283,9 +325,13 @@ def test_broker_honours_the_declared_timeout():
           not ok and "timed out" in msg.lower() and el < 2 + 2 * GRACE_S,
           f"elapsed={el:.2f}s msg={msg[:120]}")
     check("#296 the timeout says in fact that the remote process was terminated, with its pid",
-          "terminat" in msg.lower() and "pid" in msg.lower(), msg[:200])
-    check("#296 a timed-out command leaves no process running on the node", not left,
-          f"still_live={left}")
+          "terminated (exit rc" in msg.lower() and "pid" in msg.lower(), msg[:200])
+    if Path("/proc").is_dir():
+        check("#296 a timed-out command leaves no process running on the node", not left,
+              f"still_live={left}")
+    else:
+        skip("#296 a timed-out command leaves no process running on the node",
+             "processes are only enumerable through /proc")
 
     # AC6: the guard is still there for a command that backgrounds a grandchild.
     sleeper = unique_sleep(30)
@@ -328,6 +374,32 @@ def test_broker_honours_the_declared_timeout():
                        "shell", {"cmd": "sleep 9", "timeout": 2})
     check("#296 work that completes inside the grace window is returned, not discarded",
           ok and "finished_anyway" in msg, f"elapsed={el:.2f}s msg={msg[:120]}")
+
+    # Cancel path: silent node -> unconfirmed; finish_late -> reported already finished.
+    ev_silent = threading.Event()
+    threading.Timer(0.4, ev_silent.set).start()
+    ok, msg, _ = call(broker_with_loop(store, uid, nid, SimNode(nid, mode="silent")),
+                      uid, nid, "shell", {"cmd": "sleep 40", "timeout": 10},
+                      cancel_event=ev_silent)
+    check("#296 cancelled call on silent node says command may still be running",
+          not ok and "cancelled" in msg.lower() and "may still be running" in msg.lower()
+          and "terminat" not in msg.lower(), msg[:180])
+
+    ev_late = threading.Event()
+    threading.Timer(0.4, ev_late.set).start()
+    ok, msg, _ = call(broker_with_loop(store, uid, nid, SimNode(nid, mode="finish_late", answer_after=1.0)),
+                      uid, nid, "shell", {"cmd": "sleep 9", "timeout": 10},
+                      cancel_event=ev_late)
+    check("#296 cancelled call whose command finished reports it had already finished",
+          not ok and "cancelled" in msg.lower() and "already finished" in msg.lower(), msg[:180])
+
+    # Mid-abandon disconnect: transport teardown is unconfirmed, never "the node reported".
+    drop_broker = broker_with_loop(store, uid, nid, SimNode(nid, mode="silent"))
+    threading.Timer(1.0 + GRACE_S + 0.5, drop_broker.unregister, args=(nid,)).start()
+    ok, msg, _ = call(drop_broker, uid, nid, "shell", {"cmd": "sleep 40", "timeout": 1})
+    check("#296 node disconnect during abandon is unconfirmed, not attributed to the node",
+          not ok and "may still be running" in msg.lower()
+          and "the node reported" not in msg.lower(), msg[:200])
 
 
 def test_server_ceiling_is_a_setting():

@@ -321,6 +321,7 @@ def _run_subprocess(cmd, timeout: float, cancel_event: threading.Event | None,
         report = _stop_report(proc, group, headline, asked)
         t.join(timeout=2.0)
         raise HandlerError(report)
+    t.join(timeout=2.0)   # the child exited; its last lines may still be in the pipe
     return {"rc": int(proc.returncode or 0), "output": "".join(chunks)}
 
 

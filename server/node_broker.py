@@ -80,6 +80,8 @@ def _declared_seconds(value, label: str) -> float | None:
         raise NodeError(f"{label} must be a number of seconds, got {value!r}") from None
     if not math.isfinite(seconds):
         raise NodeError(f"{label} must be a finite number of seconds, got {value!r}")
+    if seconds < 0:
+        raise NodeError(f"{label} must be a non-negative number of seconds, got {value!r}")
     return seconds if seconds > 0 else None
 
 
@@ -144,12 +146,15 @@ def resolve_rpc_wait(declared: float | None, capabilities: dict | None,
     if declared is None:
         return policy["undeclared_timeout_s"], policy
     if declared > limit:
+        broker_binds = (policy["broker_max_timeout_s"] > 0
+                        and policy["broker_max_timeout_s"] <= policy["node_max_timeout_s"])
+        hint = (f", or raise TROUBADOUR_NODE_RPC_MAX_S to at least {declared:g}s"
+                if broker_binds else
+                ", or raise the node's MAX_COMMAND_TIMEOUT_S")
         raise NodeError(
             f"timeout {declared:g}s is more than node {node_name!r} may take: the permitted "
             f"maximum is {limit:g}s ({policy['policy']}). Ask for {limit:g}s or less"
-            + ("" if not policy["broker_max_timeout_s"] else
-               f", or raise TROUBADOUR_NODE_RPC_MAX_S to at least {declared:g}s")
-            + ".")
+            + hint + ".")
     return declared + RPC_TIMEOUT_GRACE_S, policy
 
 
@@ -228,6 +233,7 @@ class NodeBroker:
             self._reservations.pop(node_id, None)
             for rid, item in list(self._pending.items()):
                 if item["node_id"] == node_id:
+                    item["source"] = "disconnect"
                     self._pending.pop(rid, None)
                     fail_futs.append(item["future"])
         for fut in fail_futs:
@@ -290,6 +296,7 @@ class NodeBroker:
             self._reservations.pop(node_id, None)
             for rid, item in list(self._pending.items()):
                 if item["node_id"] == node_id:
+                    item["source"] = "disconnect"
                     self._pending.pop(rid, None)
                     fail_futs.append(item["future"])
         for fut in fail_futs:
@@ -491,6 +498,10 @@ class NodeBroker:
             declared = declared_timeout(p, timeout)
             wait_s, policy = resolve_rpc_wait(declared, node.get("capabilities"),
                                               self.rpc_max_s, node["name"])
+            if declared is not None:
+                p_timeout = _declared_seconds(p.get("timeout"), "params.timeout")
+                if p_timeout is None or p_timeout < declared:
+                    p = {**p, "timeout": declared}
         except NodeError as exc:
             if self.store.node_get(user_id, node_id) is not None:
                 self.store.node_audit_add(user_id, node_id, method, perm_key, False, str(exc))
@@ -503,7 +514,8 @@ class NodeBroker:
             ws = conn["ws"]
             req_id = uuid.uuid4().hex
             fut: concurrent.futures.Future = concurrent.futures.Future()
-            self._pending[req_id] = {"node_id": node_id, "future": fut, "chunks": []}
+            pending_item = {"node_id": node_id, "future": fut, "chunks": [], "source": "node"}
+            self._pending[req_id] = pending_item
 
         self._send_ws_async(ws, {
             "type": "rpc_call",
@@ -518,7 +530,7 @@ class NodeBroker:
         try:
             while True:
                 if cancel_event is not None and cancel_event.is_set():
-                    kind, detail = self._abandon(node_id, ws, req_id)
+                    kind, detail = self._abandon(node_id, ws, req_id, fut, pending_item)
                     if kind == "completed":
                         why = "the node reported the command had already finished"
                     elif kind == "reported":
@@ -530,13 +542,14 @@ class NodeBroker:
                 rem = deadline - time.monotonic()
                 if rem <= 0:
                     waited = time.monotonic() - started
-                    kind, detail = self._abandon(node_id, ws, req_id)
+                    kind, detail = self._abandon(node_id, ws, req_id, fut, pending_item)
                     if kind == "completed":
                         # The command finished while the broker was waiting for it
                         # to be stopped. Completed work is handed back, not dropped.
                         self.store.node_audit_add(
                             user_id, node_id, method, perm_key, True,
-                            f"ok after {waited:.0f}s, past the {wait_s:.0f}s it declared")
+                            f"ok after {waited:.0f}s, past the "
+                            f"{wait_s - RPC_TIMEOUT_GRACE_S:g}s the node was allowed")
                         return detail
                     if kind == "reported":
                         # The node saw the command and says how it ended; that is
@@ -564,27 +577,31 @@ class NodeBroker:
             with self._lock:
                 self._pending.pop(req_id, None)
 
-    def _abandon(self, node_id: int, ws, req_id: str) -> tuple[str, object]:
+    def _abandon(self, node_id: int, ws, req_id: str,
+                 fut: concurrent.futures.Future,
+                 pending_item: dict) -> tuple[str, object]:
         """Cancel an in-flight RPC and hold its slot open for the node's answer.
 
         The node is the only party that can see the remote process, so the broker
         keeps the request registered for one grace period to hear what became of it
         rather than asserting a disposition it never observed. Returns
         ``("completed", result)``, ``("reported", what the node said)``, or
-        ``("unconfirmed", "")`` when the node stayed silent.
+        ``("unconfirmed", "")`` when the node stayed silent or disconnected.
         """
         self._send_ws_async(ws, {"type": "rpc_cancel", "id": req_id})
-        with self._lock:
-            item = self._pending.get(req_id)
-        if item is None:
-            return "unconfirmed", ""
+        if not fut.done():
+            with self._lock:
+                if req_id not in self._pending and not fut.done():
+                    return "unconfirmed", ""
         try:
-            return "completed", item["future"].result(timeout=RPC_TIMEOUT_GRACE_S)
+            return "completed", fut.result(timeout=RPC_TIMEOUT_GRACE_S)
         except concurrent.futures.TimeoutError:
             with self._lock:
                 self._pending.pop(req_id, None)
             return "unconfirmed", ""
         except Exception as exc:
+            if pending_item.get("source") == "disconnect" or not self.is_online(node_id):
+                return "unconfirmed", ""
             return "reported", str(exc)
 
     def _send_ws_async(self, ws, payload: dict) -> None:
