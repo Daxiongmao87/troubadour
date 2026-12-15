@@ -25,6 +25,9 @@ fix bumps the patch.
   length-check capabilities before hashing. Patch.
 
 ### Test maintenance
+- **Android reset sequencing (#397).** Extract the J13 app-reset sequence
+  into an injectable helper and unit-test its adb order, delayed readiness,
+  and fail-closed abort. No version bump.
 
 - **Main CI green again (#444).** Feed routes split from `server/routes.py`
   into `server/feed_routes.py` (the file-size rule), and the projects

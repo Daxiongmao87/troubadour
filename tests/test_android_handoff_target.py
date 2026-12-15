@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "android" / "qa"))
-from browser_tap import setup_ready, tap_point  # noqa: E402
+from browser_tap import reset_setup, setup_ready, tap_point  # noqa: E402
 
 
 def check(label, value):
@@ -34,3 +34,41 @@ check("launcher cannot receive setup input",
 check("exact package only", not setup_ready(pkg, pkg + ".other/.MainActivity", lambda: True))
 check("wait for the address field", not setup_ready(pkg, pkg + "/.MainActivity", lambda: False))
 check("foreground setup ready", setup_ready(pkg, pkg + "/.MainActivity", lambda: True))
+
+# Reset/abort sequencing: exact adb order, delayed readiness, fail-closed abort.
+calls = []
+
+
+def fake_adb(*args):
+    calls.append(args)
+    return "started"
+
+
+def polling_wait(predicate):
+    for _ in range(10):
+        if predicate():
+            return True
+    return False
+
+
+foreground = iter(["com.android.launcher3/.Launcher", pkg + "/.MainActivity",
+                   pkg + "/.MainActivity"])
+fields = iter([False, True])
+reset_setup(fake_adb, polling_wait, lambda: next(foreground), lambda: next(fields), pkg)
+check("reset sequence order", calls == [
+    ("shell", "am", "force-stop", pkg),
+    ("shell", "pm", "clear", pkg),
+    ("shell", "pm", "grant", pkg, "android.permission.POST_NOTIFICATIONS"),
+    ("shell", "am", "start", "-n", pkg + "/.MainActivity"),
+])
+calls.clear()
+try:
+    reset_setup(fake_adb, polling_wait, lambda: "com.android.launcher3/.Launcher",
+                lambda: True, pkg)
+    aborted = ""
+except AssertionError as exc:
+    aborted = str(exc)
+check("reset abort names foreground and launch",
+      "foreground=com.android.launcher3/.Launcher" in aborted and "launch=started" in aborted)
+check("no adb call after failed launch", len(calls) == 4
+      and calls[-1][1:3] == ("am", "start"))
