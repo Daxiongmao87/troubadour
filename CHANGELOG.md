@@ -167,6 +167,22 @@ fix bumps the patch.
   summary lists each edge's verdict and a failed or unreached edge fails it.
   New edge J13-E27: an external `https://` link tapped in a chat opens in the
   system browser while the app stays on the chat, with no file preview.
+- **A pull request opened from an issue arrives with a title (`#298`):** automation that copies the
+  issue's title into a pull request got `conventional title` red at `opened` and red again on
+  `edited`, and nothing in the repository could fix it -- the action re-reads `pull_request.title`
+  over REST and validates nothing else, and the title is the squash-merge commit message that feeds
+  the changelog and the SemVer class. `scripts/pr_title.py` composes the title where the pull
+  request is created: the release type from the branch's dominant `fix`/`feat` commit or, when no
+  commit is conventional, the changelog class of the changed paths; the scope from the commit, or
+  learned from the scopes this repository's own titles have used for the paths the change touches,
+  and left out rather than invented when nobody has named that area; the summary from the branch's
+  own subject; `(#issue)` from `--issue` or the branch name. `--set PR` writes it onto an open pull
+  request in the step that publishes its description (issue `#297` republished the description and
+  left the story title), verifying the answer and failing loudly with GitHub's reason when the
+  write does not land. It composes only what it can read and refuses otherwise, never truncates,
+  and adds no limit; the check itself is unchanged -- no bypass, no second title lint.
+  `CONTRIBUTING.md` and `AGENTS.md` state the rule for whoever opens the pull request
+  (`tests/test_pr_title.py`). Patch.
 
 ### Fixed
 - **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
