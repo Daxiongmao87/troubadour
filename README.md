@@ -253,7 +253,7 @@ on your behalf. The host's normal systemd authorization applies.
 | `scripts/host/troubadour start` | Start the configured server. |
 | `scripts/host/troubadour stop` | Stop the server. Active turns can be interrupted; do not stop while an in-app update is applying. |
 | `scripts/host/troubadour restart` | Stop and start the service, or start it if inactive. Do not restart while an in-app update is applying; set `TROUBADOUR_UPDATE_RESTART_CMD` and `TROUBADOUR_UPDATE_LAUNCHER_CMD` so in-app updates restart through an external transient scope. |
-| `scripts/host/troubadour doctor` | Check host prerequisites using the service's virtualenv Python when present. When `troubadour.service` is active, an occupied port is reported as `in_use_by_service` instead of failing the check. |
+| `scripts/host/troubadour doctor` | Check host prerequisites using the service's virtualenv Python when present. When `troubadour.service` is active, an occupied port is reported as `in_use_by_service` (`assumed`: the unit is active, but doctor does not read its configured port). |
 
 The caller gets the underlying command's exit status. If the unit is
 missing, check its installation and name. For a custom unit use the

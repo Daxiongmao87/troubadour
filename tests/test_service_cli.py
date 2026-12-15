@@ -24,7 +24,7 @@ def main() -> int:
         active_flag = root / "active"
         custom_py_flag = root / "custom_py_used"
 
-        custom_py = root / "unit-python"
+        custom_py = root / "python3.99"
         custom_py.write_text(f"""#!/bin/bash
 printf '' > "{custom_py_flag}"
 exec "{sys.executable}" "$@"
@@ -94,7 +94,8 @@ exit 3
 
         log.unlink()
         bad_ok = True
-        for args in ([], ["stop", "another.service"], ["logs", "--unit=other"], ["shell"], ["start;exit"]):
+        for args in ([], ["stop", "another.service"], ["logs", "--unit=other"], ["shell"], ["start;exit"],
+                     ["doctor", "--service", "other.service"], ["doctor", "--service=other.service"]):
             r = run(*args)
             if r.returncode != 2 or log.exists():
                 bad_ok = False
@@ -120,6 +121,7 @@ exit 3
                   res_active.returncode == 0
                   and data_active.get("port", {}).get("number") == busy_port
                   and data_active.get("port", {}).get("status") == "in_use_by_service"
+                  and data_active.get("port", {}).get("attribution") == "assumed"
                   and log.read_text().splitlines() == ["docker", "version", "--format", "json"],
                   f"rc={res_active.returncode} port={data_active.get('port')} problems={data_active.get('problems')}")
 
@@ -138,6 +140,21 @@ exit 3
         check("doctor prefers unit ExecStart python when available",
               custom_py_flag.exists() and json.loads(res_py.stdout)["port"]["number"] == 8123,
               f"used={custom_py_flag.exists()}")
+
+        # A wrapper script as ExecStart is not a Python interpreter; fall back to repo python3.
+        (root / "use_custom_py").unlink()
+        custom_py_flag.unlink()
+        wrapper_py = root / "use_sh_wrapper"
+        wrapper_py.write_text("#!/bin/bash\nexit 99\n")
+        wrapper_py.chmod(0o700)
+        systemctl.write_text(systemctl.read_text().replace(
+            f'echo "{{ path={custom_py} ; argv[]={custom_py} -m server.main ; }}"',
+            'echo "{ path=/bin/sh ; argv[]=/bin/sh -c true ; }"'))
+        systemctl.chmod(0o700)
+        res_wrap = run("doctor", "--json", "--port", "8123")
+        check("non-python ExecStart falls back to python3",
+              res_wrap.returncode in (0, 1) and json.loads(res_wrap.stdout)["port"]["number"] == 8123
+              and not custom_py_flag.exists())
 
         systemctl.unlink()
         check("missing manager fails visibly", run("status").returncode == 127)

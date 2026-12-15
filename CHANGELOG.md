@@ -19,8 +19,17 @@ fix bumps the patch.
   audio-only and mixed turns and provide built-in audio guidance.
   Inspect posted audio tracks with FFprobe in the sandbox. Minor.
 
+### Fixed
+- **Event intake hardening (#398).** Bound JSON nesting explicitly (100
+  levels) instead of relying on the interpreter recursion threshold, and
+  length-check capabilities before hashing. Patch.
+
 ### Test maintenance
 
+- **Main CI green again (#444).** Feed routes split from `server/routes.py`
+  into `server/feed_routes.py` (the file-size rule), and the projects
+  suite's scripted model no longer lets fold summaries consume scripted
+  tool rounds. Patch.
 - Check all 900 worker connections directly and count remaining file handles
   after the last database lock is released. The previous mid-run file count
   depended on how many threads overlapped.
@@ -268,6 +277,9 @@ fix bumps the patch.
   (`tests/test_pr_title.py`). Patch.
 
 ### Installation
+- **Service commands (#152).** Use `scripts/host/troubadour` to check an existing
+  system service, read its logs, start, stop or restart it, or run the
+  host diagnostic. Minor.
 - **Host diagnostics (#150, #152).** Check source setup prerequisites,
   Docker access and the intended loopback port before starting the server.
   Minor.
@@ -276,14 +288,6 @@ fix bumps the patch.
 
 - **OpenUI framing (#175).** Report provisional closures on live text
   frames while preserving the original reply. Minor.
-
-### Installation
-- **Service commands (#152).** Use `scripts/host/troubadour` to check an existing
-  system service, read its logs, start, stop or restart it, or run the
-  host diagnostic. Minor.
-- **Host diagnostics (#150, #152).** Check source setup prerequisites,
-  Docker access and the intended loopback port before starting the server.
-  Minor.
 
 ### Fixed
 - CI stops when the base branch failure list is missing. A pull request can no longer

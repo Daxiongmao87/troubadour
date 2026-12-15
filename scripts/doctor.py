@@ -107,6 +107,8 @@ def inspect_host(port, service=""):
     port_info = {"number": port, "status": binding}
     if service:
         port_info["service"] = service
+        if binding == "in_use_by_service":
+            port_info["attribution"] = "assumed"
     return {
         "system": platform.system(), "distribution": release.get("ID"),
         "version": release.get("VERSION_ID"), "architecture": platform.machine(),
@@ -136,7 +138,8 @@ def main():
         print(f"Python {data['python']} · CPUs {value('cpu_count')} · RAM {value('ram_bytes')} bytes")
         print(f"Free space here {value('disk_free_bytes')} bytes")
         print(f"KVM {data['kvm']} · systemd boot marker {'present' if data['systemd_booted'] else 'absent'}")
-        print(f"127.0.0.1 port {args.port} {data['port']['status']}")
+        note = " (assumed: unit is active; its configured port is not read)" if data["port"].get("attribution") == "assumed" else ""
+        print(f"127.0.0.1 port {args.port} {data['port']['status']}{note}")
         engine = data["docker"]
         print("Docker " + (f"client {engine['client']} · server {engine['server']}"
                            if engine["status"] == "available" else engine["status"]))
