@@ -1,10 +1,9 @@
-"""Bounded transient chat snapshots used by new and reconnecting sockets."""
+"""Transient chat snapshots used by new and reconnecting sockets."""
 
 import threading
 
 DELTA_TYPES = {"assistant_delta", "block_delta"}
 BLOCK_TYPES = DELTA_TYPES | {"block_start", "block_end"}
-_STREAM_MAX = 65536
 
 
 class ChatStreams:
@@ -29,9 +28,7 @@ class ChatStreams:
             elif block_id in blocks:
                 block = blocks[block_id]
                 if kind in DELTA_TYPES:
-                    text = block["text"] + payload["text"]
-                    block["text"] = text[:_STREAM_MAX]
-                    block["truncated"] = block.get("truncated") or len(text) > _STREAM_MAX
+                    block["text"] += payload["text"]
                 elif payload.get("discard"):
                     blocks.pop(block_id)
                 else:

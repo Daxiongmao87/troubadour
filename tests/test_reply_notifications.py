@@ -358,8 +358,8 @@ def test_turn(store, uid: int, sess) -> None:
               and it["target"] == f"chat/{chat['id']}/{final['id']}"
               and it.get("ref_id") == final["id"],
               str([it.get("target"), it.get("ref_id"), final["id"]]))
-        check("the notice previews the reply",
-              it["body"] == "Lima.", str(it.get("body")))
+        check("the alert hides the reply",
+              it["body"] == "Open Troubadour to read your reply.", str(it.get("body")))
         check("one notice carries one chat_reply channel",
               it["channel_id"] == "tb_chat_reply", str(it.get("channel_id")))
         check("a reply notice never becomes a Feed item (#40/#61)",
@@ -388,7 +388,38 @@ def test_turn(store, uid: int, sess) -> None:
         check("two turns of one chat are two notifications, not one",
               len(got) == 2 and len({it["target"] for it in got}) == 2,
               str([it.get("ref_id") for it in got])[:120])
+        # Tie the delivery timestamps, then walk across the boundary.
+        tied = time.time() - 0.01
+        store._conn.execute("UPDATE feed_items SET deliver_at=? WHERE chat_id=? AND user_id=?",
+                            (tied, chat["id"], uid))
+        store._conn.commit()
+        page = sess.get(f"{BASE}/api/notifications", params={
+            "since": cursor, "after_id": 0, "limit": 1}, timeout=10).json()
+        check("cursor stops before the next tied row",
+              page.get("more") and page["next_since"] == tied and page["after_id"] == got[0]["id"])
+        page2 = sess.get(f"{BASE}/api/notifications", params={
+            "since": page["next_since"], "after_id": page["after_id"], "limit": 1}, timeout=10).json()
+        check("tied page resumes without repeating the first turn",
+              not page2["more"] and [x["target"] for x in page2["items"]] == [got[1]["target"]])
     guarded("turn: distinct turns of one chat both arrive", second_turn_same_chat)
+
+    def configured_page() -> None:
+        # 51 is one beyond the former hard-coded ceiling. Request one more
+        # than the configured maximum so both limits are distinguishable.
+        cursor = since()
+        tied = time.time()
+        ids = [store.feed_add(uid, "alert", f"Alert {i}", "", deliver_at=tied)["id"]
+               for i in range(52)]
+        page = sess.get(f"{BASE}/api/notifications", params={
+            "since": cursor, "limit": 52}, timeout=10).json()
+        check("notification page uses the configured Feed maximum",
+              page["more"] and [x["id"] for x in page["items"]] == ids[:51],
+              str(len(page["items"])))
+        final = sess.get(f"{BASE}/api/notifications", params={
+            "since": page["next_since"], "after_id": page["after_id"]}, timeout=10).json()
+        check("the remaining tied notification arrives exactly once",
+              not final["more"] and [x["id"] for x in final["items"]] == ids[51:])
+    guarded("configured notification pagination", configured_page)
 
     def tool_turn_not_double() -> None:
         store.settings_put(uid, {"proactive": "all"})
@@ -454,6 +485,32 @@ def test_turn(store, uid: int, sess) -> None:
         check("a reply read on another device is not alerted again",
               got == [], str(got)[:140])
     guarded("turn: cross-device read race", late_read_suppresses_the_poll)
+
+    def dedup_and_mixed_read_page() -> None:
+        """Distinct ref_id rows and unread replies survive alongside a later read reply."""
+        unread_chat = store.chat_create(uid, "Unread before read")
+        read_chat = store.chat_create(uid, "Read at end of page")
+        cursor = since()
+        ask(unread_chat["id"], "keep this alert")
+        ask(read_chat["id"], "read this alert")
+        sess.post(f"{BASE}/api/chats/{read_chat['id']}/read", timeout=10)
+        store.feed_add(uid, "needs_you", "Approval needed: shell", "First approval", ref_id=901)
+        store.feed_add(uid, "needs_you", "Approval needed: shell", "Second approval", ref_id=902)
+        got = sess.get(f"{BASE}/api/notifications?since={cursor}", timeout=10).json()["items"]
+        unread_hits = [it for it in got if it["category"] == "chat_reply"
+                       and it["chat_id"] == unread_chat["id"]]
+        read_hits = [it for it in got if it["category"] == "chat_reply"
+                     and it["chat_id"] == read_chat["id"]]
+        approval_refs = sorted(it["ref_id"] for it in got
+                               if it["category"] == "approvals"
+                               and it.get("ref_id") in (901, 902))
+        check("unread reply survives when a later read reply ends the page",
+              len(unread_hits) == 1 and read_hits == [],
+              f"unread={len(unread_hits)} read={len(read_hits)}")
+        check("distinct approval ref_ids with identical titles are both delivered",
+              approval_refs == [901, 902], str(approval_refs))
+    guarded("page dedup preserves unread replies and distinct ref_ids",
+            dedup_and_mixed_read_page)
 
     def stopped_turn_stays_quiet() -> None:
         chat = store.chat_create(uid, "Stopped turn")
@@ -589,8 +646,8 @@ def test_deeplink_parser() -> None:
               proc.stderr.strip()[:160])
         return
     got = [json.loads(line) for line in proc.stdout.split() if line.strip()]
-    check("chat/<id>/<event id> opens that chat (the suffix is ignored)",
-          got[0] == {"view": "chat", "chatId": 12}, str(got[0]))
+    check("chat/<id>/<event id> addresses the exact reply",
+          got[0] == {"view": "chat", "chatId": 12, "eventId": 3456}, str(got[0]))
     check("the plain form still works",
           got[1] == {"view": "chat", "chatId": 12}, str(got[1]))
     # the trailing element is not a chat id, so a zero there changes nothing:
@@ -623,6 +680,7 @@ def main() -> int:
     env = dict(os.environ,
                PATH=f"{stub.parent}:{os.environ['PATH']}",
                TROUBADOUR_PORT=str(PORT),
+               TROUBADOUR_FEED_MAX_PAGE="51",
                TROUBADOUR_DB_PATH=str(db_path),
                TROUBADOUR_SANDBOX_ROOT=str(tmp / "sandboxes"),
                TROUBADOUR_CRON_ENABLED="false",

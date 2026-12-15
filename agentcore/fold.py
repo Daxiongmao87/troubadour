@@ -8,7 +8,7 @@ agentcore.summary and agentcore.client.
 import json
 import logging
 
-from . import cards, client
+from . import builtin_audio, cards, client
 from .context import (_budget, _cap_chars, _context_chars, _DEFAULT_WINDOW,
                       _estimate, _window)
 from .summary import (SUMMARIZE_ASK_FRESH, SUMMARIZE_ASK_UPDATE,
@@ -86,7 +86,7 @@ def _img_window(turns):
     return turns[-n:], turns[:-n]
 
 
-def _project(events):
+def _project(events, store=None, chat_id=None):
     """Map stored events to the model's chat.completions view.
 
     Returns ``(messages, ride)``: the messages, and the ``[(index,
@@ -107,15 +107,23 @@ def _project(events):
     pass exactly the events to project -- _replay does the gh #49
     windowing before calling this."""
     events = list(events)
+    # A card can follow any result. Only fold it into that result when a
+    # subsequent call in the same batch still needs adjacent tool rows.
+    last_call = {e["payload"]["round_id"]: i for i, e in enumerate(events)
+                 if e["type"] == "tool_call" and e["payload"].get("round_id")}
     answered = max((i for i, ev in enumerate(events)
                     if ev["type"] in ("assistant_message", "error")),
                    default=-1)
     messages = []
+    round_id = None
+    round_row = None
     pending_calls = None
     pending_cards: list[str] = []
     image_turns = []
     for i, ev in enumerate(events):
         t, p = ev["type"], ev["payload"]
+        if t in ("user_message", "assistant_message", "error", "interrupted"):
+            round_id = round_row = None
         if t == "user_message":
             if (p.get("source") == "engine" and i < answered
                     and not p.get("keep")):
@@ -125,9 +133,15 @@ def _project(events):
                 image_turns.append((len(messages), atts))
             messages.append({"role": "user",
                              "content": p.get("text", "")
-                             + (p.get("note") or "")})
+                             + (p.get("note") or "")
+                             + builtin_audio.attachment_note(atts, store, chat_id)})
             pending_calls = None
             pending_cards.clear()
+        elif t == "assistant_progress":
+            round_id = p.get("block_id")
+            round_row = {"role": "assistant", "content": p["text"]}
+            messages.append(round_row)
+            pending_calls = None
         elif t == "assistant_message":
             messages.append({"role": "assistant",
                              "content": p.get("text", "")})
@@ -137,12 +151,23 @@ def _project(events):
             # #35: project stored cards back into model context (bounded to 4000 chars)
             # while never breaking assistant(tool_calls) -> tool adjacency.
             rendered = cards.format_card_for_replay(p)
-            if pending_calls is not None:
+            if (round_row and messages and messages[-1]["role"] == "tool"
+                    and pending_calls is None and last_call.get(round_id, -1) > i):
+                # Cards can follow a result before the next call in this batch.
+                messages[-1]["content"] += "\n" + rendered
+            elif pending_calls is not None:
                 pending_cards.append(rendered)
             else:
+                round_id = round_row = None
                 messages.append({"role": "assistant", "content": rendered})
         elif t == "tool_call":
-            if pending_calls is None:
+            if p.get("round_id"):
+                if p["round_id"] != round_id:
+                    round_id = p["round_id"]
+                    round_row = {"role": "assistant", "content": None}
+                    messages.append(round_row)
+                pending_calls = round_row.setdefault("tool_calls", [])
+            elif pending_calls is None:
                 pending_calls = []
                 messages.append({"role": "assistant", "content": None,
                                  "tool_calls": pending_calls})
@@ -192,7 +217,7 @@ def _replay(store, chat_id):
             covers = int(summary.get("covers_to") or 0)
             break
     messages, ride = _project(
-        ev for ev in events if ev["seq"] > covers)
+        (ev for ev in events if ev["seq"] > covers), store, chat_id)
     return messages, ride, summary
 
 
@@ -340,7 +365,7 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
             return False  # nothing older than the kept tail to fold
         deepest = cuts[-1]
         kept_deep, _ride = _project(
-            ev for ev in events if ev["seq"] >= deepest[1])
+            (ev for ev in events if ev["seq"] >= deepest[1]), store, chat_id)
         # The floor's summary is the LARGEST the clamp allows, so this is
         # an upper bound on the best any fold could ever measure.
         floor_msgs = ([system]
@@ -385,12 +410,12 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
         landed = None
         for keep, boundary in cuts:
             new_covers = boundary - 1
-            covered, _ride = _project(ev for ev in events
-                                         if ev["seq"] < boundary)
+            covered, _ride = _project(
+                (ev for ev in events if ev["seq"] < boundary), store, chat_id)
             if not covered:
                 continue   # only non-projected rows in the span
-            kept, _ride = _project(ev for ev in events
-                                      if ev["seq"] >= boundary)
+            kept, _ride = _project(
+                (ev for ev in events if ev["seq"] >= boundary), store, chat_id)
             ask, dropped = _fit_ask(ask_head, ask_tail, covered, limit)
             if ask is None:
                 log.info("compaction skipped chat=%s mode=%s: one turn "

@@ -32,7 +32,7 @@ os.environ.update(TROUBADOUR_ENV_FILE="", TROUBADOUR_DB_PATH=str(tmp / "d.db"),
 
 from agentcore import client  # noqa: E402
 from server import config, feed_posts, research, suppression  # noqa: E402
-from server import routes  # noqa: E402
+from server import feed_routes, routes  # noqa: E402
 from server.db import Store  # noqa: E402
 from server.storage.base import StoreError  # noqa: E402
 
@@ -100,6 +100,8 @@ check("3d. a chat paraphrase of an owner-stated topic folds into it, and the own
 # 4
 routes.user_from_request = lambda req: {"id": uid}
 routes.store = store
+feed_routes.user_from_request = routes.user_from_request
+feed_routes.store = store
 ok = routes.interest_add({"topic": "homelab hardware deals"}, None)
 bad = routes.interest_add({"topic": ""}, None)
 check("4. POST /api/interests: stores one, refuses an empty one",
@@ -120,15 +122,15 @@ items_before = feed_posts.research_topics_with_status(store, uid)
 check("6a. newly present topics (Tell-me-about + owner) start flagged new=True",
       len(items_before) >= 3 and all(it["new"] is True for it in items_before), str(items_before[:4]))
 # Calling GET /api/feed marks NOTHING
-feed_resp_1 = routes.feed_list_route(None)
-feed_resp_2 = routes.feed_list_route(None)
+feed_resp_1 = feed_routes.feed_list_route(None)
+feed_resp_2 = feed_routes.feed_list_route(None)
 check("6b. GET /api/feed returns topic_items and marks nothing across repeated polls",
       all(it["new"] is True for it in feed_resp_1["topic_items"])
       and all(it["new"] is True for it in feed_resp_2["topic_items"]),
       str(feed_resp_2["topic_items"][:3]))
 # Explicit POST /api/feed/topics/seen marks current topics seen
-res_mark = routes.feed_topics_seen(None, {"topics": feed_resp_1["topics"]})
-feed_resp_3 = routes.feed_list_route(None)
+res_mark = feed_routes.feed_topics_seen(None, {"topics": feed_resp_1["topics"]})
+feed_resp_3 = feed_routes.feed_list_route(None)
 check("6c. POST /api/feed/topics/seen clears new on all marked topics (incl. Tell me about)",
       res_mark.get("ok") is True and all(it["new"] is False for it in feed_resp_3["topic_items"]),
       str(feed_resp_3["topic_items"][:4]))
@@ -136,7 +138,7 @@ check("6c. POST /api/feed/topics/seen clears new on all marked topics (incl. Tel
 store.interest_world(uid, "  INDIE   GAME DEV TOOLING ", now)
 # Brand new world topic added AFTER last seen IS flagged new=True
 store.interest_world(uid, "Rust async runtimes", now)
-feed_resp_4 = routes.feed_list_route(None)
+feed_resp_4 = feed_routes.feed_list_route(None)
 by_t = {it["topic"].casefold(): it["new"] for it in feed_resp_4["topic_items"]}
 check("6d. new world topic is flagged new=True while seen topics and case variants stay False",
       by_t.get("rust async runtimes") is True

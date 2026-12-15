@@ -2,7 +2,6 @@
 const liveBlocks = new Map();
 let streamPaintQueued = false;
 let streamClock = null;
-const MAX_STREAM_TEXT = 65536;
 
 function blocksFor(chatId) {
   if (!liveBlocks.has(chatId)) liveBlocks.set(chatId, { revision: 0, blocks: new Map() });
@@ -23,7 +22,13 @@ function streamFrame(event) {
       block.node?.remove();
       if (typeof detachStreamMachinery === 'function') detachStreamMachinery(oldId);
     }
-    current.blocks = new Map((p.blocks || []).map(block => [block.block_id, block]));
+    // A delayed reconnect snapshot must not resurrect prose owned by history.
+    const committed = new Set(state.events
+      .filter(row => row.chat_id === event.chat_id && row.type === 'assistant_progress')
+      .map(row => row.payload.block_id));
+    current.blocks = new Map((p.blocks || [])
+      .filter(block => !committed.has(block.block_id))
+      .map(block => [block.block_id, block]));
     current.revision = p.revision;
   } else {
     if (p.revision <= current.revision) return;
@@ -35,9 +40,7 @@ function streamFrame(event) {
       if (p.discard) forgetStreamBlock(current, p.block_id, { prune: true });
       else Object.assign(block, p, { ended: true });
     } else if (block) {
-      const expanded = block.text + (p.text || '');
-      block.text = expanded.slice(0, MAX_STREAM_TEXT);
-      block.truncated ||= expanded.length > MAX_STREAM_TEXT;
+      block.text += p.text || '';
     }
   }
   queueStreamPaint();
@@ -144,7 +147,16 @@ function renderStreamBlocks() {
       if (!block.node) continue;
       block.node.dataset.blockId = block.block_id;
       if (block.kind === 'thinking' || block.kind === 'tool') {
+        const text = block.kind === 'tool' && blocks.find(b => b.kind === 'text' && b.node?.isConnected);
+        if (text && exGroup?.det.dataset.prose !== text.block_id) {
+          exSettle();
+          exReset();
+        }
         attachStreamMachinery(block, block.node, inner);
+        if (text) {
+          exGroup.det.dataset.prose = text.block_id;
+          text.node.after(exGroup.det);
+        }
       } else {
         insertAboveQueued(inner, block.node);
       }
@@ -160,4 +172,40 @@ function renderStreamBlocks() {
     }, 250);
   }
   pinOrPill(scroller, pinned);
+}
+
+
+// Each committed prose segment ends the preceding machinery group. Only
+// the terminal message carries the turn's timestamp and copy action.
+function progressRow(ev) {
+  const node = el('div', 'bubble bubble--agent bubble--progress');
+  const body = el('div', 'b__body');
+  body.appendChild(renderMarkdown(stripNotify(ev.payload.text)));
+  node.appendChild(body);
+  return node;
+}
+
+function turnSource(event) {
+  const parts = [event.payload.text || ''];
+  const rows = state.events.filter(e => e.chat_id === event.chat_id && e.seq < event.seq)
+    .sort((a, b) => b.seq - a.seq);
+  for (const row of rows) {
+    if (['user_message', 'assistant_message', 'error', 'interrupted'].includes(row.type)) break;
+    if (row.type === 'assistant_progress') parts.unshift(stripNotify(row.payload.text));
+  }
+  return parts.join('\n\n');
+}
+
+// Keep a pending drawer in place if its prose was already on screen.
+// Otherwise this is a fresh boundary, including when rebuilding history.
+function commitProgress(ev) {
+  if (exGroup?.det.isConnected && exGroup.det.dataset.prose === ev.payload.block_id) {
+    const node = progressRow(ev);
+    node.dataset.eventSeq = ev.seq;
+    exGroup.det.before(node);
+    return true;
+  }
+  exSettle();
+  exReset();
+  return false;
 }

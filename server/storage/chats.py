@@ -62,18 +62,21 @@ class ChatsMixin:
         return out
 
     @_rolls_back
-    def chat_mark_read(self, user_id, chat_id):
-        """Record that the user focused ``chat_id`` now, clearing unread state."""
+    def chat_mark_read(self, user_id, chat_id, through=None):
+        """Acknowledge only the displayed prefix. Older clients omit through."""
         now = time.time()
         with self._lock:
             cur = self._conn.execute(
                 "UPDATE chats SET "
                 "last_read_at = MAX(last_read_at, ?, COALESCE("
-                "  (SELECT MAX(created_at) FROM events WHERE chat_id = ?), 0)), "
+                "  (SELECT MAX(created_at) FROM events WHERE chat_id = ? "
+                "   AND (? IS NULL OR seq <= ?)), 0)), "
                 "last_read_seq = MAX(last_read_seq, COALESCE("
-                "  (SELECT MAX(seq) FROM events WHERE chat_id = ?), 0)) "
+                "  (SELECT MAX(seq) FROM events WHERE chat_id = ? "
+                "   AND (? IS NULL OR seq <= ?)), 0)) "
                 "WHERE id = ? AND user_id = ?",
-                (now, chat_id, chat_id, chat_id, user_id))
+                (now if through is None else 0, chat_id, through, through,
+                 chat_id, through, through, chat_id, user_id))
             self._conn.commit()
             if cur.rowcount == 0:
                 return None

@@ -144,6 +144,14 @@ jobs:
           TROUBADOUR_ANDROID_DIR="$RUNNER_TEMP/apk" \
           TROUBADOUR_ANDROID_CACHE="$RUNNER_TEMP/gradle-cache" \
             scripts/build_android.sh
+      - name: Run Android JVM unit tests
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          cp -R android "$RUNNER_TEMP/unit-src"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -e GRADLE_USER_HOME=/cache -v "$RUNNER_TEMP/gradle-cache:/cache" \
+            -v "$RUNNER_TEMP/unit-src:/src" -w /src troubadour-android-build:1 \
+            gradle --no-daemon :app:testDebugUnitTest
       - name: Save the Gradle cache
         if: steps.gradle.outputs.cache-hit != 'true' && steps.changes.outputs.run == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
