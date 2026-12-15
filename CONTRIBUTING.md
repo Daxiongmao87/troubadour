@@ -372,7 +372,26 @@ on `main` and cut a new tag; an entry whose job reported a bad state no waiver c
 (`timed_out`, `cancelled` or `action_required`) is not expired at all - the row names the state
 it reported and routes to the re-run, because `gh run rerun <run id>` reports `failure`, which an
 entry lifts, or `success`, which retires it. And the committed file has to describe the commit
-being published.
+being published. What the gate cannot do is prove a human made the decision - it checks the shape of an
+entry, not who wrote it - so the ruleset enforces the review instead:
+`.github/rulesets/main.json` sets `required_approving_review_count: 1`, so an entry
+cannot reach `main` without an approving review once `scripts/protect_main.sh` has
+applied the ruleset. `require_code_owner_review` stays false deliberately:
+`.github/CODEOWNERS` names the same account that authors agent pull requests, and
+GitHub does not let an author approve their own pull request, so that flag would
+block every merge rather than enforce review of this file. That
+is why the one class of entry that must never ride on a convention is refused outright: `secrets`,
+`dependencies`, `static analysis` and `dependency review` are non-waivable (`NON_WAIVABLE` in
+`scripts/release_gate_list.py`), because a failed job there means a leaked secret or a
+known-vulnerable dependency, and no acceptance turns that into something shippable - both the
+gate and the `--lint-known-failures` dry run refuse an entry naming one as bad input, on the pull
+request that would have needed it. Once the ruleset is applied, the human-decision property of the remaining entries rests on that enforced
+approving review, not on convention. A path that
+is named and is not there is bad input too, rather than an empty list: the documented opt-out is
+`--known-failures ""`, and the run prints which list it read. Nothing in the release path uses
+`continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
+this.
+
 The `release waiver review` check compares the pull request author with the
 GitHub author of the last base-branch commit that touched
 `.github/release-known-failures.json`. Any edit to the file, including only its
@@ -387,17 +406,6 @@ maintainer must restore attribution or use the repository-admin route to
 update the file, recording the recovery reason in the pull request. The check
 becomes a merge requirement when the maintainer applies the updated ruleset;
 it does not change the review count for other PRs.
-
-The security jobs `secrets`,
-`dependencies`, `static analysis` and `dependency review` are non-waivable (`NON_WAIVABLE` in
-`scripts/release_gate_list.py`), because a failed job there means a leaked secret or a
-known-vulnerable dependency, and no acceptance turns that into something shippable - both the
-gate and the `--lint-known-failures` dry run refuse an entry naming one as bad input, on the pull
-request that would have needed it. A path that
-is named and is not there is bad input too, rather than an empty list: the documented opt-out is
-`--known-failures ""`, and the run prints which list it read. Nothing in the release path uses
-`continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
-this.
 
 Five files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
 that talks to GitHub (paging, what a rate limit means, and the check that the runner's token is
@@ -512,7 +520,29 @@ Maintainers:
   attached. Before creating it, the job re-reads the tag's remote target and requires it to be
   the commit the gate accepted (`gh release create --target` then pins the release to that SHA),
   so a tag force-pushed while the gate waited is refused rather than published.
-  Its dry run does the same build and verification on any pull request that changes the release
+  The gated tag job also uses GitHub's signing identity to attest the checksum
+  manifest. Only that job has `id-token: write` and `attestations: write`.
+  The signed bundle is attached as `release.sigstore.json`. The draft stays
+  unpublished if the downloaded manifest differs from the build, if signature
+  verification fails, or if an asset fails its checksum. Signing the bundle
+  can create a public attestation even when publication later fails.
+
+  To check a release from this workflow, put its files in an empty directory.
+  Set `TAG` to the expected tag and `COMMIT` to the independently verified
+  full commit ID of that tag. Use a GitHub CLI with the
+  [attestation verification options](https://cli.github.com/manual/gh_attestation_verify)
+  below. Only use the files named in the verified manifest.
+
+  ```sh
+  gh attestation verify SHA256SUMS --bundle release.sigstore.json \
+    --repo Daxiongmao87/troubadour \
+    --signer-workflow Daxiongmao87/troubadour/.github/workflows/release.yml \
+    --source-ref "refs/tags/${TAG:?}" --source-digest "${COMMIT:?}" &&
+    sha256sum -c SHA256SUMS
+  ```
+
+  The dry run skips signing. It does the same build and checksum verification
+  on any pull request that changes the release
   path (`.github/actions/release-build/action.yml`, the gate or the accepted-failures list), or
   when run by hand from the Actions tab, and keeps the files as a workflow artifact; it also
   checks the gate's inputs - that every `REQUIRED_WORKFLOWS` name is a real workflow, resolved
