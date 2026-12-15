@@ -45,6 +45,15 @@ network except the calls you configure.
   submission and replay preservation), image attachments (downscaled before they
   reach the model), and replay-exact resume after a reload or a dropped
   connection.
+- **Audio attachments.** In a secure browser, tap the microphone, choose
+  Voice or General audio, then Start recording. Stop to listen, delete or
+  re-record. Send with or without typed instructions. The paperclip accepts
+  MP3, WAV, Ogg, WebM and MP4. Recordings and selected audio stay in the
+  current composer until Send. Leaving the chat or reloading discards them.
+  If an upload fails, keep this view open and retry Send when connected.
+  Other files still upload on selection. Recording requires microphone
+  permission and browser support. Audio is sent as a file without automatic
+  transcription.
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`).** Connect
   your own Windows, macOS, and Linux machines from **Settings → Nodes** without
   SSH, inbound ports, or VPN configuration. Instance-branded packages carry
