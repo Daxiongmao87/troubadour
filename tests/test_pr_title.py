@@ -134,7 +134,7 @@ def test_the_grammar_is_the_check_s() -> None:
     types = pr_title.release_types()
     check("the release types are read from the check's own workflow",
           types == ["feat", "fix", "docs", "refactor", "test", "chore", "ci", "perf",
-                    "security"], types)
+                    "security", "build", "style", "revert"], types)
     ok, why = pr_title.parses(STORY, types)
     check("the issue's story is what the check fails: no release type",
           not ok and "No release type" in why.replace("no release type", "No release type"),
@@ -142,8 +142,8 @@ def test_the_grammar_is_the_check_s() -> None:
     check("a bare type with no subject fails", pr_title.parses("fix: ", types)[0] is False
           or pr_title.parses("fix:", types)[0] is False)
     check("an unknown release type fails with the list named",
-          not pr_title.parses("build(notify): a thing", types)[0]
-          and "feat, fix" in pr_title.parses("build(notify): a thing", types)[1])
+          not pr_title.parses("release(notify): a thing", types)[0]
+          and "feat, fix" in pr_title.parses("release(notify): a thing", types)[1])
     check("the house title parses",
           pr_title.parses("fix(notify): let a completed direct reply actually reach you "
                           "(#70) (#121)", types)[0])

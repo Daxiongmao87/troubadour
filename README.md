@@ -26,6 +26,12 @@ network except the calls you configure.
   Sessions stream into the browser over noVNC through the app (no sandbox port
   is exposed to the network), and you can switch sessions or click *Take
   control* at any time.
+- **Local event triggers.** An approved trigger lets a script inside the
+  account sandbox submit named events (`troubadour trigger fire`) that the
+  background agent evaluates in an isolated internal chat and reports through
+  the normal notification verdict. Local intake is off until the operator sets
+  all three positive event budgets; try `tests/test_trigger_cli.py`. See
+  [Event intake](docs/architecture.md#event-intake).
 - **Managed projects with work cycles and dynamic validation.** Long-running
   projects reject stale reports and decisions, preserving evidence. Managers
   can split unstarted work, change dependencies or retire unused tasks. Open
@@ -66,8 +72,10 @@ network except the calls you configure.
   store a revocable device token in OS credential storage,
   support optional `systemd`/`launchd`/Windows startup services, and expose
   least-privilege, audited capabilities (`env.list`, `node.exec`) with
-  exclusive desktop leases and immediate local interruption. Each active
-  device card shows its last reported version and manual update instructions.
+  exclusive desktop leases and immediate local interruption. A remote screen
+  image is sent to the configured vision provider only after one-time
+  approval; history records the node and dimensions, not the frame. Each
+  active device card shows its last reported version and manual update instructions.
 - **Built-in offline Troubadour documentation skill (`troubadour-docs`).**
   Shipped automatically with every installation and available offline without
   user setup: indexes the canonical docs on disk with targeted section lookup
@@ -109,7 +117,9 @@ network except the calls you configure.
   (`scripts/build_android.sh`): the same interface, opening at once even
   offline, and notifying you when the app is closed -- Feed posts, and the
   replies you asked for (gh #70). No app store, no push service, no GitHub
-  involved. See [`android/README.md`](android/README.md).
+  involved. Streaming keeps the complete live preview on Android WebView 83+
+  ([resource measurements](docs/spikes/android-resources/README.md)). See
+  [`android/README.md`](android/README.md).
 - **No build step.** The front end is vanilla HTML, CSS and JavaScript served
   from `web/`.
 
@@ -128,6 +138,14 @@ tool reports codec, sample rate, channel count and duration when available.
 It uses FFprobe inside your sandbox. Older sandbox images may lack FFprobe.
 Streaming inputs can omit duration. The probe cannot identify a song or
 transcribe words.
+
+For English speech, ask for a transcript. On an updated sandbox image,
+`audio.transcribe` runs Moonshine Tiny locally under the account's write
+approval policy. The transcript goes to the configured chat model and can
+appear in chat history. The tool leaves the recording unchanged. Check
+names, commands and technical terms against the original before acting.
+It may mishear noise or words at chunk boundaries. If another clip is
+processing, try again when it finishes.
 
 ## How it fits together
 
