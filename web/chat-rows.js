@@ -612,6 +612,7 @@ function detachStreamMachinery(blockId, opts = {}) {
    reload lands on exactly the closed state live rendering built.
    Returns true when the grouping layer consumed the event. */
 function ingestRun(ev, ins, opts = {}) {
+  if (ev.type === 'assistant_progress') return commitProgress(ev);
   if (ev.type === 'user_message') {
     exReset();
     return false;
@@ -728,6 +729,7 @@ function thinkingRow(p, live = false) {
 }
 
 function renderEvent(ev) {
+  if (ev.type === 'assistant_progress') return progressRow(ev);
   const p = ev.payload || {};
   const t = ev.type;
   if (t === 'user_message' || t === 'assistant_message' || t === 'system'
@@ -785,7 +787,7 @@ function renderEvent(ev) {
       const meta = el('div', 'b__meta');
       meta.appendChild(el('span', null, new Date(ev.created_at * 1000)
         .toLocaleTimeString()));
-      meta.appendChild(copyBtn('message', p.text || ''));
+      meta.appendChild(copyBtn('message', t === 'assistant_message' ? () => turnSource(ev) : p.text || ''));
       b.appendChild(meta);
     } else if (t === 'error' || t === 'system') {
       const meta = el('div', 'b__meta');

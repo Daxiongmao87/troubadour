@@ -20,6 +20,7 @@
     <string name="signin_title">Sign in to Troubadour</string>
     <string name="signin_body">Your session ended, so notifications are paused until you sign in again.</string>
     <string name="more_title">%1$d new in your Feed</string>
+    <string name="reply_body">Open Troubadour to read your reply.</string>
     <string name="more_body">Open Troubadour to read them.</string>
     <string name="no_chooser">No app on this phone can pick a file.</string>
     <string name="setup_title">Connect to your Troubadour</string>

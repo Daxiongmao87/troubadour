@@ -208,7 +208,7 @@ class FeedMixin:
             self._conn.commit()
             return summary_id
 
-    def feed_since(self, user_id, since, now=None, limit=50):
+    def feed_since(self, user_id, since, now=None, limit=50, *, after_id=0):
         """Rows that became visible after ``since`` and by ``now``.
 
         A notification cursor must follow *delivery*, not row ids: a row
@@ -224,10 +224,12 @@ class FeedMixin:
             "WHERE summary_id = feed_items.id) AS feed_summary "
             "FROM feed_items WHERE user_id = ? AND dismissed_at IS NULL "
             "AND NOT EXISTS (SELECT 1 FROM feed_notice_items WHERE item_id = feed_items.id) "
-            "AND COALESCE(deliver_at, created_at) > ? "
+            "AND (COALESCE(deliver_at, created_at) > ? OR "
+            "(? > 0 AND COALESCE(deliver_at, created_at) = ? AND id > ?)) "
             "AND COALESCE(deliver_at, created_at) <= ? "
             "ORDER BY COALESCE(deliver_at, created_at), id LIMIT ?",
-            (user_id, float(since), float(now), int(limit))).fetchall()
+            (user_id, float(since), after_id, float(since), after_id,
+             float(now), int(limit))).fetchall()
         return [dict(r) for r in rows]
 
     def feed_unseen(self, user_id, content_only=False):

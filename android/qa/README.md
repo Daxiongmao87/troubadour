@@ -48,3 +48,17 @@ verified. What is checked instead: the keyboard path (focus starts in the
 address field, Tab reaches Connect, Enter activates it), 48 dp targets, and
 that every control that can be focused or activated has a name for a screen
 reader to announce.
+
+## Diagnosing the Chrome hand-off
+
+For J13-E26, inspect the recorded foreground activity and the screenshot
+after tapping. Chrome can expose the “Open the app” link behind a fixed
+bottom tab. The driver skips a covered center and continues its existing
+scroll search. It still requires the installed app to show the expected
+server address. Every reset starts the activity without waiting for Android launch timing, then waits
+for both the app's foreground activity and the address field. A launch
+failure aborts the segment before any address is typed. Check the saved
+abort screenshot, launch result and filtered device log for the cause.
+
+Run `python3 tests/test_android_handoff_target.py` from the project root
+for the coordinate cases. This does not exercise Android intent delivery.

@@ -13,10 +13,12 @@ from server.db import Store
 def example(store, path, user, source):
     chat = store.chat_create(user, "Preview")["id"]
     chunks = []
+    views = []
 
     def emit(event, payload):
         if event == "assistant_delta":
             chunks.append(payload["text"])
+            views.append(payload.get("openui", []))
 
     stream = StreamRound(emit, lambda: None)
     for char in source:
@@ -28,7 +30,7 @@ def example(store, path, user, source):
     try:
         saved = reopened.events_after(chat)[0]["payload"]["text"]
         assert saved.encode() == source.encode()
-        return {"frames": chunks, "saved": saved}
+        return {"frames": chunks, "views": views, "saved": saved}
     finally:
         reopened._conn.close()
 
