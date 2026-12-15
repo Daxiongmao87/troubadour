@@ -404,7 +404,7 @@ fix bumps the patch.
   result. Regression suite: `tests/test_provenance.py` (new check
   `auto_frame_does_not_claim_ui_visibility`, red before the fix, and
   `published_frame_claims_ui_visibility` pinning the explicit case).
-- **Node screenshots (#130).** Ask before sharing a screen with the model
+- **Node screenshots (#135).** Ask before sharing a screen with the model
   provider. Send the image as a vision input and keep only the frame metadata
   in chat history. Minor.
 - **`.env.example` digest waits matched the source again:** it set
