@@ -3,12 +3,10 @@
 All notable changes to Troubadour. The project follows [Semantic Versioning](https://semver.org/);
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
-
 ## [Unreleased]
 ### Research
 - **Speech recognition (#160).** Compare local CPU transcribers on the same
   recordings with one and two workers. Documentation only. No version bump.
-
 ### Extension development
 
 - **Package SDK (#170).** Validate text packages and keep immutable versions
@@ -16,14 +14,12 @@ fix bumps the patch.
 - **Isolated extension tests (#169, #170).** Verify approved account tools
   in a disposable worker with persistent suspension and cancellation.
   No new chat tools. Minor.
-
 ### Agent skills
 - **Recorded attachments (#161).** Include a sandbox file reference on
   audio-only and mixed turns and provide built-in audio guidance.
   Inspect posted audio tracks with FFprobe in the sandbox. Transcribe
   English speech locally with Moonshine Tiny in the updated sandbox image.
   The configured model receives the transcript. Minor.
-
 ### Fixed
 - **Node update hardening (#401).** Cap and time out release downloads and
   extraction against a compromised server, fall back to the bootstrap
@@ -39,7 +35,6 @@ fix bumps the patch.
 - **Event intake hardening (#398).** Bound JSON nesting explicitly (100
   levels) instead of relying on the interpreter recursion threshold, and
   length-check capabilities before hashing. Patch.
-
 ### Test maintenance
 - **Android reset sequencing (#397).** Extract the J13 app-reset sequence
   into an injectable helper and unit-test its adb order, delayed readiness,
@@ -61,8 +56,6 @@ fix bumps the patch.
 - Check all 900 worker connections directly and count remaining file handles
   after the last database lock is released. The previous mid-run file count
   depended on how many threads overlapped.
-
-
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
@@ -90,12 +83,10 @@ fix bumps the patch.
   cap, the image-turn window, the interactive LLM timeout, the warm-start limits and the
   Feed research caps now default to "no limit" and apply only when an operator sets them
   (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
-
 ### Audio attachments
 - **Browser audio composer (#159).** Record, preview and replace clips locally,
   then attach them with the message on Send. Interrupted recordings are
   discarded. Keyboard focus moves to playback after Stop. Minor.
-
 ### Added
 - **CI/CD and Review-O-Tron infrastructure audit (#180).** Dated snapshot of
   workflows, branch protection, local hooks and Review-O-Tron integration
@@ -308,7 +299,6 @@ fix bumps the patch.
   and adds no limit; the check itself is unchanged -- no bypass, no second title lint.
   `CONTRIBUTING.md` and `AGENTS.md` state the rule for whoever opens the pull request
   (`tests/test_pr_title.py`). Patch.
-
 ### Changed
 - **Every color and size in the stylesheets comes from `web/css/tokens.css`** (#322). The
   other stylesheets held 402 raw values (29 colors, 373 px radii, font sizes, spaces and
@@ -808,7 +798,6 @@ fix bumps the patch.
 - `.env` support: unset `TROUBADOUR_*` settings are read from `./.env` (or
   `TROUBADOUR_ENV_FILE`); the real environment wins.
 - `tests/run_all.py`: one command that runs every suite in isolation.
-
 - **An Android app each server builds for itself.** `scripts/build_android.sh` builds, signs (a key kept in
   `data/android/`) and publishes an APK that wraps the server's own `web/`, bundled so it opens at once even
   offline. The app asks for the server address on first launch (any route: LAN, VPN, domain; `http` with a
