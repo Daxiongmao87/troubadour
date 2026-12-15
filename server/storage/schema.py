@@ -33,6 +33,15 @@ class SchemaMixin:
                 role TEXT NOT NULL DEFAULT 'member',
                 created_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS extension_packages (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                version TEXT NOT NULL,
+                digest TEXT NOT NULL,
+                data BLOB NOT NULL,
+                PRIMARY KEY(user_id, name, version),
+                UNIQUE(user_id, digest)
+            );
             CREATE TABLE IF NOT EXISTS server_config (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,
@@ -84,6 +93,7 @@ class SchemaMixin:
                 subagent_concurrency INTEGER NOT NULL DEFAULT 0,
                 scrolling_headlines INTEGER NOT NULL DEFAULT 0,
                 scrolling_headlines_chars INTEGER NOT NULL DEFAULT 0,
+                scrolling_headlines_days INTEGER,
                 show_feed_count INTEGER NOT NULL DEFAULT 1,
                 notification_prefs TEXT NOT NULL DEFAULT '',
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -658,6 +668,7 @@ class SchemaMixin:
             "INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE settings ADD COLUMN scrolling_headlines_chars "
             "INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE settings ADD COLUMN scrolling_headlines_days INTEGER",
             "ALTER TABLE settings ADD COLUMN show_feed_count "
             "INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE settings ADD COLUMN notification_prefs "
@@ -703,6 +714,9 @@ class SchemaMixin:
             # its last run's outcome, so it backs off, stops, and shows it.
             "ALTER TABLE crons ADD COLUMN failures INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE crons ADD COLUMN last_status TEXT",
+            "ALTER TABLE crons ADD COLUMN revision INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE crons ADD COLUMN recovery TEXT",
+            "ALTER TABLE crons ADD COLUMN recovery_run INTEGER",
             # gh #11: a one-off task (a wake-up after a restart): it fires the
             # first time it is due -- also late, after downtime -- then turns off
             "ALTER TABLE crons ADD COLUMN once INTEGER NOT NULL DEFAULT 0",

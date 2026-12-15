@@ -31,6 +31,30 @@ def _unique(pairs):
     return obj
 
 
+# Explicit nesting bound: without it the effective limit is the interpreter
+# recursion threshold, and a stored ~10k-deep object would choke the future
+# dispatcher that traverses it. Ledger: docs/generation-caps.md.
+MAX_DEPTH = 100
+# Pinned, not derived from the library default: previously issued
+# capabilities must keep working across upgrades.
+CAPABILITY_BYTES = 32
+CAPABILITY_CHARS = 43  # token_urlsafe(32) length
+
+
+def _depth(obj):
+    """Container nesting levels; a scalar at the bottom adds no level."""
+    depth, stack = 0, [(obj, 1)]
+    while stack:
+        node, level = stack.pop()
+        if isinstance(node, dict):
+            depth = max(depth, level)
+            stack.extend((v, level + 1) for v in node.values())
+        elif isinstance(node, list):
+            depth = max(depth, level)
+            stack.extend((v, level + 1) for v in node)
+    return depth
+
+
 def _body(raw, policy, capability):
     if not isinstance(raw, bytes) or len(raw) > policy.payload_bytes:
         raise StoreError("invalid event size")
@@ -38,7 +62,7 @@ def _body(raw, policy, capability):
         obj = json.loads(raw.decode(), object_pairs_hook=_unique)
         data = json.dumps(obj, allow_nan=False, ensure_ascii=False, separators=(',', ':'))
         data.encode()  # reject unpaired surrogates
-        if not isinstance(obj, dict) or capability in data:
+        if not isinstance(obj, dict) or _depth(obj) > MAX_DEPTH or capability in data:
             raise ValueError
         return data
     except (ValueError, RecursionError):
@@ -49,7 +73,7 @@ class TriggersMixin:
     @_rolls_back
     def trigger_create(self, user_id, prompt):
         _text(prompt, "task", MAX_TEXT, required=True)
-        cap = secrets.token_urlsafe()
+        cap = secrets.token_urlsafe(CAPABILITY_BYTES)
         cur = self._conn.execute(
             "INSERT INTO triggers(user_id, prompt, cap_hash) VALUES(?,?,?)",
             (user_id, prompt, _digest(cap)))
@@ -81,7 +105,7 @@ class TriggersMixin:
     @_rolls_back
     def trigger_rotate(self, user_id, trigger_id):
         self._trigger(user_id, trigger_id)
-        cap = secrets.token_urlsafe()
+        cap = secrets.token_urlsafe(CAPABILITY_BYTES)
         self._conn.execute("UPDATE triggers SET cap_hash=? WHERE id=? AND user_id=?",
                            (_digest(cap), trigger_id, user_id))
         self._conn.commit()
@@ -98,6 +122,7 @@ class TriggersMixin:
         """One trigger represents one source. Return the durable run ID on retry."""
         row = self._trigger(user_id, trigger_id)
         if (not row['active'] or self.paused(user_id) or not isinstance(capability, str)
+                or len(capability) != CAPABILITY_CHARS
                 or not capability.isascii() or not hmac.compare_digest(
                     _digest(capability), row['cap_hash'])):
             raise StoreError("trigger unavailable")

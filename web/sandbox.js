@@ -81,30 +81,52 @@ async function refreshDesktopSessions() {
   } catch (e) { /* desktop sessions optional when signed out */ }
 }
 
+/* The packaged noVNC client opens its credentials dialog on the RFB
+   challenge. A frame load alone does not mean it can accept a password. */
+function signInDesktopViewer(frame, target, sid) {
+  const doc = frame.contentDocument;
+  const current = () => frame.isConnected && frame.contentDocument === doc
+    && frame.dataset.sessionSrc === target && (state.desktopSession || 'primary') === sid
+    && state.sandboxStatus === 'running' && doc.URL === location.origin + target;
+  if (!doc || !current()) return;
+  const dialog = doc.getElementById('noVNC_credentials_dlg');
+  const input = doc.getElementById('noVNC_password_input');
+  const send = doc.getElementById('noVNC_credentials_button');
+  if (!dialog || !input || !send) return;
+  const open = () => dialog.classList.contains('noVNC_open')
+    && input.isConnected && send.isConnected && !input.value;
+  const observer = new MutationObserver(submit);
+  async function submit() {
+    if (!current() || !open()) return;
+    observer.disconnect();
+    try {
+      const result = await api('/api/desktop/password');
+      if (!current() || !open() || !result.password) return;
+      input.value = result.password;
+      try { send.click(); } finally { input.value = ''; }
+    } catch (e) { /* Leave the viewer's own form available. */ }
+  }
+  doc.defaultView.addEventListener('pagehide', () => observer.disconnect(), { once: true });
+  observer.observe(dialog, { attributes: true, attributeFilter: ['class'] });
+  submit();
+}
+
 function loadDesktopSessionFrame(forceReload) {
   const frame = $('.pane__frame');
   if (!frame || state.sandboxStatus !== 'running') return;
   const sid = state.desktopSession || 'primary';
-  const cur = (state.desktopSessions || []).find((x) => x.session_id === sid);
-  const viewerUrl = cur?.viewer_url || '/desktop/vnc.html';
-  const wsPath = cur?.ws_path || 'desktop/websockify';
-  const target = `${viewerUrl}?autoconnect=true&resize=scale&path=${encodeURIComponent(wsPath)}`;
+  if (sid !== 'primary' && !/^project-[0-9]+$/.test(sid)) return;
+  const base = sid === 'primary' ? 'desktop' : 'desktop/sessions/' + sid;
+  const viewerUrl = '/' + base + '/vnc.html';
+  const target = `${viewerUrl}?autoconnect=true&resize=scale&path=${encodeURIComponent(base + '/websockify')}`;
   if (!forceReload && frame.dataset.sessionSrc === target) return;
   fetch(viewerUrl)
     .then((r) => {
+      if (!frame.isConnected || (state.desktopSession || 'primary') !== sid) return;
       if (r.ok) {
         frame.dataset.sessionSrc = target;
+        frame.onload = () => signInDesktopViewer(frame, target, sid);
         frame.src = target;
-        frame.addEventListener('load', () => {
-          api('/api/desktop/password')
-            .then((p) => {
-              try {
-                frame.contentWindow.postMessage(
-                  { type: 'password', password: p.password }, '*');
-              } catch (e) { /* cross-origin: no auth needed */ }
-            })
-            .catch(() => { /* not owner/absent: leave as-is */ });
-        }, { once: true });
       } else {
         setTimeout(refreshSandbox, 5000);
       }
@@ -322,12 +344,14 @@ function startShellPollers() {
   const linked = parseDeepLink(location.hash);
   try {
     state.user = await api('/api/me');
+    if (state.user.setup_step) return renderOwnerSetup(state.user.setup_step);
     const saved = localStorage.getItem('tb-view');
     if (saved && (TABS.includes(saved) || saved === 'settings')) state.view = saved;
     /* a notification (or any #projects/<id> / #chat/<id> link) names where to open */
     if (linked) {
       state.view = linked.view;
       if (linked.chatId) state.pendingChatId = linked.chatId;
+      if (linked.eventId) state.replyTarget = linked;
       if (linked.projectId) state.focusProjectId = linked.projectId;
       if (linked.enrollCode) state.pendingEnrollCode = linked.enrollCode;
     }

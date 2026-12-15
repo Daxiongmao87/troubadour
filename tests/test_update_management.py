@@ -1,26 +1,11 @@
-"""Comprehensive verification suite for #43:
-Integrated server and Android update management with conditional navbar indicators.
+"""Verify server and Android updates (#43) from the checkout's version.
 
-Covers:
-1. SemVer parsing, cached canonical GitHub Releases polling, graceful offline
-   handling, install-method compatibility + safe manual guidance, secret redaction.
-2. Owner-only authorization on /api/updates/indicators and /api/system/updates*
-   (non-owners never see server update indicators and receive 403 on update APIs).
-3. Detached out-of-process durable updater (scripts/apply_update.py) against a
-   real temp git repo + bare remote + SQLite DB + release.jks signing key:
-   - successful update + DB backup + signing key preservation
-   - concurrency lock (exit 2 / HTTP 409)
-   - interrupted job reconciliation (dead PID -> interrupted)
-   - failed migration rollback + consistent DB backup restoration + secret redaction
-   - failed health-check rollback
-4. Native Android in-app installer contract checks (REQUEST_INSTALL_PACKAGES,
-   UpdateInstallReceiver, AppUpdater PackageInstaller session + verification,
-   Signer full SHA-256 matching).
-5. Full Playwright behavior matrix, native Android modal progress/permission/error/
-   cancel/retry lifecycle, browser session & persistent dismissal + Settings reset,
-   zero floating banners, keyboard navigation, accessible labels, and responsive
-   visual verification across portrait phone (375x812), landscape phone (667x375),
-   tablet (820x1024), and desktop (1280x820) in light and dark modes.
+Exercise SemVer, release discovery, caching, offline handling, manual guidance,
+owner-only APIs and redaction. Use a real temporary repository and SQLite data
+to check locking, interrupted jobs, migrations, health checks, backup, rollback
+and signing key preservation. Cover the native installer and browser progress,
+permissions, retry, cancellation and dismissal across mobile, tablet and desktop
+in both themes, including keyboard navigation and accessible labels.
 """
 from __future__ import annotations
 
@@ -36,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -488,13 +474,17 @@ def test_out_of_process_updater() -> None:
 def test_live_api_and_ui() -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="tbupd-ui-"))
+    # Exercise an upgrade even after the real checkout passes a former fixture version.
+    installed = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    major, minor, _ = installed.split(".", 2)
+    latest = f"{major}.{int(minor) + 1}.0"
     gh_box = {
         "hits": 0,
         "fail": False,
         "releases": [
-            {"tag_name": "v2.0.0-rc1", "prerelease": True, "draft": False, "body": "rc"},
-            {"tag_name": "v1.4.0", "prerelease": False, "draft": False,
-             "html_url": "https://github.com/Daxiongmao87/troubadour/releases/tag/v1.4.0",
+            {"tag_name": f"v{int(major) + 1}.0.0-rc1", "prerelease": True, "draft": False, "body": "rc"},
+            {"tag_name": f"v{latest}", "prerelease": False, "draft": False,
+             "html_url": f"https://github.com/Daxiongmao87/troubadour/releases/tag/v{latest}",
              "published_at": "2026-12-03T00:00:00Z",
              "body": "## Highlights\n- Integrated update management\n- Faster sandboxes"},
         ],
@@ -577,10 +567,10 @@ def test_live_api_and_ui() -> None:
         ind_o = owner_s.get(f"{base}/api/updates/indicators", timeout=10).json()
         hits_after_1 = gh_box["hits"]
         ind_o2 = owner_s.get(f"{base}/api/updates/indicators", timeout=10).json()
-        check("owner /api/updates/indicators reports stable v1.4.0 (ignores rc) and caches",
+        check("owner /api/updates/indicators reports the next stable release (ignores rc) and caches",
               ind_o.get("server_update_available") is True
-              and ind_o.get("available_version") == "1.4.0"
-              and ind_o2.get("available_version") == "1.4.0"
+              and ind_o.get("available_version") == latest
+              and ind_o2.get("available_version") == latest
               and gh_box["hits"] == hits_after_1,
               f"ind={ind_o} hits={hits_after_1}->{gh_box['hits']}")
 
@@ -594,7 +584,7 @@ def test_live_api_and_ui() -> None:
         check("member POST /api/system/updates/check -> 403",
               member_s.post(f"{base}/api/system/updates/check", json={}, timeout=10).status_code == 403)
         check("member POST /api/system/updates/apply -> 403",
-              member_s.post(f"{base}/api/system/updates/apply", json={"version": "1.4.0"}, timeout=10).status_code == 403)
+              member_s.post(f"{base}/api/system/updates/apply", json={"version": latest}, timeout=10).status_code == 403)
         check("owner POST apply with an oversized version -> 400 at the boundary",
               owner_s.post(f"{base}/api/system/updates/apply", json={"version": "1." + "9" * 100},
                            timeout=10).status_code == 400)
@@ -603,7 +593,7 @@ def test_live_api_and_ui() -> None:
         sys_o = owner_s.get(f"{base}/api/system/updates", timeout=10).json()
         check("owner GET /api/system/updates returns versions & release notes",
               sys_o.get("update_available") is True
-              and (sys_o.get("release") or {}).get("version") == "1.4.0"
+              and (sys_o.get("release") or {}).get("version") == latest
               and "Integrated update management" in ((sys_o.get("release") or {}).get("notes") or ""),
               str(sys_o.get("installed_version")))
 
@@ -721,7 +711,7 @@ def test_live_api_and_ui() -> None:
                 p1.wait_for_timeout(300)
                 sys_txt = p1.locator(".settings-system").inner_text()
                 check("server glyph deep-links to Settings -> System with versions & release notes",
-                      "Installed: v1.0.0" in sys_txt and "Latest stable: v1.4.0" in sys_txt
+                      f"Installed: v{installed}\n" in sys_txt and f"Latest stable: v{latest}" in sys_txt
                       and "Integrated update management" in sys_txt, sys_txt[:180])
                 p1.screenshot(path=str(SHOTS / "02-desktop-settings-system-light.png"))
 
@@ -837,7 +827,7 @@ def test_live_api_and_ui() -> None:
                 check("native modal matches approved title/copy/actions",
                       "App update available" in modal_txt
                       and "A newer version is available from your server." in modal_txt
-                      and "Install" in modal_txt and "Close" in modal_txt, modal_txt)
+                      and "Install update" in modal_txt and "Close" in modal_txt, modal_txt)
                 p3.screenshot(path=str(SHOTS / "04-portrait-phone-native-modal-light.png"))
                 p3.locator(".update-modal button:has-text('Close')").click()
                 p3.wait_for_timeout(200)
@@ -882,8 +872,10 @@ def test_live_api_and_ui() -> None:
 
                 p3.evaluate("() => window.__troubadourAppUpdateState({status:'signature_mismatch', message:'APK signing certificate does not match.', percent:-1, retryable:true})")
                 p3.wait_for_timeout(150)
-                check("signature mismatch shows error feedback and retains badge",
-                      "signing certificate" in p3.locator(".update-modal__status-text").inner_text()
+                check("signature mismatch cannot retry and retains badge",
+                      p3.locator(".update-modal .btn--primary").is_disabled()
+                      and "Retry install" not in p3.locator(".update-modal").inner_text()
+                      and "signing certificate" in p3.locator(".update-modal__status-text").inner_text()
                       and p3.locator('.header__update-btn[data-update-kind="app"]').is_visible())
 
                 p3.evaluate("() => window.__troubadourAppUpdateState({status:'cancelled', message:'Installation was cancelled.', percent:-1, retryable:true})")
@@ -907,8 +899,6 @@ def test_live_api_and_ui() -> None:
                 check("native Android foreign signer: NO app update glyph",
                       not p5.locator('.header__update-btn[data-update-kind="app"]').is_visible())
                 c5.close()
-
-
 
                 # 6. Landscape Phone (667x375, max-height <= 520px, dark mode) + owner + native behind
                 c6, p6 = open_ctx(browser, cookie=owner_cookie, ua=native_ua_behind,

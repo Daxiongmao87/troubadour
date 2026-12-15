@@ -116,17 +116,23 @@ def save_upload(user_id: int, filename: str, stream) -> dict:
     dest = user_dir / ulid()
 
     total = 0
-    with dest.open("wb") as out:
-        while True:
-            chunk = stream.read(_CHUNK)
-            if not chunk:
-                break
-            total += len(chunk)
-            if _MAX_BYTES and total > _MAX_BYTES:
-                dest.unlink(missing_ok=True)
-                raise UploadError(
-                    f"file exceeds the {config.MAX_UPLOAD_MB} MB cap")
-            out.write(chunk)
+    # Only remove a file we created. A collision must never truncate
+    # another attachment, even if the incoming stream later fails.
+    out = dest.open("xb")
+    try:
+        with out:
+            while True:
+                chunk = stream.read(_CHUNK)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if _MAX_BYTES and total > _MAX_BYTES:
+                    raise UploadError(
+                        f"file exceeds the {config.MAX_UPLOAD_MB} MB cap")
+                out.write(chunk)
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
 
     return {
         "user_id": user_id,
@@ -135,3 +141,13 @@ def save_upload(user_id: int, filename: str, stream) -> dict:
         "size": total,
         "path": f"{user_id}/{dest.name}",
     }
+
+def save_attachment(store, user_id, chat_id, filename, stream):
+    """Keep the original only if its attachment row commits."""
+    meta = save_upload(user_id, filename, stream)
+    try:
+        return store.attachment_add(user_id, chat_id, meta["name"],
+                                    meta["mime"], meta["size"], meta["path"])
+    except BaseException:
+        (Path(config.UPLOAD_ROOT) / meta["path"]).unlink(missing_ok=True)
+        raise

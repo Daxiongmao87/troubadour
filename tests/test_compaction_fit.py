@@ -84,6 +84,7 @@ class Endpoint:
         self.prompt_tokens = prompt_tokens
         self.summary_text = summary_text
         self.turn_calls: list[list] = []
+        self.schema_sizes: list[int] = []
         self.summarizer_calls: list[list] = []
         self.context_400s = 0
 
@@ -102,6 +103,8 @@ class Endpoint:
             return {"content": self.summary_text, "reasoning": None,
                     "tool_calls": [], "usage": {"prompt_tokens": 1000}}
         self.turn_calls.append(snapshot)
+        # The fit ladder can omit tool definitions from an individual request.
+        self.schema_sizes.append(len(json.dumps(tools)) if tools else 0)
         if (self.reject_over is not None
                 and self._size(snapshot) > self.reject_over):
             self.context_400s += 1
@@ -184,11 +187,6 @@ def run(uid, chat_id, text, endpoint, atts=None, **cfg_extra):
     return evs, cfg
 
 
-def schema_chars(cfg):
-    schemas = tools.schemas_for(cfg)
-    return len(json.dumps(schemas)) if schemas else 0
-
-
 def fits(cfg, array, sc):
     """The loop's own measurement of an array about to be sent."""
     budget, _ratio = context._budget(cfg)
@@ -245,9 +243,8 @@ try:
     evs, cfg = run(uid1, cid, "keep going", ep, context_window=16000,
                    token_ratio=2.0, max_output_tokens=1000,
                    compact_margin_tokens=500)
-    sc = schema_chars(cfg)
     over_arrays = [i for i, a in enumerate(ep.turn_calls)
-                   if not fits(cfg, a, sc)]
+                   if not fits(cfg, a, ep.schema_sizes[i])]
     last = ep.turn_calls[-1] if ep.turn_calls else []
     check("1a every array handed to the endpoint fits the budget",
           bool(ep.turn_calls) and not over_arrays,
@@ -298,12 +295,12 @@ try:
     evs, cfg = run(uid5, cid, "what is on my desktop", ep, atts=[att],
                    vision="on", context_window=8000, token_ratio=2.0,
                    max_output_tokens=1000, compact_margin_tokens=500)
-    sc = schema_chars(cfg)
+    sc = ep.schema_sizes[-1] if ep.schema_sizes else 0
     tight = ep.turn_calls[-1] if ep.turn_calls else []
     check("5a an unaffordable image is dropped and the request fits",
           bool(ep.turn_calls) and not has_image(tight)
           and fits(cfg, tight, sc),
-          f"has_image={has_image(tight)} "
+          f"has_image={has_image(tight)} schema_chars={sc} "
           f"est={context._estimate(cfg, tight, sc)[1]:.0f}/"
           f"{context._budget(cfg)[0]:.0f}")
     uid5b = new_user("vision-rich@x.io")
