@@ -40,7 +40,6 @@ fix bumps the patch.
 - **Android reset sequencing (#397).** Extract the J13 app-reset sequence
   into an injectable helper and unit-test its adb order, delayed readiness,
   and fail-closed abort. No version bump.
-
 - **Main CI green again (#444).** Feed routes split from `server/routes.py`
   into `server/feed_routes.py` (the file-size rule), and the projects
   suite's scripted model no longer lets fold summaries consume scripted
@@ -102,8 +101,7 @@ fix bumps the patch.
 - **Signed release checksums (#149).** The tag job attaches a signed
   provenance bundle for the checksum manifest and verifies the downloaded
   draft against the gated commit before publication. CI only. No version bump.
-- **Update a node from Settings (#138).** Review the signed release, update
-  an idle device and check its reported version after it reconnects. Minor.
+- **Update a node from Settings (#138).** Update an idle device from the signed release and verify its version after reconnect. Minor.
 - **CI/CD and Review-O-Tron infrastructure audit (#180).** Dated snapshot of
   workflows, branch protection, local hooks and Review-O-Tron integration
   points with remaining gaps and tracked issues. Documentation only. No
