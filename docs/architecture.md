@@ -19,7 +19,11 @@ container per account.
 The [package SDK](extension-sdk.md) validates manifests without importing
 extension code. The server stores canonical package bytes and their digest
 in SQLite under account, ID and version. Concurrent conflicting imports
-cannot replace an existing version. Staging confers no execution rights.
+cannot replace an existing version. Staging confers no execution rights. An internal dispatcher checks an
+account generation before and after approval and at completion. Its
+per-invocation Docker worker is separate from the account desktop.
+SQLite holds the suspension flag and generation. The active set belongs
+to a single runtime in the server process.
 
 ## Modules
 

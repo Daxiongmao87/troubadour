@@ -51,6 +51,14 @@ fix bumps the patch.
   after the last database lock is released. The previous mid-run file count
   depended on how many threads overlapped.
 
+### Extension development
+
+- **Package SDK (#170).** Validate text packages and keep immutable versions
+  per account. No automatic activation. Minor.
+- **Isolated extension tests (#169, #170).** Verify approved account tools
+  in a disposable worker with persistent suspension and cancellation.
+  No new chat tools. Minor.
+
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
