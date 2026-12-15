@@ -309,6 +309,18 @@ fix bumps the patch.
   `CONTRIBUTING.md` and `AGENTS.md` state the rule for whoever opens the pull request
   (`tests/test_pr_title.py`). Patch.
 
+### Changed
+- **Every color and size in the stylesheets comes from `web/css/tokens.css`** (#322). The
+  other stylesheets held 402 raw values (29 colors, 373 px radii, font sizes, spaces and
+  shadow rings); each is now a `var(--…)`. Colors keep their exact values through new
+  named tokens. Sizes snap to the token scale, which gains the steps the design used
+  (`--s0` 2 px, `--s1h` 6, `--s2h` 10, `--s3h` 14, `--fs-3xs` 10, `--fs-2xs` 11, `--fs-3xl` 36,
+  `--radius-2xs` 4, `--radius-lg` 18, `--tabbar-h` 58), so a few paddings, radii and font
+  sizes move by a pixel or two. `scripts/check_css_tokens.py` and `tests/test_css_tokens.py` fail on
+  a new literal unless its line says `/* token-exempt: <reason> */`;
+  `tests/test_css_tokens_ui.py` saves before and after screenshots (CI artifact
+  `css-token-screenshots`). Patch.
+
 ### Installation
 - **Service commands (#152).** Use `scripts/host/troubadour` to check an existing
   system service, read its logs, start, stop or restart it, or run the
@@ -469,6 +481,10 @@ fix bumps the patch.
   configured and then fail every request with a 500. The test LLM stub
   (`scripts/fake_llm.py`) gets the same switch, since the e2e and browser
   suites talk to it.
+- **Android streaming (#158).** WebView 83 can parse the streaming module.
+  Keep the complete live preview as in #209. The Android resource report
+  compares cold launches, app memory and desktop connections on three
+  emulator images.
 - **Vision `auto` learns when the model cannot see (`#6`):** after an endpoint
   refuses images, the rest of the turn attaches no frame (a second desktop
   action used to attach one, get refused again and fail the turn). A refusal

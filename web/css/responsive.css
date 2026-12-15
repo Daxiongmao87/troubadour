@@ -13,12 +13,12 @@
   .header__toggle .btn__text { display: none; }
   .header__toggle { width: 38px; padding: 0; justify-content: center; }
   .avatar__text { display: none; }
-  .avatar { padding: 0 4px; }
+  .avatar { padding: 0 var(--s1); }
 }
 
 @media (min-width: 768px) and (max-width: 1023px) {
-  .header { padding: 0 var(--s3); gap: 6px; }
-  .tab { padding: 0 8px; gap: 5px; font-size: var(--fs-sm); }
+  .header { padding: 0 var(--s3); gap: var(--s1h); }
+  .tab { padding: 0 var(--s2); gap: var(--s1); font-size: var(--fs-sm); }
 }
 
 @media (max-width: 1023px) {
@@ -43,7 +43,7 @@
   .header__takeover__short { display: inline; }
   .header { padding: 0 var(--s2); gap: var(--s1); }
   .header__title { display: block; }
-  .header__updates { gap: 2px; }
+  .header__updates { gap: var(--s0); }
   .header__update-btn { width: 36px; height: 36px; }
   /* seven tabs cannot share a 375 px header, and a half-cut label is
      worse than none: the strip becomes a bottom bar, icon over label, the
@@ -51,18 +51,19 @@
   .header__tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
     display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0;
     overflow: visible; background: var(--bg); border-top: 1px solid var(--border);
-    padding: 4px 4px env(safe-area-inset-bottom); height: calc(58px + env(safe-area-inset-bottom)); }
-  .tab { flex-direction: column; justify-content: center; gap: 2px; height: auto; min-height: 50px;
-    padding: 4px 1px; border-radius: 10px; font-size: 10.5px; }
+    padding: var(--s1) var(--s1) env(safe-area-inset-bottom); height: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
+  .tab { flex-direction: column; justify-content: center; gap: var(--s0); height: auto; min-height: 50px;
+    padding: var(--s1) 1px; /* token-exempt: seven tabs share 375 px; a wider side pad truncates a label */
+    border-radius: var(--radius-sm); font-size: var(--fs-2xs); }
   .tab .icon { width: 21px; height: 21px; }
-  .tab__label { font-size: 10px; font-weight: 600; letter-spacing: -0.01em; max-width: 100%;
+  .tab__label { font-size: var(--fs-3xs); font-weight: 600; letter-spacing: -0.01em; max-width: 100%;
     overflow: hidden; text-overflow: ellipsis; }
-  .tab__badge { position: absolute; top: 1px; left: 50%; margin: 0 0 0 6px; min-width: 16px;
-    line-height: 16px; font-size: 10px; padding: 0 4px; }
-  .main { padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
-  .newmsg { bottom: calc(58px + 104px + env(safe-area-inset-bottom)); }
+  .tab__badge { position: absolute; top: 1px; left: 50%; margin: 0 0 0 var(--s1h); min-width: 16px;
+    line-height: var(--lh-2xs); font-size: var(--fs-3xs); padding: 0 var(--s1); }
+  .main { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
+  .newmsg { bottom: calc(var(--tabbar-h) + 104px + env(safe-area-inset-bottom)); }
   .pane { display: flex; position: fixed; left: 0; right: 0; bottom: 0; height: 66vh; width: 100%;
-    border-left: none; border-top: 1px solid var(--border); border-radius: 18px 18px 0 0;
+    border-left: none; border-top: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     transform: translateY(100%); transition: transform 0.22s ease; z-index: 35; box-shadow: var(--shadow-3); }
   .pane.open { transform: translateY(0); }
   .pane__head { height: 52px; }
@@ -71,15 +72,15 @@
   .bubble { max-width: 92%; }
   .chat__scroll { padding-top: var(--s3); }
   .auth__card { padding: var(--s6) var(--s5) var(--s5); }
-  .feed-row { grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px; padding: var(--s3); }
-  .feed-tile { width: 40px; height: 40px; border-radius: 12px; }
+  .feed-row { grid-template-columns: 40px minmax(0, 1fr); column-gap: var(--s3); padding: var(--s3); }
+  .feed-tile { width: 40px; height: 40px; border-radius: var(--radius-sm); }
   .list-item { padding: var(--s3); }
   .btn, .tab { min-height: 40px; }
   .btn--sm { min-height: 36px; }
-  .sidebar__new { min-height: 48px; height: auto; padding: 12px var(--s4); font-size: var(--fs-md); }
+  .sidebar__new { min-height: 48px; height: auto; padding: var(--s3) var(--s4); font-size: var(--fs-md); }
   .modal__card { padding: var(--s4); }
   .modal__card.proj-modal { width: calc(100vw - 16px); max-width: calc(100vw - 16px);
-    max-height: calc(100dvh - 16px); border-radius: 14px; }
+    max-height: calc(100dvh - 16px); border-radius: var(--radius); }
   .proj-modal__head, .proj-modal__body, .proj-modal__foot { padding-inline: var(--s3); }
   .proj-modal__head { padding-block: var(--s3); }
   .proj-modal__body { padding-block: var(--s3); }
@@ -93,7 +94,7 @@
 @media (max-height: 520px) {
   body.has-composer .toasts { bottom: 84px; }
   .modal__card.proj-modal { width: calc(100vw - 12px); max-width: calc(100vw - 12px);
-    max-height: calc(100dvh - 12px); border-radius: 12px; }
+    max-height: calc(100dvh - 12px); border-radius: var(--radius-sm); }
   .proj-modal__head { padding: var(--s2) var(--s3); }
   .proj-modal__body { padding: var(--s2) var(--s3); gap: var(--s3); }
   .proj-modal__foot { padding: var(--s2) var(--s3); }
@@ -102,8 +103,8 @@
 }
 
 @media (max-width: 400px) {
-  .content { padding: var(--s3) 10px var(--s5); }
+  .content { padding: var(--s3) var(--s2h) var(--s5); }
   .composer__ta { min-height: 44px; }
   .composer__send, .composer__clip { width: 44px; height: 44px; }
-  .brand__name { font-size: 16px; }
+  .brand__name { font-size: var(--fs-lg); }
 }

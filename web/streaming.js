@@ -163,7 +163,7 @@ function renderStreamBlocks() {
       block.drawnText = null;
     }
     paintBlock(block);
-    thinking ||= block.kind === 'thinking' && !block.ended;
+    if (!thinking) thinking = block.kind === 'thinking' && !block.ended;
   }
   if (thinking && streamClock === null) {
     streamClock = setTimeout(() => {
