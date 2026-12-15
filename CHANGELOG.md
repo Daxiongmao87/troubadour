@@ -446,6 +446,10 @@ fix bumps the patch.
   history.
 - **Desktop journey check.** Wait for the session label to reflect the
   selected project before reading it. Test only, no version bump.
+- **Secrets scan proof (`#106`):** the positive control planted under `tests/` is a
+  fixed value instead of a random one, and the proof now requires gitleaks to report
+  a `generic-api-key` finding for `tests/planted.py`, so a scanner error can no longer
+  pass it (#270). CI only, no version bump.
 
 ### Documentation
 - CI now publishes suite counts and retry outcomes for the tested commit.
