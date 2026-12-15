@@ -250,6 +250,11 @@ def apply_release(store, cfg):
         installed = active(root)
         try:
             current = json.loads((installed / "instance.json").read_bytes()) if installed else cfg
+            if (not isinstance(current, dict)
+                    or not isinstance(current.get("version"), str)
+                    or not isinstance(current.get("checksums"), dict)):
+                raise ValueError("corrupt active config")
+            version(current["version"])
         except (OSError, ValueError):
             current = cfg  # corrupt active release: allow a repair update
         with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -295,7 +300,9 @@ def launch_active(store, cfg, args):
     try:
         dest = active(root_for(store, cfg))
         if dest is not None:
-            json.loads((dest / "instance.json").read_bytes())
+            config = json.loads((dest / "instance.json").read_bytes())
+            if not isinstance(config, dict):
+                raise ValueError("corrupt active config")
     except (OSError, ValueError):
         # Missing/corrupt marker or active release must not brick the node:
         # fall back to the bootstrap daemon, from which a repair update
