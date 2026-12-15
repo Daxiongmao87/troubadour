@@ -687,6 +687,8 @@ def cron_run(cron_id: int, request: Request):
     if row is None:
         return _err(404, "cron not found")
     chat_id = engine.fire_cron(user["id"], row, "manual")
+    if chat_id is None:
+        return _err(409, "A scheduled turn is running or the task changed. Refresh and try again.")
     return {"ok": True, "chat_id": chat_id}
 
 

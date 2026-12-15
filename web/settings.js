@@ -613,7 +613,9 @@ async function drawSettings(root) {
       if (c.failures > 0) {
         mainEl.appendChild(el('div', 'cron-failing', !c.active
           ? `Turned off after ${c.failures} failures in a row (last: ${c.last_status}). Fix the cause, then turn it back on.`
-          : `Failing: ${c.failures} in a row (last: ${c.last_status}). Retrying less often.`));
+          : c.recovery === 'recovery' ? 'Schedule paused for background recovery.'
+          : c.recovery === 'retry' ? 'The last run failed. A quiet retry is pending.'
+          : `Failing: ${c.failures} in a row (last: ${c.last_status}).`));
       }
       const toggle = el('input'); toggle.type = 'checkbox';
       toggle.setAttribute('aria-label', `Run this task: ${c.prompt}`.slice(0, 120));

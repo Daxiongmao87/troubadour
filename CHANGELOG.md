@@ -23,9 +23,12 @@ fix bumps the patch.
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
   the partial-output continuation limit are gone (`agentcore/loop.py`,
-  `agentcore/budgets.py`). A scheduled task that fails keeps its own schedule: no
-  doubling backoff, no auto-off after five failures (`CRON_FAIL_LIMIT`,
-  `CRON_BACKOFF_MAX_S`); the owner is still told on the first failure. The nightly
+  `agentcore/budgets.py`). Scheduled tasks no longer stop at five
+  failures (`CRON_FAIL_LIMIT`, `CRON_BACKOFF_MAX_S`). Instead, retry
+  transient failures quietly after one tick and verify in the background
+  after two ticks if the retry fails (#108). Settings shows the pending
+  phase. Ask for help if a previous action might repeat or verification
+  fails. The nightly
   review and cron digests wait for their turn however long it takes
   (`NIGHTLY_WAIT_S`, `CRON_WAIT_S` removed), so a long turn is no longer reported as a
   timeout and its digest is no longer dropped; orphaned run rows are closed
