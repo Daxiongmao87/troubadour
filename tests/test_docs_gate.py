@@ -425,6 +425,11 @@ def test_paths():
     result = failures({"CHANGELOG.md": "# Changelog\n\n- `server/gone.py` removed\n"})
     check("paths: CHANGELOG.md may name files that are gone (it is history)",
           result == {}, result)
+    result = failures({"docs/changelog/1.0.0.md": "# Release notes\n\n- Removed `server/gone.py`\n"})
+    check("paths: versioned release notes may name files that are gone", result == {}, result)
+    result = failures({"docs/changelog/guide.md": "# Guide\n\nUse `server/gone.py`.\n"})
+    check("paths: non-release docs in the archive directory are still checked",
+          "paths" in result, result)
 
 
 def test_canonical():

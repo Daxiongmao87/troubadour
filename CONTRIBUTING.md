@@ -586,6 +586,10 @@ Maintainers:
   `.github/release-known-failures.json` is well-formed - and it
   publishes nothing and can write nothing.
 
+- When a release is published, move its released section to a versioned file under
+  `docs/changelog/` and leave the release heading with a link. Archive only after
+  publication: the release workflow reads the tagged section from `CHANGELOG.md`.
+
 ## Security
 
 Please do not open public issues for vulnerabilities; see [SECURITY.md](SECURITY.md).

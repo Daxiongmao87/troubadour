@@ -48,6 +48,7 @@ CONFIG_MODULE = "server/config.py"
 ENV_EXAMPLE = ".env.example"
 DOCS_MODULE = "agentcore/builtin_docs.py"
 HISTORY_DOCS = {"CHANGELOG.md"}
+RELEASE_NOTE_PATH = re.compile(r"docs/changelog/\d+\.\d+\.\d+\.md")
 SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data", "shots"}
 
 # [label]( where the label may hold one level of brackets, as a badge's ![alt](img) does
@@ -777,7 +778,7 @@ def check_paths(root: Path, files: list[str]) -> list[str]:
     tops = {p.split("/", 1)[0] for p in files if "/" in p}
     problems = []
     for rel in files:
-        if not rel.endswith(".md") or rel in HISTORY_DOCS:
+        if not rel.endswith(".md") or rel in HISTORY_DOCS or RELEASE_NOTE_PATH.fullmatch(rel):
             continue
         text = (root / rel).read_text(encoding="utf-8", errors="replace")
         for number, line in _prose_lines(text):
