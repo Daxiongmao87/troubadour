@@ -15,7 +15,8 @@ MANAGER_SCHEMA = {"type": "function", "function": {
     "description": (
         "Manage a project's TODO work cycle: action=plan|replan|revise|review_todo|"
         "reopen_todo|final_review|status. Plans require 5 baseline validation "
-        "categories per TODO (local, holistic, scope, security, journey_map), custom checks or justified N/A. "
+        "categories per TODO (local, holistic, scope, security, journey_map) "
+        "plus optional custom categories or justified N/A. "
         "To replan, pass status top-level expected_revision and rationale. Use todos for new keyed "
         "tasks or unstarted key/assignment/dependencies edits, drop for retired keys. "
         "For review_todo, pass expected_revision from the reviewed task in status."

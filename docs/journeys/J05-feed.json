@@ -215,6 +215,21 @@
     "P1",
     "P3"
    ]
+  },
+  {
+   "id": "J05-E14",
+   "from": "J05-V02",
+   "to": "J05-V02",
+   "trigger": "Toggle the Feed unread count badge and set a seven-day ticker recency window in Settings",
+   "expected_before_capture": "The visible Feed badge switch toggles independently and the scrolling-headlines recency window saves as 7 days with zero console errors.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
   }
  ]
 }
