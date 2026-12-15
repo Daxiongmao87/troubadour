@@ -98,6 +98,8 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 
 | Setting | Default | Kind | Evidence |
 |---|---|---|---|
+| `nodes/troubadour_node/updates.py` `MANIFEST_MAX` (65536), `SIGNATURE_SIZE` (64), `UNPACKED_MAX` (64 MiB), `ENTRIES_MAX` (10000), `TIMEOUT_S` (30) | fixed | security / transport | The update server is not trusted for code (offline signing, #264), so it must not fill the disk or hang the updater. The shipped node package is ~188 KiB across 8 files: the manifest cap is ~10x a real fixed-field manifest, the signature size is the Ed25519 exact length, the unpacked cap is >300x the package, and the entry cap >1000x its file count. Downloads stream under these caps and refuse rather than truncate. |
+| `IntakePolicy.payload_bytes`, `pending`, `per_minute` | No deployment defaults | security | #57 and #166 require bounded event data, queues and admission rates. The trusted caller supplies positive budgets for each ID and body, queued plus running work, and arrivals per account in a rolling minute. Reject and allow retry without truncation or eviction. `MAX_DEPTH` (100) in the same module bounds JSON nesting explicitly instead of leaving it to the interpreter recursion threshold, so a stored event cannot choke the dispatcher that traverses it; capabilities are length-checked (43 chars, the generated size) before hashing. The scheduled channel serves one run per account at a time. |
 | `TROUBADOUR_SANDBOX_MEMORY`, `TROUBADOUR_SANDBOX_CPUS`, `TROUBADOUR_SANDBOX_PIDS`, `TROUBADOUR_SANDBOX_CPU_SHARES` | none | opt-in | An operator with a shared host sets them; the product imposes none. |
 | `TROUBADOUR_SANDBOX_RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB` | 0 | opt-in | Admission checks an operator turns on for their host. |
 | `TROUBADOUR_SANDBOX_IDLE_S` | 1800 | cadence | Used only in `elastic` mode (the owner's choice to stop idle containers); `always-on` ignores it. |
@@ -117,12 +119,14 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 | `TROUBADOUR_AUTO_TITLE_BACKOFF_S` | 300 | pacing | Spaces retries of a failing title call; the chat is retried indefinitely. |
 | `TROUBADOUR_BACKGROUND_IDLE_S`, `TROUBADOUR_BACKGROUND_RETRIES`, `TROUBADOUR_BACKGROUND_BACKOFF_S`, `TROUBADOUR_BACKGROUND_BACKOFF_MAX_S` | 1800 / 4 / 15 / 120 | transport | Nobody watches a background call, so silence is the only sign a connection died; retries ride out a struggling server. A model that is still producing tokens is never cut off. |
 | `TROUBADOUR_ENDPOINT_COOLDOWN_S`, `TROUBADOUR_ENDPOINT_COOLDOWN_MAX_S` | 60 / 1800 | pacing | Stops background work hammering an endpoint that answers nothing; resumes by itself. |
+| Scheduled recovery (#108) | one retry, one verification | cadence and duplicate prevention | Exponential backoff spaces the two background attempts by one scheduler tick then two. A single run at a time owns the account's shared scheduled channel to keep tool effects attributable. Other tasks stay due. `tests/test_scheduled_recovery.py` checks both delays, overlapping claims, interruption, edits and unsafe replay. |
 | `TROUBADOUR_CRON_TICK_S`, `TROUBADOUR_HEARTBEAT_TICK_S`, `TROUBADOUR_PROJECT_TICK_S` | 30 / 1800 / 15 | cadence | How often a scheduler looks for due work. |
 | `TROUBADOUR_FEED_REFRESH_S`, `TROUBADOUR_FEED_RETRY_S`, `TROUBADOUR_FEED_NOTIFY_BATCH_S` | 14400 / 1800 / 120 | cadence | When the Feed researches, retries a failed pass, and groups notifications. |
-| `TROUBADOUR_FEED_MAX_PAGE` | 500 | security | Bounds what one `?limit=` request may demand; the whole feed stays reachable through the `before` cursor. |
+| `TROUBADOUR_FEED_MAX_PAGE` | 500 | security | Bounds the rows one Feed or notification response can return. Feed uses `before`. Notifications use `next_since` and `after_id`. The reply suite retrieves 52 tied rows with the maximum set to 51. |
 | `TROUBADOUR_LOGIN_MAX_FAILURES`, `TROUBADOUR_LOGIN_WINDOW_S` | 8 / 600 | security | Credential-guessing throttle on one (client, email). |
 | `TROUBADOUR_SESSION_TTL_S` | 604800 | security | Session cookie lifetime; a day signed users out mid-use. |
 | `TROUBADOUR_WATCH_TTL_S` | 0 | opt-in | A page watch the owner made lasts until retired. |
+| `scrolling_headlines_days` | blank | opt-in | #66 limits only ticker visibility to the selected rolling days. Values must round-trip as positive JavaScript safe integers (up to 2^53 − 1). No data is discarded. |
 | `TROUBADOUR_UPDATE_CHECK_TTL_S` | 3600 | cadence | How often the release check hits GitHub (rate limits). |
 | `TROUBADOUR_COMPACT_CHARS` | 0 | opt-in | Extra history bound; the token trigger alone decides by default. |
 | `TROUBADOUR_COMPACT_IMAGE_TOKENS` | 1024 | technical | What an attached 1024 px frame costs against the context window; about a thousand tokens on the vision encoders this app talks to (`server/config.py`); overridable per deployment. |

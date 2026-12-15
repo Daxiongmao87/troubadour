@@ -58,7 +58,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agentcore import client, loop, context, tools  # noqa: E402
+from agentcore import client, loop, context, tools, prompts  # noqa: E402
 from server import config  # noqa: E402
 from server.db import Store  # noqa: E402
 
@@ -523,7 +523,12 @@ try:
     cid = store.chat_create(uid8c, "escalate")["id"]
     seed(cid, 20, size=1500)
     LOGS.lines.clear()
-    evs = run(uid8c, cid, "keep going", ep, context_window=7000,
+    # Each turn adds ~3000 chars. Allow three turns plus the prompt,
+    # schemas, output reservation and margin at four chars per token.
+    floor = (len(prompts.system(uid8c, store, vision="off"))
+             + len(json.dumps(tools.schemas_for({}))))
+    window = (floor + 9000) // 4 + 1000 + 500
+    evs = run(uid8c, cid, "keep going", ep, context_window=window,
               token_ratio=4.0, max_output_tokens=1000,
               compact_margin_tokens=500)
     sm = summaries(cid)

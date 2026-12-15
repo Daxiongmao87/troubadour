@@ -405,9 +405,47 @@ async function renderShell() {
   refreshSandbox();
 }
 
-const chatReadInflight = new Map();
+/* #146: focus and socket events can precede the actual paint. Acknowledge
+   the visible prefix, never the tip of a chat the server may have extended. */
+const chatReadThrough = new WeakMap();
+let readFrame = 0;
 function markChatRead(chatId) {
-  if (!chatId || !state.user) return;
+  if (!chatId || chatId !== state.chatId || readFrame) return;
+  readFrame = requestAnimationFrame(() => {
+    readFrame = 0;
+    acknowledgeVisibleChat();
+  });
+}
+document.addEventListener('scroll', (e) => {
+  if (e.target.classList?.contains('content')) markChatRead(state.chatId);
+}, true);
+
+function acknowledgeVisibleChat() {
+  const chatId = state.chatId;
+  if (filling || !state.user || !chatId || state.view !== 'chat' || document.hidden || !document.hasFocus()) return;
+  const inner = document.querySelector('.chat__inner');
+  if (!inner || Number(inner.dataset.chatId) !== chatId) return;
+  const sc = inner.closest('.content');
+  if (!sc) return;
+  const bounds = sc.getBoundingClientRect();
+  const bottom = Math.min(bounds.bottom, sc.querySelector('.composer')?.getBoundingClientRect().top ?? bounds.bottom);
+  const rows = inner.querySelectorAll('[data-event-seq]');
+  let through = 0;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const rect = rows[i].getBoundingClientRect();
+    if (rect.height && rect.bottom > bounds.top && rect.top < bottom) {
+      through = Number(rows[i].dataset.eventSeq);
+      break;
+    }
+  }
+  if (!Number.isSafeInteger(through) || through <= (chatReadThrough.get(inner) || 0)) return;
+  chatReadThrough.set(inner, through);
+  api(`/api/chats/${chatId}/read?through=${through}`, { method: 'POST' }).catch(() => {
+    if (chatReadThrough.get(inner) === through) chatReadThrough.delete(inner);
+  });
+  // A newer status or frame does not count as unread. Preserve the badge
+  // for actual agent output below the viewport or awaiting render.
+  if (state.events.some(ev => ev.chat_id === chatId && ev.seq > through && countsAsUnread(ev))) return;
   const target = state.chats.find((x) => x.id === chatId);
   if (target) target.unread = false;
   const row = document.querySelector(`.thread[data-chat-id="${chatId}"]`);
@@ -416,11 +454,6 @@ function markChatRead(chatId) {
     row.querySelector('.thread__unread')?.remove();
   }
   syncUnreadChrome();
-  const prev = chatReadInflight.get(chatId) || 0;
-  const now = Date.now();
-  if (now - prev < 500) return;
-  chatReadInflight.set(chatId, now);
-  api(`/api/chats/${chatId}/read`, { method: 'POST' }).catch(() => {});
 }
 
 function syncUnreadChrome() {

@@ -138,7 +138,7 @@ def vision_known(cfg):
 
 
 def _bkey(cfg):
-    return str(cfg.get("base_url", "")).rstrip("/")
+    return str(cfg.get("_origin") or cfg.get("base_url", "")).rstrip("/")
 
 
 def _usage_wanted(cfg, stream):
@@ -203,7 +203,7 @@ def _post(cfg, messages, tools, stream, want_usage=True, max_tokens=None,
             # the old buffered read, so a mid-body failure still raises
             # inside requests.post and this retry loop still covers it
             # (gh #119 r1).
-            return requests.post(
+            return cfg.get("_http", requests).post(
                 url,
                 json=_payload(cfg, messages, tools, stream, want_usage,
                               max_tokens),
@@ -233,6 +233,14 @@ def _first_pos_int(sources, fields):
     return None
 
 
+def model_catalog(cfg, timeout):
+    """Fetch the model list for capability discovery or first-run selection."""
+    url = cfg["base_url"].rstrip("/") + "/models"
+    _guard_url(cfg, url)
+    return cfg.get("_http", requests).get(url, headers=_headers(cfg), timeout=timeout,
+                        allow_redirects=False)
+
+
 def _probe_capabilities(cfg, timeout):
     """One GET /models probe -> {"context_window", "max_output_tokens",
     "vision"}.
@@ -245,10 +253,7 @@ def _probe_capabilities(cfg, timeout):
     empty = {"context_window": None, "max_output_tokens": None,
              "vision": None}
     try:
-        url = cfg["base_url"].rstrip("/") + "/models"
-        _guard_url(cfg, url)
-        resp = requests.get(url, headers=_headers(cfg), timeout=timeout,
-                            allow_redirects=False)
+        resp = model_catalog(cfg, timeout)
         if resp.status_code != 200:
             return empty
         entries = (resp.json() or {}).get("data") or []

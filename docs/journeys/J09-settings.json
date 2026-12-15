@@ -12,7 +12,7 @@
    "id": "J09-V01",
    "name": "form",
    "desc": "Settings",
-   "invariant": "grouped sections, each labelled"
+   "invariant": "grouped sections, each labelled. Paired nodes show the last reported version or an unknown label and expandable manual update instructions."
   },
   {
    "id": "J09-V02",

@@ -446,6 +446,7 @@ function renderAuth(notice = '') {
         state.inviteToken = '';
         if (typeof clearHash === 'function') clearHash();
         state.user = await api('/api/me');
+        if (state.user.setup_step) return renderOwnerSetup(state.user.setup_step);
         if (mode === 'register') {
           const s = await api('/api/settings').catch(() => null);
           state.view = (s && s.using_shared_endpoint) ? 'chat' : 'settings';
@@ -475,9 +476,11 @@ function renderAuth(notice = '') {
     email.focus();
   };
   draw();
+  const cardRoot = app.querySelector('.auth');
   const q = inviteToken ? `?invite=${encodeURIComponent(inviteToken)}` : '';
   api(`/api/auth/registration${q}`).then((info) => {
     regInfo = info;
+    if (info.setup && !state.user && app.contains(cardRoot)) return renderOwnerSetup('claim');
     if (!state.user && (mode === 'register' || inviteToken)) draw();
   }).catch(() => {});
 }
@@ -497,6 +500,13 @@ function disconnectWs() {
   clearTimeout(state.wsTimer);
   state.wsTimer = null;
   if (state.ws) { state.ws.onclose = null; state.ws.close(); state.ws = null; }
+}
+
+/* Match chats_list in server/storage/chats.py. */
+function countsAsUnread(ev) {
+  return ['assistant_message', 'card', 'notice', 'assistant_partial']
+    .includes(ev.type)
+    || (ev.type === 'attachment' && (ev.payload || {}).kind !== 'frame');
 }
 
 /* Newest stored seq this tab holds for a chat: a reconnect asks only
@@ -566,6 +576,7 @@ function connectWs(opts = {}) {
      composer, so a stale Stop outlives the turn by a reconnect instead
      of by every reload after it. */
   ws.onopen = () => {
+    if (opts.resume && feedTickerEnabled()) refreshFeedBadge();
     state.wsTries = 0;
     setConn('');
     outboxFlush();
@@ -595,6 +606,7 @@ window.addEventListener('online', reconnectNow);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     reconnectNow();
+    if (feedTickerEnabled()) refreshFeedBadge();
     if (state.user && state.view === 'chat' && state.chatId
         && typeof markChatRead === 'function') {
       markChatRead(state.chatId);
@@ -777,10 +789,7 @@ function handleEvent(ev) {
   if (!handleEvent.pause && ev.chat_id === state.chatId
       && state.view === 'chat') {
     appendEvent(ev);
-    const agentOut = ['assistant_message', 'card', 'notice', 'assistant_partial']
-      .includes(ev.type)
-      || (ev.type === 'attachment' && (ev.payload || {}).kind !== 'frame');
-    if (agentOut && !document.hidden && typeof markChatRead === 'function') {
+    if (countsAsUnread(ev) && !document.hidden && typeof markChatRead === 'function') {
       markChatRead(ev.chat_id);
     }
   }

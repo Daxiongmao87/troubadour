@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import ci_gate  # noqa: E402
+import run_all  # noqa: E402
 
 RESULTS: list[tuple[str, bool]] = []
 TMP = Path(tempfile.mkdtemp(prefix="ci-gate-"))
@@ -123,10 +124,60 @@ def test_inputs() -> None:
     with redirect_stdout(out):
         code = ci_gate.main([str(TMP / "baseline.json"), "--fast", str(TMP / "absent.json")])
     check("a missing results file is exit 2, not a pass", code == 2, out.getvalue()[-200:])
+    code, out = run({"test_empty.py": suite(passed=0)})
+    check("a silent zero exit is not evidence", code == 1, out[-200:])
+    code, out = run({"test_clean.py": dict(suite(), fail=1)})
+    check("a FAIL line without a name or nonzero exit still blocks", code == 1, out[-200:])
     code, out = run({"test_red.py": suite()})
     check("a fixed suite is reported as removable from the baseline",
           code == 0 and "Fixed here (remove from .github/ci-baseline.json): test_red.py" in out,
           out[-200:])
+
+
+def test_evidence():
+    fail = run_all.attempt_result(1, (2, 1, 0))
+    passed = run_all.attempt_result(0, (3, 0, 0))
+    flaky = run_all.suite_evidence([fail, passed])
+    check("retry preserves both attempts", flaky == {"status": "flaky", "attempts": [fail, passed]}
+          and fail["status"] == "fail" and passed["status"] == "pass")
+    for rc, counts, status in [(0, (0, 0, 3), "not-run"), (0, (0, 0, 0), "inconclusive"),
+                               ("TIMEOUT", (1, 0, 0), "inconclusive"), (0, (2, 1, 0), "fail")]:
+        check(f"{rc} {counts} is {status}", run_all.attempt_result(rc, counts)["status"] == status)
+    sha = "a" * 40
+    baseline = TMP / "clean.json"
+    baseline.write_text("{}")
+    for kind in ("fast", "browser"):
+        complete = {name: suite() for name in ci_gate.suite_names(kind)}
+        first = next(iter(complete))
+
+        def assert_report(label, patch, expected):
+            report = dict({"sha": sha, "kind": kind, "suites": complete}, **patch)
+            path = TMP / "report.json"
+            path.write_text(json.dumps(report))
+            with redirect_stdout(io.StringIO()):
+                rc = ci_gate.main([str(baseline), "--" + kind, str(path), "--sha", sha])
+            check(f"{kind} {label} returns {expected}", rc == expected)
+
+        assert_report("complete group", {}, 0)
+        assert_report("wrong commit", {"sha": "b" * 40}, 2)
+        assert_report("wrong group", {"kind": "other"}, 2)
+        assert_report("empty", {"suites": {}}, 2)
+        assert_report("invented suite", {"suites": {"invented.py": suite()}}, 2)
+        assert_report("extra suite", {"suites": {**complete, "extra.py": suite()}}, 2)
+        missing = complete.copy()
+        missing.pop(first)
+        assert_report("missing suite", {"suites": missing}, 2)
+        for label, item in [
+            ("exit only", {"rc": 0}), ("missing exit", {k: v for k, v in suite().items() if k != "rc"}),
+            ("boolean exit", suite(False)), ("bad exit", suite("0")),
+            ("negative pass count", suite(passed=-1)), ("float skip", dict(suite(), skip=0.5)),
+            ("boolean fail", dict(suite(), fail=True)), ("missing failure list", {k: v for k, v in suite().items() if k != "failed"}),
+            ("bad names", suite(1, 0, [None])), ("inconsistent count", dict(suite(), failed=["bad"])),
+        ]:
+            assert_report(label, {"suites": {**complete, first: item}}, 2)
+        assert_report("timeout", {"suites": {**complete, first: suite("TIMEOUT")}}, 1)
+        assert_report("duplicate failure lines", {"suites": {
+            **complete, first: dict(suite(1, 0, ["same"]), fail=2)}}, 1)
 
 
 def test_committed_baseline() -> None:
@@ -140,7 +191,7 @@ def test_committed_baseline() -> None:
 
 if __name__ == "__main__":
     for fn in (test_main_failures_pass, test_values_after_a_name_are_not_new,
-               test_new_failures_fail, test_bandit, test_inputs, test_committed_baseline):
+               test_new_failures_fail, test_bandit, test_inputs, test_evidence, test_committed_baseline):
         fn()
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

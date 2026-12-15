@@ -154,11 +154,26 @@ Every pull request runs these checks (see `.github/workflows/`). The required on
 | `conventional title` | the PR title is `type(scope): summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) -- and only the title, re-read over REST, so no commit can satisfy it | `python3 scripts/pr_title.py` composes one from the branch; see [Pull request titles](#pull-request-titles) |
 | `PR evidence` | a single machine-readable block with linked issues and evidence, checked on edits and pushes | |
 
+Both test jobs publish `evidence-<kind>-<sha>-<run attempt>` on success
+and failure. The SHA identifies the tested checkout (the merge commit on
+a pull request). Download `evidence.json` for per-suite exit codes and
+counts from every attempt. A recovered failure is `flaky`. A timeout
+or silent zero exit is `inconclusive`, a skip-only suite is `not-run`,
+and partial skips retain their count. Logs and individual failure text
+stay out of this file. To reproduce, run `python3 tests/run_all.py --fast
+/tmp/run-fast` or use `--browser`. Local evidence describes HEAD, so
+use a clean checkout for comparison. Outside Git the SHA is null.
+The regression gate still reads `results.json` and verifies the SHA,
+exact suite membership for each job, exit status, nonnegative counts and
+failure names. Focused local runs still work but cannot stand in for a
+complete CI group.
+
 **While main is red.** Main fails some suites and Bandit findings today (issue #77), so `CI ok`
 and `static analysis` cannot be required yet. The rule meanwhile is that a pull request may not
 add a failure: `CI no new failures` (`scripts/ci_gate.py`) compares each suite's FAIL names and
 each Bandit finding (test id, file and code line, not line number) with
 `.github/ci-baseline.json` as it stands on the base branch, so a pull request cannot widen it.
+If the base copy is missing, the job exits 2. Restore the file on the base branch before retrying.
 A suite main fails must also pass at least as many checks as it does on main, so a suite that
 stops early cannot hide failures. A pull request that fixes a failure removes its entry; the
 job prints what to remove. Once the file is empty, require `CI ok` and `static analysis` in
@@ -491,3 +506,12 @@ Maintainers:
 ## Security
 
 Please do not open public issues for vulnerabilities; see [SECURITY.md](SECURITY.md).
+
+## App icons
+
+Edit the single path in `web/mark.svg`. The sign-in screen and sidebar use
+it as a mask. With the browser test environment installed, run
+`python3 scripts/build_mark.py` to regenerate the favicon, touch and manifest
+images, Android foreground and notification vectors. Commit those outputs
+together. Run `python3 tests/test_brand_mark.py` to check the shared shape,
+sizes and cropping.
