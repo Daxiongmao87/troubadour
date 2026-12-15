@@ -52,4 +52,7 @@ for key in valid.keys() - {"maintenance", "issues"}:
     check("missing " + key, block({k: v for k, v in valid.items() if k != key}) + links, 1)
 rules = json.loads((root / ".github/rulesets/main.json").read_text())["rules"]
 assert next(rule for rule in rules if rule["type"] == "pull_request")["parameters"]["dismiss_stale_reviews_on_push"]
-print("PASS stale approval dismissal in checked-in policy")
+contexts = {item["context"] for rule in rules if rule["type"] == "required_status_checks"
+            for item in rule["parameters"]["required_status_checks"]}
+assert {"PR evidence", "conventional title"} <= contexts, contexts
+print("PASS stale approval dismissal and PR evidence/conventional title in checked-in policy")

@@ -27,6 +27,8 @@ A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
   secret-scan, and Playwright journey checks run before each commit.
   The commit-msg hook checks the first subject against the same types
   as PR evidence. Use `fix(chat): restore focus` or `feat(api)!: replace endpoint`.
+  Git-generated `Merge ...`, `Revert "..."`, `fixup! ...`, `squash! ...` and
+  `amend! ...` subjects are allowed.
   Run the installer again to check existing wrappers. If a custom hook
   differs, retain it and invoke the matching tracked check from that hook.
   Linked worktrees share hooks and must contain the checker. Local checks
@@ -129,9 +131,10 @@ python3 -I scripts/check_pr_evidence.py --body body.md --title 'ci: validate PR 
 python3 tests/test_pr_evidence.py
 ```
 
-The checked-in main ruleset requests stale review dismissal on push. The
-repository owner applies live protection separately. Adding a workflow here
-does not change required checks or approval counts.
+The checked-in main ruleset requests stale review dismissal on push and lists
+`PR evidence` among its required checks. The repository owner applies live
+protection separately (`scripts/protect_main.sh`); merging this workflow does
+not change live required checks or approval counts.
 
 ## Continuous integration
 
@@ -151,7 +154,7 @@ Every pull request runs these checks (see `.github/workflows/`). The required on
 | `static analysis` | bandit at medium and above | `bandit -r server agentcore sandboxctl scripts -ll` |
 | `dependency review` | a PR that adds a vulnerable dependency fails | |
 | `Analyze (...)` | CodeQL for Python and JavaScript | |
-| `conventional title` | the PR title is `type(scope): summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`) -- and only the title, re-read over REST, so no commit can satisfy it | `python3 scripts/pr_title.py` composes one from the branch; see [Pull request titles](#pull-request-titles) |
+| `conventional title` | the PR title is `type(scope): summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security`, `build`, `style`, `revert`) -- and only the title, re-read over REST, so no commit can satisfy it | `python3 scripts/pr_title.py` composes one from the branch; see [Pull request titles](#pull-request-titles) |
 | `PR evidence` | a single machine-readable block with linked issues and evidence, checked on edits and pushes | |
 
 Both test jobs publish `evidence-<kind>-<sha>-<run attempt>` on success

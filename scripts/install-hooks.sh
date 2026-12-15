@@ -4,6 +4,11 @@ set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
 HOOKS="$(git -C "$ROOT" rev-parse --path-format=absolute --git-path hooks)"
+CONFIGURED="$(git -C "$ROOT" config --get core.hooksPath || true)"
+if [[ -n "$CONFIGURED" && ( ! -e "$HOOKS" || ! -d "$HOOKS" ) ]]; then
+    echo "core.hooksPath resolves to '$HOOKS', which is not a directory. Point core.hooksPath at a usable directory or unset it before installing hooks." >&2
+    exit 1
+fi
 mkdir -p "$HOOKS"
 write_hook() {
     local name=$1

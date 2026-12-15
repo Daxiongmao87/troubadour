@@ -12,6 +12,7 @@ FIELDS = {
 TYPES = {"feat", "fix", "perf", "security", "refactor", "docs", "test",
          "chore", "ci", "build", "style", "revert"}
 MAINTENANCE = {"chore", "ci", "build", "style", "docs", "test"}
+GENERATED = re.compile(r"^(?:Merge |Revert \"|fixup! |squash! |amend! )")
 
 
 def unique(pairs):
@@ -108,7 +109,7 @@ def main():
             with args.commit_message.open(encoding="utf-8") as stream:
                 subject = next((line.rstrip("\r\n") for line in stream
                                 if line.strip() and not line.startswith("#")), "")
-            if not conventional(subject):
+            if not conventional(subject) and not GENERATED.match(subject):
                 print("Expected a conventional subject such as fix(chat): restore focus")
                 return 1
             return 0

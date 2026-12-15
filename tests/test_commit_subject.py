@@ -41,9 +41,19 @@ with tempfile.TemporaryDirectory() as tmp:
     for kind in ("feat", "fix", "security", "docs", "test", "perf", "refactor",
                  "ci", "chore", "build", "style", "revert"):
         git(sibling, "commit", "--allow-empty", "-m", kind + ": title")
-    print("PASS linked worktree rejects malformed subjects and accepts all twelve types")
+    for generated in ("Merge branch 'main' into feat/x", 'Revert "fix: thing"',
+                      "fixup! fix: thing", "squash! feat: thing", "amend! ci: thing"):
+        git(sibling, "commit", "--allow-empty", "-m", generated)
+    print("PASS linked worktree rejects malformed subjects, accepts twelve types and generated subjects")
     hook = root / ".git/hooks/commit-msg"
     hook.write_text("#!/bin/sh\nexit 1\n")
     result = subprocess.run(["bash", "install-hooks.sh"], cwd=scripts, env=env, capture_output=True)
     assert result.returncode != 0 and hook.read_text() == "#!/bin/sh\nexit 1\n"
     print("PASS foreign commit-msg hook preserved")
+    blocked = Path(tmp) / "blocked"
+    shutil.copytree(root, blocked)
+    git(blocked, "config", "core.hooksPath", "/dev/null")
+    result = subprocess.run(["bash", "install-hooks.sh"], cwd=blocked / "scripts",
+                            env=env, capture_output=True, text=True)
+    assert result.returncode != 0 and "not a directory" in result.stderr and "core.hooksPath" in result.stderr, result.stderr
+    print("PASS unusable core.hooksPath (/dev/null) refuses clearly")
