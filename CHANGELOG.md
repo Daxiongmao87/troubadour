@@ -5,6 +5,9 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 
 ## [Unreleased]
+### Research
+- **Speech recognition (#160).** Compare local CPU transcribers on the same
+  recordings with one and two workers. Documentation only. No version bump.
 
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
@@ -82,6 +85,9 @@ fix bumps the patch.
   installs, SLSA provenance and `SHA256SUMS` (`scripts/release_artifacts.py`,
   `tests/test_release_artifacts.py`). It refuses a tag that is not on main or whose commit did
   not pass CI, and publishes only after the checksums verify, first as a draft. Minor.
+- **Documentation impact check (#49).** Pull requests touching a mapped area
+  need a relevant documentation change or a justified exception. The existing
+  link, configuration and journey checks still run independently. Minor.
 - **Acceptance ledger (`#93`):** every acceptance is listed on the Projects tab with the evidence claimed at submit time (criterion verdicts and cited command output), the owner's mark per acceptance (`good` / `reopened` / `overclaimed`), and a visible overclaim rate (overclaimed over marked). Acceptances are snapshotted in `project_acceptances` at accept time (`server/storage/schema.py`, `server/storage/projects.py`), served by `GET /api/projects/acceptance-ledger` and marked via `POST /api/projects/acceptances/{id}/mark` (`server/project_routes.py`); marks come from the owner only, and a mark is a record, not a status transition. A project already done when the ledger appears is backfilled from its retained proposal at its retained acceptance time, and the snapshot keeps the disclosed caveats (`not_done`, `notes`), shown on the ledger row beside the evidence. Tests: `tests/test_acceptance_ledger.py`, `tests/test_acceptance_ledger_ui.py`.
 - **CI merge gate while main is red (`#83`):** the `CI no new failures` job
   (`scripts/ci_gate.py`) fails a pull request on any test failure or Bandit
@@ -167,11 +173,55 @@ fix bumps the patch.
   summary lists each edge's verdict and a failed or unreached edge fails it.
   New edge J13-E27: an external `https://` link tapped in a chat opens in the
   system browser while the app stays on the chat, with no file preview.
+- **A pull request opened from an issue arrives with a title (`#298`):** automation that copies the
+  issue's title into a pull request got `conventional title` red at `opened` and red again on
+  `edited`, and nothing in the repository could fix it -- the action re-reads `pull_request.title`
+  over REST and validates nothing else, and the title is the squash-merge commit message that feeds
+  the changelog and the SemVer class. `scripts/pr_title.py` composes the title where the pull
+  request is created: the release type from the branch's dominant `fix`/`feat` commit or, when no
+  commit is conventional, the changelog class of the changed paths; the scope from the commit, or
+  learned from the scopes this repository's own titles have used for the paths the change touches,
+  and left out rather than invented when nobody has named that area; the summary from the branch's
+  own subject; `(#issue)` from `--issue` or the branch name. `--set PR` writes it onto an open pull
+  request in the step that publishes its description (issue `#297` republished the description and
+  left the story title), verifying the answer and failing loudly with GitHub's reason when the
+  write does not land. It composes only what it can read and refuses otherwise, never truncates,
+  and adds no limit; the check itself is unchanged -- no bypass, no second title lint.
+  `CONTRIBUTING.md` and `AGENTS.md` state the rule for whoever opens the pull request
+  (`tests/test_pr_title.py`). Patch.
 
 ### Fixed
 - CI stops when the base branch failure list is missing. A pull request can no longer
   supply its own list in that case (#141).
+- **The timeout you pass to a remote node is the timeout you get (`#296`):**
+  `node.exec` accepted `params.timeout` and the node ran the command for up to
+  300 s of it, while `server/node_broker.py:call` abandoned the RPC after a
+  hardcoded 30 s that nothing on the call path could raise - so a render, a build
+  or a test suite over half a minute came back
+  `remote node operation 'shell' timed out` however long its caller had asked for
+  (measured: `{"cmd": "sleep 45", "timeout": 120}` failed at 30.01 s), and the
+  message was indistinguishable from a real failure. The declared duration is now
+  the wait, plus a 5 s grace that covers only the node stopping the command and
+  reporting what it did; a call that declares nothing is bounded by the ceiling
+  the node advertises for itself (`timeout_max_s`) instead of a broker default,
+  and `TROUBADOUR_NODE_RPC_MAX_S` (0 = no ceiling of the server's own) lets an
+  operator bound every node from the server. A timeout above the smaller of the
+  two is refused the moment the call is made, naming the requested and the
+  permitted value, and nothing is sent to the node. A timeout now states the
+  disposition of the remote process in fact: the node stops the command's whole
+  process group - `proc.terminate()` used to reach only the direct child, leaving
+  a backgrounded job running on the host - waits for the exit, counts what is
+  left, and says `pid 4321 terminated (exit rc -15)` or `pid 4321 is STILL
+  RUNNING ... inspect it before retrying`; where the node never answers the
+  cancel the broker says it did not observe the outcome rather than claiming one.
+  Work that finishes inside the grace window comes back instead of being thrown
+  away at the deadline, and `env.list` reports each node's `timeouts` so the
+  limit is read rather than guessed (`docs/remote-nodes.md`, `.env.example`,
+  `tests/test_node_timeout.py`). Patch.
 - **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
+- **Stop returns to Send after interruption (`#191`).** A delayed list of chats
+  could put Stop back after the final event arrived. New live turn events now
+  take precedence over an older snapshot for that chat. Patch.
 - **An agent-driven name or avatar change now reaches every open surface
   (`#65`):** `identity_updated` was published only to the socket subscribed to
   the chat where the agent happened to call `identity.set` / `persona.write`,
@@ -226,6 +276,9 @@ fix bumps the patch.
   It now reports the version in its package's `instance.json`, which the server
   stamps from `pyproject.toml`; `VERSION` is only the fallback for a checkout run
   (`tests/test_node_version.py`). Patch.
+- **Sandbox desktop sign-in (#158).** The viewer now answers the packaged
+  noVNC password dialog when it opens. A late response is discarded after
+  changing sessions or leaving the viewer. Patch.
 - **A desktop auto-frame no longer tells the model the user sees it (`#5`):**
   the harness caption on an auto-attached frame (`agentcore/loop.py`)
   claimed "the user sees this same frame in their UI" even when the frame
@@ -292,6 +345,8 @@ fix bumps the patch.
   `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
   the two inert fixture-password findings left in this change's own commit
   history.
+- **Desktop journey check.** Wait for the session label to reflect the
+  selected project before reading it. Test only, no version bump.
 
 ### Documentation
 - Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard

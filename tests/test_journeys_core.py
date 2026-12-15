@@ -251,8 +251,11 @@ def j01_e11(ctx):
 @edge("J01-E12", vps=("m",))
 def j01_e12(ctx):
     pg = ctx.page(signed_in=False)
+    # DOMContentLoaded can precede the signed-out account response.
+    email = pg.locator("#auth-email")
+    email.wait_for(state="visible")
     sw = pg.evaluate("document.documentElement.scrollWidth")
-    h = pg.evaluate("document.getElementById('auth-email').getBoundingClientRect().height")
+    h = email.evaluate("field => field.getBoundingClientRect().height")
     ctx.shot(pg)
     return sw <= 375 and h >= 44, f"scrollWidth={sw} input h={h:.0f}"
 
