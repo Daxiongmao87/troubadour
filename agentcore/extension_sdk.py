@@ -75,8 +75,8 @@ def package(files):
         raise PackageError("Invalid Unicode") from exc
 
 
-def inspect_package(data):
-    """Return validated metadata for the exact bytes an approval would cover."""
+def _decode(data):
+    """The files the canonical encoding carries, refusing a duplicate key."""
     if not isinstance(data, bytes):
         raise PackageError("Expected package bytes")
     try:
@@ -85,4 +85,21 @@ def inspect_package(data):
         raise PackageError("Invalid package encoding") from exc
     if package(files) != data:
         raise PackageError("Use the SDK package encoding")
-    return dict(_manifest(files), digest=hashlib.sha256(data).hexdigest(), granted=[])
+    return files
+
+
+def inspect_package(data):
+    """Return validated metadata for the exact bytes an approval would cover."""
+    meta, _files = unpack(data)
+    return meta
+
+
+def unpack(data):
+    """Return ``(metadata, files)`` for validated package bytes.
+
+    Only the worker needs the source text, and it writes it into a private
+    temporary directory of its own. Nothing here imports or runs any of it.
+    """
+    files = _decode(data)
+    manifest = _manifest(files)
+    return dict(manifest, digest=hashlib.sha256(data).hexdigest(), granted=[]), files

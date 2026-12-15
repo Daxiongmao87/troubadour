@@ -21,13 +21,22 @@ extension code. The server stores canonical package bytes and their digest
 in SQLite under account, ID and version. Concurrent conflicting imports
 cannot replace an existing version. Staging confers no execution rights.
 
+`agentcore/extension_worker.py` runs one staged package in a second process:
+`extension_child.py` starts, bounds itself with the manifest's own
+`[resources]` table (`extension_isolation.py`: rlimits, a seccomp socket deny,
+a network namespace when the host allows one), and only then imports the
+entrypoint. The parent accounts cpu and processes for the whole process tree,
+kills the process group at the declared wall clock, and removes the private run
+directory. Nothing has a route to it: the caller is trusted server code, and
+approval, activation and the emergency stop are #169 and #171.
+
 ## Modules
 
 | Path | Owns |
 |---|---|
 | `server/` | HTTP and WebSocket routes, auth and sessions, the desktop reverse proxy (`desktop.py`), the engine that runs turns, project supervision (`supervisor.py`), managed work-cycle orchestration (`work_cycle_engine.py`), the schedulers, security checks (`security.py`) |
 | `server/storage/` | The SQLite store, one mixin per domain: schema, accounts, settings, chats and events, interests, planning (goals, ideas), feed, schedule, projects, managed work cycles (`work_cycles.py`), files (artifacts, attachments, skills, memory), approvals. `server/db.py` assembles `Store` from them |
-| `agentcore/` | The OpenAI-compatible client, the tool loop, tool definitions and safety checks (`project_tools.py`, `work_cycle_tools.py`, `desktop.py`), prompts, history compaction, vision encoding |
+| `agentcore/` | The OpenAI-compatible client, the tool loop, tool definitions and safety checks (`project_tools.py`, `work_cycle_tools.py`, `desktop.py`), prompts, history compaction, vision encoding, the extension package SDK and the isolated worker that runs a package (`extension_sdk.py`, `extension_worker.py`, `extension_child.py`, `extension_isolation.py`) |
 | `sandboxctl/` | Container lifecycle (create, start, stop, reset, delete), `docker exec`, port/IP lookup, and isolated project desktop session brokering (`desktop_sessions.py`) |
 | `web/` | The front end: classic scripts and stylesheets served as files, no build step |
 | `scripts/` | The host prerequisite check (`doctor.py`), sandbox image definition and build script, the run script, a scripted fake LLM used by the tests |

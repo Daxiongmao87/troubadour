@@ -280,8 +280,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and
 
 ### Extension development
 
-The [Python package SDK](docs/extension-sdk.md) can validate and stage
-extension source. Execution and activation are unavailable.
+The [Python package SDK](docs/extension-sdk.md) validates and stages extension
+source as an immutable version per account. A staged package can be run once by
+an isolated worker: its own process, no network, no inherited environment, and
+no more cpu, memory, processes or time than its manifest declared. Nothing
+registers an extension as a tool and no route runs one yet.
 
 ## License
 

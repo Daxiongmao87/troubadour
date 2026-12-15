@@ -70,6 +70,7 @@ Canonical audit and policy for model generation budgets, execution limits, and
 | `server/config.py` | `TROUBADOUR_SANDBOX_MEMORY/CPUS/PIDS/CPU_SHARES/RAM_RESERVE_GB`, `TROUBADOUR_DISK_FLOOR_GB`, `TROUBADOUR_MAX_UPLOAD_MB`, `TROUBADOUR_IMAGE_TURNS`, `TROUBADOUR_LLM_TIMEOUT_S`, `TROUBADOUR_WARM_*`, `TROUBADOUR_RESEARCH_TOPICS/FETCH_MAX/IMAGES_MAX`, `TROUBADOUR_DESKTOP_IDLE_S` | Operator opt-in | All default to "no limit". An operator who has a real constraint on their host sets one; nothing is imposed by default. |
 | `sandboxctl/manager.py` | `--shm-size=1g` | Technical | Chromium crashes on the container default 64 MB `/dev/shm`. |
 | `server/storage/base.py` | `MAX_TITLE`, `MAX_SETTING` | Storage hygiene | Field-length bounds on titles and settings rows. |
+| `agentcore/extension_worker.py`, `agentcore/extension_isolation.py` | the `[resources]` table of an `extension.toml`: `cpu_millis`, `memory_bytes`, `processes`, `seconds`, `network` | Security (a declared boundary) | #170 requires extension code to run outside the server process and never wider than it declared. The numbers are the package author's own declaration, which the SDK validates -- the product imposes no default and offers no operator setting, so a package that declares less gets less and one that declares more is refused at validation. A host that cannot enforce a declaration runs nothing at all, and `network` cannot be asked for (`docs/extension-sdk.md`). |
 
 ### Removed with the project and tool-output work
 

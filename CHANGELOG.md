@@ -13,6 +13,12 @@ fix bumps the patch.
 
 - **Package SDK (#170).** Validate text packages and keep immutable versions
   per account. No execution or activation. Minor.
+- **Extension worker (#170).** Run one staged package in a process of its own:
+  it enforces the manifest's own cpu, memory, process and wall-clock budget with
+  rlimits and the parent's accounting of the process tree, denies every socket
+  call with seccomp, inherits no environment and no credentials, and refuses a
+  call whose capability the account did not grant. No route, no registration, no
+  activation. Minor.
 
 ### Agent skills
 - **Recorded attachments (#161).** Include a sandbox file reference on
