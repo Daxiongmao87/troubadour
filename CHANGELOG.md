@@ -176,6 +176,8 @@ fix bumps the patch.
   `server/feed_notifications.py`, `server/acceptance.py`), kept internal
   background failures silent under `#38`, and added the canonical cap inventory
   in `docs/generation-caps.md` and `CONTRIBUTING.md`.
+- **Legacy Android updates (#154–156)** show Download APK and manual steps
+  when the native installer is absent. The badge remains until the app is current.
 - **Integrated server & Android update management (`#43`):**
   - Replaced floating Android update banners/toasts with conditional top-navbar
     glyphs (`serverStack` and `phoneDownload` with amber dots immediately before
