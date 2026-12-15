@@ -21,6 +21,9 @@ fix bumps the patch.
   English speech locally with Moonshine Tiny in the updated sandbox image.
   The configured model receives the transcript. Minor.
 ### Fixed
+- **Desktop readiness probe (#149).** `SandboxManager._vncd_ready` now waits
+  for the RFB greeting over a bounded one-second socket instead of parsing
+  `ss`/`netstat`, which the slim sandbox image does not install. Patch.
 - **Node update hardening (#401).** Cap and time out release downloads and
   extraction against a compromised server, fall back to the bootstrap
   installation when the active release is missing or corrupt, refuse
@@ -88,6 +91,10 @@ fix bumps the patch.
   then attach them with the message on Send. Interrupted recordings are
   discarded. Keyboard focus moves to playback after Stop. Minor.
 ### Added
+- **Release desktop image (#149).** Check the Linux amd64 desktop and
+  record its Debian packages. The gated release pushes the image to GHCR,
+  verifies the digest and includes the pull reference in the signed checksums.
+  CI only. No version bump.
 - **Signed release checksums (#149).** The tag job attaches a signed
   provenance bundle for the checksum manifest and verifies the downloaded
   draft against the gated commit before publication. CI only. No version bump.
@@ -549,7 +556,6 @@ fix bumps the patch.
   JSON object with `troubadour trigger fire`. Each evaluation runs without
   tools and can request a notification. Minor.
 ## [1.0.0] - 2026-12-02
-
 ### Added
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`):** added outbound authenticated WebSocket
   multiplexed RPC (`/ws/nodes`), instance-branded signed package downloads (`GET /api/nodes/package`) with zero
@@ -587,7 +593,6 @@ fix bumps the patch.
   single-line glyph activity status bar, color-only newly-added Feed topic
   highlighting (`POST /api/feed/topics/seen`), and **Settings → Show new Feed
   item count** (`show_feed_count`).
-
 ### Documentation
 - Non-release-affecting: recorded the user-journey coverage backlog, mapped 17
   new executable web journey edges (reconciling `J04-E09`, `J09-E12`, and
@@ -595,7 +600,6 @@ fix bumps the patch.
   pre-commit hook (`scripts/pre-commit.sh`, installed via
   `scripts/install-hooks.sh`) that runs file-size, JS syntax, secret-scan,
   and Playwright user-journey gates before each commit.
-
 ### Security
 - Added account roles (`owner` / `member`) and invite-only registration modes
   (`open`, `invite-owner`, `invite-user`, `closed`) manageable via
@@ -631,7 +635,6 @@ fix bumps the patch.
 - Dependencies: Pillow 10.2.0 (65 known advisories) is now 13.0.0. Defaults no
   longer point at a developer's disk: the sandbox root is `./data/sandboxes`.
 - New `SECURITY.md` with the threat model, known limits and a hardening checklist.
-
 ### Added
 - Minor (#34, #36, #37, #39): Shell, chat activity, and Feed UX polish:
   - Replaced the verbose collapsed agent activity pill with a fixed-height
@@ -818,7 +821,6 @@ fix bumps the patch.
   connection wait in an outbox, survive a reload and are sent by themselves,
   once. Signing out leaves none of the account's data on the device. `/#feed`
   style links open a tab.
-
 ### Fixed
 - Patch (#60): Make the attachment browser suite verify that the requested
   agent turn attaches its file, even when an earlier reply is still in flight.

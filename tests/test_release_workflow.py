@@ -222,11 +222,11 @@ def main() -> int:
     check("the dry run only reads: its one permission is contents: read",
           permissions(dry) == [["contents: read"]], repr(permissions(dry)))
     # No other job may publish or request a signing identity.
-    signing = ["contents: write", "id-token: write", "attestations: write"]
+    signing = ["contents: write", "id-token: write", "attestations: write", "packages: write"]
     granted = {entry.split(":")[0].strip()
                for job in found.values() for grants in permissions(job) for entry in grants}
     check("only the release and signing permissions are available",
-          granted == {"contents", "actions", "checks", "id-token", "attestations"}, repr(sorted(granted)))
+          granted == {"contents", "actions", "checks", "id-token", "attestations", "packages"}, repr(sorted(granted)))
     writes = [(job_name, entry) for job_name, job in found.items()
               for grants in permissions(job) for entry in grants if entry.endswith(": write")]
     check("only the gated publisher can sign and publish",
@@ -504,6 +504,14 @@ def main() -> int:
     check("the shared action builds with release_artifacts.py and verifies the sums and archive",
           "scripts/release_artifacts.py dist" in action and "sha256sum -c SHA256SUMS" in action
           and "git archive --format=tar.gz" in action)
+    check("the shared action builds the desktop image without registry login",
+          "scripts/release_desktop.py build" in action and "docker login" not in action)
+    check("the gated publisher logs in and publishes desktop before signing the manifest",
+          'test "$tagged" = "$COMMIT"' in release_executed
+          and release_executed.index('test "$tagged" = "$COMMIT"')
+          < release_executed.index("docker login")
+          < release_executed.index("scripts/release_desktop.py publish")
+          and release.index("scripts/release_desktop.py publish") < release.index("uses: actions/attest@"))
     scripts = run_blocks(action) + run_blocks(text)
     check("no run script interpolates an expression; values arrive through the environment",
           scripts and not any("${{" in block for block in scripts), f"{len(scripts)} scripts")

@@ -18,6 +18,12 @@ on:
       - scripts/release_gate_report.py
       - tests/_releasegate_kit.py
       - scripts/release_artifacts.py
+      - scripts/Dockerfile.sandbox
+      - scripts/speech/**
+      - scripts/troubadour
+      - scripts/troubadour-listener
+      - scripts/release_desktop.py
+      - tests/test_release_desktop.py
       - requirements.txt
       - pyproject.toml
   workflow_dispatch:
@@ -182,6 +188,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      packages: write
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       COMMIT: ${{ needs.gate.outputs.commit }}
@@ -205,6 +212,30 @@ jobs:
         with:
           version: ${{ env.VERSION }}
           commit: ${{ env.COMMIT }}
+      - name: Recheck the tag and publish the tested desktop by digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SKIP_DESKTOP_PUBLISH: ${{ vars.TROUBADOUR_SKIP_DESKTOP_PUBLISH }}
+        run: |
+          if [ "${SKIP_DESKTOP_PUBLISH:-}" = "true" ]; then
+            echo "Desktop image registry push skipped (TROUBADOUR_SKIP_DESKTOP_PUBLISH=true)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
+          tagged="$(echo "$ref_json" | jq -r .object.sha)"
+          if [ "$(echo "$ref_json" | jq -r .object.type)" = tag ]; then
+            tagged="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tagged" --jq .object.sha)"
+          fi
+          test "$tagged" = "$COMMIT" || {
+            echo "tag $GITHUB_REF_NAME now points at $tagged, but the gate accepted $COMMIT"
+            echo "the tag moved after the gate ran. Check the ref and cut a new tag." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1; }
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 scripts/release_desktop.py publish
+          (cd dist && sha256sum -c SHA256SUMS)
       - name: Sign the checksum manifest
         id: manifest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
