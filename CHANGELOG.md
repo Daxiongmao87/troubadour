@@ -1,5 +1,4 @@
 # Changelog
-
 All notable changes to Troubadour. The project follows [Semantic Versioning](https://semver.org/);
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
@@ -8,7 +7,6 @@ fix bumps the patch.
 - **Speech recognition (#160).** Compare local CPU transcribers on the same
   recordings with one and two workers. Documentation only. No version bump.
 ### Extension development
-
 - **Package SDK (#170).** Validate text packages and keep immutable versions
   per account. No execution or activation. Minor.
 - **Isolated extension tests (#169, #170).** Verify approved account tools
@@ -334,7 +332,6 @@ fix bumps the patch.
   Docker access and the intended loopback port before starting the server.
   Minor.
 ### Inline cards
-
 - **OpenUI framing (#175).** Report provisional closures on live text
   frames while preserving the original reply. Minor.
 ### Fixed
@@ -994,7 +991,6 @@ fix bumps the patch.
   the CSP (Playwright evaluates strings) and one suite, `tests/test_csp_app.py`,
   runs the real front end under the policy.
 ## [0.1.0] - 2026-11-19
-
 First release. Accounts and sessions; one persistent Docker desktop per account,
 streamed live with take-over; an agent loop with shell, filesystem and desktop
 tools behind approval cards; streaming chat with queueing, stop and markdown;
