@@ -317,6 +317,8 @@ fix bumps the patch.
   (3 tries) instead of sitting stale until the next focus, and stops the moment
   a read lands, so a background tab cannot wake every tick during a long
   outage. Patch.
+- **Reply alerts (#146).** A background tab or a delayed read receipt no
+  longer clears a newer reply that the browser has not shown. Patch.
 - **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
   the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
   its hello, so after a version bump Settings -> Nodes would still show v1.0.0.

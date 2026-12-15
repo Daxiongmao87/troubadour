@@ -39,6 +39,7 @@ function drawChat(root) {
   chat.appendChild(chatbar());
   const scroll = el('div', 'chat__scroll');
   const inner = el('div', 'chat__inner');
+  inner.dataset.chatId = state.chatId;
   scroll.appendChild(inner);
   /* gh #18: off-screen replies surface the pill. gh #41: the pill is
      the general jump-to-latest control - position-driven, not event-
@@ -402,6 +403,7 @@ function renderChat(done) {
     pinOrPill(sc, wasBottom);
     markStalePictures();
     if (done) done();
+    markChatRead(state.chatId);
   };
   step();
 }

@@ -304,6 +304,10 @@ earns **at most one of them**.
   all hold sockets and none of them means you read the reply. Suppression is
   `chats.last_read_seq`, the same cursor the unread dot subtracts, so the alert
   and the dot agree by construction. Read on any device, no alert on any other.
+  After painting, a visible, focused chat posts the last visible row's sequence
+  as `through` on its read request. The server advances only through that row,
+  even when a later reply arrived while the request was in flight. Older
+  clients omitting the parameter still acknowledge the current chat tip.
 
 Two numbers, deliberately different: a notice is keyed by the closing row's
 **global** `events.id` (unique across chats, so two chats can never dedup each
