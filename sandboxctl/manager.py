@@ -787,12 +787,16 @@ class SandboxManager:
         early client handshake is closed with no banner. Uses Python's
         stdlib socket rather than ss/netstat (neither ships in the slim image).
         """
-        proc = subprocess.run(
-            ["docker", "exec", self._container(user_id), "python3", "-c",
-             "import socket; s=socket.create_connection(('127.0.0.1', 5900), 1); "
-             "raise SystemExit(s.makefile('rb').read(4) != b'RFB ')"],
-            capture_output=True,
-        )
+        try:
+            proc = subprocess.run(
+                ["docker", "exec", self._container(user_id), "python3", "-c",
+                 "import socket; s=socket.create_connection(('127.0.0.1', 5900), 1); "
+                 "raise SystemExit(s.makefile('rb').read(4) != b'RFB ')"],
+                capture_output=True,
+                timeout=1.0,
+            )
+        except subprocess.TimeoutExpired:
+            return False
         return proc.returncode == 0
 
     def _reaper_loop(self) -> None:

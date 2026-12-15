@@ -20,11 +20,18 @@ from release_artifacts import ArtifactError, COMMIT, VERSION, _git, _write_json,
 STARTUP_WINDOW_S = 60.0
 PROBE_TIMEOUT_S = 1.0
 POLL_INTERVAL_S = 0.25
+# Long docker operations (build, push, pull) have a job-level bound; each
+# subprocess is additionally bounded so a wedged daemon cannot hang the job.
+DOCKER_TIMEOUT_S = 900.0
+# Post-probe collection and cleanup inside the container.
+COLLECT_TIMEOUT_S = 30.0
+# GHCR token + manifest reads for the anonymous pull check.
+REGISTRY_TIMEOUT_S = 10.0
 _MISSING_TOOL_CODES = {125, 126, 127}
 
 
-def docker(*args, data=None):
-    return subprocess.check_output(["docker", *args], input=data).decode().strip()
+def docker(*args, data=None, timeout=DOCKER_TIMEOUT_S):
+    return subprocess.check_output(["docker", *args], input=data, timeout=timeout).decode().strip()
 
 
 def parse_os_release(text: str) -> str:
@@ -96,6 +103,16 @@ def smoke(image: str) -> tuple[str, str]:
                           f"import socket; s=socket.create_connection(('127.0.0.1', 5900), {PROBE_TIMEOUT_S}); "
                           "raise SystemExit(s.makefile('rb').read(4) != b'RFB ')"]),
     ]
+    def print_logs():
+        try:
+            logs = subprocess.run(["docker", "logs", container], check=False,
+                                  capture_output=True, text=True, timeout=COLLECT_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return
+        if logs.stdout or logs.stderr:
+            print(f"--- container logs ({container[:12]}) ---\n{logs.stdout}{logs.stderr}",
+                  file=sys.stderr)
+
     try:
         started = time.monotonic()
         last_probe = "startup"
@@ -103,32 +120,38 @@ def smoke(image: str) -> tuple[str, str]:
             try:
                 for probe_name, cmd in probes:
                     last_probe = probe_name
-                    out = docker("exec", container, *cmd)
+                    out = docker("exec", container, *cmd, timeout=PROBE_TIMEOUT_S)
                     if probe_name == "desktop" and "RUNNING" not in out:
                         raise subprocess.CalledProcessError(1, ["docker", "exec", container, *cmd], output=out)
                 break
-            except subprocess.CalledProcessError as exc:
-                if exc.returncode in _MISSING_TOOL_CODES:
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                if (isinstance(exc, subprocess.CalledProcessError)
+                        and exc.returncode in _MISSING_TOOL_CODES):
+                    print_logs()
                     raise ArtifactError(
                         f"desktop smoke probe {last_probe!r} exited {exc.returncode} "
                         "(missing tool or container exec error)") from exc
                 if time.monotonic() - started >= STARTUP_WINDOW_S:
-                    logs = subprocess.run(["docker", "logs", container], check=False,
-                                          capture_output=True, text=True)
-                    if logs.stdout or logs.stderr:
-                        print(f"--- container logs ({container[:12]}) ---\n{logs.stdout}{logs.stderr}",
-                              file=sys.stderr)
+                    print_logs()
+                    reason = ("timed out" if isinstance(exc, subprocess.TimeoutExpired)
+                              else f"exited {exc.returncode}")
                     raise ArtifactError(
                         f"desktop smoke timed out after {STARTUP_WINDOW_S:.0f}s "
-                        f"(SandboxManager._wait_ports window) waiting on probe {last_probe!r}") from exc
+                        f"(SandboxManager._wait_ports window) waiting on probe "
+                        f"{last_probe!r} ({reason})") from exc
                 time.sleep(POLL_INTERVAL_S)
         rows = docker("exec", container, "dpkg-query", "-W",
-                      "-f=${db:Status-Status}\\t${Package}\\t${Version}\\t${Architecture}\\n")
-        os_release = docker("exec", container, "cat", "/etc/os-release")
+                      "-f=${db:Status-Status}\\t${Package}\\t${Version}\\t${Architecture}\\n",
+                      timeout=COLLECT_TIMEOUT_S)
+        os_release = docker("exec", container, "cat", "/etc/os-release", timeout=COLLECT_TIMEOUT_S)
         return rows, parse_os_release(os_release)
     finally:
-        subprocess.run(["docker", "rm", "-f", container], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            subprocess.run(["docker", "rm", "-f", container], check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=COLLECT_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def check_anonymous_pull(repository: str, digest: str) -> tuple[bool, str]:
@@ -141,7 +164,7 @@ def check_anonymous_pull(repository: str, digest: str) -> tuple[bool, str]:
         return False, f"unexpected package path {pkg!r}"
     token_url = f"https://ghcr.io/token?service=ghcr.io&scope=repository:{pkg}:pull"
     try:
-        with urllib.request.urlopen(token_url, timeout=10) as resp:  # nosec B310
+        with urllib.request.urlopen(token_url, timeout=REGISTRY_TIMEOUT_S) as resp:  # nosec B310
             token = json.loads(resp.read().decode()).get("token", "")
         if not token:
             return False, "anonymous token response omitted token"
@@ -153,7 +176,7 @@ def check_anonymous_pull(repository: str, digest: str) -> tuple[bool, str]:
                 "Accept": "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json",
             },
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310
+        with urllib.request.urlopen(req, timeout=REGISTRY_TIMEOUT_S) as resp:  # nosec B310
             return resp.status == 200, f"HTTP {resp.status}"
     except urllib.error.HTTPError as exc:
         return False, f"HTTP {exc.code}"

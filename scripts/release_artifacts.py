@@ -110,11 +110,16 @@ def sbom(version: str, commit: str, components: list[dict], *,
     props = [{"name": "troubadour:commit", "value": commit}]
     if extra_properties:
         props.extend(extra_properties)
+    # Derived from the release and its component inventory: rebuilding identical
+    # contents keeps the same id, while base image/apt drift changes it.
+    seed = json.dumps({"component_name": component_name, "component_type": component_type,
+                       "version": version, "commit": commit, "root_ref": ref,
+                       "properties": props, "components": components},
+                      sort_keys=True, separators=(",", ":"))
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
-        # Derived from the release, so rebuilding the same release gives the same id.
-        "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, f'{component_name}/{version}/{commit}')}",
+        "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, seed)}",
         "version": 1,
         "metadata": {
             "component": {"type": component_type, "bom-ref": ref, "name": component_name,

@@ -1,6 +1,7 @@
 """Exercise the release desktop image contract without a Docker daemon."""
 from __future__ import annotations
 
+import contextlib
 import inspect
 import io
 import json
@@ -105,17 +106,52 @@ def main() -> int:
                     pub_ok = False
     check("registry pull verifies config identity and requires exactly one matching digest", pub_ok)
 
+    # 3b. SBOM serial follows the inventory; identical content is stable
+    same_doc = desktop.inventory(image, "1.2.3", commit, row, distro=distro)
+    drifted_doc = desktop.inventory(image, "1.2.3", commit, row.replace("1+1", "1+2"), distro=distro)
+    check("SBOM serialNumber is stable for identical content and changes on apt drift",
+          same_doc["serialNumber"] == doc["serialNumber"]
+          and drifted_doc["serialNumber"] != doc["serialNumber"])
+
     # 4. Smoke failure modes: immediate fail on 127, loud timeout naming bound & probe + logs
+    err = io.StringIO()
     with patch.object(desktop, "docker", side_effect=[
         "linux/amd64", "cid1234567890",
         subprocess.CalledProcessError(127, ["docker", "exec"]),
-    ]), patch.object(desktop.subprocess, "run"):
+    ]), patch.object(desktop.subprocess, "run", return_value=subprocess.CompletedProcess(
+        ["docker"], 0, stdout="daemon log line\n", stderr="")), contextlib.redirect_stderr(err):
         try:
             desktop.smoke(image)
             fail_127 = False
         except artifacts.ArtifactError as exc:
-            fail_127 = "127" in str(exc) and "noVNC" in str(exc)
-    check("smoke fails immediately on exit 127 instead of spinning", fail_127)
+            fail_127 = ("127" in str(exc) and "noVNC" in str(exc)
+                        and "daemon log line" in err.getvalue())
+    check("smoke fails immediately on exit 127 instead of spinning, printing logs", fail_127)
+
+    # 4b. Readiness probe uses the RFB greeting with a bounded subprocess timeout
+    mgr = SandboxManager.__new__(SandboxManager)
+    with patch.object(SandboxManager, "_container", lambda self, uid: f"troubadour-{uid}"), \
+            patch.object(desktop.subprocess, "run", return_value=subprocess.CompletedProcess(
+                ["docker"], 0)) as probe_run:
+        ready = mgr._vncd_ready(5)
+    cmd = probe_run.call_args.args[0] if probe_run.call_args else []
+    with patch.object(SandboxManager, "_container", lambda self, uid: f"troubadour-{uid}"), \
+            patch.object(desktop.subprocess, "run", return_value=subprocess.CompletedProcess(
+                ["docker"], 1)):
+        not_ready = mgr._vncd_ready(5)
+    with patch.object(SandboxManager, "_container", lambda self, uid: f"troubadour-{uid}"), \
+            patch.object(desktop.subprocess, "run", side_effect=subprocess.TimeoutExpired("docker", 1)):
+        timed_out = mgr._vncd_ready(5)
+    check("_vncd_ready probes the RFB greeting with a one-second timeout",
+          ready and not not_ready and not timed_out
+          and "RFB " in " ".join(cmd)
+          and probe_run.call_args.kwargs.get("timeout") == 1.0)
+
+    # 4c. docker subprocesses are bounded
+    with patch.object(desktop.subprocess, "check_output", return_value=b"ok\n") as co:
+        desktop.docker("inspect", "x")
+    check("docker helper passes a bounded timeout to every subprocess",
+          co.call_args.kwargs.get("timeout") == desktop.DOCKER_TIMEOUT_S)
 
     times = iter([0.0, 61.0])
     with patch.object(desktop, "docker", side_effect=[
