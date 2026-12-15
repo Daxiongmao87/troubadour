@@ -84,6 +84,8 @@ TOOL_SCHEMAS = [
     _fn("fs.read_image", "Read an image file so the model can see it "
         "(attached, <=1024px JPEG q85). gh #64.",
         {"path": _P}, ["path"]),
+    _fn("audio.transcribe", "Transcribe posted English speech locally. Sends text to this model.",
+        {"id": _I}, ["id"]),
     _fn("audio.inspect", "Measure an audio attachment posted by the user in this chat. "
         "Returns codec, channels, sample rate and duration in seconds when known.",
         {"id": _I}, ["id"]),
@@ -484,7 +486,7 @@ def _chat_read_at(store, user_id, a):
 
 TOOL_CLASS = {
     "settings.get": "read", "settings.set": "write",
-    "audio.inspect": "read",
+    "audio.inspect": "read", "audio.transcribe": "write",
     "fs.list": "read", "fs.read": "read", "fs.read_image": "read",
     "shell.readonly": "read",
     "chat.attachments": "read", "chat.show_attachment": "read",
@@ -642,6 +644,9 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         return exec_env.execute(name, a, user_id, store, sandbox, cfg)
     if name in project_tools.NAMES:
         return project_tools.execute(name, user_id, a, store, cfg, chat_id)
+    if name == "audio.transcribe":
+        from .builtin_audio import transcribe_attachment
+        return transcribe_attachment(store, sandbox, user_id, chat_id, a.get("id"))
     if name == "audio.inspect":
         from .builtin_audio import inspect_attachment
         return inspect_attachment(store, sandbox, user_id, chat_id, a.get("id"))

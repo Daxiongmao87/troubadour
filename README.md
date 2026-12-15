@@ -137,6 +137,14 @@ It uses FFprobe inside your sandbox. Older sandbox images may lack FFprobe.
 Streaming inputs can omit duration. The probe cannot identify a song or
 transcribe words.
 
+For English speech, ask for a transcript. On an updated sandbox image,
+`audio.transcribe` runs Moonshine Tiny locally under the account's write
+approval policy. The transcript goes to the configured chat model and can
+appear in chat history. The tool leaves the recording unchanged. Check
+names, commands and technical terms against the original before acting.
+It may mishear noise or words at chunk boundaries. If another clip is
+processing, try again when it finishes.
+
 ## How it fits together
 
 ```
