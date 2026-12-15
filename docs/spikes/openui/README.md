@@ -78,3 +78,44 @@ flag even with the final flag supplied. A missing reference populated unresolved
 An unknown component still yielded a root with an error. These observations
 explain why checking for a root is insufficient. This spike does not measure
 browser cost, establish production limits or test interaction safety.
+
+## Streaming projection (#175)
+
+Run `OPENUI_TELEMETRY_DISABLED=1 npm test` with the app Python environment
+active after the clean install above. The tests run the pinned parser,
+exercise the framing projection and replay two responses using StreamRound
+and a temporary Store. The live closing chunk must replace a visible preview,
+discard the proposed suffix and parse to the same root as the reopened
+message. The interrupted response never closes. These checks do not cover
+legacy rendering, exports or browser reconnect. They use no browser or model.
+
+Pass cumulative raw text to `project`. Concatenating all returned raw fields
+must recover the exact input. Prose and non-OpenUI examples stay Markdown.
+A partial opening line can be held pending. An opening fence becomes a preview
+when its line terminates. Inside it, quotes, escapes, line comments and nested
+delimiters determine which closing characters are safe to propose. An unfinished
+escape yields a null suffix. Hold the last valid preview in that case. An
+empty suffix means no extra delimiters are needed. The block itself is already
+separated from surrounding Markdown, so never append a Markdown fence to the
+parser input.
+
+Only a preview may pass source plus its suffix to the parser. On a terminal
+event call `project(raw, true)`. A closed fence still needs upstream parsing,
+reference resolution, schema checks and host authorization. Never store the proposed suffix or include it in a model request.
+
+The backend emits an optional `openui` list on transient text deltas and
+block ends. Each entry contains start and exclusive end offsets in Unicode
+code points within the accumulated text block, a state and a nullable
+suffix. Slice by code points, including on UTF-16 clients. These entries
+are suggestions for display only. A later frame replaces the list. Drop
+the projection on discard or disconnect. The current renderer still
+shows Markdown. The replay harness compares the backend ranges, states
+and suffixes against the JavaScript projection on every emitted frame.
+The Python tests also check every two-chunk split, including the actual
+intermediate deltas. No tools or reasoning frames are projected. Interrupted source can remain incomplete after replay.
+
+This prototype handles top-level backtick and tilde fences, including longer
+literal wrappers. It does not implement nested list or blockquote containers.
+It scans the accumulated text per call. Measure incremental cost and implement
+resource accounting before wiring it to live paint. It does not run actions
+or modify the current Markdown renderer.
