@@ -314,7 +314,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     cfg["_user_id"] = user_id  # gh #6: whose endpoint verdicts apply
     # gh #6: a refusal is turn-local; a subagent's turn (possibly another
     # model) starts without its parent's.
-    if depth and cfg.get("_live_trigger_chat"): cfg = dict(cfg, _live_trigger_chat=False)
+    if depth and cfg.get("_live_trigger_chat"):
+        cfg = dict(cfg, _live_trigger_chat=False)
     cfg.pop("_images_refused", None)
     pending_cards = []
     cfg["_card_emit"] = lambda t, p: pending_cards.append((t, p))
