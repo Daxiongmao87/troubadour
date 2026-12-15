@@ -781,15 +781,16 @@ class SandboxManager:
             return False
 
     def _vncd_ready(self, user_id: int) -> bool:
-        """True once x11vnc listens on 5900 inside the container.
+        """True once x11vnc serves an RFB greeting on 5900 inside the container.
 
         websockify answers HTTP before x11vnc binds its display, so an
-        early client handshake is closed with no banner.
+        early client handshake is closed with no banner. Uses Python's
+        stdlib socket rather than ss/netstat (neither ships in the slim image).
         """
         proc = subprocess.run(
-            ["docker", "exec", self._container(user_id), "sh", "-c",
-             "(ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null)"
-             " | grep -q ':5900 '"],
+            ["docker", "exec", self._container(user_id), "python3", "-c",
+             "import socket; s=socket.create_connection(('127.0.0.1', 5900), 1); "
+             "raise SystemExit(s.makefile('rb').read(4) != b'RFB ')"],
             capture_output=True,
         )
         return proc.returncode == 0

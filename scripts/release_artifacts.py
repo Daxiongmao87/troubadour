@@ -99,24 +99,30 @@ def installed_components() -> list[dict]:
     return [seen[key] for key in sorted(seen)]
 
 
-def sbom(version: str, commit: str, components: list[dict]) -> dict:
-    """A CycloneDX 1.5 document for the release and its installed dependencies."""
-    root_ref = f"pkg:github/troubadour@{version}"
+def sbom(version: str, commit: str, components: list[dict], *,
+         component_type: str = "application",
+         component_name: str = "troubadour",
+         root_ref: str | None = None,
+         extra_properties: list[dict] | None = None,
+         tool_name: str = "scripts/release_artifacts.py") -> dict:
+    """A CycloneDX 1.5 document for a release artifact and its installed dependencies."""
+    ref = root_ref or f"pkg:github/{component_name}@{version}"
+    props = [{"name": "troubadour:commit", "value": commit}]
+    if extra_properties:
+        props.extend(extra_properties)
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
         # Derived from the release, so rebuilding the same release gives the same id.
-        "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, f'troubadour/{version}/{commit}')}",
+        "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, f'{component_name}/{version}/{commit}')}",
         "version": 1,
         "metadata": {
-            "component": {"type": "application", "bom-ref": root_ref, "name": "troubadour",
-                          "version": version,
-                          "properties": [{"name": "troubadour:commit", "value": commit}]},
-            "tools": {"components": [{"type": "application",
-                                      "name": "scripts/release_artifacts.py"}]},
+            "component": {"type": component_type, "bom-ref": ref, "name": component_name,
+                          "version": version, "properties": props},
+            "tools": {"components": [{"type": "application", "name": tool_name}]},
         },
         "components": components,
-        "dependencies": [{"ref": root_ref, "dependsOn": [c["bom-ref"] for c in components]}],
+        "dependencies": [{"ref": ref, "dependsOn": [c["bom-ref"] for c in components]}],
     }
 
 
