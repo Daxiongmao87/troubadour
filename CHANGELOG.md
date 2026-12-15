@@ -325,7 +325,7 @@ fix bumps the patch.
   frames while preserving the original reply. Minor.
 
 ### Fixed
-- The main ruleset now requires one approving review (#202, #372), so a
+- The main ruleset now requires one approving review (#372), so a
   release known-failures entry cannot reach main on convention alone.
   `scripts/protect_main.sh` applies the spec as written. Patch.
 - **Firewall status reports incomplete enforcement as a failure (`#67`):**

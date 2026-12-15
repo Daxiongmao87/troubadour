@@ -332,7 +332,7 @@ is why the one class of entry that must never ride on a convention is refused ou
 `scripts/release_gate_list.py`), because a failed job there means a leaked secret or a
 known-vulnerable dependency, and no acceptance turns that into something shippable - both the
 gate and the `--lint-known-failures` dry run refuse an entry naming one as bad input, on the pull
-request that would have needed it. The human-decision property of the remaining entries rests on that enforced
+request that would have needed it. Once the ruleset is applied, the human-decision property of the remaining entries rests on that enforced
 approving review, not on convention. A path that
 is named and is not there is bad input too, rather than an empty list: the documented opt-out is
 `--known-failures ""`, and the run prints which list it read. Nothing in the release path uses

@@ -1,4 +1,4 @@
-"""The main ruleset requires a passing approval (issues #202, #372).
+"""The main ruleset requires a passing approval (issue #372).
 
 The release known-failures list is the release gate's only escape hatch, so
 an entry must not reach main on convention alone: the committed ruleset
