@@ -31,6 +31,10 @@ else echo br-test; fi
             tool = root / binary
             tool.write_text("""#!/bin/bash
 echo "${0##*/} $*" >> "$LOG"
+if [[ "${0##*/}" == ip6tables && "$CASE" == v6fail && "$1 $2" == "-A TB_SB_EGRESS" ]]; then
+  echo "ip6tables: fake failure" >&2
+  exit 1
+fi
 case "$1" in
   -D) exit 1 ;;
   -S)
@@ -97,6 +101,7 @@ def main():
         "apply": ("apply", "ok"),
         "apply_no6": ("apply", "no6"),
         "apply_nondf": ("apply", "nondf"),
+        "apply_v6fail": ("apply", "v6fail"),
     }.items()}
 
     ok_result, ok_calls, _ = runs["ok"]
@@ -197,6 +202,13 @@ def main():
     check("apply with inactive bridge netfilter still installs both families' jumps",
           sum(1 for c in apply_nondf_calls if " -I " in f" {c} ") == 4,
           str(len(apply_nondf_calls)))
+
+    apply_v6fail, _, _ = runs["apply_v6fail"]
+    check("a failing ip6tables command aborts apply without claiming success",
+          apply_v6fail.returncode != 0
+          and "ip6tables: fake failure" in apply_v6fail.stderr
+          and "Applied sandbox egress" not in apply_v6fail.stdout,
+          apply_v6fail.stderr[-160:])
 
     failed = sum(1 for ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

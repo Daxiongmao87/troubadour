@@ -180,7 +180,12 @@ case "$ACTION" in
     rc=0
     enable_bridge_netfilter || rc=1
     apply_v4 "$BR"
-    apply_v6 "$BR" || rc=1
+    if command -v ip6tables >/dev/null 2>&1; then
+      apply_v6 "$BR"
+    else
+      echo "ERROR: IPv6 rules not applied (ip6tables not installed); IPv6 egress to fc00::/7 and fe80::/10 is unfiltered" >&2
+      rc=1
+    fi
     if (( rc != 0 )); then
       echo "ERROR: sandbox firewall apply incomplete; the rules above are not full isolation. Run: $0 status $NET_NAME" >&2
       exit 1
