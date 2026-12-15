@@ -60,6 +60,12 @@ status message and a failed tool result.
    sequence number it saw.
 3. The loop sends the history, trimmed by compaction to fit the model's context
    window, to the account's endpoint and streams the reply back as events.
+   StreamRound keeps a lexical state for assistant text only. A newline after
+   an opening fence starts a [provisional view](spikes/openui/README.md).
+   Only the transient payload carries proposed delimiters. The accumulated
+   message, copied text and database still use the original source. A closed
+   fence reports framing completion only. It grants no action or rendering
+   permissions.
    Compaction splits the history by size: the newest ~20% stays word for word
    and only the older ~80% is summarised, into a structured memory that later
    folds update rather than rewrite (`agentcore/fold.py`, `agentcore/summary.py`).

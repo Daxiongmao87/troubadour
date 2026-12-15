@@ -272,6 +272,11 @@ fix bumps the patch.
   Docker access and the intended loopback port before starting the server.
   Minor.
 
+### Inline cards
+
+- **OpenUI framing (#175).** Report provisional closures on live text
+  frames while preserving the original reply. Minor.
+
 ### Fixed
 - CI stops when the base branch failure list is missing. A pull request can no longer
   supply its own list in that case (#141).
@@ -457,6 +462,9 @@ fix bumps the patch.
   heartbeat and others) and every invite-only registration mode; the docs
   skill no longer lists `docs/personas.md`, which is not in the repository (the
   personas are in `docs/journeys/README.md`).
+- **OpenUI compatibility study (#174).** The standalone parser check under
+  `docs/spikes/openui/` compares streamed and complete responses. It does not
+  change the shipped app or its dependencies. No version change (`docs`).
 
 ### Event tasks
 - **Event storage (#166).** The server can record and deduplicate scoped
