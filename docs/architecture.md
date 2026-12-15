@@ -207,7 +207,16 @@ account.
     custom categories — each either specifying condition, method, required
     evidence, and pass threshold, or explicitly marked `not_applicable` with a
     recorded rationale. Workers report progress and evidence via
-    `project.todo_report` and can never self-accept; the engine enforces
+    `project.todo_report` and can never self-accept. Reports and manager
+    `review_todo` decisions must echo the task's `expected_revision` from
+    the assignment, report result or `project.cycle` status. After a stale
+    response, reread the criteria and evidence before trying again. The
+    task check, validation batch and transition share one write transaction.
+    A failed manager check stays visible even when it prevents acceptance.
+    Revising an accepted task's criteria or validation plan reopens the task
+    and its dependents. Active descendants wait for their inputs again.
+    Manager acceptance of the last missing input refreshes the child revision.
+    Independent tasks keep their evidence and state. The engine enforces
     anti-downgrade (failed/blocked checks cannot silently become N/A),
     stakeholder-origin criteria immutability, criteria-revision stale evidence
     invalidation, cascading downstream reopen on integration changes, per-TODO
