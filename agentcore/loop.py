@@ -15,7 +15,7 @@ import tempfile
 import uuid
 import time
 
-from . import account_settings, budgets, cards, client, llm_gate, prompts, skills as skills_mod, tools, vision
+from . import account_settings, budgets, cards, client, llm_gate, node_frame, prompts, skills as skills_mod, tools, vision
 from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _ratio, _request_chars, _RECALIBRATE, _RETRY_SLACK,
                       _window)
@@ -811,8 +811,15 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
                 continue
             fresh = name == "settings.set" and cls == "sensitive-write"
+            frame = name == "node.exec" and cls == "sensitive-write"
+            frame_error = None
+            if frame:
+                if _vision_mode(cfg) == "off" or img_stripped:
+                    frame_error = "No frame taken. Select a vision-capable model and enable vision."
+                elif depth or cfg.get("_priority") != "user" or cfg.get("_project"):
+                    frame_error = "Request a screen view in a live user chat."
             decision = "allow"
-            if cls != "read" and (fresh or not store.grant_check(user_id, name)):
+            if not frame_error and cls != "read" and (fresh or frame or not store.grant_check(user_id, name)):
                 if cls == "sensitive-write" or policy == "cautious":
                     purpose = tools.approval_purpose(user_id, name,
                                                      cards.replay_args(args) if name == cards.NAME
@@ -821,7 +828,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                     cards.replay_args(args) if name == cards.NAME else args,
                                     purpose)
                     if decision == "always":
-                        if fresh:
+                        if fresh or frame:
                             decision = "deny"
                         else:
                             store.grant_add(user_id, name)
@@ -837,7 +844,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # no tool answer and the endpoint rejected the chat
                 # forever. The pair is always written; the model
                 # sees the failure and the log replays well-formed.
-                if decision == "deny":
+                if frame_error:
+                    ok, out = False, frame_error
+                elif decision == "deny" or (frame and decision != "allow_once"):
                     ok, out = False, "user denied"
                 elif fresh:
                     secret = decision["secret"] if isinstance(decision, dict) else None
@@ -860,7 +869,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                             emit("status", {"text": out})
                 else:
                     ok, out = tools.execute(user_id, name, args,
-                                            store, sandbox, cfg,
+                                            store, sandbox,
+                                            dict(cfg, _approved_frame=True) if frame else cfg,
                                             chat_id)
             except Exception as exc:  # noqa: BLE001
                 ok, out = False, f"no result: {exc!r}"
@@ -901,6 +911,10 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     "kind": "activity"})
             messages.append({"role": "tool", "tool_call_id": c["id"],
                              "content": f"ok={ok} {out}"})
+            if ok and isinstance(out, node_frame.Frame):
+                shot_idx = out.attach(messages, shot_idx)
+                emit("status", {"text": f"Attached a screen from node {out.node_id} to the model request."})
+                continue
             if ok and name == "message.attach":
                 try:
                     row = json.loads(str(out))

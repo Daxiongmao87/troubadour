@@ -15,6 +15,8 @@ import json
 
 from server.node_broker import METHOD_CAPABILITY, NodeError
 
+from . import node_frame
+
 READ_OPS = frozenset(m for m, (_, _, is_w) in METHOD_CAPABILITY.items() if not is_w)
 
 SCHEMAS = [
@@ -58,6 +60,8 @@ def tool_class(name: str, args: dict) -> str:
     if name == "env.list":
         return "read"
     op = str((args or {}).get("op") or "").strip()
+    if op == "desktop.screenshot":
+        return "sensitive-write"
     return "read" if op in READ_OPS else "write"
 
 
@@ -173,7 +177,7 @@ def resolve_environment(user_id: int, target, store, sandbox=None, broker=None) 
     return RemoteNodeEnv(user_id, row, broker)
 
 
-def execute(name: str, args: dict, user_id: int, store, sandbox, cfg: dict) -> tuple[bool, str]:
+def execute(name: str, args: dict, user_id: int, store, sandbox, cfg: dict) -> tuple[bool, str | node_frame.Frame]:
     broker = (cfg or {}).get("_node_broker")
     if broker is None:
         try:
@@ -197,6 +201,19 @@ def execute(name: str, args: dict, user_id: int, store, sandbox, cfg: dict) -> t
     try:
         env = resolve_environment(user_id, nid, store, sandbox, broker)
         assert isinstance(env, RemoteNodeEnv)
+        if op == "desktop.screenshot":
+            if (env.node_row.get("capabilities") or {}).get("desktop") is False:
+                return False, "Desktop is not supported on the selected node."
+            if not cfg.get("_approved_frame"):
+                return False, "Screen sharing requires one-time approval in a live chat."
+            if broker is None:
+                return False, "remote node broker is not active"
+            holder = f"chat:{cfg['_chat_id']}"
+            broker.reserve_node(user_id, nid, holder, desktop=True)
+            try:
+                return True, env.run(op, {}, cancel_event=cancel_ev, holder=holder)
+            finally:
+                broker.release_node(nid, holder)
         res = env.run(op, a.get("params") or {}, cancel_event=cancel_ev, holder=holder)
         return True, json.dumps(res, ensure_ascii=False)
     except NodeError as exc:

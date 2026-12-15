@@ -800,6 +800,8 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
             raise LookupError("approval not found")
         fresh_settings = row["tool"] == "settings.set" and row["class"] == "sensitive-write"
         capture = fresh_settings and row["args"].get("capture_key")
+        if row["tool"] == "node.exec" and row["class"] == "sensitive-write" and decision == "always":
+            raise StoreError("screen sharing needs one-time approval")
         if fresh_settings and decision == "always":
             raise StoreError("this settings change needs one-time approval")
         if secret is not None or (capture and decision == "allow_once"):

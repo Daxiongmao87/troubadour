@@ -66,8 +66,10 @@ network except the calls you configure.
   store a revocable device token in OS credential storage,
   support optional `systemd`/`launchd`/Windows startup services, and expose
   least-privilege, audited capabilities (`env.list`, `node.exec`) with
-  exclusive desktop leases and immediate local interruption. Each active
-  device card shows its last reported version and manual update instructions.
+  exclusive desktop leases and immediate local interruption. A remote screen
+  image is sent to the configured vision provider only after one-time
+  approval; history records the node and dimensions, not the frame. Each
+  active device card shows its last reported version and manual update instructions.
 - **Built-in offline Troubadour documentation skill (`troubadour-docs`).**
   Shipped automatically with every installation and available offline without
   user setup: indexes the canonical docs on disk with targeted section lookup
