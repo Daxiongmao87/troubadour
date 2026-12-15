@@ -32,6 +32,7 @@ from urllib.parse import quote
 import apk_offer
 import reply_notice
 from cdp import Page
+from browser_tap import center, reset_setup, tap_point
 
 REPO = Path(__file__).resolve().parents[2]
 APKDIR = Path(sys.argv[1]).resolve()
@@ -99,11 +100,6 @@ def node(rid: str, root: ET.Element | None = None):
         if n.get("resource-id") == f"{PKG}:id/{rid}":
             return n
     return None
-
-
-def center(n) -> tuple[int, int]:
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
-    return (x1 + x2) // 2, (y1 + y2) // 2
 
 
 def height(n) -> int:
@@ -234,7 +230,7 @@ def main() -> int:
     from journey_kit import Env
 
     os.environ["TROUBADOUR_ANDROID_DIR"] = str(APKDIR)
-    env = Env(email="phone@e.dev", steps=[{"role": "assistant", "content": "hi"}])
+    env = Env(email="phone@e.dev", steps=[{"role": "assistant", "content": "Lima."}])
     env.port, env.base = A_PORT, f"http://127.0.0.1:{A_PORT}"
     env.start()
     os.environ["TROUBADOUR_ANDROID_DIR"] = str(SHOTS / "server-b-android")
@@ -281,15 +277,11 @@ def main() -> int:
 
         def reset_app() -> None:
             """Back to first launch, notifications allowed."""
-            adb("shell", "am", "force-stop", PKG)
-            adb("shell", "pm", "clear", PKG)
-            adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
-            launch()
+            reset_setup(adb, wait, resumed, on_setup, PKG)
 
         def signed_in():
             """First launch -> set up against server A -> signed in."""
             reset_app()
-            assert on_setup(), "the app did not open on the setup screen"
             assert connect_http(A), "could not connect to server A from setup"
             page = cdp()
             assert sign_in(page, env), "could not sign in"
@@ -714,10 +706,10 @@ def main() -> int:
                     label = (n.get("text") or n.get("content-desc") or "").strip()
                     if label and any((label.lower() == x.lower()) if exact else (x.lower() in label.lower())
                                      for x in needles):
-                        cx, cy = center(n)
-                        if not (area[0] < cx < area[2] and area[1] < cy < area[3]):   # not tappable here
+                        point = tap_point(n, area, root if web else None)
+                        if point is None:
                             continue
-                        adb("shell", "input", "tap", str(cx), str(cy))
+                        adb("shell", "input", "tap", str(point[0]), str(point[1]))
                         return label
                 return None
 

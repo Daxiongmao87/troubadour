@@ -25,6 +25,67 @@ def seed(store, uid, chat_id):
     store.claim_greeting(uid)
 
 
+def check_window_and_motion(page, reduced):
+    """Drive the real strip's geometry with a deterministic animation clock."""
+    assert page.evaluate("""() => {
+        const now = Date.parse('2026-12-10T12:00:00Z');
+        const check = patch => tickerEligible({kind:'post', created_at: now / 1000, ...patch}, 7, now);
+        const old = (now - 7 * 86400000 - 1) / 1000;
+        const source = published => ({sources: [{published}]});
+        return [check(source('2026-12-03T07:00:00-05:00')),
+          check(source('2026-12-03T06:59:59-05:00')), check(source('2026-11-31')),
+          check({created_at: old}), check({created_at: null}),
+          check({created_at: old, actionable: true}), check({kind:'alert', created_at:old}),
+          check({seen_at:1}), check({dismissed_at:1}), check(source('invalid'))];
+    }""") == [True, False, True, False, False, True, True, False, False, True]
+    if reduced:
+        assert page.locator(".feed-ticker__copy").count() == 0
+        return
+    result = page.evaluate("""() => {
+        const real = window.requestAnimationFrame;
+        const strip = document.querySelector('.feed-ticker');
+        strip.disposeTicker();
+        const scroll = strip.querySelector('.feed-ticker__scroll');
+        scroll.querySelector('[aria-hidden=true].feed-ticker__list')?.remove();
+        const list = scroll.firstElementChild;
+        let tick, motion;
+        try {
+          window.requestAnimationFrame = cb => { tick = cb; return 1; };
+          scroll.scrollLeft = 0;
+          motion = animateHeadlines(strip, scroll, false);
+          const period = list.getBoundingClientRect().width;
+          const copy = scroll.lastElementChild;
+          if (copy === list || copy.querySelector('button') ||
+              Math.abs(copy.getBoundingClientRect().width - period) > 1) return 'bad copy';
+          let cycles = 0;
+          for (let i = 0; cycles < 3; i++) {
+            if (i > 4 * period / 2.8) return 'stopped';
+            const before = scroll.scrollLeft;
+            tick(100 + i * 100);
+            if (!i) continue;
+            const delta = scroll.scrollLeft - before;
+            if (delta < 0) cycles++;
+            if (Math.abs((delta < 0 ? delta + period : delta) - 2.8) > 1.1) return 'jump ' + delta;
+          }
+          motion.setPause(true);
+          scroll.scrollLeft = 30;
+          tick(1000000);
+          if (scroll.scrollLeft !== 30) return 'pause';
+          motion.setPause(false);
+          tick(1000100);
+          if (scroll.scrollLeft !== 33) return 'manual scroll';
+          return 'ok';
+        } finally {
+          window.requestAnimationFrame = real;
+          motion?.dispose();
+          scroll.lastElementChild !== list && scroll.lastElementChild.remove();
+          const next = animateHeadlines(strip, scroll, false);
+          strip.disposeTicker = next.dispose;
+        }
+    }""")
+    assert result == "ok", result
+
+
 def check(browser, width, theme, reduced):
     """Drive Settings (Proactive), Feed tab controls, length config, and focus."""
     env = Env(seed=seed).start()
@@ -49,12 +110,52 @@ def check(browser, width, theme, reduced):
         checkbox = proactive.get_by_role("checkbox", name="Scrolling headlines")
         chars_in = proactive.get_by_label("Headline max length")
         assert checkbox.count() == 1 and chars_in.count() == 1
+        count = proactive.get_by_role("checkbox", name="Show new Feed item count")
+        track = count.locator("..").locator(".toggle")
+        assert track.count() == 1 and track.is_visible()
+        count.scroll_into_view_if_needed()
+        page.keyboard.press("Tab")
+        count.focus()
+        assert track.evaluate("e => getComputedStyle(e).outlineStyle !== 'none'")
+        thumb = track.evaluate("e => getComputedStyle(e, '::after').left")
+        count.locator("..").screenshot(path=f"shots/feed-count-{width}-{theme}-on.png")
+        badge = page.locator('[data-tab="feed"] .tab__badge')
+        page.wait_for_function("() => document.querySelector('.tab__badge:not([hidden])') !== null")
+        count.locator("..").click()
+        page.wait_for_function("() => document.querySelector('[data-tab=feed] .tab__badge').hidden")
+        count.locator("..").screenshot(path=f"shots/feed-count-{width}-{theme}-off.png", animations="disabled")
+        assert thumb != track.evaluate("e => getComputedStyle(e, '::after').left")
+        page.reload()
+        count.wait_for()
+        assert not count.is_checked()
+        count.locator("..").click()
+        page.wait_for_function("() => !document.querySelector('[data-tab=feed] .tab__badge').hidden")
+        assert badge.text_content() == "8"
         checkbox.locator("..").click()
         strip.wait_for()
         assert page.locator(".header + .feed-ticker").count() == 1
         assert strip.get_by_role("list").get_by_role("listitem").count() == 8
         assert not strip.get_by_role("marquee").count()
         assert page.evaluate("document.documentElement.scrollWidth") == width
+
+        page.mouse.move(0, 0)
+        check_window_and_motion(page, reduced)
+        days_label = "Show headlines from the last (days)"
+        days = proactive.get_by_label(days_label)
+        assert days.input_value() == ""
+        days.fill("1.5")
+        days.dispatch_event("change")
+        assert days.input_value() == ""
+        with page.expect_response(lambda r: r.url.endswith("/api/settings") and r.request.method == "PUT"):
+            days.fill("7")
+            days.dispatch_event("change")
+        assert page.evaluate("""async () => {
+            const put = scrolling_headlines_days => fetch('/api/settings', {
+                method:'PUT', headers:{'Content-Type':'application/json'},
+                body: JSON.stringify({scrolling_headlines_days})
+            }).then(r => r.status);
+            return Promise.all([0, -1, false, 1.5, 'week'].map(put));
+        }""") == [400] * 5
 
         # Default (0 / blank) renders the full headline without CSS or text truncation.
         full_btn = strip.locator(f'button[title="{LONG_TITLE}"]')
@@ -75,6 +176,8 @@ def check(browser, width, theme, reduced):
         strip.wait_for()
         assert page.locator(".settings-proactive").get_by_role("checkbox", name="Scrolling headlines").is_checked()
         assert page.locator(".settings-proactive").get_by_label("Headline max length").input_value() == "24"
+        assert days.input_value() == "7"
+        assert page.evaluate("state.user.scrolling_headlines_days") == 7
         short_btn = strip.locator(f'button[title="{LONG_TITLE}"]')
         assert len(short_btn.inner_text()) <= 24 and short_btn.inner_text().endswith("…")
 
@@ -127,6 +230,12 @@ def check(browser, width, theme, reduced):
         # Feed tab itself also exposes the ticker toggle and length input.
         feed_prefs = page.locator(".feed-ticker-prefs")
         assert feed_prefs.get_by_role("checkbox", name="Scrolling headlines").is_checked()
+        compact_days = feed_prefs.get_by_label(days_label)
+        assert compact_days.input_value() == "7"
+        with page.expect_response(lambda r: r.url.endswith("/api/settings") and r.request.method == "PUT"):
+            compact_days.fill("")
+            compact_days.dispatch_event("change")
+        page.wait_for_function("() => state.user.scrolling_headlines_days === null")
         feed_chars = feed_prefs.get_by_label("Headline max length")
         feed_chars.fill("30")
         feed_chars.dispatch_event("change")
@@ -164,6 +273,38 @@ def check_login_ticker(browser):
         assert page.locator(".feed-ticker__item").count() == 8
         short = page.locator(f'.feed-ticker__item[title="{LONG_TITLE}"]').inner_text()
         assert len(short) <= 28 and short.endswith("…"), short
+        page.evaluate("setFeedTickerConfig({scrolling_headlines_days:7})")
+        with page.expect_response(lambda r: "/api/feed?unread=1" in r.url):
+            page.evaluate("""() => {
+                const now = Date.now();
+                Date.now = () => now + 8 * 86400000;
+            }""")
+        page.locator(".feed-ticker").wait_for(state="detached")
+        assert page.evaluate("state.feedUnseen") == 8
+        assert len(env.store.feed_list(env.uid, unread_only=True)) == 8
+        page.evaluate("setFeedTickerConfig({scrolling_headlines_days:null})")
+        page.locator(".feed-ticker").wait_for()
+        page.evaluate("""async () => {
+            const rows = (await api('/api/feed?unread=1')).items;
+            paintFeedTicker([{...rows[0], title:'Short'}]);
+        }""")
+        assert page.locator(".feed-ticker__copy").count() == 0
+        page.evaluate("""async () => {
+            const rows = (await api('/api/feed?unread=1')).items;
+            state.user.scrolling_headlines_chars = 0;
+            paintFeedTicker([{...rows[0], title:'A single long headline '.repeat(4)}]);
+        }""")
+        copy = page.locator(".feed-ticker__copy")
+        copy.wait_for()
+        page.set_viewport_size({"width": 1600, "height": 812})
+        copy.wait_for(state="detached")
+        page.set_viewport_size({"width": 375, "height": 812})
+        copy.wait_for()
+        target = page.locator(".feed-ticker__item").get_attribute("data-feed-id")
+        page.locator(".feed-ticker__pause").click()
+        copy.click()
+        page.locator(f".feed-list [data-id='{target}']:focus").wait_for()
+        print("PASS expiration on shell refresh, count preserved, resize, wrapped pointer activation")
         print("PASS 375px sign-in: ticker paints immediately with configured length after login")
     finally:
         ctx.close()

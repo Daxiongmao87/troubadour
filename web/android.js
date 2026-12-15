@@ -71,6 +71,10 @@ function parseDeepLink(raw) {
   const out = { view: head };
   const id = parts[1] ? Number(parts[1]) : NaN;
   if (head === 'chat' && Number.isSafeInteger(id) && id > 0) out.chatId = id;
+  const eventId = Number(parts[2]);
+  if (out.chatId && parts.length === 3 && Number.isSafeInteger(eventId) && eventId > 0) {
+    out.eventId = eventId;
+  }
   if (head === 'projects' && Number.isSafeInteger(id) && id > 0) out.projectId = id;
   if (head === 'settings' && parts[1]) out.section = parts[1].toLowerCase().replace(/[^a-z0-9-]+/g, '');
   return out;
@@ -101,6 +105,7 @@ async function applyDeepLink(raw) {
     if (target) {
       if (target.kind === 'agent') state.agentOpen = true;
       state.chatId = target.id;
+      state.replyTarget = link.eventId ? link : null;
       state.view = 'chat';
       if (typeof markChatRead === 'function') markChatRead(target.id);
       await loadChats();

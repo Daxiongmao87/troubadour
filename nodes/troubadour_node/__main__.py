@@ -17,6 +17,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-browser", action="store_true", help="Do not auto-open browser during pairing")
     ap.add_argument("--install-service", action="store_true", help="Install OS user startup service")
     ap.add_argument("--uninstall-service", action="store_true", help="Remove OS user startup service")
+    ap.add_argument("--apply-update", action="store_true",
+                    help="Apply a signed update while this node is stopped")
     args = ap.parse_args(argv)
 
     workdir = (args.config.parent if args.config else Path.cwd()).resolve()
@@ -30,6 +32,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     cfg = load_instance_config(args.config)
+    if args.apply_update or cfg.get("update_key"):
+        from .keystore import NodeKeystore
+        from .updates import apply_release, launch_active
+        store = NodeKeystore()
+        if args.apply_update:
+            installed = apply_release(store, cfg)
+            print(f"Verified node {installed}. Start the node with the original launcher.")
+            return 0
+        options = ["--name", args.name] if args.name else []
+        if args.no_browser:
+            options.append("--no-browser")
+        launch_active(store, cfg, options)
     daemon = NodeDaemon(
         server_url=cfg["server_url"],
         name=args.name,

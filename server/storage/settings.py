@@ -79,7 +79,7 @@ class SettingsMixin:
             "subagent_base_url, subagent_api_key, subagent_model, "
             "user_first, llm_concurrency, subagent_concurrency, "
             "feed_research_last, scrolling_headlines, scrolling_headlines_chars, "
-            "show_feed_count "
+            "scrolling_headlines_days, show_feed_count "
             "FROM settings "
             "WHERE user_id = ?",
             (user_id,)).fetchone()
@@ -120,7 +120,7 @@ class SettingsMixin:
         return bool(row and row["paused"])
 
     @_rolls_back
-    def settings_put(self, user_id, fields):
+    def settings_put(self, user_id, fields, *, _setup=None, _profile=None):
         """Update only keys present in ``fields``; "" clears a value.
 
         An api_key that looks like the GET display mask (leading ****,
@@ -225,6 +225,12 @@ class SettingsMixin:
                                  "integer >= 0")
             vals["context_window"] = cw
         vals.setdefault("context_window", 0)
+        days = vals.get("scrolling_headlines_days")
+        if days == "":
+            days = None
+        # JSON numbers must round-trip exactly through the web client.
+        if days is not None and (type(days) is not int or not 1 <= days <= 2**53 - 1):
+            raise StoreError("scrolling_headlines_days must be a positive whole number or blank")
         if "scrolling_headlines_chars" in vals:
             tc = vals["scrolling_headlines_chars"]
             if tc == "" or tc is None:
@@ -258,6 +264,13 @@ class SettingsMixin:
                 vals["agent_avatar"] = aid
         vals.setdefault("agent_avatar", None)
         with self._lock:
+            if _setup is not None:
+                next_step = {"model": "profile", "profile": ""}[_setup]
+                changed = self._conn.execute(
+                    "UPDATE server_config SET value=?, updated_at=? WHERE key=? AND value=?",
+                    (next_step, self._now(), f"setup_step_{user_id}", _setup))
+                if not changed.rowcount:
+                    raise StoreError("setup changed in another window, reload to continue")
             self._conn.execute(
                 "UPDATE settings SET base_url = ?, api_key = ?, model = ?, "
                 "policy = ?, show_reasoning = ?, vision = ?, proactive = ?, "
@@ -267,7 +280,7 @@ class SettingsMixin:
                 "subagent_api_key = ?, subagent_model = ?, "
                 "user_first = ?, llm_concurrency = ?, "
                 "subagent_concurrency = ?, scrolling_headlines = ?, "
-                "scrolling_headlines_chars = ?, show_feed_count = ?, "
+                "scrolling_headlines_chars = ?, scrolling_headlines_days = ?, show_feed_count = ?, "
                 "agent_name = ?, agent_avatar = ? "
                 "WHERE user_id = ?",
                 (vals["base_url"], vals["api_key"], vals["model"],
@@ -283,10 +296,12 @@ class SettingsMixin:
                  vals.get("subagent_model", ""),
                  vals["user_first"], int(vals["llm_concurrency"]),
                  int(vals["subagent_concurrency"]), int(vals["scrolling_headlines"]),
-                 int(vals["scrolling_headlines_chars"]),
+                 int(vals["scrolling_headlines_chars"]), days,
                  1 if vals.get("show_feed_count", True) else 0,
                  vals["agent_name"], vals["agent_avatar"],
                  user_id))
+            if _setup == "profile" and _profile:
+                self._setup_memory(user_id, _profile)
             self._conn.commit()
 
     @_rolls_back

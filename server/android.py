@@ -128,7 +128,7 @@ def _notification_route(row: dict, projects: list[dict]) -> tuple[str, str, int 
     (``Notify.java``), so without that element a second reply in the same chat
     is silently dropped -- the issue's "distinct turns with identical titles
     must not disappear", decided by a string built here. ``parseDeepLink``
-    (``web/android.js``) reads ``chat`` and the id and ignores the rest, so the
+    (``web/android.js``) reads ``chat`` and both IDs, so the
     link still opens exactly the right chat.
     """
     title = str(row.get("title") or "")
@@ -243,7 +243,7 @@ def notification_preferences_put(body: dict, request: Request):
 
 
 @router.get("/api/notifications")
-def notifications(request: Request, since: float = 0, limit: int = 20):
+def notifications(request: Request, since: float = 0, limit: int = 20, after_id: int = 0):
     """Feed rows that became visible after ``since`` (the app's cursor).
 
     Applies the owner's master and per-category notification preferences
@@ -257,8 +257,17 @@ def notifications(request: Request, since: float = 0, limit: int = 20):
     prefs = store.notification_prefs_get(user["id"])
     if not prefs["enabled"]:
         return {"now": now, "items": [], "muted": True}
-    rows = store.feed_since(user["id"], since, now=now,
-                            limit=max(1, min(int(limit), 50)))
+    size = max(1, min(int(limit), config.FEED_MAX_PAGE))
+    rows = store.feed_since(user["id"], since, now=now, limit=size + 1, after_id=after_id)
+    # Page by input rows, including muted and already-read items. Several
+    # notices may share one delivery time at the end of quiet hours.
+    more = len(rows) > size
+    rows = rows[:size]
+    next_since, next_id = now, 0
+    if more:
+        last = rows[-1]
+        next_since = last["deliver_at"] if last["deliver_at"] is not None else last["created_at"]
+        next_id = last["id"]
     projects: list[dict] = []
     if any(any(str(r.get("title") or "").startswith(p)
                for p in _PROJECT_TITLE_PREFIXES) for r in rows):
@@ -287,6 +296,9 @@ def notifications(request: Request, since: float = 0, limit: int = 20):
     seen_keys: set[tuple[str, str, str]] = set()
     for r in rows:
         cat = classify_notification(r)
+        # Intentional suppression (muted category or already-read reply) runs
+        # before deduplication so a suppressed row never blocks an eligible
+        # row, and advancing the page cursor past it is deliberate.
         if not prefs["categories"].get(cat, True):
             continue
         if is_reply_notice(r):
@@ -296,7 +308,17 @@ def notifications(request: Request, since: float = 0, limit: int = 20):
                     chat_last_read_seq=read_seqs.get(where[0], 0)):
                 continue
         view, target, project_id = _notification_route(r, projects)
-        dedup_key = (cat, str(r.get("title") or ""), target)
+        # Per-page dedup collapses repeated non-unique operational/feed rows
+        # without hiding distinct reply turns (whose target already includes
+        # ref_id), distinct non-reply chat notices, or distinct ref_id rows.
+        if is_reply_notice(r):
+            dedup_key = (cat, str(r.get("title") or ""), target)
+        elif r.get("ref_id") is not None:
+            dedup_key = (cat, str(r.get("title") or ""), f"{target}#ref:{r['ref_id']}")
+        elif cat == "chat_reply":
+            dedup_key = (cat, str(r.get("title") or ""), f"{target}#row:{r['id']}")
+        else:
+            dedup_key = (cat, str(r.get("title") or ""), target)
         if dedup_key in seen_keys:
             continue
         seen_keys.add(dedup_key)
@@ -307,7 +329,8 @@ def notifications(request: Request, since: float = 0, limit: int = 20):
             "category": cat,
             "channel_id": ch["channel_id"],
             "title": r["title"] or "Troubadour",
-            "body": (r["body"] or "")[:NOTIFY_BODY_MAX],
+            "body": ("Open Troubadour to read your reply." if is_reply_notice(r)
+                     else (r["body"] or "")[:NOTIFY_BODY_MAX]),
             "important": bool(r["important"]),
             "chat_id": r["chat_id"],
             # gh #70: the row's own identity, so a client can dedupe retries
@@ -323,4 +346,5 @@ def notifications(request: Request, since: float = 0, limit: int = 20):
         if project_id is not None:
             item["project_id"] = project_id
         items.append(item)
-    return {"now": now, "items": items}
+    return {"now": now, "items": items, "more": more,
+            "next_since": next_since, "after_id": next_id}

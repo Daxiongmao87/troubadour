@@ -33,7 +33,7 @@ def seed(store, uid, chat_id):
 
     # Side Unread receives a real agent response after creation (never focused).
     store.events_append(side_unread, "user_message", {"text": "Check status"})
-    store.events_append(side_unread, "assistant_message", {"text": "All systems green."})
+    IDS["reply"] = store.events_append(side_unread, "assistant_message", {"text": "All systems green."})
 
     # Side Read only has a user message (no unread agent output).
     store.events_append(side_read, "user_message", {"text": "Just a note"})
@@ -155,6 +155,10 @@ def verify_ui(env: Env) -> None:
         check("deeplink: warm tap on chat/<id> opens that exact chat and clears unread",
               page.locator(f".thread.is-active[data-chat-id='{IDS['side_unread']}']").count() == 1
               and page.locator(f".thread[data-chat-id='{IDS['side_unread']}'] .thread__unread").count() == 0)
+        page.evaluate(f"applyDeepLink('chat/{IDS['side_unread']}/{IDS['reply']['id']}')")
+        page.wait_for_selector(f"[data-event-seq='{IDS['reply']['seq']}']:focus", timeout=5000)
+        check("reply tap focuses the addressed message", "All systems green" in
+              page.evaluate("document.activeElement.innerText"))
         ctx.close()
 
         # 3. Cold-boot deep-link on mobile dark (375x812) directly to /#projects/<done_id>
@@ -173,6 +177,17 @@ def verify_ui(env: Env) -> None:
               burger_unread and tab_unread and sw <= 375,
               f"burger={burger_unread} tab={tab_unread} sw={sw}")
         mpg.screenshot(path=str(SHOT_DIR / "mobile-cold-deeplink-project.png"))
+        for width in (375, 1280):
+            for dark in (True, False):
+                cold = mctx.new_page()
+                cold.set_viewport_size({"width": width, "height": 812})
+                cold.add_init_script(f"localStorage.setItem('tb-theme', '{'dark' if dark else 'light'}');")
+                cold.goto(f"{env.base}/#chat/{IDS['side_unread']}/{IDS['reply']['id']}")
+                cold.wait_for_selector(f"[data-event-seq='{IDS['reply']['seq']}']:focus", timeout=5000)
+                check(f"cold link focuses the original reply at {width} dark={dark}",
+                      "All systems green" in cold.evaluate("document.activeElement.innerText"))
+                cold.screenshot(path=str(SHOT_DIR / f"reply-{width}-{dark}.png"))
+                cold.close()
         mctx.close()
         browser.close()
 

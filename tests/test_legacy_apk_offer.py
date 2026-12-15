@@ -193,6 +193,25 @@ def main() -> int:
                       ind.is_visible(),
                       "hidden means compareApkUpdate fell through to 'current'")
                 p1.screenshot(path=str(SHOTS / "07-legacy-apk-indicator.png"))
+                p1.evaluate("""() => {
+                    _updState.nativeJob = {status:'install_failed', retryable:true};
+                }""")
+                ind.click()
+                action = p1.locator(".update-modal .btn--primary")
+                check("missing installer overrides stale retry", action.inner_text() == "Download APK")
+                with p1.expect_download(timeout=5000) as event:
+                    action.click()
+                check("download contains the served APK", event.value.path().read_bytes() == apk)
+                check("manual steps without simulated install progress",
+                      "Downloads" in p1.locator(".update-modal").inner_text()
+                      and not p1.locator(".update-modal__bar").is_visible()
+                      and action.is_enabled())
+                p1.screenshot(path=str(SHOTS / "07d-legacy-download.png"))
+                p1.get_by_role("button", name="Close", exact=True).last.click()
+                check("manual download and close retain badge", ind.is_visible())
+                ind.click()
+                check("reopening still offers download", action.inner_text() == "Download APK")
+                p1.locator(".update-modal .btn--ghost").click()
                 p1.goto(f"{base}/#settings", wait_until="networkidle")
                 p1.wait_for_selector(".settings-android", timeout=8000)
                 grp = p1.locator(".settings-android")

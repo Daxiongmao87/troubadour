@@ -483,13 +483,26 @@ function openNativeUpdateModal(info) {
   let installBtn = null;
   let closeBtn = null;
 
+  const hasInstaller = () => typeof window.TroubadourApp?.installUpdate === 'function';
+  const showManual = () => {
+    installBtn.disabled = false;
+    installBtn.textContent = 'Download APK';
+    barTrack.hidden = true;
+    statusWrap.hidden = false;
+    statusWrap.classList.remove('is-error', 'is-warn');
+    statusText.textContent = 'When the download finishes, open the APK in Downloads and confirm the update in Android. '
+      + 'If nothing downloads, open this server in your browser and download the app from Settings.';
+    announce.textContent = statusText.textContent;
+  };
+
   const applyNativeState = (st) => {
+    if (!hasInstaller()) return showManual();
     if (!st || !st.status || st.status === 'idle') {
       statusWrap.hidden = true;
       announcedPhase = '';
       if (installBtn) {
         installBtn.disabled = false;
-        installBtn.textContent = 'Install';
+        installBtn.textContent = 'Install update';
       }
       return;
     }
@@ -523,19 +536,21 @@ function openNativeUpdateModal(info) {
     }
 
     if (installBtn) {
-      installBtn.disabled = active;
+      const retry = (isErr || isCancel) && st.retryable === true
+        && !['signature_mismatch', 'package_mismatch', 'version_mismatch'].includes(phase);
+      installBtn.disabled = active || ((isErr || isCancel) && !retry) || phase === 'succeeded';
       if (phase === 'downloading') installBtn.textContent = 'Downloading…';
       else if (phase === 'verifying') installBtn.textContent = 'Verifying…';
       else if (phase === 'permission_required') installBtn.textContent = 'Waiting for permission…';
       else if (phase === 'installing' || phase === 'confirming') installBtn.textContent = 'Installing…';
-      else if (isErr || isCancel) installBtn.textContent = 'Retry install';
-      else installBtn.textContent = 'Install';
+      else if (retry) installBtn.textContent = 'Retry install';
+      else installBtn.textContent = 'Install update';
     }
   };
 
   const close = _openUpdateModal('App update available', [copy, statusWrap, announce], [
     {
-      label: 'Install',
+      label: hasInstaller() ? 'Install update' : 'Download APK',
       cls: 'btn btn--primary update-modal__btn',
       onClick: () => {
         const latest = apkFit(info);
@@ -582,12 +597,7 @@ function openNativeUpdateModal(info) {
            TroubadourApp.installUpdate: trigger the existing APK download URL so
            users can upgrade to the new APK carrying the native PackageInstaller. */
         _triggerApkDownload(info.url);
-        applyNativeState({
-          status: 'installing',
-          message: 'Downloading APK update… open it when finished to upgrade.',
-          percent: -1,
-          retryable: true,
-        });
+        showManual();
       },
     },
     {

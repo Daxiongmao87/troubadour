@@ -5,19 +5,70 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 
 ## [Unreleased]
+### Research
+- **Speech recognition (#160).** Compare local CPU transcribers on the same
+  recordings with one and two workers. Documentation only. No version bump.
+
+### Extension development
+
+- **Package SDK (#170).** Validate text packages and keep immutable versions
+  per account. No execution or activation. Minor.
+
+### Agent skills
+- **Recorded attachments (#161).** Include a sandbox file reference on
+  audio-only and mixed turns and provide built-in audio guidance.
+  Inspect posted audio tracks with FFprobe in the sandbox. Minor.
+
+### Fixed
+- **Node update hardening (#401).** Cap and time out release downloads and
+  extraction against a compromised server, fall back to the bootstrap
+  installation when the active release is missing or corrupt, refuse
+  updates for a paused node, and accept standard ZIP directory entries.
+  Patch.
+- **Event intake hardening (#398).** Bound JSON nesting explicitly (100
+  levels) instead of relying on the interpreter recursion threshold, and
+  length-check capabilities before hashing. Patch.
+
+### Test maintenance
+- **Android reset sequencing (#397).** Extract the J13 app-reset sequence
+  into an injectable helper and unit-test its adb order, delayed readiness,
+  and fail-closed abort. No version bump.
+
+- **Main CI green again (#444).** Feed routes split from `server/routes.py`
+  into `server/feed_routes.py` (the file-size rule), and the projects
+  suite's scripted model no longer lets fold summaries consume scripted
+  tool rounds. Patch.
+- **Post-merge review fixes (#404, #406, #409).** `pr_title.py` titles from
+  the branch's own commits on a diverged base, keeps breaking-change `!`,
+  and validates slug/API-base/issue inputs; the HTML preview spike shims are
+  linted in CI, its dead font-CORS claim is dropped, and the inline fixture
+  runs at phone width. Patch.
+- **Secret-scan allowlist proof (#106).** The Gitleaks positive control is
+  generated from a fixed public test phrase and asserts the expected rule in
+  the planted file, so the allowlist proof is reproducible and a scanner
+  error cannot satisfy it. CI only. Patch.
+- Check all 900 worker connections directly and count remaining file handles
+  after the last database lock is released. The previous mid-run file count
+  depended on how many threads overlapped.
 
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and
   the partial-output continuation limit are gone (`agentcore/loop.py`,
-  `agentcore/budgets.py`). A scheduled task that fails keeps its own schedule: no
-  doubling backoff, no auto-off after five failures (`CRON_FAIL_LIMIT`,
-  `CRON_BACKOFF_MAX_S`); the owner is still told on the first failure. The nightly
+  `agentcore/budgets.py`). Scheduled tasks no longer stop at five
+  failures (`CRON_FAIL_LIMIT`, `CRON_BACKOFF_MAX_S`). Instead, retry
+  transient failures quietly after one tick and verify in the background
+  after two ticks if the retry fails (#108). Settings shows the pending
+  phase. Ask for help if a previous action might repeat or verification
+  fails. The nightly
   review and cron digests wait for their turn however long it takes
   (`NIGHTLY_WAIT_S`, `CRON_WAIT_S` removed), so a long turn is no longer reported as a
   timeout and its digest is no longer dropped; orphaned run rows are closed
   `interrupted` once at startup instead of by an age threshold. Interest watches are
   all checked each pass (the first three used to starve the rest). Minor.
+- **Live reply truncation (#188, #189).** Long replies retain their ending
+  during streaming and reconnect. Chat keeps explanations between tool
+  calls and includes them when copying the final reply. Patch.
 - **Arbitrary caps on projects, tool output and the sandbox.** A project worker's stint no
   longer ends on a turn or character budget, project checks no longer back off, and there is
   no concurrency semaphore or report cap. Tool results, subagent answers, `web.read` pages and
@@ -28,13 +79,44 @@ fix bumps the patch.
   Feed research caps now default to "no limit" and apply only when an operator sets them
   (`.env.example`). The `max_turns`/`budget_chars` project columns remain at 0 for rollback. Work-cycle requirements, TODO assignments, rationales and evidence, feed card sources and URLs, digest and "Work done" feed bodies, and heartbeat notes are stored whole instead of cut at fixed lengths, and a worker is shown every actionable TODO, not six. Minor.
 
+### Audio attachments
+- **Browser audio composer (#159).** Record, preview and replace clips locally,
+  then attach them with the message on Send. Interrupted recordings are
+  discarded. Keyboard focus moves to playback after Stop. Minor.
+
 ### Added
+- **Feathered cap (#194, #195).** Use the same silhouette on the sign-in
+  screen, sidebar, browser tab, home screen and Android notifications. Patch.
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
   that changes the release path, and by hand, building and verifying the release files from that
   commit without tagging or publishing, with read-only access, and keeping them as a workflow
   artifact. The tag release and the dry run share one build-and-verify action
   (`.github/actions/release-build/action.yml`), so a change to it is exercised before a tag needs
   it (`tests/test_release_workflow.py`). No version change on its own (`ci`).
+- **A release cannot publish a commit that did not pass CI (`#76`):** the *Release* workflow now
+  refuses a `v*` tag unless `CI` and `Security` each completed `success` on the exact commit the
+  tag points at (`scripts/release_ci_gate.py`, `tests/test_release_ci_gate.py`): a missing,
+  queued, running, cancelled, skipped or failed run blocks, every blocker is named down to the
+  job in the log and the job summary, and a run that concluded `success` is still asked which
+  jobs it reported inside it. Two bounded waits cover a tag that arrives mid-CI - while a run is
+  going (`--wait-minutes`, default 60; a wait above 300 minutes is bad input, because the gate
+  is its own job and GitHub cancels a job at its 6-hour limit) and while a required workflow has reported nothing at all
+  (`--missing-run-minutes`, default 2) - and a rate-limited read is waited out like the
+  unfinished run it is. The one escape hatch is `.github/release-known-failures.json`: one
+  committed entry per accepted failing job, each naming a reason and a linked issue, lifting
+  only a job that reported `failure`, and the four jobs whose failure means a leaked secret or a
+  known-vulnerable dependency (`secrets`, `dependencies`, `static analysis`, `dependency review`)
+  are non-waivable outright - no entry can lift them; it is empty in this repository, and an
+  entry that matches nothing refuses the release like any other blocker - an expired one names the entry to remove
+  on `main`, while one whose job reported `timed_out`, `cancelled` or `action_required` names the
+  state and routes to the re-run that clears it. The gate runs in its own read-only job
+  (`contents`, `actions` and `checks` read only), so the only credential the release run sends
+  out cannot write, and the publishing job holds `contents: write` alone behind it - it checks
+  out the gated commit and re-reads the tag's remote target before creating the release, so a
+  tag force-pushed while the gate waited cannot hand the publication to an unaudited commit.
+  `CONTRIBUTING.md` describes the rules and
+  the recovery from a refusal, including the route for a gate defect; the bounds and their
+  evidence are in `docs/generation-caps.md`. No version change on its own (`ci`).
 - **Limits need evidence (guidance and gate).** `CONTRIBUTING.md` and a new `AGENTS.md` say a
   cap, timeout, retry ceiling, truncation or auto-disable needs a named requirement, documented
   behaviour or verified technical dependency, defaults to no limit and never drops completed work.
@@ -42,12 +124,20 @@ fix bumps the patch.
   ledger, and `scripts/check_docs.py` fails a limit-like setting with no ledger row
   (`tests/test_docs_gate.py`). Auto-title retries and manual watches no longer give up by default
   (`TROUBADOUR_AUTO_TITLE_MAX_FAILURES`, `TROUBADOUR_WATCH_TTL_S`). Minor.
+- **Signed Python node updates (#137).** Enrolled users can verify and stage
+  an offline-signed release, test its authenticated connection in a fresh
+  process and switch versions without replacing local credentials.
 - **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
   image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
   instead of the agent having to paint the file onto the user's desktop and screenshot it.
+  The agent can also list files posted in this chat and reopen a picture by ID
+  after it leaves the vision window, without asking for another upload (#196, #197).
   The image shares the single slot the desktop frame already maintains, so three reads leave
   one `image_url` part; unreadable bytes and vision-off degrade loudly in-array and as a
   status row (`agentcore/loop.py`, `agentcore/tools.py`, `tests/test_fs_image_read.py`). Minor.
+- **Feed headlines** can show a rolling number of days or all unread posts.
+  Long lists now loop continuously. The independent unread badge setting
+  has a visible switch again (#39, #48, #66). Minor.
 - **A completed reply can finally notify you (gh #70).** A finished direct
   conversation turn -- main or side chat, text-only, tool-assisted or
   attachment-only -- now writes one durable notification, `Reply ready`, on the
@@ -71,18 +161,28 @@ fix bumps the patch.
   `tests/test_feed_signal.py` that a text-only reply and a watched chat earn
   nothing are replaced -- they were the defect. Minor: `GET /api/notifications`
   items now carry `ref_id`, and a new notification path exists.
+  The emulator test now drives the engine over the chat socket and checks
+  the API response, Android notification and focused message after a tap (#148).
 - **Android version code that only grows (troubadour-ops `#7`):** `scripts/build_android.sh`
   now gets each build's `versionCode` from `scripts/android_version.py`, which keeps it above
   every code the signing directory has used (a clock set back, or two builds in one minute,
   no longer reuse one), allocates it under a lock, and refuses to publish an APK over one a
   newer build already published (`tests/test_android_version.py`). Codes still start from the
   minutes since the epoch, so installed apps keep updating. Patch.
+- **Issue drafts (#44).** Agents can offer to draft a sanitized issue for
+  your review. You decide whether to file it on GitHub. Minor.
 - **Verified release files (troubadour-ops `#7`):** the *Release* workflow now publishes, beside
   the notes, a source archive built from the tagged commit, a CycloneDX SBOM of what a server
   installs, SLSA provenance and `SHA256SUMS` (`scripts/release_artifacts.py`,
   `tests/test_release_artifacts.py`). It refuses a tag that is not on main or whose commit did
   not pass CI, and publishes only after the checksums verify, first as a draft. Minor.
+- **Documentation impact check (#49).** Pull requests touching a mapped area
+  need a relevant documentation change or a justified exception. The existing
+  link, configuration and journey checks still run independently. Minor.
 - **Acceptance ledger (`#93`):** every acceptance is listed on the Projects tab with the evidence claimed at submit time (criterion verdicts and cited command output), the owner's mark per acceptance (`good` / `reopened` / `overclaimed`), and a visible overclaim rate (overclaimed over marked). Acceptances are snapshotted in `project_acceptances` at accept time (`server/storage/schema.py`, `server/storage/projects.py`), served by `GET /api/projects/acceptance-ledger` and marked via `POST /api/projects/acceptances/{id}/mark` (`server/project_routes.py`); marks come from the owner only, and a mark is a record, not a status transition. A project already done when the ledger appears is backfilled from its retained proposal at its retained acceptance time, and the snapshot keeps the disclosed caveats (`not_done`, `notes`), shown on the ledger row beside the evidence. Tests: `tests/test_acceptance_ledger.py`, `tests/test_acceptance_ledger_ui.py`.
+- **Android reply delivery (#146–148).** Unread replies can alert while
+  another chat is open. Notifications hide reply text and link to the final
+  message. Paging preserves equal delivery timestamps. Patch.
 - **CI merge gate while main is red (`#83`):** the `CI no new failures` job
   (`scripts/ci_gate.py`) fails a pull request on any test failure or Bandit
   finding that main does not already have, against `.github/ci-baseline.json`
@@ -93,6 +193,9 @@ fix bumps the patch.
   both. The ruleset no longer requires a branch to be up to date with main
   before merging: the gate already compares each PR with main, and forcing
   every open PR to update after each merge restarts its review wait. Patch.
+- **First-owner setup.** Issue an expiring code on the host to close
+  registration before startup. Claim the account, check model tool support
+  and optionally personalize the agent. Reload to resume (#151).
 - **Idle automatic chat naming (`#41`):** added an asynchronous idle background
   chore (`server/chat_titles.py`) that gives eligible visible side chats a
   concise context-based title at most once once sufficient conversation context
@@ -112,6 +215,8 @@ fix bumps the patch.
   `server/feed_notifications.py`, `server/acceptance.py`), kept internal
   background failures silent under `#38`, and added the canonical cap inventory
   in `docs/generation-caps.md` and `CONTRIBUTING.md`.
+- **Legacy Android updates (#154–156)** show Download APK and manual steps
+  when the native installer is absent. The badge remains until the app is current.
 - **Integrated server & Android update management (`#43`):**
   - Replaced floating Android update banners/toasts with conditional top-navbar
     glyphs (`serverStack` and `phoneDownload` with amber dots immediately before
@@ -167,11 +272,69 @@ fix bumps the patch.
   builds a test-only APK and walks every J13 edge on an Android 14 emulator for
   pull requests that touch the app, the web UI or the Android build; the job
   summary lists each edge's verdict and a failed or unreached edge fails it.
+  J13-E26 now rejects a Chrome link covered by a bottom tab and continues
+  scrolling. The setup check waits for the address field. Test only.
   New edge J13-E27: an external `https://` link tapped in a chat opens in the
   system browser while the app stays on the chat, with no file preview.
+- **A pull request opened from an issue arrives with a title (`#298`):** automation that copies the
+  issue's title into a pull request got `conventional title` red at `opened` and red again on
+  `edited`, and nothing in the repository could fix it -- the action re-reads `pull_request.title`
+  over REST and validates nothing else, and the title is the squash-merge commit message that feeds
+  the changelog and the SemVer class. `scripts/pr_title.py` composes the title where the pull
+  request is created: the release type from the branch's dominant `fix`/`feat` commit or, when no
+  commit is conventional, the changelog class of the changed paths; the scope from the commit, or
+  learned from the scopes this repository's own titles have used for the paths the change touches,
+  and left out rather than invented when nobody has named that area; the summary from the branch's
+  own subject; `(#issue)` from `--issue` or the branch name. `--set PR` writes it onto an open pull
+  request in the step that publishes its description (issue `#297` republished the description and
+  left the story title), verifying the answer and failing loudly with GitHub's reason when the
+  write does not land. It composes only what it can read and refuses otherwise, never truncates,
+  and adds no limit; the check itself is unchanged -- no bypass, no second title lint.
+  `CONTRIBUTING.md` and `AGENTS.md` state the rule for whoever opens the pull request
+  (`tests/test_pr_title.py`). Patch.
+
+### Installation
+- **Host diagnostics (#150, #152).** Check source setup prerequisites,
+  Docker access and the intended loopback port before starting the server.
+  Minor.
+
+### Inline cards
+
+- **OpenUI framing (#175).** Report provisional closures on live text
+  frames while preserving the original reply. Minor.
 
 ### Fixed
+- CI stops when the base branch failure list is missing. A pull request can no longer
+  supply its own list in that case (#141).
+- **The timeout you pass to a remote node is the timeout you get (`#296`):**
+  `node.exec` accepted `params.timeout` and the node ran the command for up to
+  300 s of it, while `server/node_broker.py:call` abandoned the RPC after a
+  hardcoded 30 s that nothing on the call path could raise - so a render, a build
+  or a test suite over half a minute came back
+  `remote node operation 'shell' timed out` however long its caller had asked for
+  (measured: `{"cmd": "sleep 45", "timeout": 120}` failed at 30.01 s), and the
+  message was indistinguishable from a real failure. The declared duration is now
+  the wait, plus a 5 s grace that covers only the node stopping the command and
+  reporting what it did; a call that declares nothing is bounded by the ceiling
+  the node advertises for itself (`timeout_max_s`) instead of a broker default,
+  and `TROUBADOUR_NODE_RPC_MAX_S` (0 = no ceiling of the server's own) lets an
+  operator bound every node from the server. A timeout above the smaller of the
+  two is refused the moment the call is made, naming the requested and the
+  permitted value, and nothing is sent to the node. A timeout now states the
+  disposition of the remote process in fact: the node stops the command's whole
+  process group - `proc.terminate()` used to reach only the direct child, leaving
+  a backgrounded job running on the host - waits for the exit, counts what is
+  left, and says `pid 4321 terminated (exit rc -15)` or `pid 4321 is STILL
+  RUNNING ... inspect it before retrying`; where the node never answers the
+  cancel the broker says it did not observe the outcome rather than claiming one.
+  Work that finishes inside the grace window comes back instead of being thrown
+  away at the deadline, and `env.list` reports each node's `timeouts` so the
+  limit is read rather than guessed (`docs/remote-nodes.md`, `.env.example`,
+  `tests/test_node_timeout.py`). Patch.
 - **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
+- **Stop returns to Send after interruption (`#191`).** A delayed list of chats
+  could put Stop back after the final event arrived. New live turn events now
+  take precedence over an older snapshot for that chat. Patch.
 - **An agent-driven name or avatar change now reaches every open surface
   (`#65`):** `identity_updated` was published only to the socket subscribed to
   the chat where the agent happened to call `identity.set` / `persona.write`,
@@ -220,12 +383,17 @@ fix bumps the patch.
   (3 tries) instead of sitting stale until the next focus, and stops the moment
   a read lands, so a background tab cannot wake every tick during a long
   outage. Patch.
+- **Reply alerts (#146).** A background tab or a delayed read receipt no
+  longer clears a newer reply that the browser has not shown. Patch.
 - **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
   the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
   its hello, so after a version bump Settings -> Nodes would still show v1.0.0.
   It now reports the version in its package's `instance.json`, which the server
   stamps from `pyproject.toml`; `VERSION` is only the fallback for a checkout run
   (`tests/test_node_version.py`). Patch.
+- **Sandbox desktop sign-in (#158).** The viewer now answers the packaged
+  noVNC password dialog when it opens. A late response is discarded after
+  changing sessions or leaving the viewer. Patch.
 - **A desktop auto-frame no longer tells the model the user sees it (`#5`):**
   the harness caption on an auto-attached frame (`agentcore/loop.py`)
   claimed "the user sees this same frame in their UI" even when the frame
@@ -241,6 +409,10 @@ fix bumps the patch.
   `server/config.py` defaults both to 7200, so a server started from a copied
   `.env.example` gave up on a still-running nightly or cron digest after one or
   two minutes instead of two hours. An existing `.env` keeps its own values.
+- **Attachment storage (#162).** Clean up failed composer uploads, reject
+  inaccessible chat targets and recheck ownership before sandbox copy.
+  Decode media in the account sandbox and check duration before indexing.
+  Rebuild the sandbox image for FFmpeg. Patch.
 - **External links are no longer read as workspace files (`#47`):** the chat
   file-card extractor (`web/preview.js`) and the project deliverables
   extractor (`server/file_preview.py`) blank every `http(s)://` link, found
@@ -253,6 +425,11 @@ fix bumps the patch.
   workspace paths next to links still resolve under the same owner scoping.
   Regression suites: `tests/test_workspace_path_extract.py` (both extractors,
   red before the fix) and journey J03-E24 (`tests/test_external_links_ui.py`).
+- **Project reports and reviews** now require the current task revision.
+  Rejected stale writes and malformed batches leave evidence unchanged.
+  Dependent tasks wait for revised inputs to be accepted again. Minor.
+- **Work cycle editing.** Managers can add tasks, split unstarted work,
+  change dependencies and retire unused tasks with a recorded reason. Minor.
 - **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
   instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
   configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI
@@ -277,12 +454,17 @@ fix bumps the patch.
   (`architecture.input_modalities` or `modality`, `supports_vision`,
   `capabilities`); a model listed as text only gets the "cannot see" prompt
   from its first request. Vision `on` and `off` are never changed by either.
+- Workers waiting for a busy model during a chat keep their place when a
+  request slot opens. New chat requests still go first (#143).
 - **A tool call written as plain text no longer ends the turn (`#21`):** the
   agent gets one resend that carries its own text and a note naming the
   mistake, and the note is stored as a kept engine row so later turns know the
   call never ran. A second plain-text tool call in the same turn ends on a
   terminal `error` row that says what happened and to resend, instead of a
   bare `status` row; the model's text is kept on the stored row for review.
+- **Manual node updates (#138, #140).** Settings shows the last reported
+  version after a reconnect without resetting permission edits. Paired devices
+  include instructions for replacing older packages. Patch.
 - **Every way a turn ends writes a closing row (`#22`):** the system prompt now
   says tools run only as structured calls and to say so in words when one
   cannot be made; `subagent.spawn` closes its transcript with an `error` row
@@ -296,8 +478,12 @@ fix bumps the patch.
   `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
   the two inert fixture-password findings left in this change's own commit
   history.
+- **Desktop journey check.** Wait for the session label to reflect the
+  selected project before reading it. Test only, no version bump.
 
 ### Documentation
+- CI now publishes suite counts and retry outcomes for the tested commit.
+  The regression check rejects missing or mismatched results (#183).
 - Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard
   library only, also run by the pre-commit hook) fails a change whose relative
   links or `#anchors` do not resolve, whose docs name a repository path that
@@ -310,27 +496,31 @@ fix bumps the patch.
   heartbeat and others) and every invite-only registration mode; the docs
   skill no longer lists `docs/personas.md`, which is not in the repository (the
   personas are in `docs/journeys/README.md`).
+- **OpenUI compatibility study (#174).** The standalone parser check under
+  `docs/spikes/openui/` compares streamed and complete responses. It does not
+  change the shipped app or its dependencies. No version change (`docs`).
+
+### Event tasks
+- **Event storage (#166).** The server can record and deduplicate scoped
+  trigger deliveries across restarts. This adds storage only. No new
+  network endpoint or background task is active.
 
 ## [1.0.0] - 2026-12-02
 
 ### Added
-- **Cross-platform remote execution nodes (`docs/remote-nodes.md`):** added
-  outbound authenticated WebSocket multiplexed RPC (`/ws/nodes`),
-  instance-branded signed package downloads (`GET /api/nodes/package`) with
-  zero embedded credentials, browser-based single-use pairing (`/#enroll=<code>`),
-  OS-native revocable device credential storage (`nodes/troubadour_node/`),
-  optional `systemd`/`launchd`/Windows service installers, **Settings → Nodes**
-  management UI (`web/settings-nodes.js`) with least-privilege permissions and
-  explicit unrestricted-shell disclosure, dual server+node authorization, audit
-  logging, exclusive desktop leases, immediate local interruption, and unified
-  agent execution-environment discovery/targeting (`env.list`, `node.exec`).
-- **Interactive declarative chat cards & bounded card replay:** extended
-  `web/cards.schema.json`, `agentcore/cards.py`, and `web/cards.js` with
-  input-capable components (`form`, `input`, `textarea`, `select`, `choice`,
-  `checkbox`, `button` with closed `send`/`open` actions), server-validated
-  `POST /api/chats/{chat_id}/card_action` (`server/card_routes.py`) with
-  single-submit settle-in-place via non-terminal `card_action` events, and
-  bounded card-spec replay in `agentcore/loop.py` and `agentcore/fold.py`
+- **Cross-platform remote execution nodes (`docs/remote-nodes.md`):** added outbound authenticated WebSocket
+  multiplexed RPC (`/ws/nodes`), instance-branded signed package downloads (`GET /api/nodes/package`) with zero
+  embedded credentials, browser-based single-use pairing (`/#enroll=<code>`), OS-native revocable device
+  credential storage (`nodes/troubadour_node/`), optional `systemd`/`launchd`/Windows service installers,
+  **Settings → Nodes** management UI (`web/settings-nodes.js`) with least-privilege permissions and explicit
+  unrestricted-shell disclosure, dual server+node authorization, audit logging, exclusive desktop leases,
+  immediate local interruption, and unified agent execution-environment discovery/targeting (`env.list`,
+  `node.exec`).
+- **Interactive declarative chat cards & bounded card replay:** extended `web/cards.schema.json`,
+  `agentcore/cards.py`, and `web/cards.js` with input-capable components (`form`, `input`, `textarea`, `select`,
+  `choice`, `checkbox`, `button` with closed `send`/`open` actions), server-validated `POST
+  /api/chats/{chat_id}/card_action` (`server/card_routes.py`) with single-submit settle-in-place via
+  non-terminal `card_action` events, and bounded card-spec replay in `agentcore/loop.py` and `agentcore/fold.py`
   (replacing the legacy blanked replay placeholder).
 - **Built-in offline Troubadour documentation skill (`troubadour-docs`):**
   shipped automatically with every install (`agentcore/builtin_docs.py`),
@@ -344,13 +534,11 @@ fix bumps the patch.
   user-visible messages, unread badges, or alerts unless explicitly escalated
   or actionably failing; history remains persisted for authorized diagnostics
   (`GET /api/chats?include_internal=1` and agent `chat.list`/`chat.read`).
-- **Granular Android notification preferences & native channels:** added
-  owner-scoped **Settings → Notifications** (`GET`/`PUT /api/notifications/preferences`)
-  with a master switch, 7 independent category toggles mapped to native Android
-  `NotificationChannel`s (`tb_chat_reply`, `tb_project_updates`,
-  `tb_project_complete`, `tb_approvals`, `tb_failures`, `tb_scheduled_updates`,
-  `tb_feed_items`), pre-dispatch + local filtering, batch deduplication, and
-  deep links into Android OS notification channel settings.
+- **Granular Android notification preferences & native channels:** added owner-scoped **Settings →
+  Notifications** (`GET`/`PUT /api/notifications/preferences`) with a master switch, 7 independent category
+  toggles mapped to native Android `NotificationChannel`s (`tb_chat_reply`, `tb_project_updates`,
+  `tb_project_complete`, `tb_approvals`, `tb_failures`, `tb_scheduled_updates`, `tb_feed_items`), pre-dispatch +
+  local filtering, batch deduplication, and deep links into Android OS notification channel settings.
 - **UX & Feed polish:** enlarged mobile `New chat` target (`>= 48px`),
   default-collapsed Agent chats persisted per browser, compact fixed-height
   single-line glyph activity status bar, color-only newly-added Feed topic
@@ -371,14 +559,12 @@ fix bumps the patch.
   `TROUBADOUR_REGISTRATION` and **Settings → Access & invites**, with expiring,
   bounded-use, revocable invite links (`/#invite=<token>`, SHA-256 hashed in
   SQLite) and `python -m server.adduser --owner`.
-- Enforced LLM SSRF protection for **every** account including the owner by
-  default (`TROUBADOUR_ALLOW_PRIVATE_LLM_ENDPOINTS=none`): model endpoints must
-  resolve to public internet addresses (checked at save time and again at
-  request time, with HTTP redirects disabled unconditionally). Operators running
-  a local/LAN inference host can allowlist specific hosts or CIDRs via
-  `TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS`. Added an opt-in owner toggle to share
-  the owner's configured model endpoint read-only with members without ever
-  exposing the owner's URL, API key, or model name.
+- Enforced LLM SSRF protection for **every** account including the owner by default
+  (`TROUBADOUR_ALLOW_PRIVATE_LLM_ENDPOINTS=none`): model endpoints must resolve to public internet addresses
+  (checked at save time and again at request time, with HTTP redirects disabled unconditionally). Operators
+  running a local/LAN inference host can allowlist specific hosts or CIDRs via
+  `TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS`. Added an opt-in owner toggle to share the owner's configured model
+  endpoint read-only with members without ever exposing the owner's URL, API key, or model name.
 - Hardened sandbox networking in `sandboxctl/manager.py` (`enable_icc=false`,
   explicit public DNS via `TROUBADOUR_SANDBOX_DNS`, configurable container
   runtime `TROUBADOUR_SANDBOX_RUNTIME`, optional `TROUBADOUR_SANDBOX_ALLOW_VPN`)
@@ -442,26 +628,21 @@ fix bumps the patch.
     cycle** inspection modal on Projects, a **Desktop session** selector in the
     Sandbox pane, and mapped executable Playwright journeys `J07-E11` and
     `J08-E09`.
-- Minor (#27, #30): Sidebar chat taps now cache loaded chats (using incremental
-  `?after=<lastSeq>` gap-fills instead of full `events?after=0` replays), land
-  at the newest message whenever unread/new tail content arrived while
-  preserving scroll position for fully-read chats, and clear saved offsets once
-  the reader returns to the bottom; live streaming machinery (`thinking` and
-  `tool` blocks plus live `thinking`/`status` events) now mounts directly
-  inside `.actgroup` from frame one so nothing pops out standalone or reparents
-  mid-turn.
+- Minor (#27, #30): Sidebar chat taps now cache loaded chats (using incremental `?after=<lastSeq>` gap-fills
+  instead of full `events?after=0` replays), land at the newest message whenever unread/new tail content arrived
+  while preserving scroll position for fully-read chats, and clear saved offsets once the reader returns to the
+  bottom; live streaming machinery (`thinking` and `tool` blocks plus live `thinking`/`status` events) now
+  mounts directly inside `.actgroup` from frame one so nothing pops out standalone or reparents mid-turn.
 - Minor (#28): Added agent identity controls: `identity.set` tool (and optional
   `soul` on `persona.write`), `settings.agent_avatar` attachment support,
   `POST /api/agent/avatar`, live `identity_updated` WebSocket repaint without
   reload, circular image rendering in the header at desktop and narrow
   breakpoints, and owner name/avatar edit & reset controls in Settings → Agent.
-- Minor (#29): Made sandbox resource ceilings configurable via
-  `TROUBADOUR_SANDBOX_MEMORY`, `TROUBADOUR_SANDBOX_CPUS`,
-  `TROUBADOUR_SANDBOX_PIDS`, `TROUBADOUR_SANDBOX_SHM`,
-  `TROUBADOUR_SANDBOX_CPU_SHARES`, and `TROUBADOUR_SANDBOX_RAM_RESERVE_GB`,
-  added live `docker update` HostConfig reconciliation on `ensure()`, host
-  `MemAvailable` admission control, `/api/sandbox` limit reporting, and explicit
-  OOM-kill surfacing (`sandbox ran out of memory (limit ...)`) on exit 137.
+- Minor (#29): Made sandbox resource ceilings configurable via `TROUBADOUR_SANDBOX_MEMORY`,
+  `TROUBADOUR_SANDBOX_CPUS`, `TROUBADOUR_SANDBOX_PIDS`, `TROUBADOUR_SANDBOX_SHM`,
+  `TROUBADOUR_SANDBOX_CPU_SHARES`, and `TROUBADOUR_SANDBOX_RAM_RESERVE_GB`, added live `docker update`
+  HostConfig reconciliation on `ensure()`, host `MemAvailable` admission control, `/api/sandbox` limit
+  reporting, and explicit OOM-kill surfacing (`sandbox ran out of memory (limit ...)`) on exit 137.
 - Minor (#31, #33): Added owner-scoped typed clickable references (`#Project_N`,
   `#Chat_N`, `#project:N`, `#chat:N`) batch-resolved via `POST /api/refs/resolve`
   and `GET /api/refs/{kind}/{id}` (keeping code fences literal and foreign/missing
@@ -473,32 +654,24 @@ fix bumps the patch.
   card templates (`card.save`, `card.list_saved`, `card.emit {template, values}`)
   with declarative `{{placeholder}}` substitution validated against the schema
   plus owner Edit/Delete controls in Settings → Agent.
-- Fixed shell chrome and overlay layering across desktop, tablet, portrait phone,
-  and landscape phone viewports: `#conn-banner` and `.app-offer` now mount
-  in-flow inside `.shell-banners` below `.feed-ticker` so offline/reconnecting
-  notices never obscure scrolling headlines, `.toasts` dynamically clears the
-  chat composer instead of covering input controls, `.newmsg` centers over
-  `.main`, expanded `.actgroup` disclosures survive live-to-stored handoff, and
-  compacted tool schemas reclaim context-window headroom on small-window models.
-- Minor: Overhauled Projects review and auditability UX: project cards stay
-  compact with bounded Markdown summaries, structured Met/Unmet verdict rows,
-  hyperlinked URLs, and verified expandable/downloadable file & artifact
-  thumbnails (`GET /api/projects` resolves linked Library artifacts and cited
-  workspace files); added a dedicated spacious **Inspect review** modal with
-  full deliverables, verdicts, checks, and stakeholder actions, and upgraded
-  the **Briefing** modal to formatted Markdown with a Raw toggle and workspace
-  file previews.
-- Minor: Overhauled chat presentation and file previews: `card.emit` now embeds
-  the full catalog schema in its tool description, normalizes common LLM
-  formatting variants, and emits cards after `tool_result`; exchange machinery
-  (tool calls, thinking, activity chatter, desktop frames) folds into one
-  compact collapsed disclosure pinned to the top of each exchange above
-  user-facing outputs; URLs auto-hyperlink across markdown prose, tables,
-  blockquotes, notices, and cards; workspace file paths mentioned in chat are
-  verified for existence on the server (`/api/files/resolve`, `/api/files/raw`)
-  and rendered as expandable, downloadable thumbnail cards with a unified
-  in-app previewer for sandboxed HTML/SVG, PDF, images, audio, video,
-  Markdown, CSV/TSV tables, pretty JSON, and code/text.
+- Fixed shell chrome and overlay layering across desktop, tablet, portrait phone, and landscape phone viewports:
+  `#conn-banner` and `.app-offer` now mount in-flow inside `.shell-banners` below `.feed-ticker` so
+  offline/reconnecting notices never obscure scrolling headlines, `.toasts` dynamically clears the chat composer
+  instead of covering input controls, `.newmsg` centers over `.main`, expanded `.actgroup` disclosures survive
+  live-to-stored handoff, and compacted tool schemas reclaim context-window headroom on small-window models.
+- Minor: Overhauled Projects review and auditability UX: project cards stay compact with bounded Markdown
+  summaries, structured Met/Unmet verdict rows, hyperlinked URLs, and verified expandable/downloadable file &
+  artifact thumbnails (`GET /api/projects` resolves linked Library artifacts and cited workspace files); added a
+  dedicated spacious **Inspect review** modal with full deliverables, verdicts, checks, and stakeholder actions,
+  and upgraded the **Briefing** modal to formatted Markdown with a Raw toggle and workspace file previews.
+- Minor: Overhauled chat presentation and file previews: `card.emit` now embeds the full catalog schema in its
+  tool description, normalizes common LLM formatting variants, and emits cards after `tool_result`; exchange
+  machinery (tool calls, thinking, activity chatter, desktop frames) folds into one compact collapsed disclosure
+  pinned to the top of each exchange above user-facing outputs; URLs auto-hyperlink across markdown prose,
+  tables, blockquotes, notices, and cards; workspace file paths mentioned in chat are verified for existence on
+  the server (`/api/files/resolve`, `/api/files/raw`) and rendered as expandable, downloadable thumbnail cards
+  with a unified in-app previewer for sandboxed HTML/SVG, PDF, images, audio, video, Markdown, CSV/TSV tables,
+  pretty JSON, and code/text.
 - Minor: Sidebar chats display an unread indicator dot (and bold title) when
   agent output is newer than the chat's last focus timestamp
   (`POST /api/chats/{id}/read`), plus unread dots on the mobile menu button and
@@ -532,27 +705,21 @@ fix bumps the patch.
 - Minor (#9): The agent can read and change approved account settings. Endpoint
   and policy changes require fresh approval. The password field on the approval
   card sends a new API key directly to the server.
-- **A Feed that looks outward.** Using the built-in web search the Feed writer researches what is new in your interests and writes a
-  card about one fetched item at a time: a headline that states the fact, a short
-  paragraph using only what the page said, the item linked inline and a "Source"
-  line. A card may cite only a page it was shown (anything else is dropped or its
-  link removed), the same story is not written twice, a topic you dismissed is not
-  searched, and a pass that finds nothing writes only offers of work you left
-  open, no filler. Cards are dated by age ("14m ago") like the reference Feed. The
-  page fetcher refuses non-public addresses at connection time, re-checks
-  redirects and bounds what it reads (SECURITY.md). Without a search endpoint
-  nothing changes. A card may carry the source page's own preview picture (its
-  og:image), fetched under the same rules, re-encoded and size-checked, shown as a
-  link to the source; at most `TROUBADOUR_RESEARCH_IMAGES_MAX` (3) per pass.
-  A card reports one specific development (a named release, launch, result or
-  change, with a concrete detail); lists, trending pages, tutorials and diaries
-  are skipped, and a page that reads to under
-  `TROUBADOUR_RESEARCH_EXCERPT_MIN_CHARS` (400) is never offered (a snippet
-  carries no facts). Dated results come first, and a card that talks about its
-  source text instead of the news is dropped. Inferred topics are named so a
-  search finds that thing alone ("Godot Engine", not "Godot") and leave out
-  platforms you merely work on.
-  Nothing is generated.
+- **A Feed that looks outward.** Using the built-in web search the Feed writer researches what is new in your
+  interests and writes a card about one fetched item at a time: a headline that states the fact, a short
+  paragraph using only what the page said, the item linked inline and a "Source" line. A card may cite only a
+  page it was shown (anything else is dropped or its link removed), the same story is not written twice, a topic
+  you dismissed is not searched, and a pass that finds nothing writes only offers of work you left open, no
+  filler. Cards are dated by age ("14m ago") like the reference Feed. The page fetcher refuses non-public
+  addresses at connection time, re-checks redirects and bounds what it reads (SECURITY.md). Without a search
+  endpoint nothing changes. A card may carry the source page's own preview picture (its og:image), fetched under
+  the same rules, re-encoded and size-checked, shown as a link to the source; at most
+  `TROUBADOUR_RESEARCH_IMAGES_MAX` (3) per pass. A card reports one specific development (a named release,
+  launch, result or change, with a concrete detail); lists, trending pages, tutorials and diaries are skipped,
+  and a page that reads to under `TROUBADOUR_RESEARCH_EXCERPT_MIN_CHARS` (400) is never offered (a snippet
+  carries no facts). Dated results come first, and a card that talks about its source text instead of the news
+  is dropped. Inferred topics are named so a search finds that thing alone ("Godot Engine", not "Godot") and
+  leave out platforms you merely work on. Nothing is generated.
 - **You say what the Feed is about.** Settings → Interests has *Add something you
   want to hear about*, and the Tell-me-about section of your preferences file is now
   read (the template always said the Feed followed it). The Feed researches those
@@ -589,25 +756,20 @@ fix bumps the patch.
   `TROUBADOUR_ENV_FILE`); the real environment wins.
 - `tests/run_all.py`: one command that runs every suite in isolation.
 
-- **An Android app each server builds for itself.** `scripts/build_android.sh`
-  builds, signs (a key kept in `data/android/`) and publishes an APK that wraps
-  the server's own `web/`, bundled so it opens at once even offline. The app
-  asks for the server address on first launch (any route: LAN, VPN, domain;
-  `http` with a warning), checks that a Troubadour server answers there and
-  says plainly why not when one does not; the server's page can hand the
-  address over ("Open the app"); *Change server* changes it later. It keeps its
-  own copy of the server's answers, so it works offline on `http` as well as
-  `https`, and it is offered only updates that can install (same signing key). A
-  15-minute background check turns new Feed rows into notifications without a
-  push service (`GET /api/notifications`, keyed on delivery time so rows held
-  for quiet hours still notify). Android visitors are offered the app; Settings
-  has an *Android app* section; the app loads the server's interface instead
-  of its bundle when they differ. No GitHub or app store involved. Audience and
-  paths: `docs/personas.md` (*The Android app*), `docs/journeys/J13-android-app.json`.
-  The app keeps its sign-in (its session is written to disk every few seconds
-  while it is in front, so a kill or crash does not sign you out) and shows saved
-  data at once when the server is unreachable. Verified on an Android 14 emulator
-  across every path in `docs/journeys/J13-android-app.json` (`android/qa`).
+- **An Android app each server builds for itself.** `scripts/build_android.sh` builds, signs (a key kept in
+  `data/android/`) and publishes an APK that wraps the server's own `web/`, bundled so it opens at once even
+  offline. The app asks for the server address on first launch (any route: LAN, VPN, domain; `http` with a
+  warning), checks that a Troubadour server answers there and says plainly why not when one does not; the
+  server's page can hand the address over ("Open the app"); *Change server* changes it later. It keeps its own
+  copy of the server's answers, so it works offline on `http` as well as `https`, and it is offered only updates
+  that can install (same signing key). A 15-minute background check turns new Feed rows into notifications
+  without a push service (`GET /api/notifications`, keyed on delivery time so rows held for quiet hours still
+  notify). Android visitors are offered the app; Settings has an *Android app* section; the app loads the
+  server's interface instead of its bundle when they differ. No GitHub or app store involved. Audience and
+  paths: `docs/personas.md` (*The Android app*), `docs/journeys/J13-android-app.json`. The app keeps its sign-in
+  (its session is written to disk every few seconds while it is in front, so a kill or crash does not sign you
+  out) and shows saved data at once when the server is unreachable. Verified on an Android 14 emulator across
+  every path in `docs/journeys/J13-android-app.json` (`android/qa`).
 - **The web UI on a bad connection.** A service worker keeps the interface and
   the last data seen (network first, the saved copy after a few seconds or on
   failure, marked "offline — showing what was saved"); messages sent with no
@@ -654,173 +816,130 @@ fix bumps the patch.
   disclosure used for saved replies, reconnecting shows a snapshot of the
   running turn, and Stop keeps the partial reply. Tool argument errors are
   visible and the invalid call never runs.
-- **The stakeholder decides when a project is done, not the manager.** The
-  agent that manages a project submits it (`project.submit`, formerly
-  `project.done`) and it waits in a new *Stakeholder review* state, shown in the
-  Projects tab with what was submitted: the summary, what is not done, whose
-  rubric it was held to and the checks it ran. You *Accept as done* or *Request
-  changes* in your own words; your words go to the agent as written and it picks
-  the project back up. You can send a done project back too (you changed your
-  mind, or want more). A card in your Feed asks for the review, and the tab
-  counts how many submissions were accepted as submitted and how many needed
-  changes.
-- **No more "Too many open files".** Every thread that touched the database opened
-  its own SQLite connection and none was ever closed; every chat turn and background
-  pass runs on a thread of its own, so open files only grew (measured: 300 short
-  threads left 273 open; a change that ran account passes on parallel threads hit
-  the 1,024 limit in minutes on the live server and the sandbox could not start).
-  The store now closes the connection of every thread that has ended, and at most
-  six account passes run at once.
-- **Background work has no wall-clock cap and retries.** A model call nobody is
-  waiting on (the Feed, the nightly review, interests, the heartbeat, project
-  workers, scheduled tasks) streams and is abandoned only after 30 minutes of
-  silence (`TROUBADOUR_BACKGROUND_IDLE_S`), whatever timeout its caller passed; a
-  transient failure (timeout, 408/409/425/429/5xx) from a server that answers is
-  retried within the call (15 s doubling to 2 min, 4 retries). An endpoint where
-  nothing answers, or one still failing after those retries, is marked down: for a
-  cool-down that doubles each time (1 min up to 30 min,
-  `TROUBADOUR_ENDPOINT_COOLDOWN_S` / `_MAX_S`) background calls to it fail at once
-  and the loops try again after, so a dead endpoint never parks a thread; success
-  clears the mark, and your own turns are never held by it. A Feed pass that still
-  fails is due again in 30 minutes, not after four hours. Each account's nightly
-  pass, Feed pass and heartbeat runs on its own thread, so one account's dead
-  endpoint never holds the others. The nightly review and scheduled tasks wait up to two
-  hours for their own turn instead of 120 and 60 seconds. Your own turns still fail
-  fast so you see the error.
-- **A scheduled task cannot fail forever.** A task on an account with no model
-  is no longer run (it is recorded as `misconfigured`, not as an error written
-  into the chat every hour); a failing task waits longer after each failure
-  (its interval doubling, up to a day) and turns itself off after
-  `TROUBADOUR_CRON_FAIL_LIMIT` (5) failures in a row; you are told once when it
-  first fails and once when it turns off, and Settings shows a failing task
-  without opening its history. One success, or turning it back on, starts it
-  fresh. Live, one task had failed 126 times in a row over five days. gh #12.
+- **The stakeholder decides when a project is done, not the manager.** The agent that manages a project submits
+  it (`project.submit`, formerly `project.done`) and it waits in a new *Stakeholder review* state, shown in the
+  Projects tab with what was submitted: the summary, what is not done, whose rubric it was held to and the
+  checks it ran. You *Accept as done* or *Request changes* in your own words; your words go to the agent as
+  written and it picks the project back up. You can send a done project back too (you changed your mind, or want
+  more). A card in your Feed asks for the review, and the tab counts how many submissions were accepted as
+  submitted and how many needed changes.
+- **No more "Too many open files".** Every thread that touched the database opened its own SQLite connection and
+  none was ever closed; every chat turn and background pass runs on a thread of its own, so open files only grew
+  (measured: 300 short threads left 273 open; a change that ran account passes on parallel threads hit the 1,024
+  limit in minutes on the live server and the sandbox could not start). The store now closes the connection of
+  every thread that has ended, and at most six account passes run at once.
+- **Background work has no wall-clock cap and retries.** A model call nobody is waiting on (the Feed, the
+  nightly review, interests, the heartbeat, project workers, scheduled tasks) streams and is abandoned only
+  after 30 minutes of silence (`TROUBADOUR_BACKGROUND_IDLE_S`), whatever timeout its caller passed; a transient
+  failure (timeout, 408/409/425/429/5xx) from a server that answers is retried within the call (15 s doubling to
+  2 min, 4 retries). An endpoint where nothing answers, or one still failing after those retries, is marked
+  down: for a cool-down that doubles each time (1 min up to 30 min, `TROUBADOUR_ENDPOINT_COOLDOWN_S` / `_MAX_S`)
+  background calls to it fail at once and the loops try again after, so a dead endpoint never parks a thread;
+  success clears the mark, and your own turns are never held by it. A Feed pass that still fails is due again in
+  30 minutes, not after four hours. Each account's nightly pass, Feed pass and heartbeat runs on its own thread,
+  so one account's dead endpoint never holds the others. The nightly review and scheduled tasks wait up to two
+  hours for their own turn instead of 120 and 60 seconds. Your own turns still fail fast so you see the error.
+- **A scheduled task cannot fail forever.** A task on an account with no model is no longer run (it is recorded
+  as `misconfigured`, not as an error written into the chat every hour); a failing task waits longer after each
+  failure (its interval doubling, up to a day) and turns itself off after `TROUBADOUR_CRON_FAIL_LIMIT` (5)
+  failures in a row; you are told once when it first fails and once when it turns off, and Settings shows a
+  failing task without opening its history. One success, or turning it back on, starts it fresh. Live, one task
+  had failed 126 times in a row over five days. gh #12.
 - **The agent can see, cancel and time-limit its scheduled tasks**: `cron.list`
   and `cron.cancel` join `cron.add`, which gains `once` (runs a single time when
   first due, also if the server was down then: a wake-up after a restart) and
   `expires_in`; `POST /api/crons` accepts `expires` and `once`. A new
   unauthenticated `GET /healthz` answers 200 only when the database does. gh #11.
-- **Skills the agent can find, list and write.** The system prompt now says where
-  skills live (`/config/.troubadour/skills/<id>/`: a `SKILL.md` plus any scripts)
-  and the folder exists from the start; before, the agent had to read
-  Troubadour's own source to learn where a skill goes. Three tools replace the
-  blind `read_skill`: `skill.list` (every skill, its folder and files, and which
-  ones you turned off), `skill.read` (the instructions plus the folder's files;
-  a miss names the skills that exist) and `skill.write` (creates or updates a
-  skill in the right place with valid front matter, keeping its scripts; asks
-  for approval). A skill you turn off in Settings is now off: the agent cannot
-  load it (it used to load by id while hidden from the catalog). gh #10.
-- **Web search is built in, and the assistant can use it.** Search runs inside
-  Troubadour through the ddgs metasearch library (part of `requirements.txt`;
-  nothing else to install or run): the Feed asks for this week's news on a topic
-  plus an "<topic> announced" web search, which finds a project's own release post
-  the news engines miss. The assistant gets two tools: `web.search` (web pages or,
-  with `news`, dated news; a thin web search is topped up with news) and
-  `web.read` (a page's text in parts, through the same guarded fetcher as the
-  Feed, so private and local addresses are refused). Both are read-only, no
-  approval. `TROUBADOUR_SEARCH=off` turns search off; `TROUBADOUR_SEARCH_URL`
-  searches your own SearXNG-compatible endpoint instead;
-  `TROUBADOUR_SEARCH_REGION` (us-en) sets region and language. Topics are short names ("llama.cpp", "Godot"), a pass takes
-  turns through them, headlines carry no full stop, and a body never repeats its
-  headline.
-- **The Feed is researched posts, and nothing else.** The Feed tab was one
-  stream of every kind of row: approvals, project status, digests, cron summaries,
-  "work done", heartbeat notes, and the old first-person "I can ..." offers, with
-  the researched posts drowned among them (the owner's reference, muse.ai, has
-  researched posts there and nothing else). Now the tab shows only posts that cite
-  a source, plus a new account's welcome cards. Notifications still reach the phone,
-  and a project or heartbeat notification appears as a notice in the chat it
-  concerns; tapping one on the phone opens where it lives. The writer researches
-  every four hours (`TROUBADOUR_FEED_REFRESH_S`) instead of once a night, writes
-  only posts that cite what it found (no offers, nothing when nothing new turned
-  up, nothing without a search configured), and researches what you said you want
-  plus subjects from the wider world your chats show you follow (removable in
-  Settings → Interests), never your own projects. The Feed page says what it is
-  researching.
-- **Compaction keeps the newest 20% word for word and summarises the older 80% well.**
-  The tail is now a share of the conversation (about the newest fifth, whole turns,
-  never less than the live turn) instead of "the last two turns", and the summariser
-  sees only the older remainder. The summary follows the structure the compaction
-  literature favours (intent and your own words, decisions and constraints, work done
-  and state, exact files/commands/identifiers, errors and fixes, open questions, where
-  it left off with a verbatim next step) behind a discarded scratchpad, and a later
-  fold *updates* the existing memory instead of rewriting it from scratch. A summary
-  that was cut off before it closed is retried with twice the room and never stored
-  (one was stored mid-sentence), and its ceiling is 12,288 tokens on a large window
-  instead of 2,048. `scripts/eval_compaction.py` scores a summary by asking questions
-  of an assistant that has only the summary.
-- **Project cards say something true, once.** A stint cut off at its budget no longer
-  makes the harness's own sentence the project's report (a worker that kept hitting its
-  budget was reported as "stalled on the same report"); "stalled" and "overran its
-  budget" cards are posted once per project per six hours instead of every stint, the
-  overrun card says the worker is still working, and the manager's "stopped" card says
-  why (`project.stop` now requires a reason). A compaction summary is one collapsed row,
-  *Earlier conversation summarized*, that opens into an ordinary card, instead of a long
-  text inside a centred pill.
-- **Your chat comes first on a shared model.** While you are in the middle of a
-  turn, background work that uses the same model (project workers, scheduled
-  tasks, check-ins, a manager's report turn) waits at its next request and carries
-  on when you are done; a request already running is never cut off, a turn waiting
-  on your approval does not hold anyone back, and Stop ends a wait. The Projects tab
-  says "Paused while you are chatting" and the worker's transcript says so once.
-  Settings → Agent → *Sharing the model* turns it off and sets how many requests each
-  endpoint takes at once (main and subagent separately; the stricter number applies
+- **Skills the agent can find, list and write.** The system prompt now says where skills live
+  (`/config/.troubadour/skills/<id>/`: a `SKILL.md` plus any scripts) and the folder exists from the start;
+  before, the agent had to read Troubadour's own source to learn where a skill goes. Three tools replace the
+  blind `read_skill`: `skill.list` (every skill, its folder and files, and which ones you turned off),
+  `skill.read` (the instructions plus the folder's files; a miss names the skills that exist) and `skill.write`
+  (creates or updates a skill in the right place with valid front matter, keeping its scripts; asks for
+  approval). A skill you turn off in Settings is now off: the agent cannot load it (it used to load by id while
+  hidden from the catalog). gh #10.
+- **Web search is built in, and the assistant can use it.** Search runs inside Troubadour through the ddgs
+  metasearch library (part of `requirements.txt`; nothing else to install or run): the Feed asks for this week's
+  news on a topic plus an "<topic> announced" web search, which finds a project's own release post the news
+  engines miss. The assistant gets two tools: `web.search` (web pages or, with `news`, dated news; a thin web
+  search is topped up with news) and `web.read` (a page's text in parts, through the same guarded fetcher as the
+  Feed, so private and local addresses are refused). Both are read-only, no approval. `TROUBADOUR_SEARCH=off`
+  turns search off; `TROUBADOUR_SEARCH_URL` searches your own SearXNG-compatible endpoint instead;
+  `TROUBADOUR_SEARCH_REGION` (us-en) sets region and language. Topics are short names ("llama.cpp", "Godot"), a
+  pass takes turns through them, headlines carry no full stop, and a body never repeats its headline.
+- **The Feed is researched posts, and nothing else.** The Feed tab was one stream of every kind of row:
+  approvals, project status, digests, cron summaries, "work done", heartbeat notes, and the old first-person "I
+  can ..." offers, with the researched posts drowned among them (the owner's reference, muse.ai, has researched
+  posts there and nothing else). Now the tab shows only posts that cite a source, plus a new account's welcome
+  cards. Notifications still reach the phone, and a project or heartbeat notification appears as a notice in the
+  chat it concerns; tapping one on the phone opens where it lives. The writer researches every four hours
+  (`TROUBADOUR_FEED_REFRESH_S`) instead of once a night, writes only posts that cite what it found (no offers,
+  nothing when nothing new turned up, nothing without a search configured), and researches what you said you
+  want plus subjects from the wider world your chats show you follow (removable in Settings → Interests), never
+  your own projects. The Feed page says what it is researching.
+- **Compaction keeps the newest 20% word for word and summarises the older 80% well.** The tail is now a share
+  of the conversation (about the newest fifth, whole turns, never less than the live turn) instead of "the last
+  two turns", and the summariser sees only the older remainder. The summary follows the structure the compaction
+  literature favours (intent and your own words, decisions and constraints, work done and state, exact
+  files/commands/identifiers, errors and fixes, open questions, where it left off with a verbatim next step)
+  behind a discarded scratchpad, and a later fold *updates* the existing memory instead of rewriting it from
+  scratch. A summary that was cut off before it closed is retried with twice the room and never stored (one was
+  stored mid-sentence), and its ceiling is 12,288 tokens on a large window instead of 2,048.
+  `scripts/eval_compaction.py` scores a summary by asking questions of an assistant that has only the summary.
+- **Project cards say something true, once.** A stint cut off at its budget no longer makes the harness's own
+  sentence the project's report (a worker that kept hitting its budget was reported as "stalled on the same
+  report"); "stalled" and "overran its budget" cards are posted once per project per six hours instead of every
+  stint, the overrun card says the worker is still working, and the manager's "stopped" card says why
+  (`project.stop` now requires a reason). A compaction summary is one collapsed row, *Earlier conversation
+  summarized*, that opens into an ordinary card, instead of a long text inside a centred pill.
+- **Your chat comes first on a shared model.** While you are in the middle of a turn, background work that uses
+  the same model (project workers, scheduled tasks, check-ins, a manager's report turn) waits at its next
+  request and carries on when you are done; a request already running is never cut off, a turn waiting on your
+  approval does not hold anyone back, and Stop ends a wait. The Projects tab says "Paused while you are
+  chatting" and the worker's transcript says so once. Settings → Agent → *Sharing the model* turns it off and
+  sets how many requests each endpoint takes at once (main and subagent separately; the stricter number applies
   when they share an address). Subagents inside your turn keep your priority.
-- **A project is a whole body of work, not a task.** The agent is told that the
-  game (or app, or codebase) itself is the project, and that a new feature, fix
-  or changed mind inside it goes into that project with `project.note`, even when
-  it is done or waiting for your review: the project picks up again with your new
-  words added to its ask and new entries on its checklist. `project.add` is
-  refused while you already have a project, listing them, unless the agent says it
-  is `separate` work.
-- **A submission has to be earned.** `project.submit` now needs the
-  checks the manager ran *itself in that turn* (a worker's report is not
-  evidence), a required `not_done` statement measured against the owner's
-  words (`project.add` takes the `ask` verbatim), and survives an independent
-  reader that sees only the ask, the spec and what those checks printed: one
-  objection refuses the first submission, and the second goes through with the
-  objection recorded. The submission posts an *important* Feed card that carries
-  what is not done and the evidence.
-- **A project is held to a checklist whose origin is recorded.** `project.add`
-  takes `criteria`, each marked as the owner's own requirement or the manager's
-  idea. With a checklist, `project.submit` needs a verdict (met, with the check
-  that shows it, or unmet) on every criterion, and a criterion the owner stated
-  cannot be submitted unmet. The card to you names the criteria left unmet and
-  the ones your agent chose itself, and says so when none of them came from your
-  own words or when no checklist was recorded; the independent reader sees the
-  checklist with its origins.
-- **Background work reaches you.** A background turn (scheduled task, project
-  report, check-in) ends with `[notify: none|feed|urgent]`, the agent that did
-  the work telling the engine whether to tell you; a failure always does.
-  Projects add a deterministic floor: needs-input, a stint that overran its
-  budget (with the numbers) and the same report twice in a row each post a card
-  in the manager's chat, held through quiet hours. Any stint
-  that ends while nobody is looking at the manager's or the project's chat also
-  posts a card, so being away never means finding out by asking. The heartbeat is now sent the
-  account's projects, scheduled tasks and approvals, and its notes survive
-  "only important". Subagent results link to their hidden transcript.
-- **You can see what the agent shows you, when it shows it.** `message.attach`
-  (now with a caption, and mentioned in the system prompt) puts the file in the
-  chat the moment the call returns, not when the turn ends, so a long task or a
-  worker that stops at its cap has still shown what it made; the turn's final
-  message still carries it and the chat draws each file once. An explicit desktop
-  screenshot is published too (folded into the activity group), which makes
-  "the user sees this same frame" true. `artifact.save` can keep a binary file
-  from a sandbox path, image artifacts preview in the Library (thumbnail and the
-  chat's lightbox) and are served inline (images only; SVG and HTML stay
-  downloads), and a running project's transcript dialog now refreshes by itself.
+- **A project is a whole body of work, not a task.** The agent is told that the game (or app, or codebase)
+  itself is the project, and that a new feature, fix or changed mind inside it goes into that project with
+  `project.note`, even when it is done or waiting for your review: the project picks up again with your new
+  words added to its ask and new entries on its checklist. `project.add` is refused while you already have a
+  project, listing them, unless the agent says it is `separate` work.
+- **A submission has to be earned.** `project.submit` now needs the checks the manager ran *itself in that turn*
+  (a worker's report is not evidence), a required `not_done` statement measured against the owner's words
+  (`project.add` takes the `ask` verbatim), and survives an independent reader that sees only the ask, the spec
+  and what those checks printed: one objection refuses the first submission, and the second goes through with
+  the objection recorded. The submission posts an *important* Feed card that carries what is not done and the
+  evidence.
+- **A project is held to a checklist whose origin is recorded.** `project.add` takes `criteria`, each marked as
+  the owner's own requirement or the manager's idea. With a checklist, `project.submit` needs a verdict (met,
+  with the check that shows it, or unmet) on every criterion, and a criterion the owner stated cannot be
+  submitted unmet. The card to you names the criteria left unmet and the ones your agent chose itself, and says
+  so when none of them came from your own words or when no checklist was recorded; the independent reader sees
+  the checklist with its origins.
+- **Background work reaches you.** A background turn (scheduled task, project report, check-in) ends with
+  `[notify: none|feed|urgent]`, the agent that did the work telling the engine whether to tell you; a failure
+  always does. Projects add a deterministic floor: needs-input, a stint that overran its budget (with the
+  numbers) and the same report twice in a row each post a card in the manager's chat, held through quiet hours.
+  Any stint that ends while nobody is looking at the manager's or the project's chat also posts a card, so being
+  away never means finding out by asking. The heartbeat is now sent the account's projects, scheduled tasks and
+  approvals, and its notes survive "only important". Subagent results link to their hidden transcript.
+- **You can see what the agent shows you, when it shows it.** `message.attach` (now with a caption, and
+  mentioned in the system prompt) puts the file in the chat the moment the call returns, not when the turn ends,
+  so a long task or a worker that stops at its cap has still shown what it made; the turn's final message still
+  carries it and the chat draws each file once. An explicit desktop screenshot is published too (folded into the
+  activity group), which makes "the user sees this same frame" true. `artifact.save` can keep a binary file from
+  a sandbox path, image artifacts preview in the Library (thumbnail and the chat's lightbox) and are served
+  inline (images only; SVG and HTML stay downloads), and a running project's transcript dialog now refreshes by
+  itself.
 - **Projects can be archived** (and restored) from the tab or by the agent;
   they keep their verdict and transcript.
-- **Projects have a manager.** The worker's turn and output caps now bound one
-  *stint*, not the project, and hitting one no longer fails it. A stint that ends
-  (the worker claims done, asks for input, or reaches its cap) parks the project
-  in a new `review` state and wakes the agent that created it with a Project
-  report. That agent is not capped: it verifies the work, then submits the
-  project with the new `project.submit`, sends the worker out again with
-  `project.note` (optionally widening its caps), or stops it. A worker's own
-  `[project: done]` is a claim, not a result. `failed` is kept for real errors
-  (no endpoint, no sandbox), and a note after the fix starts the project again.
-  The Projects tab shows *In review* and the current stint's numbers.
+- **Projects have a manager.** The worker's turn and output caps now bound one *stint*, not the project, and
+  hitting one no longer fails it. A stint that ends (the worker claims done, asks for input, or reaches its cap)
+  parks the project in a new `review` state and wakes the agent that created it with a Project report. That
+  agent is not capped: it verifies the work, then submits the project with the new `project.submit`, sends the
+  worker out again with `project.note` (optionally widening its caps), or stops it. A worker's own `[project:
+  done]` is a claim, not a result. `failed` is kept for real errors (no endpoint, no sandbox), and a note after
+  the fix starts the project again. The Projects tab shows *In review* and the current stint's numbers.
 - `server/db.py` is a thin shell over eleven storage mixins in `server/storage/`.
 - Tests no longer sleep and hope after starting a server; browser suites bypass
   the CSP (Playwright evaluates strings) and one suite, `tests/test_csp_app.py`,

@@ -6,6 +6,7 @@ through ``self``.
 """
 
 import hashlib
+import json
 import logging
 import secrets
 import sqlite3
@@ -18,7 +19,7 @@ from .base import (
     ANCHOR_TITLE,
     StoreError,
     WriteFencedError,
-    _EMAIL_RE,
+    _valid_email,
     _SEEN_EVERY_S,
     _hash_password,
     _rolls_back,
@@ -32,7 +33,7 @@ class AccountsMixin:
     # -- users / sessions / settings ---------------------------------------------
 
     @_rolls_back
-    def create_user(self, email, password, role=None, _commit=True):
+    def create_user(self, email, password, role=None, _commit=True, *, _public=False):
         # #110 review, round 5 (Codex P2): the anchor chat is created
         # inside this method's transaction, before its commit -- a
         # fence set after the user row commits must not make the
@@ -45,13 +46,15 @@ class AccountsMixin:
         if not isinstance(email, str) or not isinstance(password, str):
             raise StoreError("email and password must be text")
         email = email.strip().lower()
-        if not _EMAIL_RE.match(email):
+        if not _valid_email(email):
             raise StoreError("invalid email")
         if not password or len(password) < 6:
             raise StoreError("password must be at least 6 characters")
         if role is not None and role not in ("owner", "member"):
             raise StoreError("role must be owner or member")
         with self._lock:
+            if _public and self.registration_mode() != "open":
+                raise StoreError("registration is closed on this server")
             assigned = role
             if assigned is None:
                 has_owner = self._conn.execute(
@@ -74,6 +77,39 @@ class AccountsMixin:
             if _commit:
                 self._conn.commit()
         return user_id
+
+    @_rolls_back
+    def issue_setup(self, expires):
+        """Run from the host before exposing a new installation."""
+        if type(expires) is not int or expires <= self._now():
+            raise StoreError("choose a future expiry")
+        if self._conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            raise StoreError("accounts already exist, sign in instead")
+        token = secrets.token_urlsafe(32)
+        record = json.dumps([hashlib.sha256(token.encode()).hexdigest(), expires])
+        self._conn.executemany(
+            "INSERT OR REPLACE INTO server_config(key,value,updated_at) VALUES (?,?,?)",
+            [("registration_mode", "closed", self._now()), ("owner_setup", record, self._now())])
+        self._conn.commit()
+        return token
+
+    @_rolls_back
+    def claim_setup(self, token, email, password):
+        """Check and consume in the same write transaction as owner creation."""
+        raw = self.server_config_get("owner_setup")
+        if not raw or self._conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            raise StoreError("setup is unavailable, sign in or ask the operator")
+        digest, expires = json.loads(raw)
+        if (self._now() >= expires or not isinstance(token, str)
+                or not secrets.compare_digest(hashlib.sha256(token.strip().encode()).hexdigest(), digest)):
+            raise StoreError("check your setup code or ask the operator for a new one")
+        uid = self.create_user(email, password, role="owner", _commit=False)
+        self._conn.execute("DELETE FROM server_config WHERE key='owner_setup'")
+        self._conn.execute(
+            "INSERT INTO server_config(key,value,updated_at) VALUES (?,?,?)",
+            (f"setup_step_{uid}", "model", self._now()))
+        self._conn.commit()
+        return uid
 
     def get_user_by_email(self, email):
         row = self._conn.execute(

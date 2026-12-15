@@ -138,6 +138,7 @@ class FakeStore:
         self.paused_flag = paused
         self.events = events or []
         self.runs, self.finished = [], []
+        self.completed = threading.Event()
 
     def crons_due(self, now=None):
         return [dict(self.row)]
@@ -157,22 +158,21 @@ class FakeStore:
     def events_after(self, chat_id, after):
         return list(self.events)
 
-    def cron_run_start(self, cron_id, uid, triggered_by="scheduler"):
+    def cron_claim(self, uid, cron, triggered_by):
+        cron_id = cron["id"]
+        self.cron_mark_run(cron_id)
         self.runs.append((cron_id, uid, triggered_by))
         self._run_seq = getattr(self, "_run_seq", 0) + 1
         return self._run_seq
 
-    def cron_run_finish(self, run_id, status):
+    def cron_complete(self, cron, run_id, status, tick, unsafe):
         self.finished.append((run_id, status))
-        return True
+        self.completed.set()
 
     def settings_get(self, uid):
         # gh #12: a task runs only for an account with a model set
         return {"base_url": "http://127.0.0.1:9/v1", "model": "fake"}
 
-    def cron_outcome(self, cron_id, status, **kw):
-        # gh #12 bookkeeping, pinned in tests/test_cron_failures.py
-        return {"failures": 0, "disabled": False, "previous": None}
 
 
 def loop_engine(store, busy):
@@ -218,7 +218,7 @@ def loop_part():
         fs_s = FakeStore(events=[{"type": "assistant_message",
                                   "payload": {"text": "routine check ok"}}])
         run_one_pass(loop_engine(fs_s, busy=False))
-        time.sleep(0.4)
+        fs_s.completed.wait(10)
         check("#38 routine cron without [notify:] posts no Feed card",
               posts == [] and fs_s.finished == [(1, "ok")],
               f"posts={posts} finished={fs_s.finished}")

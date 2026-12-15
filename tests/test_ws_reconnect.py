@@ -198,12 +198,15 @@ try:
         ctx, pg = page("real")
         pg.wait_for_selector(".bubble", timeout=8000)
         first = attempts(pg)[0]["url"]
-        pg.evaluate("state.ws.close()")
-        pg.clock.run_for(1500)
-        pg.wait_for_timeout(800)
-        at = attempts(pg)
+        pg.wait_for_function("state.ws?.readyState === 1 && maxSeq(state.chatId) >= 7")
         newest = max(e["seq"] for e in pg.evaluate("state.events")
                      if e["chat_id"] == anchor)
+        pg.evaluate("state.ws.close()")
+        # A real close crosses the network. Advancing virtual time before
+        # onclose schedules its timer can skip the entire retry interval.
+        pg.wait_for_function("state.wsTries > 0 || window.__ws.attempts.length >= 2")
+        pg.clock.run_for(1500)
+        at = attempts(pg)
         check("D the first connect replays from the start",
               first.endswith("?after=0"), first)
         check("D a reconnect happened", len(at) >= 2, str(len(at)))
