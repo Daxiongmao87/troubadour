@@ -1,0 +1,160 @@
+"""Durable event intake. Callers supply deployment policy, never request fields."""
+import hashlib
+import hmac
+import json
+import secrets
+from dataclasses import dataclass
+
+from .base import MAX_TEXT, StoreError, _rolls_back, _text
+
+
+@dataclass(frozen=True)
+class IntakePolicy:
+    payload_bytes: int
+    pending: int
+    per_minute: int
+
+    def __post_init__(self):
+        for value in (self.payload_bytes, self.pending, self.per_minute):
+            if type(value) is not int or value <= 0:
+                raise StoreError("positive event quotas required")
+
+
+def _digest(value):
+    return hashlib.sha256(value.encode()).digest()
+
+
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+
+def _body(raw, policy, capability):
+    if not isinstance(raw, bytes) or len(raw) > policy.payload_bytes:
+        raise StoreError("invalid event size")
+    try:
+        obj = json.loads(raw.decode(), object_pairs_hook=_unique)
+        data = json.dumps(obj, allow_nan=False, ensure_ascii=False, separators=(',', ':'))
+        data.encode()  # reject unpaired surrogates
+        if not isinstance(obj, dict) or capability in data:
+            raise ValueError
+        return data
+    except (ValueError, RecursionError):
+        raise StoreError("invalid event object") from None
+
+
+class TriggersMixin:
+    @_rolls_back
+    def trigger_create(self, user_id, prompt):
+        _text(prompt, "task", MAX_TEXT, required=True)
+        cap = secrets.token_urlsafe()
+        cur = self._conn.execute(
+            "INSERT INTO triggers(user_id, prompt, cap_hash) VALUES(?,?,?)",
+            (user_id, prompt, _digest(cap)))
+        self._conn.commit()
+        return cur.lastrowid, cap
+
+    def trigger_list(self, user_id):
+        return [dict(r) for r in self._conn.execute(
+            "SELECT id,prompt,active FROM triggers WHERE user_id=? ORDER BY id", (user_id,))]
+
+    def _trigger(self, user_id, trigger_id):
+        row = self._conn.execute(
+            "SELECT * FROM triggers WHERE id=? AND user_id=?", (trigger_id, user_id)).fetchone()
+        if not row:
+            raise StoreError("trigger unavailable")
+        return row
+
+    @_rolls_back
+    def trigger_update(self, user_id, trigger_id, *, prompt=None, active=None):
+        self._trigger(user_id, trigger_id)
+        if prompt is not None:
+            _text(prompt, "task", MAX_TEXT, required=True)
+        if active is not None and type(active) is not bool:
+            raise StoreError("invalid trigger state")
+        self._conn.execute("UPDATE triggers SET prompt=coalesce(?,prompt),active=coalesce(?,active) "
+                           "WHERE id=? AND user_id=?", (prompt, active, trigger_id, user_id))
+        self._conn.commit()
+
+    @_rolls_back
+    def trigger_rotate(self, user_id, trigger_id):
+        self._trigger(user_id, trigger_id)
+        cap = secrets.token_urlsafe()
+        self._conn.execute("UPDATE triggers SET cap_hash=? WHERE id=? AND user_id=?",
+                           (_digest(cap), trigger_id, user_id))
+        self._conn.commit()
+        return cap
+
+    @_rolls_back
+    def trigger_delete(self, user_id, trigger_id):
+        self._trigger(user_id, trigger_id)
+        self._conn.execute("DELETE FROM triggers WHERE id=? AND user_id=?", (trigger_id, user_id))
+        self._conn.commit()
+
+    @_rolls_back
+    def event_receive(self, user_id, trigger_id, capability, event_id, payload, policy):
+        """One trigger represents one source. Return the durable run ID on retry."""
+        row = self._trigger(user_id, trigger_id)
+        if (not row['active'] or self.paused(user_id) or not isinstance(capability, str)
+                or not capability.isascii() or not hmac.compare_digest(
+                    _digest(capability), row['cap_hash'])):
+            raise StoreError("trigger unavailable")
+        if (not isinstance(event_id, str) or not event_id.strip()
+                or not event_id.isprintable() or len(event_id.encode()) > policy.payload_bytes):
+            raise StoreError("invalid event ID")
+        data = _body(payload, policy, capability)
+        key, body = _digest(event_id), _digest(data)
+        db = self._conn
+        prior = db.execute("SELECT run_id,body_hash FROM trigger_events "
+                           "WHERE trigger_id=? AND event_hash=?", (trigger_id, key)).fetchone()
+        if prior:
+            if body != prior['body_hash']:
+                raise StoreError("event ID reused with different data")
+            return prior['run_id']
+        now = self._now()
+        pending = db.execute("SELECT count(*) FROM trigger_events WHERE user_id=? "
+                             "AND status IN ('queued','running')", (user_id,)).fetchone()[0]
+        # Deleting and recreating a trigger must not reset the account rate.
+        recent = db.execute("SELECT count(*) FROM trigger_intake WHERE user_id=? AND received>?",
+                            (user_id, now - 60)).fetchone()[0]
+        if pending >= policy.pending or recent >= policy.per_minute:
+            raise StoreError("event intake busy, retry with the same ID")
+        db.execute("DELETE FROM trigger_intake WHERE user_id=? AND received<=?", (user_id, now - 60))
+        db.execute("INSERT INTO trigger_intake VALUES(?,?)", (user_id, now))
+        cur = db.execute("INSERT INTO trigger_events(user_id,trigger_id,event_hash,body_hash,"
+                         "received,prompt,payload) VALUES(?,?,?,?,?,?,?)",
+                         (user_id, trigger_id, key, body, now, row['prompt'], data))
+        db.commit()
+        return cur.lastrowid
+
+    @_rolls_back
+    def event_claim(self, user_id):
+        db = self._conn
+        if self.paused(user_id) or db.execute(
+                "SELECT 1 FROM trigger_events WHERE user_id=? AND status='running'",
+                (user_id,)).fetchone():
+            return None
+        row = db.execute(
+            "SELECT e.run_id,e.user_id,e.trigger_id,e.prompt,e.payload FROM trigger_events e "
+            "JOIN triggers t ON t.id=e.trigger_id WHERE e.user_id=? AND t.active=1 "
+            "AND e.status='queued' ORDER BY e.run_id LIMIT 1", (user_id,)).fetchone()
+        if not row:
+            return None
+        task = dict(row)
+        task['data'] = json.loads(task.pop('payload'))
+        db.execute("UPDATE trigger_events SET status='running' WHERE run_id=?", (row['run_id'],))
+        db.commit()
+        return task
+
+    @_rolls_back
+    def event_finish(self, user_id, run_id, status):
+        if status not in ('done', 'failed', 'interrupted'):
+            raise StoreError("invalid run outcome")
+        cur = self._conn.execute(
+            "UPDATE trigger_events SET status=?,payload=NULL,prompt=NULL "
+            "WHERE user_id=? AND run_id=? AND status='running'", (status, user_id, run_id))
+        if not cur.rowcount:
+            raise StoreError("no active run")
+        self._conn.commit()

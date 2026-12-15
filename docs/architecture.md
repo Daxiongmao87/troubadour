@@ -181,6 +181,33 @@ files live under the account's sandbox directory and are read
 through the store. The secret vault is a separate `0600` JSON file keyed by
 account.
 
+## Event intake
+
+The storage interface in `server/storage/triggers.py` accepts a UTF-8 JSON
+object for one registered source. It has no public route or model dispatcher
+yet. A trusted caller supplies the account, trigger, scoped capability,
+stable event ID, raw bytes and a deployment policy. Enforce the same byte
+budget while reading the request. Keep credentials separate from event data.
+Only the capability digest is stored. Rotation revokes the old value.
+
+The receipt is the run ID committed in SQLite. Retry a failed delivery with
+the same ID and body, preserving object member order. A duplicate returns
+the first receipt even under backpressure. Reusing an ID with changed data
+fails. One account shares a rolling minute of admissions and a queue budget
+across all its sources. Deleting a source erases its queue and history
+without resetting the account rate.
+
+A worker claims the oldest eligible event after obtaining background capacity.
+The approved task at receipt time and untrusted event object are separate
+fields. Never merge the data into instructions or authorization. Pausing
+blocks intake and new claims. Resume retains queued tasks including their
+original instructions. Delete a trigger to discard its queued work. Editing
+a task changes future deliveries only. Terminal runs discard payload and task
+text. After restart, queued work remains eligible and a running claim becomes
+interrupted because it might already have caused an effect. Migration-only
+opens leave live claims intact. This gives at-most-once claims, with no
+guarantee that an external effect finished.
+
 ## Background work
 
 - **Scheduled tasks** share a hidden chat per account. A SQLite claim keeps

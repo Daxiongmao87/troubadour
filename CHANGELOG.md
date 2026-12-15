@@ -421,6 +421,11 @@ fix bumps the patch.
   skill no longer lists `docs/personas.md`, which is not in the repository (the
   personas are in `docs/journeys/README.md`).
 
+### Event tasks
+- **Event storage (#166).** The server can record and deduplicate scoped
+  trigger deliveries across restarts. This adds storage only. No new
+  network endpoint or background task is active.
+
 ## [1.0.0] - 2026-12-02
 
 ### Added

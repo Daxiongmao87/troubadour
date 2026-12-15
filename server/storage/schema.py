@@ -184,6 +184,34 @@ class SchemaMixin:
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS triggers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                prompt TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                cap_hash BLOB NOT NULL,
+                UNIQUE(user_id, id)
+            );
+            CREATE TABLE IF NOT EXISTS trigger_events (
+                run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                trigger_id INTEGER NOT NULL,
+                event_hash BLOB NOT NULL,
+                body_hash BLOB NOT NULL,
+                received INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued',
+                prompt TEXT, payload TEXT,
+                FOREIGN KEY(user_id, trigger_id) REFERENCES triggers(user_id, id) ON DELETE CASCADE,
+                UNIQUE(trigger_id, event_hash)
+            );
+            CREATE TABLE IF NOT EXISTS trigger_intake (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                received INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS trigger_arrivals ON trigger_intake(user_id, received);
+            CREATE INDEX IF NOT EXISTS trigger_queue ON trigger_events(user_id, status, run_id);
+            CREATE UNIQUE INDEX IF NOT EXISTS trigger_running ON trigger_events(user_id)
+                WHERE status='running';
             CREATE TABLE IF NOT EXISTS crons (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -764,6 +792,10 @@ class SchemaMixin:
         # boot path runs all three, so nothing is lost: the backfill is written
         # by the restart that follows a successful update.
         if not migrate_only:
+            # A claimed task may already have caused effects. Never replay it.
+            self._conn.execute("UPDATE trigger_events SET status='interrupted', "
+                               "payload=NULL, prompt=NULL WHERE status='running'")
+            self._conn.commit()
             self._expire_orphan_approvals()
             self._heal_interrupted_turns()
             self._migrate_acceptance_backfill()
