@@ -31,13 +31,14 @@ FAKE_WS = """
   window.__ws = { attempts: [], mode: 'real', code: 1006, dead: null };
   window.WebSocket = function (url, p) {
     const id = Number((url.match(/\\/ws\\/chat\\/(\\d+)/) || [])[1]);
-    window.__ws.attempts.push({ url, id, t: Date.now() });
+    const attempt = { url, id, t: Date.now() };
+    window.__ws.attempts.push(attempt);
     const w = window.__ws;
     const refuse = w.mode === 'fail' || (w.mode === 'chat' && id === w.dead);
     if (!refuse) return new Real(url, p);
     const f = { readyState: 0, close() {}, send() {}, onopen: null,
                 onclose: null, onmessage: null };
-    setTimeout(() => { f.readyState = 3;
+    setTimeout(() => { f.readyState = 3; attempt.closed = Date.now();
       if (f.onclose) f.onclose({ code: w.mode === 'chat' ? 4404 : w.code }); }, 0);
     return f; };
   window.WebSocket.prototype = Real.prototype; })();
@@ -79,7 +80,8 @@ TOOL = {"role": "assistant", "content": None, "tool_calls": [
 def env_factory(group):
     if group == "approve":
         e = Env(seed=seed, steps=[TOOL, {"role": "assistant", "content": "done"}] * 6)
-        e.store.settings_put(e.uid, {"policy": "cautious"})
+        # A summarizer would consume the next scripted approval response.
+        e.store.settings_put(e.uid, {"policy": "cautious", "context_window": 32768})
         return e
     if group == "stream":
         return Env(seed=seed, steps=[{"role": "assistant", "content": "alpha bravo charlie " * 8}] * 8,
@@ -284,10 +286,18 @@ def j02_e01(ctx):
     pg.wait_for_selector(".sidebar")
     pg.clock.run_for(40000)
     at = attempts(pg)
-    gaps = [at[i + 1]["t"] - at[i]["t"] for i in range(len(at) - 1)]
+    # Time the wait from the simulated close, excluding the fake socket's
+    # own timer. Five waits always fit in 40 s even at +20% (36 s).
+    # Six never fit even at -20% (48 s). Independent jitter means the
+    # ratio of the first two waits can be as low as 1600/1200.
+    gaps = [b["t"] - a["closed"] for a, b in zip(at, at[1:])]
+    ladder = (1000, 2000, 4000, 8000, 15000)
+    timing = len(gaps) == len(ladder) and all(
+        0.8 * base <= gap <= 1.2 * base for gap, base in zip(gaps, ladder)
+    )
     ctx.shot(pg)
     banner = pg.text_content("#conn-banner") or ""
-    return (len(at) <= 7 and gaps[1] > 1.4 * gaps[0] and "reconnecting" in banner), f"{len(at)} attempts gaps={[round(x) for x in gaps]}"
+    return (timing and "reconnecting" in banner), f"{len(at)} attempts gaps={[round(x) for x in gaps]}"
 
 
 @edge("J02-E02", vps=("d",))
@@ -790,6 +800,7 @@ not_run({eid: "owned by tests/test_journeys_backlog.py" for eid in (
     "J02-E12", "J02-E13",
     "J03-E19", "J03-E20", "J03-E21", "J03-E22", "J03-E23",
 )})
+not_run({"J01-E16": "owned by tests/test_owner_setup_ui.py"})
 not_run({"J03-E24": "owned by tests/test_external_links_ui.py"})
 
 

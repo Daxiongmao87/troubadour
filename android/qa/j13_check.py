@@ -29,8 +29,10 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
+import apk_offer
 import reply_notice
 from cdp import Page
+from browser_tap import center, setup_ready, tap_point
 
 REPO = Path(__file__).resolve().parents[2]
 APKDIR = Path(sys.argv[1]).resolve()
@@ -98,11 +100,6 @@ def node(rid: str, root: ET.Element | None = None):
         if n.get("resource-id") == f"{PKG}:id/{rid}":
             return n
     return None
-
-
-def center(n) -> tuple[int, int]:
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
-    return (x1 + x2) // 2, (y1 + y2) // 2
 
 
 def height(n) -> int:
@@ -283,12 +280,13 @@ def main() -> int:
             adb("shell", "am", "force-stop", PKG)
             adb("shell", "pm", "clear", PKG)
             adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
-            launch()
+            result = adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
+            if not wait(lambda: setup_ready(PKG, resumed(), on_setup)):
+                raise AssertionError(f"setup unavailable, foreground={resumed()}, launch={result}")
 
         def signed_in():
             """First launch -> set up against server A -> signed in."""
             reset_app()
-            assert on_setup(), "the app did not open on the setup screen"
             assert connect_http(A), "could not connect to server A from setup"
             page = cdp()
             assert sign_in(page, env), "could not sign in"
@@ -488,26 +486,7 @@ def main() -> int:
             # is part of the edge. Only a shown button counts: the dot is always
             # in the DOM, and the button carries [hidden] when nothing installs.
             dot = ".header__update-btn[data-update-kind=app]:not([hidden]) .header__update-dot"
-            offered = has(page, dot, 30000)
-            app_btn = ".header__update-btn[data-update-kind=app]"
-            named = page.evaluate(
-                "document.querySelector('" + app_btn + "')?.getAttribute('aria-label') || ''")
-            offer = ".update-modal:has-text('newer version')"
-            opened = has(page, offer, 1000)
-            if not opened:
-                page.evaluate("document.querySelector('" + app_btn + "')?.click()")
-                opened = has(page, offer, 15000)
-                if opened:
-                    # Leave it the way a reader would: Dismiss/Esc, not Install
-                    # (there is no real APK to install in this harness).
-                    page.evaluate("document.querySelectorAll('.update-modal__actions button,"
-                                  " .update-modal__link').forEach(b => { if (!/Install/i"
-                                  ".test(b.textContent)) b.click() })")
-                    time.sleep(1)
-            shot("E18_update_offered")
-            edge("E18", bool(offered) and bool(opened),
-                 "dot=" + str(bool(offered)) + " name=" + repr(named)
-                 + " offer=" + str(bool(opened)))
+            apk_offer.check(page, dot, has, shot, edge)
             page.close()
             (APKDIR / "build.json").write_text(json.dumps(dict(rec, web_build="f" * 16,
                                                                signer="f" * 16)))
@@ -732,10 +711,10 @@ def main() -> int:
                     label = (n.get("text") or n.get("content-desc") or "").strip()
                     if label and any((label.lower() == x.lower()) if exact else (x.lower() in label.lower())
                                      for x in needles):
-                        cx, cy = center(n)
-                        if not (area[0] < cx < area[2] and area[1] < cy < area[3]):   # not tappable here
+                        point = tap_point(n, area, root if web else None)
+                        if point is None:
                             continue
-                        adb("shell", "input", "tap", str(cx), str(cy))
+                        adb("shell", "input", "tap", str(point[0]), str(point[1]))
                         return label
                 return None
 

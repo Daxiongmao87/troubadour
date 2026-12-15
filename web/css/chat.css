@@ -395,3 +395,11 @@ details.b__attach__text summary a.b__attach__dlbtn { margin-left: var(--s2); }
   color: var(--text); font-size: var(--fs-md); }
 .setup-banner .icon { color: var(--primary); }
 .setup-banner span { flex: 1 1 240px; }
+
+.recording:not([hidden]) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2);
+  padding: var(--s2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums;
+}
+.recording canvas, .recording audio { width: 100%; min-width: 0; }
+.recording__status { color: var(--muted); }
+.composer__ta { min-width: 0; }

@@ -94,6 +94,13 @@ jobs:
           f="$RUNNER_TEMP/run-fast/results.json"
           [ -f "$f" ] || exit 0
           { echo 'results<<RESULTS_EOF'; python -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' "$f"; echo RESULTS_EOF; } >> "$GITHUB_OUTPUT"
+      - name: Publish suite evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-fast-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/run-fast/evidence.json
+          if-no-files-found: error
       - name: Keep the logs when something failed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -155,6 +162,13 @@ jobs:
           f="$RUNNER_TEMP/run-browser/results.json"
           [ -f "$f" ] || exit 0
           { echo 'results<<RESULTS_EOF'; python -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' "$f"; echo RESULTS_EOF; } >> "$GITHUB_OUTPUT"
+      - name: Publish suite evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-browser-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/run-browser/evidence.json
+          if-no-files-found: error
       - name: Keep the logs when something failed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -162,6 +176,14 @@ jobs:
           name: logs-browser
           path: ${{ runner.temp }}/run-browser/logs
           retention-days: 7
+      - name: Keep the unread and read sidebar screenshots for review (#146)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reply-badges
+          path: shots/reply-cursor/*.png
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Keep the update UI screenshots for review (#43)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -235,12 +257,11 @@ jobs:
         run: |
           baseline=base/.github/ci-baseline.json
           if [ ! -f "$baseline" ]; then
-            # Only the pull request that adds the file meets this: its base has none yet.
-            echo "::warning::the base branch has no .github/ci-baseline.json yet; using this pull request's copy"
-            baseline=.github/ci-baseline.json
+            echo "::error::Missing base branch .github/ci-baseline.json. Cannot compare failures."
+            exit 2
           fi
           [ -z "$FAST" ] || printf '%s' "$FAST" > "$RUNNER_TEMP/fast.json"
           [ -z "$BROWSER" ] || printf '%s' "$BROWSER" > "$RUNNER_TEMP/browser.json"
-          python scripts/ci_gate.py "$baseline" \
+          python scripts/ci_gate.py "$baseline" --sha "$GITHUB_SHA" \
             --fast "$RUNNER_TEMP/fast.json" --browser "$RUNNER_TEMP/browser.json" \
             --bandit "$RUNNER_TEMP/bandit.json"

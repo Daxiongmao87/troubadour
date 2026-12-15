@@ -186,13 +186,22 @@ a { color: var(--primary); }
 
 [hidden] { display: none !important; }
 
-/* the brand tile: a rounded gradient square holding a note glyph */
+/* the brand tile: a rounded gradient square holding the feathered cap */
 .brand { display: flex; align-items: center; gap: var(--s2h); }
 .brand__mark {
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: var(--radius-sm); color: var(--on-fill); flex: 0 0 auto;
   background: var(--brand-gradient);
   box-shadow: var(--shadow-brand);
+}
+.brand__mark::before {
+  content: ""; width: 82%; height: 82%; background-color: currentColor;
+  -webkit-mask: url("../mark.svg") center / contain no-repeat;
+  mask: url("../mark.svg") center / contain no-repeat;
+}
+@media (forced-colors: active) {
+  .brand__mark { background: Canvas; color: CanvasText; }
+  .brand__mark::before { forced-color-adjust: none; background-color: CanvasText; }
 }
 .brand__name { font-weight: 700; font-size: var(--fs-lg); letter-spacing: -0.02em; }
 .wordmark { font-weight: 800; font-style: italic; font-size: var(--fs-xl); line-height: 1;

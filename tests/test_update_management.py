@@ -827,7 +827,7 @@ def test_live_api_and_ui() -> None:
                 check("native modal matches approved title/copy/actions",
                       "App update available" in modal_txt
                       and "A newer version is available from your server." in modal_txt
-                      and "Install" in modal_txt and "Close" in modal_txt, modal_txt)
+                      and "Install update" in modal_txt and "Close" in modal_txt, modal_txt)
                 p3.screenshot(path=str(SHOTS / "04-portrait-phone-native-modal-light.png"))
                 p3.locator(".update-modal button:has-text('Close')").click()
                 p3.wait_for_timeout(200)
@@ -872,8 +872,10 @@ def test_live_api_and_ui() -> None:
 
                 p3.evaluate("() => window.__troubadourAppUpdateState({status:'signature_mismatch', message:'APK signing certificate does not match.', percent:-1, retryable:true})")
                 p3.wait_for_timeout(150)
-                check("signature mismatch shows error feedback and retains badge",
-                      "signing certificate" in p3.locator(".update-modal__status-text").inner_text()
+                check("signature mismatch cannot retry and retains badge",
+                      p3.locator(".update-modal .btn--primary").is_disabled()
+                      and "Retry install" not in p3.locator(".update-modal").inner_text()
+                      and "signing certificate" in p3.locator(".update-modal__status-text").inner_text()
                       and p3.locator('.header__update-btn[data-update-kind="app"]').is_visible())
 
                 p3.evaluate("() => window.__troubadourAppUpdateState({status:'cancelled', message:'Installation was cancelled.', percent:-1, retryable:true})")
@@ -897,8 +899,6 @@ def test_live_api_and_ui() -> None:
                 check("native Android foreign signer: NO app update glyph",
                       not p5.locator('.header__update-btn[data-update-kind="app"]').is_visible())
                 c5.close()
-
-
 
                 # 6. Landscape Phone (667x375, max-height <= 520px, dark mode) + owner + native behind
                 c6, p6 = open_ctx(browser, cookie=owner_cookie, ua=native_ua_behind,

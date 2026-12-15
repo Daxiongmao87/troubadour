@@ -444,9 +444,10 @@ async function drawSettings(root) {
     document.createTextNode(' Your chat comes first'));
   pri.appendChild(ufw);
   pri.appendChild(el('div', 'field__hint',
-    'While you are in the middle of a turn, background work that uses the same '
-    + 'model waits for its next request and carries on when you are done. A '
-    + 'request already running is never cut off.'));
+    'With a request limit, background work can use spare slots. When all slots '
+    + 'are busy, your chat goes first and can interrupt a worker. Waiting workers '
+    + 'resume in order. With no limit, background requests on the same endpoint '
+    + 'wait until you finish chatting.'));
   const mkNum = (label, val, hint) => {
     const f = el('div', 'field');
     const id = 'set-' + (++n);
@@ -613,7 +614,9 @@ async function drawSettings(root) {
       if (c.failures > 0) {
         mainEl.appendChild(el('div', 'cron-failing', !c.active
           ? `Turned off after ${c.failures} failures in a row (last: ${c.last_status}). Fix the cause, then turn it back on.`
-          : `Failing: ${c.failures} in a row (last: ${c.last_status}). Retrying less often.`));
+          : c.recovery === 'recovery' ? 'Schedule paused for background recovery.'
+          : c.recovery === 'retry' ? 'The last run failed. A quiet retry is pending.'
+          : `Failing: ${c.failures} in a row (last: ${c.last_status}).`));
       }
       const toggle = el('input'); toggle.type = 'checkbox';
       toggle.setAttribute('aria-label', `Run this task: ${c.prompt}`.slice(0, 120));

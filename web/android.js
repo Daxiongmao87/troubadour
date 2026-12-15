@@ -138,7 +138,7 @@ window.addEventListener('hashchange', () => {
 });
 
 async function appInfo() {
-  try { return await api('/api/android'); } catch (e) { return null; }
+  try { return await apkOffer(); } catch (e) { return null; }
 }
 
 /* Inside the app: can the server's APK install over this one? Compares actual
@@ -197,6 +197,9 @@ function androidSettingsGroup() {
       body.appendChild(el('p', null,
         `This server offers version ${info.version}`
         + `${when ? `, built ${when}` : ''}${mb ? `, ${mb}` : ''}.`));
+      const fit = apkFit(info);
+      if (fit.note) body.appendChild(el('p', 'field__hint', fit.note));
+      if (fit.blocked) return;
       const up = updateState(info);
       if (inApp) {
         body.appendChild(el('p', 'field__hint', {

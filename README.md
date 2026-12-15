@@ -27,7 +27,8 @@ network except the calls you configure.
   is exposed to the network), and you can switch sessions or click *Take
   control* at any time.
 - **Managed projects with work cycles and dynamic validation.** Long-running
-  projects support persisted dependency-aware TODO cycles (`project.cycle`,
+  projects reject stale reports and decisions, preserving evidence. They
+  support persisted dependency-aware TODO cycles (`project.cycle`,
   `project.todo_report`) with dynamic evidence-based validation (`local`,
   `holistic`, `scope`, `security`, `journey_map`, custom categories, and
   justified N/A), per-TODO manager review/remediation, a separate integrated
@@ -43,16 +44,28 @@ network except the calls you configure.
   interactive declarative chat cards (forms, inputs, selects, choices,
   checkboxes, buttons, charts, tables, and saved templates with server-validated
   submission and replay preservation), image attachments (downscaled before they
-  reach the model), and replay-exact resume after a reload or a dropped
+  reach the model and available to reopen later in the same chat), and replay-exact resume after a reload or a dropped
   connection.
+- **Audio attachments.** In a secure browser, tap the microphone, choose
+  Voice or General audio, then Start recording. Stop to listen, delete or
+  re-record. Send with or without typed instructions. The paperclip accepts
+  MP3, WAV, Ogg, WebM and MP4. Recordings and selected audio stay in the
+  current composer until Send. Leaving the chat or reloading discards them.
+  If an upload fails, keep this view open and retry Send when connected.
+  Other files still upload on selection. Recording requires microphone
+  permission and browser support. Audio is sent as a file without automatic
+  transcription.
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`).** Connect
   your own Windows, macOS, and Linux machines from **Settings → Nodes** without
   SSH, inbound ports, or VPN configuration. Instance-branded packages carry
-  only the server endpoint (zero credentials), pair once through your browser
-  (`/#enroll=<code>`), store a revocable device token in OS credential storage,
+  the server endpoint and optional public key for
+  [signed Python node updates](docs/node-updates.md). They contain no
+  device credentials. Nodes pair once through the browser (`/#enroll=<code>`),
+  store a revocable device token in OS credential storage,
   support optional `systemd`/`launchd`/Windows startup services, and expose
   least-privilege, audited capabilities (`env.list`, `node.exec`) with
-  exclusive desktop leases and immediate local interruption.
+  exclusive desktop leases and immediate local interruption. Each active
+  device card shows its last reported version and manual update instructions.
 - **Built-in offline Troubadour documentation skill (`troubadour-docs`).**
   Shipped automatically with every installation and available offline without
   user setup: indexes the canonical docs on disk with targeted section lookup
@@ -87,6 +100,22 @@ network except the calls you configure.
 - **No build step.** The front end is vanilla HTML, CSS and JavaScript served
   from `web/`.
 
+### Working with recorded attachments
+
+The agent receives the typed instructions and a reference to each audio
+file in its sandbox. Its built-in `troubadour-audio` skill covers speech,
+translation, music identification and sound analysis. You can read the
+guidance in Settings. A recording alone does not establish that speech or
+music recognition is installed. The model receives file metadata, including
+the filename. The attachment reference does not send audio bytes to the
+model or authorize uploading a clip to another service.
+
+Ask the agent to check the recording's tracks. The read-only `audio.inspect`
+tool reports codec, sample rate, channel count and duration when available.
+It uses FFprobe inside your sandbox. Older sandbox images may lack FFprobe.
+Streaming inputs can omit duration. The probe cannot identify a song or
+transcribe words.
+
 ## How it fits together
 
 ```
@@ -108,6 +137,23 @@ sends tool calls into the container. See [docs/architecture.md](docs/architectur
   llama.cpp or vLLM, or a hosted API).
 - For the browser tests only: Playwright with Chromium.
 
+### Check the host before setup
+
+From the checkout, run `python3 scripts/doctor.py` as the intended server
+account. Use `--port` to check a different IPv4 loopback port or `--json` for
+automation. The command reports OS, architecture, host resources, free space
+in the current directory, the systemd boot marker, KVM device access and
+[Docker client and server versions](https://docs.docker.com/reference/cli/docker/version/).
+It uses the account's current Docker context. Check that the context points
+to the intended host. Access to a privileged Docker daemon is privileged.
+
+Exit 1 flags a prerequisite problem or port conflict. Check for an existing
+instance before choosing another port. Exit 2 indicates invalid arguments.
+The command does not load the app's environment file, install packages,
+start services or change the selected port. A successful check says nothing
+about model access, sandbox startup or desktop streaming. KVM is informational
+for the current Docker setup. No platform certification is implied.
+
 ## Quick start
 
 ```sh
@@ -115,12 +161,32 @@ git clone https://github.com/Daxiongmao87/troubadour.git && cd troubadour
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 ./scripts/build_sandbox_image.sh      # builds troubadour-sandbox:latest (a few minutes)
-scripts/run.sh                        # serves http://0.0.0.0:8123
+# For an empty database, choose a setup code lifetime in seconds.
+read -r -p 'Setup code lifetime in seconds? ' SETUP_SECONDS
+python -m server.setup_owner --valid-seconds "$SETUP_SECONDS"
+TROUBADOUR_BIND=127.0.0.1 scripts/run.sh
 ```
 
-Open `http://<host>:8123/`, create an account, open **Settings**, enter your
-endpoint's base URL (for example `http://localhost:8080/v1`), key and model,
-and say hello. The first message starts your sandbox.
+Enter a positive number at the lifetime prompt. Run the code command
+privately before the first server start. Use the same directory, environment
+and database for both commands. The code closes ordinary registration and
+allows one owner to claim the empty server. The installer and the owner can
+be the same person. Give the owner the code privately, separate from the URL.
+Reissue it on the host before the claim if it expires. Existing servers with
+accounts should skip the code command and sign in as usual.
+
+Open `http://127.0.0.1:8123/` on the same host. For another device, configure
+HTTPS first. Enter the code, email and password. Supply the OpenAI-compatible
+API base URL, optional key and model ID. Use **Find available models** or
+enter the ID manually. **Test and connect** requests a structured tool call
+without executing it. Context size and vision support are reported only when
+discovered. If a local provider is blocked, the operator must explicitly
+allow its hostname in `TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS` on the server.
+Localhost means the server itself. Finish or skip personalization. If a memory write
+fails, retry with the same values. Completed entries are kept and setup
+stays open until the remaining entry saves. Sign in
+again to resume interrupted setup without another code. The owner can enable
+invitations in Settings after setup.
 
 The server reads its configuration from **environment variables**, and fills
 any that are unset from a `.env` file in the directory it starts in
@@ -234,6 +300,11 @@ tests/       unit, end-to-end, pixel and journey suites
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and
 [CHANGELOG.md](CHANGELOG.md) for what changed.
+
+### Extension development
+
+The [Python package SDK](docs/extension-sdk.md) can validate and stage
+extension source. Execution and activation are unavailable.
 
 ## License
 

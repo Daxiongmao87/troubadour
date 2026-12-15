@@ -72,11 +72,16 @@ session, and **Never show again**, resettable in **Settings → Android app**).
 **Re-run the script after updating Troubadour** (or let the server updater
 rebuild it automatically); installed apps compare actual APK metadata and
 signing-key compatibility and surface a conditional navbar update indicator.
-Tapping **Install** downloads the APK into app-private cache storage, verifies
+Tapping **Install update** downloads the APK into app-private cache storage, verifies
 its SHA-256, package ID, version code, and full signing certificate, guides the
 user through Android's "Install unknown apps" permission screen with automatic
 resume when needed, and opens Android's native `PackageInstaller` confirmation
 dialog directly without a manual Downloads/file-manager step.
+
+Older clients without the installer show **Download APK**. Open the file in
+Downloads and confirm the update in Android. If the WebView does not start
+the download, open the same server in your browser and use Settings →
+Android app. The update badge stays until the installed build is current.
 
 The first build downloads about 1 GB of toolchain and takes several minutes;
 later builds take a minute or two. Gradle's cache lives in
