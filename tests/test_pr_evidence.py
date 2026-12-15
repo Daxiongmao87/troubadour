@@ -48,6 +48,9 @@ check("missing reason", block(dict(valid, issues={}, maintenance="N/A")), 1, "ch
 check("feature cannot bypass", block(dict(valid, issues={}, maintenance="skip the issue")), 1,
       "feat: new screen")
 check("no workflow commands in errors", block(dict(valid, test_output=None, **{"::error::": 1})) + links, 1)
+check("punctuated placeholders rejected", block(dict(valid, red_before_green="N/A.")) + links, 1)
+check("TBD punctuation rejected", block(dict(valid, red_before_green="TBD.")) + links, 1)
+check("todo punctuation rejected", block(dict(valid, test_output="todo.")) + links, 1)
 for key in valid.keys() - {"maintenance", "issues"}:
     check("missing " + key, block({k: v for k, v in valid.items() if k != key}) + links, 1)
 rules = json.loads((root / ".github/rulesets/main.json").read_text())["rules"]

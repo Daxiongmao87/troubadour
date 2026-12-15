@@ -122,7 +122,9 @@ dependencies, migration or rollback, known limitations and any new limits.
 Use **none** for absent dependencies or limits. Explain inapplicable checks
 with **N/A** followed by a reason. Keep credentials and private data out.
 The structural check cannot prove the issues exist, that evidence is true,
-or that approvals are current. Review these against the current head.
+or that approvals are current. Review these against the current head. Because
+the job runs the PR's own checker, a change to `scripts/check_pr_evidence.py`
+or the workflow is itself a review item.
 
 Reproduce locally from a saved Markdown body:
 

@@ -25,9 +25,9 @@ def unique(pairs):
 def answered(value):
     if not isinstance(value, str):
         return False
-    value = value.strip().casefold()
-    return bool(value.strip(". -:")) and value not in {
-        "null", "tbd", "todo", "n/a", "na", "n/a:", "not applicable", "..."
+    core = value.strip().casefold().strip(". -:")
+    return bool(core) and core not in {
+        "null", "tbd", "todo", "n/a", "na", "not applicable", "..."
     }
 
 
