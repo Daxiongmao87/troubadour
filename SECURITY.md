@@ -177,3 +177,14 @@ A daemon outage can prevent confirmation of container removal. A server
 crash loses its in-memory worker list. Review remaining containers before
 resuming after a crash. Suspension cannot undo a committed external effect.
 There is no public execution endpoint or privileged capability broker.
+
+## Release publishing
+
+The release workflow is the only CI path with write grants. Its read-only `gate`
+job checks CI and Security evidence for the exact tagged commit, while the
+`github-release` job alone holds `contents: write`, `id-token: write`,
+`attestations: write` and `packages: write`. It signs the checksum manifest,
+pushes the tested Linux amd64 desktop image to GHCR, and publishes only after
+the downloaded manifest and registry digest verify against the gated commit.
+Pull request dry runs hold `contents: read` only and skip registry access and
+signing.
