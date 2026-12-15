@@ -1,5 +1,4 @@
 # Changelog
-
 All notable changes to Troubadour. The project follows [Semantic Versioning](https://semver.org/);
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
@@ -8,7 +7,6 @@ fix bumps the patch.
 - **Speech recognition (#160).** Compare local CPU transcribers on the same
   recordings with one and two workers. Documentation only. No version bump.
 ### Extension development
-
 - **Package SDK (#170).** Validate text packages and keep immutable versions
   per account. No execution or activation. Minor.
 - **Isolated extension tests (#169, #170).** Verify approved account tools
@@ -92,7 +90,7 @@ fix bumps the patch.
   provenance bundle for the checksum manifest and verifies the downloaded
   draft against the gated commit before publication. CI only. No version bump.
 - **Update a node from Settings (#138).** Review the signed release, update
-  an idle device and check its reported version after it reconnects.
+  an idle device and check its reported version after it reconnects. Minor.
 - **CI/CD and Review-O-Tron infrastructure audit (#180).** Dated snapshot of
   workflows, branch protection, local hooks and Review-O-Tron integration
   points with remaining gaps and tracked issues. Documentation only. No
@@ -323,7 +321,6 @@ fix bumps the patch.
   Docker access and the intended loopback port before starting the server.
   Minor.
 ### Inline cards
-
 - **OpenUI framing (#175).** Report provisional closures on live text
   frames while preserving the original reply. Minor.
 ### Fixed
@@ -594,7 +591,6 @@ fix bumps the patch.
   pre-commit hook (`scripts/pre-commit.sh`, installed via
   `scripts/install-hooks.sh`) that runs file-size, JS syntax, secret-scan,
   and Playwright user-journey gates before each commit.
-
 ### Security
 - Added account roles (`owner` / `member`) and invite-only registration modes
   (`open`, `invite-owner`, `invite-user`, `closed`) manageable via
@@ -630,7 +626,6 @@ fix bumps the patch.
 - Dependencies: Pillow 10.2.0 (65 known advisories) is now 13.0.0. Defaults no
   longer point at a developer's disk: the sandbox root is `./data/sandboxes`.
 - New `SECURITY.md` with the threat model, known limits and a hardening checklist.
-
 ### Added
 - Minor (#34, #36, #37, #39): Shell, chat activity, and Feed UX polish:
   - Replaced the verbose collapsed agent activity pill with a fixed-height
@@ -817,7 +812,6 @@ fix bumps the patch.
   connection wait in an outbox, survive a reload and are sent by themselves,
   once. Signing out leaves none of the account's data on the device. `/#feed`
   style links open a tab.
-
 ### Fixed
 - Patch (#60): Make the attachment browser suite verify that the requested
   agent turn attaches its file, even when an earlier reply is still in flight.
@@ -851,7 +845,6 @@ fix bumps the patch.
 - Chat scroll position survives a tab round trip and chat switches.
 - Dormant accounts no longer start sandboxes at boot; sessions expire after
   seven days; error responses are always JSON and never leak paths or SQL.
-
 ### Changed
 - Minor (#18): Live replies use typed blocks. Reasoning opens in the same
   disclosure used for saved replies, reconnecting shows a snapshot of the
@@ -987,7 +980,6 @@ fix bumps the patch.
   runs the real front end under the policy.
 
 ## [0.1.0] - 2026-11-19
-
 First release. Accounts and sessions; one persistent Docker desktop per account,
 streamed live with take-over; an agent loop with shell, filesystem and desktop
 tools behind approval cards; streaming chat with queueing, stop and markdown;
