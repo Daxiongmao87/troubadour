@@ -451,7 +451,8 @@ try:
     # 16384 the fit ladder now eats instructions and then drops the
     # tool definitions mid-turn as prompt/schemas grew, ending the
     # turn at 58 rounds -- a context-fit degradation, not the stint
-    # cap this check pins (#444).
+    # cap this check pins (#444; the 16k behaviour is tracked in
+    # #453).
     store.settings_put(uid, {"context_window": 24000})
     p = new_project()
     s = run_script([("big",)] * 80 + [("ok", "finished. [project: continue]")])
@@ -471,11 +472,12 @@ try:
     check("a long turn ending in continue keeps the project running, not handed back",
           row["status"] == "running" and row["review_reason"] is None,
           f"{row['status']} {row['review_reason']}")
-    store.settings_put(uid, {"context_window": 16384})
 except Exception as exc:  # noqa: BLE001
     for n in ("one worker turn runs 60+ tool rounds; no output budget cuts it off",
               "a long turn ending in continue keeps the project running, not handed back"):
         check(n, False, repr(exc))
+finally:
+    store.settings_put(uid, {"context_window": 16384})
 
 try:
     p = new_project()
