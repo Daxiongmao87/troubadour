@@ -278,6 +278,10 @@ fix bumps the patch.
   frames while preserving the original reply. Minor.
 
 ### Fixed
+- The main ruleset now requires one approving review and a code-owner review
+  (#202, #372), so a release known-failures entry cannot reach main on
+  convention alone. `scripts/protect_main.sh` applies the spec as written.
+  Patch.
 - CI stops when the base branch failure list is missing. A pull request can no longer
   supply its own list in that case (#141).
 - **The timeout you pass to a remote node is the timeout you get (`#296`):**
