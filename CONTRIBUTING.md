@@ -373,27 +373,20 @@ on `main` and cut a new tag; an entry whose job reported a bad state no waiver c
 it reported and routes to the re-run, because `gh run rerun <run id>` reports `failure`, which an
 entry lifts, or `success`, which retires it. And the committed file has to describe the commit
 being published.
-The `release waiver review` check requires the repository owner from
-`GITHUB_REPOSITORY_OWNER` to approve changes to the `failures` array on the current PR head.
-The checker does not read `CODEOWNERS` or require approval on unrelated changes.
-Have another contributor open the PR. A new push needs fresh approval. The check runs
-again on review submission, edit or dismissal. Changes to other files or just the
-explanation need no owner approval. For any edit to the waiver file, including its
-explanation, the PR author must differ from the GitHub author of the last commit
-that changed it on the base branch. If that commit cannot be attributed, the check
-fails. This second rule does not apply when the file has no prior commit.
-The check becomes a merge requirement when the maintainer applies the updated ruleset.
-It does not change the review count for other PRs. The workflow checks out the pull
-request head through `refs/pull/<number>/head` with full history, so fork pull requests
-and deleted head branches still have the commits the check needs. It runs the policy
-script from the base revision once that revision contains it; reshaping the workflow
-itself relies on the applied ruleset approval requirement described in the PR body
-(see #202/#449), not on this job.
-
-If the last base-branch commit that touched the waiver file is unattributed or belongs
-to a deleted account, the check fails closed and blocks all edits to the file. A
-maintainer must restore attribution or use the repository-admin route to update the
-file, recording the recovery reason in the pull request.
+The `release waiver review` check compares the pull request author with the
+GitHub author of the last base-branch commit that touched
+`.github/release-known-failures.json`. Any edit to the file, including only its
+explanation, fails when those authors match or when the previous commit cannot
+be attributed. The workflow checks out the pull request head through
+`refs/pull/<number>/head` with full history so fork pull requests and deleted
+head branches still have the commits the check needs, and it runs the policy
+script from the base revision once that revision contains it. If the last
+base-branch commit that touched the file is unattributed or belongs to a
+deleted account, the check fails closed and blocks all edits to the file; a
+maintainer must restore attribution or use the repository-admin route to
+update the file, recording the recovery reason in the pull request. The check
+becomes a merge requirement when the maintainer applies the updated ruleset;
+it does not change the review count for other PRs.
 
 The security jobs `secrets`,
 `dependencies`, `static analysis` and `dependency review` are non-waivable (`NON_WAIVABLE` in

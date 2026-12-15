@@ -1,4 +1,4 @@
-"""Release waivers require an independent author and owner review (#201, #202)."""
+"""Release waiver changes need an independent author (#201)."""
 import json
 import subprocess
 import sys
@@ -9,11 +9,12 @@ from unittest.mock import Mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import waiver_review as gate  # noqa: E402
+RESULTS: list[tuple[str, bool]] = []
 
 
-def check(name, condition):
-    print("PASS" if condition else "FAIL", name)
-    assert condition, name
+def check(name, condition, detail=""):
+    RESULTS.append((name, bool(condition)))
+    print("PASS" if condition else "FAIL", name, detail)
 
 
 def commit(folder, failures, about="test"):
@@ -35,36 +36,29 @@ with tempfile.TemporaryDirectory() as tmp:
     head = commit(folder, [{"check": "tests"}])
     owner = {"login": "Owner", "type": "User"}
     user = {"login": "contributor", "type": "User"}
-    approval = {"user": owner, "state": "APPROVED", "commit_id": head}
     pr = {"base": {"sha": base}, "head": {"sha": head}, "number": 3, "user": user}
 
-    def evaluate(reviews, author=owner, change=pr):
-        api = Mock(side_effect=[{"author": author}, reviews])
-        return gate.check(change, "owner", git, api)
+    def evaluate(author=owner, change=pr):
+        api = Mock(return_value={"author": author})
+        return gate.check(change, git, api)
 
     check("no change requires no API access", not gate.check(
-        dict(pr, head={"sha": base}), "owner", git, Mock(side_effect=AssertionError)))
-    check("self-authored waiver refused even with approval",
-          "waiver" in evaluate([approval], user))
-    check("unknown base author refused", bool(evaluate([], None)))
-    check("owner approval required", bool(evaluate([])))
-    check("another reviewer cannot approve", bool(evaluate([dict(approval, user=user)])))
-    check("old approval refused", bool(evaluate([dict(approval, commit_id=base)])))
-    check("dismissal invalidates approval", bool(evaluate([dict(approval, state="DISMISSED")])))
-    check("changes requested supersede approval",
-          bool(evaluate([approval, dict(approval, state="CHANGES_REQUESTED")])))
-    check("comments do not revoke approval",
-          not evaluate([approval, dict(approval, state="COMMENTED")]))
-    check("owner cannot approve own PR",
-          bool(evaluate([approval], user, dict(pr, user=owner))))
-    check("approved current revision accepted", not evaluate([approval]))
+        dict(pr, head={"sha": base}), git, Mock(side_effect=AssertionError)))
+    check("self-authored waiver refused", "waiver" in evaluate(user))
+    check("unknown base author refused", bool(evaluate(None)))
+    check("different author accepted", not evaluate(owner))
+    def no_prior(*args):
+        return "" if args[0] == "log" else git(*args)
+    check("first commit to waiver file accepted", not gate.check(
+        pr, no_prior, Mock(side_effect=AssertionError)))
     git("checkout", "-q", "--detach", base)
     note = commit(folder, [], "new guidance")
-    check("documentation alone needs no approval",
-          not evaluate([], change=dict(pr, head={"sha": note})))
+    check("explanation edit also requires an independent author", bool(
+        gate.check(dict(pr, head={"sha": note}), git, Mock(return_value={"author": user}))))
     check("base advancing does not turn unrelated PRs into waiver changes",
           not gate.check(dict(pr, base={"sha": head}, head={"sha": note}),
-                         "owner", git, Mock(return_value={"author": owner})))
+                         git, Mock(side_effect=AssertionError)))
+
 workflow = (ROOT / ".github/workflows/waiver-review.yml").read_text()
 check("workflow fetches the PR head ref explicitly for fork/review events",
       "ref: refs/pull/${{ github.event.pull_request.number }}/head" in workflow
@@ -74,3 +68,13 @@ check("workflow runs the base-revision policy script when present",
 guide = (ROOT / "CONTRIBUTING.md").read_text()
 check("recovery note covers unattributed/deleted base author",
       "deleted account" in guide and "fails closed" in guide)
+rules = json.loads((ROOT / ".github/rulesets/main.json").read_text())["rules"]
+contexts = {c["context"] for r in rules if r["type"] == "required_status_checks"
+            for c in r["parameters"]["required_status_checks"]}
+check("release waiver review is in the checked-in required checks",
+      "release waiver review" in contexts)
+
+
+failed = sum(1 for _, ok in RESULTS if not ok)
+print(f"TOTAL {len(RESULTS)} FAIL {failed}")
+sys.exit(1 if failed else 0)

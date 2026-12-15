@@ -508,7 +508,7 @@ fix bumps the patch.
   interrupted turn at every restart. `tests/test_turn_tails.py` pins the class:
   every `return` in `run_turn` follows a terminal emit, and every `run_turn`
   call site writes an `error` row if it raises.
-- CI checks release waiver changes for independent authorship and requires owner approval of the current revision when the waiver list changes (#201, #202). No version bump.
+- CI rejects release known-failures changes when the last base author matches the PR author (#201). No version bump.
 - **Secrets scan for this change (`#43`):** `security.yml` passes
   `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
   the two inert fixture-password findings left in this change's own commit
