@@ -24,6 +24,10 @@ fix bumps the patch.
   into an injectable helper and unit-test its adb order, delayed readiness,
   and fail-closed abort. No version bump.
 
+- **Main CI green again (#444).** Feed routes split from `server/routes.py`
+  into `server/feed_routes.py` (the file-size rule), and the projects
+  suite's scripted model no longer lets fold summaries consume scripted
+  tool rounds. Patch.
 - Check all 900 worker connections directly and count remaining file handles
   after the last database lock is released. The previous mid-run file count
   depended on how many threads overlapped.
