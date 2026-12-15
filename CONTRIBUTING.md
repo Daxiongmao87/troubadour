@@ -166,29 +166,21 @@ own `if:` keeps it off a push is not expected, because a tag commit has none (Se
 comparison, not of the word, so `if: github.event_name != 'pull_request'` still counts as a job
 that runs on a push and stays expected. A job that was skipped or never reported refuses,
 naming the job and the run: a job that never reported is a blocker of the commit - start the run
-or re-run it - while a job GitHub reported `skipped` never ran at all, whether a `needs` of its
-failed or an `if:` keeps it off a push, so no re-run and no known-failures entry can lift it and
-the only fix is on `main` before the next tag. A workflow file the lookup cannot resolve - missing, or named with quotes
+or re-run it. On a failed run, a skipped job may depend on a failed
+prerequisite. Fix that failure first. On a successful run, investigate
+the push conditions on the skipped job and fix the workflow on main.
+A workflow file the lookup cannot resolve - missing, or named with quotes
 the API does not echo - refuses the run it was asked about rather than passing it over: the check
 is the one place an unreadable input used to become a note nobody had to act on. The expectation
 comes from the workflow file itself, so there is no second list to drift from the workflows it
 describes.
 
-That list is deliberately **not** read from `.github/rulesets/main.json`, and the two are meant to
-stay different - but not because the ruleset is pull-request-only. Eight of the ten contexts the
-ruleset requires (`lint`, `docs`, `CI no new failures` from ci.yml, `Analyze (python)` and
-`Analyze (javascript-typescript)` from codeql.yml, `Android emulator journey (J13)` from
-android.yml, and `secrets` and `dependencies` from security.yml) also run on `push: branches:
-[main]`. The reason is what a required context is: a *job* status. The ruleset's set mixes
-pull-request-only contexts - `conventional title` (`.github/workflows/pr-title.yml` triggers on
-`pull_request` alone) and `dependency review` - that a tag commit can never satisfy, with
-push-reported ones, and `.github/rulesets/main.json` has no way to express "only when there is no
-pull request", so requiring the ruleset of a tag would hold every release forever on the two
-contexts a tag cannot report. What a tag can be judged by is what runs when the commit lands on
-`main`, and that is the whole workflow conclusion of `CI` and `Security` (both trigger on `push`
-to `main`, and GitHub creates the run 3-4 seconds after the push). The ruleset gates the merge;
-these two workflows gate the publish; each workflow runs on `push` to `main` with the same code
-the pull request ran. Changing one list is a decision about the other: a new workflow that must be
+The release gate checks the full `CI` and `Security` workflow conclusions
+on the tagged commit. This is the scope of #76. Merge rules also require
+CodeQL analysis and the Android emulator journey. Both report on pushes
+to main, but their conclusions do not block publication. Pull-request-only
+checks such as conventional titles and dependency review have no push result.
+Changing one list is a decision about the other: a new workflow that must be
 green before a release goes into `REQUIRED_WORKFLOWS` in `.github/workflows/release.yml`, and the
 release dry run then refuses a name no workflow in `.github/workflows` defines - and one that
 more than one workflow file claims at once, because the gate identifies a required workflow by
@@ -204,7 +196,7 @@ and the flag and environment variable that move the bound - so a release job tha
 progress instead of looking hung, and both refuse with the bound that fired named in the message
 and in the job summary. A defect of the gate's own inputs - a workflow file the lookup cannot
 resolve, a required name two files claim, a waiver that matches nothing, or an API read that
-answers `401`, `404` or `422` for the repository and commit the workflow itself named - refuses
+answers `401`, a bare `403`, `404` or `422` for the repository and commit the workflow itself named - refuses
 at once beside the unfinished rows rather than being waited out: it is a settled fact no re-read of the same
 commit changes, and holding a release job (a fast-tracked security patch included) for an hour
 on a refusal no re-run clears serves nobody. A row the gate stopped reading before it had an answer for - unfinished
@@ -218,11 +210,11 @@ rate-limit header and saying nothing about a rate limit - refuses at once, and e
 cause: a `401` and a bare `403` say to check the token, a `404` says the repository or commit is
 not there and a `422` says GitHub refused the request as malformed. A busy API is never reported
 to whoever is releasing as a token bug, and a typo'd `--repo` never sends them to audit one. The
-routing follows the cause: a `401`, `404` or `422` can only come from the gate's own inputs - the
-repository, the commit or the token the workflow gave the gate - so it refuses with the other
-gate defects and the tail says fix or revert the gate and cut a new tag, not re-run a run that
-never answered; a bare `403` may be a secondary rate limit, so it stays a blocker of the commit
-that the re-run route can clear.
+routing follows the cause. A bare `403` takes the same gate-defect route
+as `401`, `404` and `422`. Correct the inputs or credentials. A rate-limited
+response or a server error can clear on retry.
+If the whole run was cancelled or timed out, re-run it before deciding
+whether an entry has expired, even if one job already reported failure.
 The API root itself (`--api-base`, `$GITHUB_API_URL`) is checked before the runner's token is
 attached to it and again at every redirect: https only, or plain http to a loopback host.
 
@@ -254,6 +246,11 @@ version by the normal recipe above - bump `pyproject.toml`, rename *Unreleased* 
 changelog section onto the tag that can actually publish. The refused tag stays unpublished;
 nothing about the abandoned release needs undoing beyond that.
 
+Exit 2 means the gate could not judge the commit. Look for **bad input**
+under **Release gate input** for a configuration error, or **the gate failed**
+under **Release gate failure** for an internal error. Correct the named input
+or the gate itself before retrying. Neither result permits publication.
+
 Not every refusal is a refusal of reality. In the job summary, read the `- **blocked**` rows
 after `Refused:` - the rows above them can read `- ok`, `- accepted`, `- waived` or
 `- unfinished`, and those are not refusals - a row carrying `(not waited on ...)` was never read
@@ -265,9 +262,7 @@ entry that matches nothing because the check has gone green (the tag's own
 copy of the list still carries it, so re-running the job cannot remove it - remove the entry on
 `main` and cut a new tag; an entry whose job reported `timed_out`, `cancelled` or
 `action_required` is *not* this class - its row names the state and routes to the re-run), or a
-job reported `skipped` inside a run the gate judged (it never
-ran, whether a `needs` failed or an `if:` keeps it off a push, so re-running reproduces the
-identical skip) - is a gate defect, and the known-failures list cannot lift it, because it
+job reported `skipped` inside a successful run - is a gate defect, and the known-failures list cannot lift it, because it
 lifts only a reported `failure`. A rate limit or 5xx that outlasted `--wait-minutes` is *not* in
 this class: it is a blocker of the run, and re-running is the fix that transient answer needs. A re-run does not fix a gate defect
 either: a tag push runs the `release.yml` committed to the tag, so `gh run rerun` of the tag

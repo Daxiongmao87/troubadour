@@ -25,6 +25,12 @@ fix bumps the patch.
   installation when the active release is missing or corrupt, refuse
   updates for a paused node, and accept standard ZIP directory entries.
   Patch.
+- **Release gate follow-ups (#76).** A cancelled run is re-run before its
+  waiver is called stale, a skipped job on a failed run blocks instead of
+  being treated as a gate defect, publishing explicitly requires gate success
+  and reports its outcome, a moved tag directs to a new tag, CLI output keeps
+  UTF-8 and single audit/refusal lines, and the workflow catalog is read once
+  per invocation. CI only. Patch.
 - **Event intake hardening (#398).** Bound JSON nesting explicitly (100
   levels) instead of relying on the interpreter recursion threshold, and
   length-check capabilities before hashing. Patch.
