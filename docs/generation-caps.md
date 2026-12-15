@@ -127,6 +127,7 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 | `TROUBADOUR_FEED_REFRESH_S`, `TROUBADOUR_FEED_RETRY_S`, `TROUBADOUR_FEED_NOTIFY_BATCH_S` | 14400 / 1800 / 120 | cadence | When the Feed researches, retries a failed pass, and groups notifications. |
 | `TROUBADOUR_FEED_MAX_PAGE` | 500 | security | Bounds the rows one Feed or notification response can return. Feed uses `before`. Notifications use `next_since` and `after_id`. The reply suite retrieves 52 tied rows with the maximum set to 51. |
 | `TROUBADOUR_LOGIN_MAX_FAILURES`, `TROUBADOUR_LOGIN_WINDOW_S` | 8 / 600 | security | Credential-guessing throttle on one (client, email). |
+| `docs/spikes/openui/registry.mjs` | 100,000 source bytes, 48 non-root components, 24 delimiters, v1 field maxima | compatibility | Isolated prototype for untrusted model output. Mirrors `agentcore/cards.py` structural budgets and `web/cards.schema.json` field maxima. `registry.test.mjs` checks exact and over-boundary source, component, text, link and chart inputs against those sources. The 120-point plotting reduction is not an input limit. |
 | `TROUBADOUR_SESSION_TTL_S` | 604800 | security | Session cookie lifetime; a day signed users out mid-use. |
 | `TROUBADOUR_WATCH_TTL_S` | 0 | opt-in | A page watch the owner made lasts until retired. |
 | `scrolling_headlines_days` | blank | opt-in | #66 limits only ticker visibility to the selected rolling days. Values must round-trip as positive JavaScript safe integers (up to 2^53 − 1). No data is discarded. |

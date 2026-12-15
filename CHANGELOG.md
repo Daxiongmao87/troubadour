@@ -13,11 +13,16 @@ fix bumps the patch.
 
 - **Package SDK (#170).** Validate text packages and keep immutable versions
   per account. No execution or activation. Minor.
+- **Isolated extension tests (#169, #170).** Verify approved account tools
+  in a disposable worker with persistent suspension and cancellation.
+  No new chat tools. Minor.
 
 ### Agent skills
 - **Recorded attachments (#161).** Include a sandbox file reference on
   audio-only and mixed turns and provide built-in audio guidance.
-  Inspect posted audio tracks with FFprobe in the sandbox. Minor.
+  Inspect posted audio tracks with FFprobe in the sandbox. Transcribe
+  English speech locally with Moonshine Tiny in the updated sandbox image.
+  The configured model receives the transcript. Minor.
 
 ### Fixed
 - **Node update hardening (#401).** Cap and time out release downloads and
@@ -51,12 +56,6 @@ fix bumps the patch.
   after the last database lock is released. The previous mid-run file count
   depended on how many threads overlapped.
 
-### Agent skills
-- **Recorded attachments (#161).** Include a sandbox file reference on
-  audio-only and mixed turns and provide built-in audio guidance.
-  Inspect posted audio tracks with FFprobe in the sandbox. Minor.
-  Transcribe English speech locally with Moonshine Tiny in the updated
-  sandbox image. The configured model receives the transcript. Minor.
 
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
