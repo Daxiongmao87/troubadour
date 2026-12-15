@@ -25,6 +25,9 @@ fix bumps the patch.
   installation when the active release is missing or corrupt, refuse
   updates for a paused node, and accept standard ZIP directory entries.
   Patch.
+- **Event intake hardening (#398).** Bound JSON nesting explicitly (100
+  levels) instead of relying on the interpreter recursion threshold, and
+  length-check capabilities before hashing. Patch.
 
 ### Test maintenance
 
