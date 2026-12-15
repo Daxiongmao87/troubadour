@@ -395,6 +395,8 @@ fix bumps the patch.
   (`architecture.input_modalities` or `modality`, `supports_vision`,
   `capabilities`); a model listed as text only gets the "cannot see" prompt
   from its first request. Vision `on` and `off` are never changed by either.
+- Workers waiting for a busy model during a chat keep their place when a
+  request slot opens. New chat requests still go first (#143).
 - **A tool call written as plain text no longer ends the turn (`#21`):** the
   agent gets one resend that carries its own text and a note naming the
   mistake, and the note is stored as a kept engine row so later turns know the

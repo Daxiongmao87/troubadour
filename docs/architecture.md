@@ -283,10 +283,12 @@ guarantee that an external effect finished.
     the cycle ledger and computed 4-stage progress (`implemented`, `verified`,
     `manager_accepted`, `stakeholder_accepted`) to the Projects UI.
 - **The model is shared by priority.** Every request passes `agentcore/llm_gate.py`
-  (in `client.chat`): a turn the person started has the model first, background work on
-  the same endpoint pauses at its next request, and each endpoint can cap simultaneous
-  requests (Settings → Agent → *Sharing the model*). It is keyed by endpoint address, so
-  a different endpoint is never paused.
+  (in `client.chat`). With *Your chat comes first* enabled under Settings →
+  Agent → *Sharing the model*, background requests can use spare slots on
+  a limited endpoint. When full, chat requests take priority and can preempt
+  workers. Queued workers keep their arrival order. With no limit, background
+  requests on that endpoint pause through the chat turn and its grace period.
+  A different endpoint is unaffected.
 - **The nightly review** distils interests from recent chats, writes Feed posts
   and tidies memory.
 - **Idle automatic chat naming (`server/chat_titles.py`):** an asynchronous
