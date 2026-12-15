@@ -283,9 +283,11 @@ def chats_list(request: Request, include_internal: int = 0):
 
 
 @router.post("/chats/{chat_id}/read")
-def chat_mark_read(chat_id: int, request: Request):
+def chat_mark_read(chat_id: int, request: Request, through: int | None = None):
     user = user_from_request(request)
-    ts = store.chat_mark_read(user["id"], chat_id)
+    if through is not None and not 0 < through <= 2**63 - 1:
+        return _err(400, "expected a positive SQLite event sequence")
+    ts = store.chat_mark_read(user["id"], chat_id, through=through)
     if ts is None:
         return _err(404, "chat not found")
     return {"ok": True, "last_read_at": ts}
@@ -687,6 +689,8 @@ def cron_run(cron_id: int, request: Request):
     if row is None:
         return _err(404, "cron not found")
     chat_id = engine.fire_cron(user["id"], row, "manual")
+    if chat_id is None:
+        return _err(409, "A scheduled turn is running or the task changed. Refresh and try again.")
     return {"ok": True, "chat_id": chat_id}
 
 
@@ -732,13 +736,13 @@ def uploads_create(request: Request, file: UploadFile = File(...),
     server.uploads; rejections return 400 with a message safe to toast.
     """
     user = user_from_request(request)
+    if chat_id and not store.chat_get(user["id"], chat_id):
+        return _err(404, "chat not found")
     try:
-        meta = uploads.save_upload(user["id"], file.filename, file.file)
+        return uploads.save_attachment(store, user["id"], chat_id or None,
+                                       file.filename, file.file)
     except uploads.UploadError as exc:
         return _err(400, str(exc))
-    cid = chat_id if store.chat_get(user["id"], chat_id) else None
-    return store.attachment_add(user["id"], cid, meta["name"],
-                                meta["mime"], meta["size"], meta["path"])
 
 
 @router.get("/attachments/{attachment_id}/raw")

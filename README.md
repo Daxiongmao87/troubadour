@@ -27,7 +27,8 @@ network except the calls you configure.
   is exposed to the network), and you can switch sessions or click *Take
   control* at any time.
 - **Managed projects with work cycles and dynamic validation.** Long-running
-  projects support persisted dependency-aware TODO cycles (`project.cycle`,
+  projects reject stale reports and decisions, preserving evidence. They
+  support persisted dependency-aware TODO cycles (`project.cycle`,
   `project.todo_report`) with dynamic evidence-based validation (`local`,
   `holistic`, `scope`, `security`, `journey_map`, custom categories, and
   justified N/A), per-TODO manager review/remediation, a separate integrated
@@ -37,21 +38,34 @@ network except the calls you configure.
   artifacts, goals, ideas, scheduled tasks and sub-agents. Anything that
   changes something shows an **approval card** first; *Allow always* creates a
   standing grant for that kind of action (there is no screen to revoke it yet).
-- **One long conversation, plus side chats.** Streaming replies, a stop button,
+- **One long conversation, plus side chats.** Streaming replies, a Stop button that
+  returns to Send when the turn ends,
   messages queued behind a running turn, markdown and code rendering,
   interactive declarative chat cards (forms, inputs, selects, choices,
   checkboxes, buttons, charts, tables, and saved templates with server-validated
   submission and replay preservation), image attachments (downscaled before they
   reach the model), and replay-exact resume after a reload or a dropped
   connection.
+- **Audio attachments.** In a secure browser, tap the microphone, choose
+  Voice or General audio, then Start recording. Stop to listen, delete or
+  re-record. Send with or without typed instructions. The paperclip accepts
+  MP3, WAV, Ogg, WebM and MP4. Recordings and selected audio stay in the
+  current composer until Send. Leaving the chat or reloading discards them.
+  If an upload fails, keep this view open and retry Send when connected.
+  Other files still upload on selection. Recording requires microphone
+  permission and browser support. Audio is sent as a file without automatic
+  transcription.
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`).** Connect
   your own Windows, macOS, and Linux machines from **Settings → Nodes** without
   SSH, inbound ports, or VPN configuration. Instance-branded packages carry
-  only the server endpoint (zero credentials), pair once through your browser
-  (`/#enroll=<code>`), store a revocable device token in OS credential storage,
+  the server endpoint and optional public key for
+  [signed Python node updates](docs/node-updates.md). They contain no
+  device credentials. Nodes pair once through the browser (`/#enroll=<code>`),
+  store a revocable device token in OS credential storage,
   support optional `systemd`/`launchd`/Windows startup services, and expose
   least-privilege, audited capabilities (`env.list`, `node.exec`) with
-  exclusive desktop leases and immediate local interruption.
+  exclusive desktop leases and immediate local interruption. Each active
+  device card shows its last reported version and manual update instructions.
 - **Built-in offline Troubadour documentation skill (`troubadour-docs`).**
   Shipped automatically with every installation and available offline without
   user setup: indexes the canonical docs on disk with targeted section lookup
@@ -86,6 +100,22 @@ network except the calls you configure.
 - **No build step.** The front end is vanilla HTML, CSS and JavaScript served
   from `web/`.
 
+### Working with recorded attachments
+
+The agent receives the typed instructions and a reference to each audio
+file in its sandbox. Its built-in `troubadour-audio` skill covers speech,
+translation, music identification and sound analysis. You can read the
+guidance in Settings. A recording alone does not establish that speech or
+music recognition is installed. The model receives file metadata, including
+the filename. The attachment reference does not send audio bytes to the
+model or authorize uploading a clip to another service.
+
+Ask the agent to check the recording's tracks. The read-only `audio.inspect`
+tool reports codec, sample rate, channel count and duration when available.
+It uses FFprobe inside your sandbox. Older sandbox images may lack FFprobe.
+Streaming inputs can omit duration. The probe cannot identify a song or
+transcribe words.
+
 ## How it fits together
 
 ```
@@ -106,6 +136,23 @@ sends tool calls into the container. See [docs/architecture.md](docs/architectur
 - An OpenAI-compatible chat-completions endpoint (a local server such as
   llama.cpp or vLLM, or a hosted API).
 - For the browser tests only: Playwright with Chromium.
+
+### Check the host before setup
+
+From the checkout, run `python3 scripts/doctor.py` as the intended server
+account. Use `--port` to check a different IPv4 loopback port or `--json` for
+automation. The command reports OS, architecture, host resources, free space
+in the current directory, the systemd boot marker, KVM device access and
+[Docker client and server versions](https://docs.docker.com/reference/cli/docker/version/).
+It uses the account's current Docker context. Check that the context points
+to the intended host. Access to a privileged Docker daemon is privileged.
+
+Exit 1 flags a prerequisite problem or port conflict. Check for an existing
+instance before choosing another port. Exit 2 indicates invalid arguments.
+The command does not load the app's environment file, install packages,
+start services or change the selected port. A successful check says nothing
+about model access, sandbox startup or desktop streaming. KVM is informational
+for the current Docker setup. No platform certification is implied.
 
 ## Quick start
 
@@ -233,6 +280,11 @@ tests/       unit, end-to-end, pixel and journey suites
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and
 [CHANGELOG.md](CHANGELOG.md) for what changed.
+
+### Extension development
+
+The [Python package SDK](docs/extension-sdk.md) can validate and stage
+extension source. Execution and activation are unavailable.
 
 ## License
 

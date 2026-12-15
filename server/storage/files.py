@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .. import config
 
+from .extensions import ExtensionsMixin
 from .base import (
     MEMORY_NAMES,
     StoreError,
@@ -18,7 +19,7 @@ from .base import (
 )
 
 
-class FilesMixin:
+class FilesMixin(ExtensionsMixin):
     """Everything stored as a file under an account's sandbox directory, plus its index rows."""
 
     # -- artifacts ----------------------------------------------------------------------
@@ -66,8 +67,11 @@ class FilesMixin:
                 "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, chat_id, direction, name, mime, size, path,
                  self._now()))
+            # Resolve the projection before commit. A failed read must
+            # roll back while the upload handler can still discard its file.
+            row = self.attachment_get(cur.lastrowid)
             self._conn.commit()
-            return self.attachment_get(cur.lastrowid)
+            return row
 
     def attachment_get(self, attachment_id):
         """Return the attachment row dict for ``attachment_id``, or None."""
@@ -80,6 +84,16 @@ class FilesMixin:
     def attachment_abs_path(self, row):
         """Absolute path of an attachment's stored bytes: UPLOAD_ROOT / path."""
         return Path(config.UPLOAD_ROOT) / row["path"]
+
+    def posted_audio_source(self, user_id, chat_id, attachment_id):
+        """A draft or a file posted only to another chat is out of scope."""
+        return self._conn.execute("""
+            SELECT 1 FROM events e JOIN chats c ON c.id = e.chat_id,
+                   json_each(e.payload, '$.attachments') item
+             WHERE c.user_id = ? AND c.id = ? AND e.type = 'user_message'
+               AND json_extract(item.value, '$.id') = ?
+             LIMIT 1
+        """, (user_id, chat_id, attachment_id)).fetchone() is not None
 
     # -- skills ---------------------------------------------------------------------------
 

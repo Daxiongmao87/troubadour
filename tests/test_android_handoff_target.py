@@ -1,0 +1,36 @@
+"""J13-E26: the Chrome link can sit behind the fixed mobile tab row."""
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "android" / "qa"))
+from browser_tap import setup_ready, tap_point  # noqa: E402
+
+
+def check(label, value):
+    print("PASS" if value else "FAIL", label)
+    assert value, label
+
+
+area = (0, 275, 1080, 2339)
+root = ET.Element("hierarchy")
+link = ET.SubElement(root, "node", text="Open the app", bounds="[410,2210][780,2330]")
+goal = ET.SubElement(root, "node", text="Goals", bounds="[464,2212][619,2325]")
+goal.set("class", "android.widget.Button")
+check("do not tap through to Goals", tap_point(link, area, root) is None)
+goal.set("text", "Library")
+check("other bottom tabs also cover a link", tap_point(link, area, root) is None)
+link.set("bounds", "[410,1520][780,1640]")
+check("tappable after scrolling", tap_point(link, area, root) == (595, 1580))
+link.set("bounds", "[410,120][780,225]")
+check("reject toolbar coordinates", tap_point(link, area, root) is None)
+link.set("bounds", "[0,0][0,0]")
+check("reject hidden links", tap_point(link, area, root) is None)
+check("a tab never blocks itself", tap_point(goal, area, root) == (541, 2268))
+
+pkg = "org.troubadour.app"
+check("launcher cannot receive setup input",
+      not setup_ready(pkg, "com.android.launcher3/.Launcher", lambda: True))
+check("exact package only", not setup_ready(pkg, pkg + ".other/.MainActivity", lambda: True))
+check("wait for the address field", not setup_ready(pkg, pkg + "/.MainActivity", lambda: False))
+check("foreground setup ready", setup_ready(pkg, pkg + "/.MainActivity", lambda: True))
