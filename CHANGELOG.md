@@ -1,5 +1,4 @@
 # Changelog
-
 All notable changes to Troubadour. The project follows [Semantic Versioning](https://semver.org/);
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
@@ -8,7 +7,6 @@ fix bumps the patch.
 - **Speech recognition (#160).** Compare local CPU transcribers on the same
   recordings with one and two workers. Documentation only. No version bump.
 ### Extension development
-
 - **Package SDK (#170).** Validate text packages and keep immutable versions
   per account. No execution or activation. Minor.
 - **Isolated extension tests (#169, #170).** Verify approved account tools
@@ -91,6 +89,12 @@ fix bumps the patch.
   then attach them with the message on Send. Interrupted recordings are
   discarded. Keyboard focus moves to playback after Stop. Minor.
 ### Added
+- **Release archive boot check (#153).** The read-only dry run now boots the verified release
+  archive twice with disposable storage (`scripts/release_smoke.py`): packaged page and assets,
+  packaged sign-in, session expiry, database health and the default endpoint policy, with the
+  import origin pinned to the extracted tree; a fixture archive missing `web/index.html` must
+  fail the check (`tests/test_release_workflow.py`). The same dry run also runs weekly on the
+  default branch. CI only. No version bump.
 - **Release desktop image (#149).** Check the Linux amd64 desktop and
   record its Debian packages. The gated release pushes the image to GHCR,
   verifies the digest and includes the pull reference in the signed checksums.
@@ -328,7 +332,6 @@ fix bumps the patch.
   Docker access and the intended loopback port before starting the server.
   Minor.
 ### Inline cards
-
 - **OpenUI framing (#175).** Report provisional closures on live text
   frames while preserving the original reply. Minor.
 ### Fixed
@@ -854,7 +857,6 @@ fix bumps the patch.
 - Chat scroll position survives a tab round trip and chat switches.
 - Dormant accounts no longer start sandboxes at boot; sessions expire after
   seven days; error responses are always JSON and never leak paths or SQL.
-
 ### Changed
 - Minor (#18): Live replies use typed blocks. Reasoning opens in the same
   disclosure used for saved replies, reconnecting shows a snapshot of the
@@ -988,9 +990,7 @@ fix bumps the patch.
 - Tests no longer sleep and hope after starting a server; browser suites bypass
   the CSP (Playwright evaluates strings) and one suite, `tests/test_csp_app.py`,
   runs the real front end under the policy.
-
 ## [0.1.0] - 2026-11-19
-
 First release. Accounts and sessions; one persistent Docker desktop per account,
 streamed live with take-over; an agent loop with shell, filesystem and desktop
 tools behind approval cards; streaming chat with queueing, stop and markdown;
