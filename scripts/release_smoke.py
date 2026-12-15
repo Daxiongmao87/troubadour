@@ -163,15 +163,21 @@ def main():
                    TROUBADOUR_SMOKE_PASSWORD=secrets.token_urlsafe())
         for phase in ("initial", "restart"):
             try:
-                subprocess.run([sys.executable, "-I", "-c", CHILD,
-                                str(Path(__file__).resolve()), phase, str(source)],
-                               check=True, cwd=source, env=env, timeout=PHASE_TIMEOUT_S)
+                completed = subprocess.run(
+                    [sys.executable, "-I", "-c", CHILD,
+                     str(Path(__file__).resolve()), phase, str(source)],
+                    check=False, cwd=source, env=env, timeout=PHASE_TIMEOUT_S,
+                    capture_output=True, text=True)
             except subprocess.TimeoutExpired as exc:
                 raise RuntimeError(
                     f"archive smoke phase {phase!r} timed out after {PHASE_TIMEOUT_S}s") from exc
-            except subprocess.CalledProcessError as exc:
+            if completed.stdout:
+                print(completed.stdout, end="")
+            if completed.stderr:
+                print(completed.stderr, end="", file=sys.stderr)
+            if completed.returncode != 0:
                 raise RuntimeError(
-                    f"archive smoke phase {phase!r} failed with exit {exc.returncode}") from exc
+                    f"archive smoke phase {phase!r} failed with exit {completed.returncode}")
             require((state / "db.sqlite").is_file(),
                     "the configured database path was not used")
             require(not (source / "data").exists(),
