@@ -392,6 +392,21 @@ is named and is not there is bad input too, rather than an empty list: the docum
 `continue-on-error`, and `tests/test_release_ci_gate.py` is the executable statement of all of
 this.
 
+The `release waiver review` check compares the pull request author with the
+GitHub author of the last base-branch commit that touched
+`.github/release-known-failures.json`. Any edit to the file, including only its
+explanation, fails when those authors match or when the previous commit cannot
+be attributed. The workflow checks out the pull request head through
+`refs/pull/<number>/head` with full history so fork pull requests and deleted
+head branches still have the commits the check needs, and it runs the policy
+script from the base revision once that revision contains it. If the last
+base-branch commit that touched the file is unattributed or belongs to a
+deleted account, the check fails closed and blocks all edits to the file; a
+maintainer must restore attribution or use the repository-admin route to
+update the file, recording the recovery reason in the pull request. The check
+becomes a merge requirement when the maintainer applies the updated ruleset;
+it does not change the review count for other PRs.
+
 Five files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
 that talks to GitHub (paging, what a rate limit means, and the check that the runner's token is
 only ever sent to an https root it was allowed to be sent to), `scripts/release_ci_gate.py` is the
