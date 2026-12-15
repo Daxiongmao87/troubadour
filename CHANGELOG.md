@@ -19,6 +19,11 @@ fix bumps the patch.
   audio-only and mixed turns and provide built-in audio guidance.
   Inspect posted audio tracks with FFprobe in the sandbox. Minor.
 
+### Fixed
+- **Event intake hardening (#398).** Bound JSON nesting explicitly (100
+  levels) instead of relying on the interpreter recursion threshold, and
+  length-check capabilities before hashing. Patch.
+
 ### Test maintenance
 - **Android reset sequencing (#397).** Extract the J13 app-reset sequence
   into an injectable helper and unit-test its adb order, delayed readiness,
