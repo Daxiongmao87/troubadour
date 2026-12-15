@@ -213,19 +213,25 @@ def waiver_verdicts(runs: list[dict], checks: list[dict], allowances: list[dict]
         stuck = [c for c in reported
                  if c.get("status") == "completed"
                  and c.get("conclusion") in NON_FAILURE_STATES]
-        if stuck:
-            states = ", ".join(sorted({f"concluded {c.get('conclusion')}" for c in stuck}))
+        if run and run.get("conclusion") not in ("success", "failure"):
+            run_id = clean(run.get("id"))
+            state = clean(run.get("conclusion") or run.get("status"))
+            rerun.append(f'{clean(workflow)}: run {run_id} concluded {state}. '
+                         f'Re-check the waiver for "{clean(check_name)}" after '
+                         f'a completed run (`gh run rerun {run_id}`).')
+        elif stuck:
+            states = ", ".join(sorted({f"concluded {clean(c.get('conclusion'))}" for c in stuck}))
             rerun.append(
                 f'{clean(workflow)}: the known-failures file still accepts job '
-                f'"{clean(check_name)}", which reported {states} in run {run.get("id")} '
+                f'"{clean(check_name)}", which reported {states} in run {clean(run.get("id"))} '
                 f'({clean(run.get("html_url", ""))}) rather than a plain failure - no '
                 f'known-failures entry lifts a job in any other state, so the entry '
                 f'cannot be used here. The fix is the re-run '
-                f'(`gh run rerun {run.get("id")}`), which reports failure - which an '
+                f'(`gh run rerun {clean(run.get("id"))}`), which reports failure - which an '
                 f'entry lifts - or success, which retires the entry')
         else:
-            stale.append(f'the known-failures file still accepts {pair[0]} job '
-                         f'"{pair[1]}", which is not failing on {sha[:12]}: the entry no '
+            stale.append(f'the known-failures file still accepts {clean(pair[0])} job '
+                         f'"{clean(pair[1])}", which is not failing on {sha[:12]}: the entry no '
                          f'longer describes this commit. The tag\'s own copy of the list '
                          f'still carries it, so re-running this job cannot remove it - '
                          f'remove the entry on main and cut a new tag '

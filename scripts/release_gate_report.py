@@ -155,7 +155,7 @@ def report(gate: "Gate", repo: str, sha: str, workflows: list[str]) -> int:
     # A waiver that matches nothing is a decision that has expired, so it refuses
     # like a blocker rather than as a note nobody has to act on: the committed file
     # must describe the commit being published.
-    blockers = list(gate.blocked) + list(gate.defects) + list(gate.stale)
+    blockers = [clean(row) for row in (*gate.blocked, *gate.defects, *gate.stale)]
     refused = bool(blockers)
     if refused:
         print(f"REFUSED: {sha[:12]} is not publishable. Each blocking check:")
@@ -228,7 +228,7 @@ def report(gate: "Gate", repo: str, sha: str, workflows: list[str]) -> int:
                 tail = f"\n\n{RECOVERY_SUMMARY}"
                 if defect_refusals:
                     tail += f"\n\n{RECOVERY_SUMMARY_MIXED_NOTE}"
-        with open(path, "a") as fh:
+        with open(path, "a", encoding="utf-8") as fh:
             fh.write(f"\n## Release gate for {sha}\n\n{verdict}.\n\n"
                      + "\n".join(rows) + tail + "\n")
     return 1 if refused else 0

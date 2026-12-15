@@ -30,6 +30,7 @@
           { "context": "dependencies" },
           { "context": "dependency review" },
           { "context": "conventional title" },
+          { "context": "PR evidence" },
           { "context": "Analyze (python)" },
           { "context": "Analyze (javascript-typescript)" },
           { "context": "Android emulator journey (J13)" }

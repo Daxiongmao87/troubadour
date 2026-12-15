@@ -37,6 +37,7 @@ from urllib.parse import parse_qs, urlparse
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import release_gate_list as list_mod  # noqa: E402
 import release_ci_gate as gate_mod  # noqa: E402
 
 RESULTS: list[tuple[str, bool]] = []
@@ -251,6 +252,9 @@ def check_expectations_pinned() -> None:
     check("and security.yml's three likewise, so neither fixture expectation can "
           "shrink with the parser",
           SECURITY_JOBS == EXPECTED_SECURITY_PUSH_JOBS, SECURITY_JOBS)
+    protected = set(SECURITY_JOBS) | {"dependency review"}
+    check("all security checks are non-waivable",
+          protected <= list_mod.NON_WAIVABLE, protected - list_mod.NON_WAIVABLE)
 
 
 def suite_jobs(suite, workflow="CI"):

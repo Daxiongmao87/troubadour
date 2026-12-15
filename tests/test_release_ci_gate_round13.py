@@ -62,6 +62,11 @@ def main() -> int:
           "with the no-such-file row - the value was read, not defaulted",
           code == 2 and "no such file" in out, out.strip()[-200:])
 
+    code, out, summary = cli(green_api(), extra=["--repo", "é"],
+                             env={"PYTHONIOENCODING": "ascii"})
+    check("the CLI and summary preserve UTF-8 even with ASCII stdout",
+          code == 2 and "é" in out and "é" in summary, out[-200:])
+
     # --- RELEASE_GATE_INTERVAL_SECONDS reaches the poll loop -----------------
     # One in-progress read, then green: the waiting line must print the
     # environment's interval, not the 20 s default the same line would show if
