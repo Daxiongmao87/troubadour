@@ -29,6 +29,7 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
+import apk_offer
 import reply_notice
 from cdp import Page
 from browser_tap import center, setup_ready, tap_point
@@ -229,7 +230,7 @@ def main() -> int:
     from journey_kit import Env
 
     os.environ["TROUBADOUR_ANDROID_DIR"] = str(APKDIR)
-    env = Env(email="phone@e.dev", steps=[{"role": "assistant", "content": "hi"}])
+    env = Env(email="phone@e.dev", steps=[{"role": "assistant", "content": "Lima."}])
     env.port, env.base = A_PORT, f"http://127.0.0.1:{A_PORT}"
     env.start()
     os.environ["TROUBADOUR_ANDROID_DIR"] = str(SHOTS / "server-b-android")
@@ -485,26 +486,7 @@ def main() -> int:
             # is part of the edge. Only a shown button counts: the dot is always
             # in the DOM, and the button carries [hidden] when nothing installs.
             dot = ".header__update-btn[data-update-kind=app]:not([hidden]) .header__update-dot"
-            offered = has(page, dot, 30000)
-            app_btn = ".header__update-btn[data-update-kind=app]"
-            named = page.evaluate(
-                "document.querySelector('" + app_btn + "')?.getAttribute('aria-label') || ''")
-            offer = ".update-modal:has-text('newer version')"
-            opened = has(page, offer, 1000)
-            if not opened:
-                page.evaluate("document.querySelector('" + app_btn + "')?.click()")
-                opened = has(page, offer, 15000)
-                if opened:
-                    # Leave it the way a reader would: Dismiss/Esc, not Install
-                    # (there is no real APK to install in this harness).
-                    page.evaluate("document.querySelectorAll('.update-modal__actions button,"
-                                  " .update-modal__link').forEach(b => { if (!/Install/i"
-                                  ".test(b.textContent)) b.click() })")
-                    time.sleep(1)
-            shot("E18_update_offered")
-            edge("E18", bool(offered) and bool(opened),
-                 "dot=" + str(bool(offered)) + " name=" + repr(named)
-                 + " offer=" + str(bool(opened)))
+            apk_offer.check(page, dot, has, shot, edge)
             page.close()
             (APKDIR / "build.json").write_text(json.dumps(dict(rec, web_build="f" * 16,
                                                                signer="f" * 16)))

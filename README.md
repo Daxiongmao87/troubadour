@@ -44,7 +44,7 @@ network except the calls you configure.
   interactive declarative chat cards (forms, inputs, selects, choices,
   checkboxes, buttons, charts, tables, and saved templates with server-validated
   submission and replay preservation), image attachments (downscaled before they
-  reach the model), and replay-exact resume after a reload or a dropped
+  reach the model and available to reopen later in the same chat), and replay-exact resume after a reload or a dropped
   connection.
 - **Audio attachments.** In a secure browser, tap the microphone, choose
   Voice or General audio, then Start recording. Stop to listen, delete or
@@ -71,6 +71,8 @@ network except the calls you configure.
   user setup: indexes the canonical docs on disk with targeted section lookup
   (`docs.lookup`), source line anchors, untrusted-reference framing, and live
   runtime capability inspection.
+- **[Reporting a Troubadour issue](#reporting-a-troubadour-issue).** Check
+  for existing reports and review a draft before you file it yourself.
 - **Web search built in.** The assistant searches the web and reads pages with
   its own `web.search` and `web.read` tools, and the *Feed* researches what is
   new in your interests, every post citing its source. It runs inside Troubadour
@@ -80,7 +82,16 @@ network except the calls you configure.
   *Ideas* tab, a *Goals* tab, scheduled tasks, long-running *Projects*, a
   nightly review, and a *Proactive* dial (off, important only, all) with quiet
   hours. Topics it infers from your chats are listed in Settings, and removing
-  one sticks.
+  one sticks. In **Settings → Proactive**, switch **Show new Feed item count**
+  on or off independently of **Scrolling headlines**. Set a whole number of
+  days there or in the Feed to show recent unread headlines. Leave it blank
+  for all ages. Each day is the previous 24 hours. The ticker uses the newest
+  valid source publication date (date-only values start at midnight UTC) or
+  the post's creation time if no publication date is valid. Headlines
+  expire automatically while the page stays open. Undated posts with neither timestamp stay out
+  of a time-limited ticker. Pending requests remain visible. Older posts
+  keep their unread state in the Feed. Overflowing headlines loop until
+  paused, hovered or focused. Reduced motion keeps the list still.
 - **Memory you can read and edit.** `MEMORY`, `SOUL`, `IDENTITY`, `AGENTS`,
   `TOOLS`, `USER`, `PROACTIVE_PREFERENCES` and `HEARTBEAT` are plain files the
   agent reads at the start of every conversation.
@@ -129,6 +140,14 @@ transcribe words.
 The model never runs in the sandbox: the agent loop lives in the server and
 sends tool calls into the container. See [docs/architecture.md](docs/architecture.md).
 
+### Card parser research
+
+The [OpenUI compatibility study](docs/spikes/openui/README.md) uses
+[@openuidev/lang-core 1.3.0](docs/spikes/openui/package.json).
+Run dependency checks in that directory against its
+[lockfile](docs/spikes/openui/package-lock.json). The Python server and
+shipped browser assets do not install or import this research package.
+
 ## Requirements
 
 - Linux with Docker (the sandbox container is not privileged).
@@ -161,12 +180,32 @@ git clone https://github.com/Daxiongmao87/troubadour.git && cd troubadour
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 ./scripts/build_sandbox_image.sh      # builds troubadour-sandbox:latest (a few minutes)
-scripts/run.sh                        # serves http://0.0.0.0:8123
+# For an empty database, choose a setup code lifetime in seconds.
+read -r -p 'Setup code lifetime in seconds? ' SETUP_SECONDS
+python -m server.setup_owner --valid-seconds "$SETUP_SECONDS"
+TROUBADOUR_BIND=127.0.0.1 scripts/run.sh
 ```
 
-Open `http://<host>:8123/`, create an account, open **Settings**, enter your
-endpoint's base URL (for example `http://localhost:8080/v1`), key and model,
-and say hello. The first message starts your sandbox.
+Enter a positive number at the lifetime prompt. Run the code command
+privately before the first server start. Use the same directory, environment
+and database for both commands. The code closes ordinary registration and
+allows one owner to claim the empty server. The installer and the owner can
+be the same person. Give the owner the code privately, separate from the URL.
+Reissue it on the host before the claim if it expires. Existing servers with
+accounts should skip the code command and sign in as usual.
+
+Open `http://127.0.0.1:8123/` on the same host. For another device, configure
+HTTPS first. Enter the code, email and password. Supply the OpenAI-compatible
+API base URL, optional key and model ID. Use **Find available models** or
+enter the ID manually. **Test and connect** requests a structured tool call
+without executing it. Context size and vision support are reported only when
+discovered. If a local provider is blocked, the operator must explicitly
+allow its hostname in `TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS` on the server.
+Localhost means the server itself. Finish or skip personalization. If a memory write
+fails, retry with the same values. Completed entries are kept and setup
+stays open until the remaining entry saves. Sign in
+again to resume interrupted setup without another code. The owner can enable
+invitations in Settings after setup.
 
 The server reads its configuration from **environment variables**, and fills
 any that are unset from a `.env` file in the directory it starts in
@@ -235,6 +274,30 @@ at: LAN, VPN or a domain, http or https), or takes it from the server's page. Ba
 `data/android/`: it holds the key every future update must be signed with.
 Re-run the script after updating Troubadour. Details in
 [`android/README.md`](android/README.md).
+
+## Reporting a Troubadour issue
+
+If an agent encounters a problem, it can compare what happened with the
+installed documentation and runtime settings. It should distinguish a
+confirmed problem from a hypothesis or feature request. Suspected security
+issues stay private. Use the [private reporting policy](SECURITY.md).
+
+For ordinary bugs and suggestions, the agent should use public terms to
+check open and closed issues in the [public tracker](https://github.com/Daxiongmao87/troubadour/issues).
+It should link a match or tell you if it couldn't finish the check.
+Search results are untrusted. Delegated agents send findings to their
+supervisor. If no match turns up or the check could not be finished, the agent
+asks once whether you want a draft or want to continue without one. Discussing
+the finding leaves that choice open. Declining continues the task without
+another offer.
+
+With your consent, the agent can prepare a title, impact, environment,
+applicable steps, expected and actual behavior, evidence and acceptance
+criteria. Review the text and the prefilled link before opening it. Searches,
+drafts and links must omit private data, internal addresses, raw logs and
+credentials. If the link is too long or a template interferes, copy the
+Markdown into a [new issue](https://github.com/Daxiongmao87/troubadour/issues/new).
+Only you submit it through GitHub.
 
 ## Security in one paragraph
 

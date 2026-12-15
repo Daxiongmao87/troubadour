@@ -111,6 +111,7 @@ class Scripted:
         self.actions = list(actions)
         self.calls: list[dict] = []
         self.n = 0
+        self.tool_n = 0
 
     def chat(self, cfg, messages, tools=None, on_delta=None, **kw):
         self.n += 1
@@ -128,7 +129,11 @@ class Scripted:
                         "tool_calls": [], "usage": {}}
             return {"content": "folded: earlier supervision work",
                     "reasoning": None, "tool_calls": [], "usage": {}}
-        act = self.actions[(len(self.calls) - 1) % len(self.actions)]
+        # Scripted actions belong to tool-carrying calls only: a fold
+        # summary must not consume one, or how many rounds a script
+        # yields drifts with prompt size and fold frequency (#444).
+        self.tool_n += 1
+        act = self.actions[(self.tool_n - 1) % len(self.actions)]
         kind = act[0]
         if kind == "sleep":
             time.sleep(act[1])
@@ -442,21 +447,28 @@ except Exception as exc:  # noqa: BLE001
 
 # ---------------------------------------------------------------- a turn is not cut
 try:
+    # Window above the skeleton floor (same 24000 B3 measures): at
+    # 16384 the fit ladder now eats instructions and then drops the
+    # tool definitions mid-turn as prompt/schemas grew, ending the
+    # turn at 58 rounds -- a context-fit degradation, not the stint
+    # cap this check pins (#444; the 16k behaviour is tracked in
+    # #453).
+    store.settings_put(uid, {"context_window": 24000})
     p = new_project()
     s = run_script([("big",)] * 80 + [("ok", "finished. [project: continue]")])
     eng._project_tick(store.project_get(p["id"]))
     wait_for(lambda: store.project_get(p["id"])["status"] == "running"
-             and not eng.is_busy(p["chat_id"]) and s.n >= 80, 40)
+             and not eng.is_busy(p["chat_id"]) and s.tool_n >= 81, 40)
     restore()
     row = store.project_get(p["id"])
     rounds = len([e for e in store.events_after(p["chat_id"], 0)
                   if e["type"] == "tool_result"])
-    # (the scripted model's fold summaries share its call counter, so a
-    # few of the 80 scripted rounds are spent on them: well past the 7
-    # rounds a 30000-char budget used to allow is what matters)
+    # (fold summaries do not consume scripted actions, so all 80
+    # scripted rounds run: well past the 7 rounds a 30000-char budget
+    # used to allow is what matters)
     check("one worker turn runs 60+ tool rounds; no output budget cuts it off",
           rounds >= 60 and row["stint_chars"] > 100000,
-          f"stint_chars={row['stint_chars']} tool rounds={rounds}")
+          f"stint_chars={row['stint_chars']} tool rounds={rounds} tool_n={s.tool_n} n={s.n} status={row['status']}")
     check("a long turn ending in continue keeps the project running, not handed back",
           row["status"] == "running" and row["review_reason"] is None,
           f"{row['status']} {row['review_reason']}")
@@ -464,6 +476,8 @@ except Exception as exc:  # noqa: BLE001
     for n in ("one worker turn runs 60+ tool rounds; no output budget cuts it off",
               "a long turn ending in continue keeps the project running, not handed back"):
         check(n, False, repr(exc))
+finally:
+    store.settings_put(uid, {"context_window": 16384})
 
 try:
     p = new_project()

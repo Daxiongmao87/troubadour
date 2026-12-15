@@ -11,7 +11,6 @@ import functools
 import hashlib
 import hmac
 import logging
-import re
 import secrets
 import sqlite3
 import time
@@ -19,7 +18,13 @@ import time
 log = logging.getLogger("troubadour.storage.base")
 
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+def _valid_email(email):
+    """A single @ and an interior dot in the domain, in linear time."""
+    local, _, domain = email.partition("@")
+    return bool(local and "@" not in domain and "." in domain[1:-1]
+                and not any(c.isspace() for c in email))
+
+
 # gh #68: files the user owns. AGENTS.md is how work gets done
 # here, TOOLS.md this machine's quirks, USER.md who the user is.
 # gh #67: two of them carry consent -- PROACTIVE_PREFERENCES.md says

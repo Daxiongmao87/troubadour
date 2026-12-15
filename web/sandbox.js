@@ -344,12 +344,14 @@ function startShellPollers() {
   const linked = parseDeepLink(location.hash);
   try {
     state.user = await api('/api/me');
+    if (state.user.setup_step) return renderOwnerSetup(state.user.setup_step);
     const saved = localStorage.getItem('tb-view');
     if (saved && (TABS.includes(saved) || saved === 'settings')) state.view = saved;
     /* a notification (or any #projects/<id> / #chat/<id> link) names where to open */
     if (linked) {
       state.view = linked.view;
       if (linked.chatId) state.pendingChatId = linked.chatId;
+      if (linked.eventId) state.replyTarget = linked;
       if (linked.projectId) state.focusProjectId = linked.projectId;
       if (linked.enrollCode) state.pendingEnrollCode = linked.enrollCode;
     }
