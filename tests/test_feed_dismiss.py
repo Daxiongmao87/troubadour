@@ -2,7 +2,7 @@
 
 The schema grew ``dismissed_at`` and the server grew two routes
 (``POST /api/feed/{id}/dismiss`` at server/feed_routes.py and
-``POST /api/feed/{id}/restore`` at :436) so a reader can kill a card the
+``POST /api/feed/{id}/restore`` beside it) so a reader can kill a card the
 way the Feed it copies lets a reader delete a card. Before this suite no
 test posted to either route: the row-death path shipped with only the
 ``⋯`` menu pinned in tests/test_feed_actions.py.
@@ -11,7 +11,7 @@ Expected values, written before measuring anything:
 
 1. page order - GET /api/feed returns the newest row first. The store
    hands the route an oldest-first page (feed_list, server/db.py:1224)
-   and the route reverses it (routes.py:399); web/app.js:1395 renders
+   and the route reverses it (server/feed_routes.py); web/app.js:1395 renders
    ``data.items`` in that order, so newest-first is what a reader sees.
    Pinned here because nothing else did, and a silently flipped page is
    invisible to every count-only assertion.
