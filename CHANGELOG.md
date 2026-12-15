@@ -808,7 +808,6 @@ fix bumps the patch.
 - `.env` support: unset `TROUBADOUR_*` settings are read from `./.env` (or
   `TROUBADOUR_ENV_FILE`); the real environment wins.
 - `tests/run_all.py`: one command that runs every suite in isolation.
-
 - **An Android app each server builds for itself.** `scripts/build_android.sh` builds, signs (a key kept in
   `data/android/`) and publishes an APK that wraps the server's own `web/`, bundled so it opens at once even
   offline. The app asks for the server address on first launch (any route: LAN, VPN, domain; `http` with a
