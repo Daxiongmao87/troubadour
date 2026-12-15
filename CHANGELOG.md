@@ -231,6 +231,11 @@ fix bumps the patch.
   `CONTRIBUTING.md` and `AGENTS.md` state the rule for whoever opens the pull request
   (`tests/test_pr_title.py`). Patch.
 
+### Installation
+- **Host diagnostics (#150, #152).** Check source setup prerequisites,
+  Docker access and the intended loopback port before starting the server.
+  Minor.
+
 ### Fixed
 - **The timeout you pass to a remote node is the timeout you get (`#296`):**
   `node.exec` accepted `params.timeout` and the node ran the command for up to

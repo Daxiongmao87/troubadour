@@ -134,6 +134,23 @@ sends tool calls into the container. See [docs/architecture.md](docs/architectur
   llama.cpp or vLLM, or a hosted API).
 - For the browser tests only: Playwright with Chromium.
 
+### Check the host before setup
+
+From the checkout, run `python3 scripts/doctor.py` as the intended server
+account. Use `--port` to check a different IPv4 loopback port or `--json` for
+automation. The command reports OS, architecture, host resources, free space
+in the current directory, the systemd boot marker, KVM device access and
+[Docker client and server versions](https://docs.docker.com/reference/cli/docker/version/).
+It uses the account's current Docker context. Check that the context points
+to the intended host. Access to a privileged Docker daemon is privileged.
+
+Exit 1 flags a prerequisite problem or port conflict. Check for an existing
+instance before choosing another port. Exit 2 indicates invalid arguments.
+The command does not load the app's environment file, install packages,
+start services or change the selected port. A successful check says nothing
+about model access, sandbox startup or desktop streaming. KVM is informational
+for the current Docker setup. No platform certification is implied.
+
 ## Quick start
 
 ```sh
