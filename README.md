@@ -27,7 +27,9 @@ network except the calls you configure.
   is exposed to the network), and you can switch sessions or click *Take
   control* at any time.
 - **Managed projects with work cycles and dynamic validation.** Long-running
-  projects reject stale reports and decisions, preserving evidence. They
+  projects reject stale reports and decisions, preserving evidence. Managers
+  can split unstarted work, change dependencies or retire unused tasks. Open
+  **Plan revisions** in the work cycle to see why the plan changed. They
   support persisted dependency-aware TODO cycles (`project.cycle`,
   `project.todo_report`) with dynamic evidence-based validation (`local`,
   `holistic`, `scope`, `security`, `journey_map`, custom categories, and
@@ -309,6 +311,13 @@ scrypt and session tokens with SHA-256, keeps the database and vault `0600`, and
 publishes each sandbox's desktop on loopback only. It is still a tool for a
 trusted network: see [SECURITY.md](SECURITY.md) for the threat model, what is
 and is not protected, and a hardening checklist.
+
+### Media uploads
+
+Rebuild the sandbox image for FFmpeg before uploading media. Resume a
+paused sandbox first. Set `TROUBADOUR_MAX_UPLOAD_MB` to cap input size and
+`TROUBADOUR_MAX_MEDIA_SECONDS` to cap decoded duration. Both default to
+zero for unlimited uploads. See [storage details](docs/architecture.md).
 
 ## Development
 

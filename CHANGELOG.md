@@ -20,6 +20,11 @@ fix bumps the patch.
   Inspect posted audio tracks with FFprobe in the sandbox. Minor.
 
 ### Fixed
+- **Node update hardening (#401).** Cap and time out release downloads and
+  extraction against a compromised server, fall back to the bootstrap
+  installation when the active release is missing or corrupt, refuse
+  updates for a paused node, and accept standard ZIP directory entries.
+  Patch.
 - **Release gate follow-ups (#76).** A cancelled run is re-run before its
   waiver is called stale, a skipped job on a failed run blocks instead of
   being treated as a gate defect, publishing explicitly requires gate success
@@ -31,11 +36,23 @@ fix bumps the patch.
   length-check capabilities before hashing. Patch.
 
 ### Test maintenance
+- **Android reset sequencing (#397).** Extract the J13 app-reset sequence
+  into an injectable helper and unit-test its adb order, delayed readiness,
+  and fail-closed abort. No version bump.
 
 - **Main CI green again (#444).** Feed routes split from `server/routes.py`
   into `server/feed_routes.py` (the file-size rule), and the projects
   suite's scripted model no longer lets fold summaries consume scripted
   tool rounds. Patch.
+- **Post-merge review fixes (#404, #406, #409).** `pr_title.py` titles from
+  the branch's own commits on a diverged base, keeps breaking-change `!`,
+  and validates slug/API-base/issue inputs; the HTML preview spike shims are
+  linted in CI, its dead font-CORS claim is dropped, and the inline fixture
+  runs at phone width. Patch.
+- **Secret-scan allowlist proof (#106).** The Gitleaks positive control is
+  generated from a fixed public test phrase and asserts the expected rule in
+  the planted file, so the allowlist proof is reproducible and a scanner
+  error cannot satisfy it. CI only. Patch.
 - Check all 900 worker connections directly and count remaining file handles
   after the last database lock is released. The previous mid-run file count
   depended on how many threads overlapped.
@@ -399,7 +416,9 @@ fix bumps the patch.
   `.env.example` gave up on a still-running nightly or cron digest after one or
   two minutes instead of two hours. An existing `.env` keeps its own values.
 - **Attachment storage (#162).** Clean up failed composer uploads, reject
-  inaccessible chat targets and recheck ownership before sandbox copy. Patch.
+  inaccessible chat targets and recheck ownership before sandbox copy.
+  Decode media in the account sandbox and check duration before indexing.
+  Rebuild the sandbox image for FFmpeg. Patch.
 - **External links are no longer read as workspace files (`#47`):** the chat
   file-card extractor (`web/preview.js`) and the project deliverables
   extractor (`server/file_preview.py`) blank every `http(s)://` link, found
@@ -415,6 +434,8 @@ fix bumps the patch.
 - **Project reports and reviews** now require the current task revision.
   Rejected stale writes and malformed batches leave evidence unchanged.
   Dependent tasks wait for revised inputs to be accepted again. Minor.
+- **Work cycle editing.** Managers can add tasks, split unstarted work,
+  change dependencies and retire unused tasks with a recorded reason. Minor.
 - **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
   instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
   configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI

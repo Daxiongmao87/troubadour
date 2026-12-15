@@ -23,7 +23,7 @@ handler answers only from the given in-memory `Bundle` and never retrieves a
 URL or opens a path. Its `_TYPES` map is intentionally narrower than
 `server/file_preview.py`'s `classify_file()` / `_IMAGE_MIMES` and must be
 reconciled with `server/file_preview.py` before `#187` reviews the runtime.
-`Access-Control-Allow-Origin: *` is attached only to `script` and `font`
+`Access-Control-Allow-Origin: *` is attached only to `script`
 subresources inside this fixture harness so opaque-origin ES module imports
 work; that wildcard header is fixture-only and must never be copied onto
 authenticated per-user `/raw` workspace routes.

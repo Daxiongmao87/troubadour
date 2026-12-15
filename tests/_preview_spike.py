@@ -100,9 +100,9 @@ def make_responder(bundle: Bundle, session: FixtureSession, extra_handler=None):
             headers["Permissions-Policy"] = _PERMISSIONS_POLICY
             session.cors_headers[rel] = None
         else:
-            # Fixture-only: opaque origins use anonymous CORS for script/font imports.
+            # Fixture-only: opaque origins use anonymous CORS for script imports.
             # Never attach wildcard CORS to authenticated per-user workspace routes.
-            if request.resource_type in ("script", "font"):
+            if request.resource_type == "script":
                 headers["Access-Control-Allow-Origin"] = "*"
                 session.cors_headers[rel] = "*"
             else:

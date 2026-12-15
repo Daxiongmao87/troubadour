@@ -90,7 +90,7 @@ def write_stub(tmp: Path) -> Path:
     bin_dir.mkdir(parents=True, exist_ok=True)
     stub = bin_dir / "docker"
     stub.write_text(
-        '#!/usr/bin/env bash\n'
+        '#!/usr/bin/env bash\nif [[ "$*" == *"ffmpeg -nostdin"* ]]; then cat >/dev/null; echo out_time_us=1000000; echo progress=end; exit 0; fi\n'
         'case "$1" in\n'
         '  inspect) echo running ;;\n'
         f'  port) echo "6080/tcp -> 127.0.0.1:{NOVNC_PORT}" ;;\n'
