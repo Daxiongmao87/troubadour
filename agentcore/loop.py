@@ -12,12 +12,14 @@ import os
 import re
 import shlex
 import tempfile
+import uuid
 import time
 
 from . import account_settings, budgets, cards, client, llm_gate, node_frame, prompts, skills as skills_mod, tools, vision
 from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _ratio, _request_chars, _RECALIBRATE, _RETRY_SLACK,
                       _window)
+from . import chat_images
 from .fit import _fit, _FIT_STATUS
 from .fold import _is_image, _maybe_compact, _replay
 from .loop_subagent import _fallback_eligible, subagent_cfg  # noqa: F401 - re-exported: server code imports subagent_cfg from agentcore.loop
@@ -225,8 +227,8 @@ def _attach_turn_images(messages, head, turns, store, emit) -> None:
                 dbrow = store.attachment_get(r.get("id"))
                 if dbrow is None:
                     continue
-                urls.append(vision.data_url(
-                    store.attachment_abs_path(dbrow)))
+                urls.append(chat_images.Photo(r.get("id"), vision.data_url(
+                    store.attachment_abs_path(dbrow))))
             except Exception:
                 emit("status", {"text": f"attachment {r.get('name')} "
                                         "could not be encoded for vision "
@@ -237,8 +239,7 @@ def _attach_turn_images(messages, head, turns, store, emit) -> None:
         orig = messages[at].get("content")
         parts = [{"type": "text", "text": orig if isinstance(orig, str)
                   else ""}]
-        parts += [{"type": "image_url", "image_url": {"url": u}}
-                  for u in urls]
+        parts.extend(urls)
         messages[at] = {"role": "user", "content": parts}
 
 
@@ -263,7 +264,7 @@ def _strip_img_parts(messages) -> None:
 
 
 def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
-                      with_images=True):
+                      with_images=True, previous=(), slot=None):
     """Re-assemble the request from the store after a fold landed.
 
     gh #58: the fold only helps if the array that goes out is the
@@ -283,7 +284,7 @@ def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
     if not with_images or _vision_mode(cfg) == "off":
         return messages, None
     _attach_turn_images(messages, len(head), t_turns, store, emit)
-    return messages, None
+    return chat_images.restore(messages, previous, slot)
 
 
 # gh #55: a model that mis-serialises tool calls emits them on the
@@ -408,7 +409,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                               messages, schema_chars):
                 messages, shot_idx = _rebuild_messages(
                     store, chat_id, cfg, emit, system, user_id,
-                    with_images=not img_stripped)
+                    with_images=not img_stripped, previous=messages, slot=shot_idx)
                 if partial_parts:
                     messages.append({"role": "assistant", "content": "".join(partial_parts)})
                     messages.append({"role": "user", "content": budgets.continuation_prompt()})
@@ -544,7 +545,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                   messages, schema_chars, force=True):
                     messages, shot_idx = _rebuild_messages(
                         store, chat_id, cfg, emit, system, user_id,
-                        with_images=not img_stripped)
+                        with_images=not img_stripped, previous=messages, slot=shot_idx)
                     if partial_parts:
                         messages.append({"role": "assistant", "content": "".join(partial_parts)})
                         messages.append({"role": "user", "content": budgets.continuation_prompt()})
@@ -708,7 +709,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                           messages, schema_chars, force=True):
                             messages, shot_idx = _rebuild_messages(
                                 store, chat_id, cfg, emit, system, user_id,
-                                with_images=not img_stripped)
+                                with_images=not img_stripped, previous=messages, slot=shot_idx)
                             if partial_parts:
                                 messages.append({"role": "assistant", "content": "".join(partial_parts)})
                                 messages.append({"role": "user", "content": budgets.continuation_prompt()})
@@ -755,8 +756,13 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 payload["attachments"] = turn_atts
             emit("assistant_message", payload)
             return
-        if blocks.id("text"):
-            emit("block_end", {"block_id": blocks.id("text"), "kind": "text", "discard": True})
+        round_id = blocks.id("text") or uuid.uuid4().hex
+        if (content or "").strip() and not _PSEUDO_TC.search(content):
+            emit("assistant_progress", {"text": content, "block_id": round_id})
+        else:
+            if blocks.id("text"):
+                emit("block_end", {"block_id": round_id, "kind": "text", "discard": True})
+            content = None
         messages.append({"role": "assistant", "content": content,
                          "tool_calls": [
                              {"id": c["id"], "type": "function",
@@ -765,6 +771,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                                          if c["name"] == cards.NAME
                                                          else c["arguments"])}}
                              for c in calls]})
+        recovered = None
         for index, c in enumerate(calls):
             name = c["name"]
             block_id = blocks.id(index)
@@ -776,7 +783,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if not isinstance(args, dict):
                 result = budgets.incomplete_tool_feedback(
                     name, resp.get("finish_reason"))
-                emit("tool_call", {"call_id": c["id"], "name": name,
+                emit("tool_call", {"round_id": round_id, "call_id": c["id"], "name": name,
                                    "args": {}, "invalid_arguments": (
                                        "[invalid card schema]" if name == cards.NAME else raw[:4000]),
                                    "block_id": block_id})
@@ -797,7 +804,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             try:
                 cls = tools.tool_class(name, args)
             except (StoreError, ValueError):
-                emit("tool_call", {"call_id": c["id"], "name": name, "args": {},
+                emit("tool_call", {"round_id": round_id, "call_id": c["id"], "name": name, "args": {},
                                    "block_id": block_id})
                 result = "Invalid settings proposal. Use only fields in the tool schema."
                 emit("tool_result", {"call_id": c["id"], "ok": False, "output": result})
@@ -825,7 +832,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                             decision = "deny"
                         else:
                             store.grant_add(user_id, name)
-            emit("tool_call", {"call_id": c["id"], "name": name,
+            emit("tool_call", {"round_id": round_id, "call_id": c["id"], "name": name,
                                "args": cards.replay_args(args) if name == cards.NAME else args,
                                "block_id": block_id})
             pending_cards.clear()
@@ -852,6 +859,14 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     finally:
                         secret = None
                         decision = None
+                elif name in ("chat.attachments", "chat.show_attachment"):
+                    local = dict(cfg, _messages=messages, _can_see=_vision_mode(cfg) != "off")
+                    ok, out = tools.execute(user_id, name, args, store, sandbox, local, chat_id)
+                    if name == "chat.show_attachment":
+                        if ok:
+                            recovered = (local.pop("_recovered"), shot_idx)
+                        else:
+                            emit("status", {"text": out})
                 else:
                     ok, out = tools.execute(user_id, name, args,
                                             store, sandbox,
@@ -956,6 +971,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                         "[harness note] fs.read_image attached no image: "
                         f"{reason}. Do not claim to see it.")})
                     emit("status", {"text": f"image not attached — {reason}"})
+        # A later successful desktop capture or file read wins the same slot.
+        if recovered is not None and recovered[1] == shot_idx:
+            shot_idx = chat_images.attach(messages, recovered[0], shot_idx)
         if diag.finish_reason == "length" and diag.incomplete_tool_count > 0:
             if req_max_tokens is not None and not budget_lifted:
                 lift = budgets.plan_empty_length_recovery(

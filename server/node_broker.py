@@ -6,19 +6,41 @@ capability, allowed-paths, bounded transfers), manages project reservations
 and exclusive desktop leases, supports immediate user interruption and
 per-call cancellation, and never silently falls back to another execution
 environment.
+
+How long a call may take belongs to the caller: the declared duration is the
+wait, bounded by the ceiling the node advertises and the operator's
+``TROUBADOUR_NODE_RPC_MAX_S``, and an abandoned command is reported with the
+disposition the node actually observed (#296).
 """
 from __future__ import annotations
 
 import asyncio
 import base64
 import concurrent.futures
+import math
 import posixpath
 import threading
 import time
 import uuid
 
+from . import config
+
 #: Bounded file-transfer payload limit (10 MiB raw bytes).
 MAX_TRANSFER_BYTES = 10 * 1024 * 1024
+
+#: The ceiling a Troubadour node puts on a declared command timeout
+#: (``nodes/troubadour_node/handlers.py: MAX_COMMAND_TIMEOUT_S``). A node says so
+#: itself through the ``timeout_max_s`` capability; a node that predates #296 does
+#: not, so the broker assumes the ceiling every node actually enforces rather than
+#: inventing a shorter wait that would abandon a command the node may still run.
+ASSUMED_NODE_TIMEOUT_CEILING_S = 300.0
+
+#: What a caller may add to the duration it declared before the broker reports a
+#: timeout. It covers the node's own teardown and nothing else: terminate, then
+#: kill, waiting ``TERMINATE_GRACE_S`` and ``KILL_GRACE_S`` (2 s each) for the exit
+#: the node then reports, plus a round trip for that report. It is not a work
+#: budget and never was: the work's budget is the number the caller declared.
+RPC_TIMEOUT_GRACE_S = 5.0
 
 #: Maps every RPC method to (required_permission_flag, requires_desktop_lease, is_write).
 METHOD_CAPABILITY = {
@@ -38,6 +60,102 @@ METHOD_CAPABILITY = {
 
 class NodeError(RuntimeError):
     """Explicit failure talking to or authorizing a remote execution node."""
+
+
+def _declared_seconds(value, label: str) -> float | None:
+    """A declared duration as seconds: a positive number, or None for none.
+
+    0 means "nothing declared" and falls through to the node's own default, which
+    is what ``handlers.py`` has always done with ``float(p.get("timeout") or 60)``.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise NodeError(f"{label} must be a number of seconds, got {value!r}")
+    try:
+        # A model that writes "120" means the same thing as 120, and the node has
+        # always taken float(params["timeout"]), so a numeric string is read.
+        seconds = float(value)
+    except (TypeError, ValueError):
+        raise NodeError(f"{label} must be a number of seconds, got {value!r}") from None
+    if not math.isfinite(seconds):
+        raise NodeError(f"{label} must be a finite number of seconds, got {value!r}")
+    if seconds < 0:
+        raise NodeError(f"{label} must be a non-negative number of seconds, got {value!r}")
+    return seconds if seconds > 0 else None
+
+
+def declared_timeout(params: dict | None = None, explicit: float | None = None) -> float | None:
+    """How long the caller says this one call may take, or None if it said nothing.
+
+    The two channels mean the same thing, so the longer intent wins rather than one
+    quietly overriding the other: ``params.timeout`` is the number the node itself
+    honours, and the ``timeout`` argument is the same declaration made by a
+    programmatic caller (#296: neither reached the broker's own 30 s default).
+    """
+    wants = [_declared_seconds(explicit, "timeout"),
+             _declared_seconds((params or {}).get("timeout"), "params.timeout")]
+    known = [w for w in wants if w is not None]
+    return max(known) if known else None
+
+
+def node_timeout_ceiling(capabilities: dict | None) -> float:
+    """The most this node will run one command for, as the node advertises it."""
+    advertised = (capabilities or {}).get("timeout_max_s")
+    if (isinstance(advertised, (int, float)) and not isinstance(advertised, bool)
+            and math.isfinite(float(advertised)) and float(advertised) > 0):
+        return float(advertised)
+    return ASSUMED_NODE_TIMEOUT_CEILING_S
+
+
+def rpc_timeout_policy(capabilities: dict | None, broker_max_s: float = 0.0) -> dict:
+    """What one call to this node may declare, and where that limit comes from.
+
+    The effective ceiling is the minimum of what the node allows and what this
+    server's operator allows (0 = no ceiling of the server's own). It is returned
+    rather than kept internal so ``env.list`` can hand it to the caller instead of
+    the caller having to read it out of source (#296, acceptance criterion 5).
+    """
+    node_max = node_timeout_ceiling(capabilities)
+    broker_max = float(broker_max_s or 0.0)
+    limit = min(node_max, broker_max) if broker_max > 0 else node_max
+    where = f"node ceiling {node_max:g}s"
+    if broker_max > 0:
+        where += f", TROUBADOUR_NODE_RPC_MAX_S {broker_max:g}s"
+    return {
+        "max_timeout_s": limit,
+        "node_max_timeout_s": node_max,
+        "broker_max_timeout_s": broker_max,
+        "grace_s": RPC_TIMEOUT_GRACE_S,
+        "undeclared_timeout_s": limit + RPC_TIMEOUT_GRACE_S,
+        "policy": f"min({where}) = {limit:g}s, plus {RPC_TIMEOUT_GRACE_S:g}s to stop the command",
+    }
+
+
+def resolve_rpc_wait(declared: float | None, capabilities: dict | None,
+                     broker_max_s: float = 0.0,
+                     node_name: str = "") -> tuple[float, dict]:
+    """(how long the broker will wait, the policy it derived that from).
+
+    A declared timeout is the wait, up to the ceiling; above the ceiling the call
+    is refused here, the moment it is made, naming the requested and the permitted
+    number - not after the wait ran out as though the command had hung.
+    """
+    policy = rpc_timeout_policy(capabilities, broker_max_s)
+    limit = policy["max_timeout_s"]
+    if declared is None:
+        return policy["undeclared_timeout_s"], policy
+    if declared > limit:
+        broker_binds = (policy["broker_max_timeout_s"] > 0
+                        and policy["broker_max_timeout_s"] <= policy["node_max_timeout_s"])
+        hint = (f", or raise TROUBADOUR_NODE_RPC_MAX_S to at least {declared:g}s"
+                if broker_binds else
+                ", or raise the node's MAX_COMMAND_TIMEOUT_S")
+        raise NodeError(
+            f"timeout {declared:g}s is more than node {node_name!r} may take: the permitted "
+            f"maximum is {limit:g}s ({policy['policy']}). Ask for {limit:g}s or less"
+            + hint + ".")
+    return declared + RPC_TIMEOUT_GRACE_S, policy
 
 
 def _path_allowed(target: str, allowed_paths: list[str]) -> bool:
@@ -64,8 +182,12 @@ def _path_allowed(target: str, allowed_paths: list[str]) -> bool:
 class NodeBroker:
     """Manages active outbound node WebSockets, multiplexed RPC, and leases."""
 
-    def __init__(self, store):
+    def __init__(self, store, rpc_max_s: float | None = None):
         self.store = store
+        #: The server's own ceiling on one call, 0 for none of its own; the node's
+        #: advertised ceiling still applies (`TROUBADOUR_NODE_RPC_MAX_S`).
+        self.rpc_max_s = float(config.NODE_RPC_MAX_S if rpc_max_s is None
+                               else rpc_max_s)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._lock = threading.RLock()
         #: node_id -> {"ws": WebSocket, "user_id": int, "connected_at": float,
@@ -111,6 +233,7 @@ class NodeBroker:
             self._reservations.pop(node_id, None)
             for rid, item in list(self._pending.items()):
                 if item["node_id"] == node_id:
+                    item["source"] = "disconnect"
                     self._pending.pop(rid, None)
                     fail_futs.append(item["future"])
         for fut in fail_futs:
@@ -145,6 +268,10 @@ class NodeBroker:
             "reservations": holders,
         }
 
+    def timeout_policy(self, node_row: dict) -> dict:
+        """What one call to this node may declare as its timeout, and why."""
+        return rpc_timeout_policy((node_row or {}).get("capabilities"), self.rpc_max_s)
+
     def disconnect(self, user_id: int, node_id: int, code: int = 1000,
                    reason: str = "disconnected by owner") -> bool:
         ws = None
@@ -169,6 +296,7 @@ class NodeBroker:
             self._reservations.pop(node_id, None)
             for rid, item in list(self._pending.items()):
                 if item["node_id"] == node_id:
+                    item["source"] = "disconnect"
                     self._pending.pop(rid, None)
                     fail_futs.append(item["future"])
         for fut in fail_futs:
@@ -355,13 +483,29 @@ class NodeBroker:
         return node
 
     def call(self, user_id: int, node_id: int, method: str, params: dict | None = None,
-             timeout: float = 30.0, cancel_event: threading.Event | None = None,
+             timeout: float | None = None, cancel_event: threading.Event | None = None,
              holder: str | None = None):
-        """Synchronously invoke one authorized RPC on a connected remote node."""
+        """Synchronously invoke one authorized RPC on a connected remote node.
+
+        How long the call may take is the caller's decision, not the broker's:
+        ``params.timeout`` - the same number the node honours - or the ``timeout``
+        argument declares it, and the broker waits that long plus a grace for the
+        node to stop the command and report what it did. A declaration above the
+        node's ceiling is refused before anything is sent (#296: this used to wait
+        a hardcoded 30 s that nothing on the call path could raise, so the
+        declared number was inert and any long command reported a timeout).
+        """
         p = params if isinstance(params, dict) else {}
         perm_key = METHOD_CAPABILITY.get(method, ("unknown", False, False))[0]
         try:
             node = self._authorize(user_id, node_id, method, p, holder=holder)
+            declared = declared_timeout(p, timeout)
+            wait_s, policy = resolve_rpc_wait(declared, node.get("capabilities"),
+                                              self.rpc_max_s, node["name"])
+            if declared is not None:
+                p_timeout = _declared_seconds(p.get("timeout"), "params.timeout")
+                if p_timeout is None or p_timeout < declared:
+                    p = {**p, "timeout": declared}
         except NodeError as exc:
             if self.store.node_get(user_id, node_id) is not None:
                 self.store.node_audit_add(user_id, node_id, method, perm_key, False, str(exc))
@@ -376,7 +520,9 @@ class NodeBroker:
             ws = conn["ws"]
             req_id = uuid.uuid4().hex
             fut: concurrent.futures.Future = concurrent.futures.Future()
-            self._pending[req_id] = {"node_id": node_id, "method": method, "future": fut, "chunks": []}
+            pending_item = {"node_id": node_id, "method": method, "future": fut,
+                            "chunks": [], "source": "node"}
+            self._pending[req_id] = pending_item
 
         self._send_ws_async(ws, {
             "type": "rpc_call",
@@ -386,16 +532,45 @@ class NodeBroker:
             "permissions": node["permissions"],
         })
 
-        deadline = time.monotonic() + max(1.0, float(timeout))
+        started = time.monotonic()
+        deadline = started + wait_s
         try:
             while True:
                 if cancel_event is not None and cancel_event.is_set():
-                    self._cancel_rpc(node_id, ws, req_id)
-                    raise NodeError("remote node operation cancelled")
+                    kind, detail = self._abandon(node_id, ws, req_id, fut, pending_item)
+                    if kind == "completed":
+                        why = "the node reported the command had already finished"
+                    elif kind == "reported":
+                        why = f"the node reported: {detail}"
+                    else:
+                        why = ("the node did not answer the cancel, so the remote command "
+                               "may still be running on it")
+                    raise NodeError(f"remote node operation {method!r} cancelled; {why}")
                 rem = deadline - time.monotonic()
                 if rem <= 0:
-                    self._cancel_rpc(node_id, ws, req_id)
-                    raise NodeError(f"remote node operation {method!r} timed out")
+                    waited = time.monotonic() - started
+                    kind, detail = self._abandon(node_id, ws, req_id, fut, pending_item)
+                    if kind == "completed":
+                        # The command finished while the broker was waiting for it
+                        # to be stopped. Completed work is handed back, not dropped.
+                        self.store.node_audit_add(
+                            user_id, node_id, method, perm_key, True,
+                            f"ok after {waited:.0f}s, past the "
+                            f"{wait_s - RPC_TIMEOUT_GRACE_S:g}s the node was allowed")
+                        return detail
+                    if kind == "reported":
+                        # The node saw the command and says how it ended; that is
+                        # the disposition, so it is the message.
+                        raise NodeError(
+                            f"remote node operation {method!r} timed out after "
+                            f"{waited:.0f}s; the node reported: {detail}")
+                    raise NodeError(
+                        f"remote node operation {method!r} timed out after {waited:.0f}s "
+                        f"(this node allows at most {policy['max_timeout_s']:g}s, plus "
+                        f"{policy['grace_s']:g}s to stop what it started). It was told to "
+                        f"cancel and did not answer within {RPC_TIMEOUT_GRACE_S:g}s, so the "
+                        "remote command may still be running on the node - inspect it "
+                        "before retrying.")
                 try:
                     result = fut.result(timeout=min(0.15, rem))
                     if method == "desktop.screenshot":
@@ -418,10 +593,32 @@ class NodeBroker:
             with self._lock:
                 self._pending.pop(req_id, None)
 
-    def _cancel_rpc(self, node_id: int, ws, req_id: str) -> None:
-        with self._lock:
-            self._pending.pop(req_id, None)
+    def _abandon(self, node_id: int, ws, req_id: str,
+                 fut: concurrent.futures.Future,
+                 pending_item: dict) -> tuple[str, object]:
+        """Cancel an in-flight RPC and hold its slot open for the node's answer.
+
+        The node is the only party that can see the remote process, so the broker
+        keeps the request registered for one grace period to hear what became of it
+        rather than asserting a disposition it never observed. Returns
+        ``("completed", result)``, ``("reported", what the node said)``, or
+        ``("unconfirmed", "")`` when the node stayed silent or disconnected.
+        """
         self._send_ws_async(ws, {"type": "rpc_cancel", "id": req_id})
+        if not fut.done():
+            with self._lock:
+                if req_id not in self._pending and not fut.done():
+                    return "unconfirmed", ""
+        try:
+            return "completed", fut.result(timeout=RPC_TIMEOUT_GRACE_S)
+        except concurrent.futures.TimeoutError:
+            with self._lock:
+                self._pending.pop(req_id, None)
+            return "unconfirmed", ""
+        except Exception as exc:
+            if pending_item.get("source") == "disconnect" or not self.is_online(node_id):
+                return "unconfirmed", ""
+            return "reported", str(exc)
 
     def _send_ws_async(self, ws, payload: dict) -> None:
         loop = self._loop

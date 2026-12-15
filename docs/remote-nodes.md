@@ -4,6 +4,8 @@ Troubadour Remote Execution Nodes allow users to connect their own **Windows,
 macOS, and Linux** machines directly to their Troubadour instance without SSH
 setup, inbound firewall ports, or VPN configuration.
 
+See the [desktop helper experiment](node-desktop-probe.md) for current desktop support gaps and the isolated X11 check.
+
 ## Architecture Evaluation: Transport & Client Stack
 
 We evaluated candidate stacks against Troubadour's existing architecture
@@ -27,8 +29,8 @@ over `/ws/nodes` (`wss://` in production with TLS verification).
 
 **Client decision:** Ship a **zero-dependency cross-platform Python node
 daemon** (`nodes/troubadour_node/`) with native OS keystore and service
-installers, served via an instance-branded signed packager
-(`server/node_packages.py`) that also supports bundling signed native binaries
+installers, served via an instance-branded packager
+(`server/node_packages.py`) that also supports bundling operator-supplied native binaries
 from `TROUBADOUR_NODES_BIN_DIR/<platform>/` without per-instance compilation.
 
 ## Instance-Branded Distribution & One-Time Enrollment
@@ -38,7 +40,8 @@ from `TROUBADOUR_NODES_BIN_DIR/<platform>/` without per-instance compilation.
    `macos-x86_64`, `windows-x86_64`) and downloads `troubadour-node-<platform>.zip`.
 2. The archive bundles `instance.json` containing **only** the canonical server
    endpoint (`server_url`), TLS verification flag, platform metadata, SHA-256
-   file checksums, and an instance-signed HMAC-SHA256 manifest signature.
+   file checksums, and an HMAC-SHA256 manifest tag. The server holds the
+   secret. A client cannot independently authenticate updates with this tag.
    **No user credentials, cookies, passwords, or device tokens are ever
    packaged.**
 3. On first launch, the node calls `POST /api/nodes/enroll/start` to obtain a
@@ -57,6 +60,32 @@ from `TROUBADOUR_NODES_BIN_DIR/<platform>/` without per-instance compilation.
    heartbeats without repeating account login. Revoking a node in **Settings →
    Nodes** closes the socket immediately (`4001`) and rejects future
    connections until explicit re-enrollment.
+
+## Updating a paired node manually
+
+Settings → Nodes shows the last version reported on connection. An offline
+device may have changed since then. An unknown version means the server
+has no version to display. Neither value indicates update availability.
+
+1. Use **Download Node** on the same trusted instance. Match the OS and CPU
+   architecture. Keep the previous package and record its installation path,
+   server URL and OS user. Wait for active work to finish.
+2. Stop the node on the device, including its startup service if used. If
+   Windows still locks a file, leave the installation intact and check for
+   another running copy before retrying.
+3. Preserve the credential store and state directory. Check for an explicit
+   `TROUBADOUR_NODE_STATE_DIR` before using these defaults.
+   - Windows uses `%LOCALAPPDATA%\TroubadourNode`.
+   - macOS uses `~/Library/Application Support/TroubadourNode`.
+   - Linux uses `$XDG_CONFIG_HOME/troubadour-node` or `~/.config/troubadour-node`.
+4. Keep state outside any folder being replaced. Unpack into a clean folder
+   at the original path so the existing service can find the launcher.
+   Start the node under the same OS user with the same URL. On macOS check
+   desktop permissions again before resuming desktop work.
+5. Verify that the same device returns online with the expected reported
+   version and permissions. If prompted to pair again, stop and check the
+   URL, account and state path. If startup fails, stop the new copy and
+   restore the previous package at its original path with the preserved state.
 
 ## Security Model & Least Privilege
 
@@ -103,8 +132,10 @@ both the managed Linux sandbox (`id="sandbox"`) and authorized remote nodes
 
 - `env.list` (`read`): lists the managed sandbox and every remote node owned by
   the current account with OS, architecture, live status (`online`, `paused`,
-  `offline`, `revoked`), capabilities, permissions, and active leases.
-- `node.exec` (`read` for ordinary reads, `write` for mutations and one-time approval for screenshots): targets a
+  `offline`, `revoked`), capabilities, permissions, active leases, and the
+  `timeouts` block described below.
+- `node.exec` (`read` for read-only ops, `write` for mutating ops, and one-time
+  approval for screenshots): targets a
   specific `node_id` explicitly.
 - **Strict non-substitution:** if a targeted remote node is offline, paused,
   revoked, at capacity, or missing a permission, execution fails explicitly and
@@ -114,6 +145,59 @@ both the managed Linux sandbox (`id="sandbox"`) and authorized remote nodes
   leases**. Pressing `Ctrl+C` locally on the node (or clicking **Pause** /
   **Disconnect** / **Revoke** in Settings → Nodes) cancels in-flight commands
   and preempts active leases immediately.
+
+## Timeouts: the time a call declares is the time it gets (#296)
+
+One number, chosen by the caller, bounded by policy, honoured by every hop. The
+server no longer waits a duration of its own choosing while the node waits
+longer for a reply nobody is listening for.
+
+- **The caller declares the duration.** `node.exec` passes `params.timeout`
+  (seconds) to the node, and the broker waits that long too, plus a grace of
+  `RPC_TIMEOUT_GRACE_S` (5 s) for the node to stop the command and report what
+  it did; if that deadline passes without a reply, the broker sends `rpc_cancel`
+  and waits up to one more `RPC_TIMEOUT_GRACE_S` (5 s) for the node's stop
+  report before declaring the disposition unconfirmed (so an unresponsive node
+  can spend up to two grace windows beyond the declared timeout). A programmatic
+  caller may declare the same thing with `NodeBroker.call(timeout=...)`; if both
+  are given, the longer intent wins and is forwarded to the node.
+- **A call that declares nothing is bounded by the node, not by a broker
+  default.** Every node advertises its own timing policy in its capabilities -
+  `timeout_max_s` (300 s in the shipped node, `handlers.py:
+  MAX_COMMAND_TIMEOUT_S`) and `timeout_default_s` (what a command that declares
+  nothing gets: 60 s for `shell`, 30 s for `shell.readonly`) - and an undeclared
+  call is given that ceiling plus the same grace. The broker's own 30 s default
+  is gone; it abandoned commands the node was still allowed to run.
+- **The limit is the smaller of the two ceilings, and it is discoverable.**
+  `env.list` returns, per node, a `timeouts` block: `max_timeout_s` (the largest
+  `params.timeout` this node accepts), `node_max_timeout_s`,
+  `broker_max_timeout_s` (`TROUBADOUR_NODE_RPC_MAX_S`, 0 for none of the
+  server's own), `grace_s`, `undeclared_timeout_s`, and `policy`, the sentence
+  saying which two numbers were compared.
+- **The ceiling bounds one RPC, whatever the op does, and it is not close to
+  what an op needs.** Every node handler is bounded by its own contract: a
+  transfer is at most 10 MiB (`MAX_TRANSFER_BYTES`), command output at most
+  64 KiB (`MAX_OUTPUT_CHARS`), a screenshot command has 10 s, and a command runs
+  for at most `MAX_COMMAND_TIMEOUT_S`. `TROUBADOUR_NODE_RPC_MAX_S` is compared
+  with the node's ceiling and the smaller wins, so it can tighten what your nodes
+  allow but never widen it - raising a node's own bound means its
+  `MAX_COMMAND_TIMEOUT_S`.
+- **An over-ceiling timeout is refused at the moment of the call**, naming the
+  requested and the permitted value and how to raise it, and nothing is sent to
+  the node. It is not a timeout that looks like a hung command 30 seconds later.
+- **A timeout says what became of the remote process, in fact.** The node is the
+  only party that can see it, so the node decides the wording: it stops the
+  command's whole process group (`start_new_session` + `killpg`, `taskkill /T`
+  on Windows, because `proc.terminate()` reached only the direct child and left
+  a backgrounded job running), waits for the exit, then enumerates the group.
+  `pid 4321 terminated (exit rc -15); no process from its process group is left`
+  means retrying is safe; `pid 4321 is STILL RUNNING ... - inspect it before
+  retrying` says the opposite, with the surviving pids. When the node never
+  answers the cancel, the broker says exactly that - it did not observe a
+  disposition, so it does not claim one.
+- **Work that finishes inside the grace window is returned, not discarded.** A
+  command that completed while the broker was waiting for it to be stopped comes
+  back as a normal result instead of being thrown away at the deadline.
 
 ## Optional Startup Service
 

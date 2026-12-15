@@ -11,6 +11,22 @@ vulnerability reporting). Include what you found, how to reproduce it and the
 version or commit. You will get an acknowledgement, and a fix or a decision
 before anything is disclosed.
 
+## First owner
+
+For an empty database use the [host-issued setup code](README.md#quick-start)
+before starting the server. Without that step the existing source defaults
+allow open registration and the first registrant becomes owner. Use a private
+terminal. Anyone holding an unused code before expiry can claim the account.
+Only the digest and expiry are stored. Reissuing replaces the digest. A claim
+creates the owner and consumes the code in one database transaction.
+Registration remains closed after expiry and after the claim. Never put the
+code or provider key into a URL. Use loopback or HTTPS.
+
+Setup checks the provider address against the server policy and connects
+directly to the first resolved address, keeping the original HTTP Host and
+TLS identity. It does not use environment proxies or netrc credentials.
+Only the original provider URL is saved. Regular chat networking is unchanged.
+
 ## Threat model
 
 Troubadour is designed for **one household or team on a network they trust**.
@@ -78,7 +94,10 @@ public search engines (Bing, Yahoo and others) from this server's address.
   again at request time, with HTTP redirects disabled for all accounts). To
   connect to a specific local/LAN model host, allowlist it explicitly in host
   configuration (`TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS=127.0.0.1,...`). The
-  owner may opt in to share their configured endpoint read-only with invited
+  hostname form trusts that name and its DNS answers. For a fixed private
+  destination, list the address instead. Setup resolves and pins the address
+  for each probe and does not follow redirects during discovery, chat or
+  capability lookup. The owner may opt in to share their configured endpoint read-only with invited
   members; sharing never exposes the owner's URL, API key, or model name to
   members.
 - **No TLS and no rate limit on the whole API.** Terminate TLS at a reverse
@@ -130,3 +149,13 @@ checks, headers, throttles and cookie flags, and `tests/test_vault_scope.py`,
 `tests/test_tool_safety.py` and `tests/test_account_hygiene.py` pin account
 scoping and tool safety. The repository history was scanned for credentials
 (gitleaks and pattern searches) before publication.
+
+## Staged extension packages
+
+Only trusted server code can call the [registry](docs/extension-sdk.md).
+Packages stay in account-scoped database rows. The registry never extracts
+files, imports Python, installs dependencies or dispatches tools. Manifest
+declarations are requests. The digest identifies content and does not
+prove provenance. Keep the API private until worker isolation, resource
+enforcement and emergency shutdown are verified. Package parsing and
+inventory use server memory and database space.

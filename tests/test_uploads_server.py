@@ -218,6 +218,20 @@ def main() -> int:
             check("foreign user raw -> 404", g.status_code == 404,
                   str(g.status_code))
 
+            from test_audio_storage import clip
+            audio = clip()
+            before = set((tmp / "upl").rglob("*"))
+            denied = upload(requests.Session(), "recording.wav", audio)
+            check("audio requires authentication", denied.status_code == 401)
+            foreign = s2.post(f"{BASE}/api/uploads", data={"chat_id": chat},
+                              files={"file": ("recording.wav", audio)}, timeout=30)
+            check("foreign chat refuses audio without storing a file",
+                  foreign.status_code == 404 and set((tmp / "upl").rglob("*")) == before)
+            recorded = upload(s1, "recording.wav", audio, "text/plain").json()
+            raw = f"{BASE}/api/attachments/{recorded['id']}/raw?inline=1"
+            check("owner keeps original WAV bytes", recorded["mime"] == "audio/wav"
+                  and s1.get(raw, timeout=10).content == audio)
+            check("other account cannot play clip", s2.get(raw, timeout=10).status_code == 404)
             cookie = s1.cookies.get("tb_session")
             LLM_DELAY[0] = 1.5
             evs = ws_send(chat, cookie,

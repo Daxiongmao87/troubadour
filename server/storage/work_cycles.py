@@ -407,7 +407,7 @@ class WorkCyclesMixin:
                         blocked_reason: str | None = None,
                         deliverable_ref: str | None = None,
                         evidence: list[dict] | None = None,
-                        review_entry: dict | None = None) -> dict:
+                        review_entry: dict | None = None, _commit=True) -> dict:
         """Enforce TODO state transitions and reject stale/duplicate completions."""
         if new_state not in TODO_STATES:
             raise StoreError(f"invalid todo state {new_state!r}")
@@ -423,6 +423,13 @@ class WorkCyclesMixin:
             old_state = cur_td["state"]
             if new_state != old_state and new_state not in _TODO_TRANSITIONS.get(old_state, set()):
                 raise StoreError(f"illegal todo transition {old_state!r} -> {new_state!r}")
+            if cur_td["dependencies"] and new_state in (
+                    "ready", "queued", "in_progress", "verification", "manager_review", "accepted"):
+                accepted = {r["key"] for r in self._conn.execute(
+                    "SELECT key FROM project_todos WHERE cycle_id = ? AND state = 'accepted'",
+                    (cur_td["cycle_id"],))}
+                if not accepted.issuperset(cur_td["dependencies"]):
+                    raise StoreError("TODO must wait for manager acceptance of its dependencies")
             attempts = int(cur_td["attempts"]) + (1 if new_state == "in_progress" else 0)
             ev_list = list(cur_td["evidence"])
             if evidence:
@@ -443,25 +450,29 @@ class WorkCyclesMixin:
                  json.dumps(hist), accepted_at, now, int(todo_id)),
             )
             if new_state == "accepted":
-                self._promote_ready_todos(cur_td["cycle_id"], now)
-            self._conn.commit()
+                self._promote_ready_todos(cur_td["cycle_id"], now, cur_td["key"])
+            if _commit:
+                self._conn.commit()
         return self.todo_get(todo_id)
 
     @_rolls_back
-    def _promote_ready_todos(self, cycle_id: int, now: float) -> None:
+    def _promote_ready_todos(self, cycle_id: int, now: float, accepted_key: str) -> None:
         rows = self._conn.execute(
             "SELECT id, key, state, dependencies_json FROM project_todos WHERE cycle_id = ?",
             (int(cycle_id),),
         ).fetchall()
         accepted = {r["key"] for r in rows if r["state"] == "accepted"}
         for r in rows:
-            if r["state"] != "pending":
-                continue
             deps = _jload(r["dependencies_json"], [])
-            if all(d in accepted for d in deps):
+            if accepted_key not in deps or not accepted.issuperset(deps):
+                continue
+            # The last missing input gives the child a fresh revision even
+            # when its existing remediation history still needs attention.
+            state = "ready" if r["state"] == "pending" else r["state"]
+            if state in ("ready", "remediation", "blocked"):
                 self._conn.execute(
-                    "UPDATE project_todos SET state = 'ready', updated_at = ? WHERE id = ?",
-                    (now, r["id"]),
+                    "UPDATE project_todos SET state = ?, updated_at = ? WHERE id = ?",
+                    (state, now, r["id"]),
                 )
 
     @_rolls_back
@@ -470,7 +481,7 @@ class WorkCyclesMixin:
                                deliverable_state: str = "",
                                checked_by: str = "worker",
                                na_reason: str = "",
-                               audited_revision: bool = False) -> dict:
+                               audited_revision: bool = False, _commit=True) -> dict:
         """Record a validation result; block unauthorized failed/blocked -> N/A bypass."""
         cat = str(category or "").strip().lower().replace(" ", "_")
         st = str(status or "").strip().lower()
@@ -513,7 +524,8 @@ class WorkCyclesMixin:
                  str(deliverable_state or row["deliverable_state"] or ""),
                  now, str(checked_by), row["id"]),
             )
-            self._conn.commit()
+            if _commit:
+                self._conn.commit()
         return self.todo_get(todo_id)
 
     @_rolls_back
@@ -543,6 +555,7 @@ class WorkCyclesMixin:
             new_rev = int(cyc["revision"]) + 1
             diff: dict = {"todo_key": td["key"]}
             new_cver = int(td["criteria_version"])
+            plan_changed = False
 
             if acceptance_criteria is not None:
                 new_crit = _norm_criteria(acceptance_criteria)
@@ -574,6 +587,7 @@ class WorkCyclesMixin:
 
             if validation_plan is not None:
                 parsed = _validate_plan_entries(validation_plan)
+                plan_changed = parsed != td["validation_plan"]
                 existing_by_cat = {v["category"]: v for v in td["validations"]}
                 for vp in parsed:
                     prev = existing_by_cat.get(vp["category"])
@@ -591,7 +605,10 @@ class WorkCyclesMixin:
                         if next_st == "pending" and prev["status"] in ("passed", "failed", "blocked"):
                             # Preserve failed/blocked history; mark passed stale if method/condition changed
                             changed = (
-                                vp["condition_text"] != prev["condition_text"]
+                                new_cver != td["criteria_version"]
+                                or vp["required_evidence"] != prev["required_evidence"]
+                                or vp["journey_refs"] != prev["journey_refs"]
+                                or vp["condition_text"] != prev["condition_text"]
                                 or vp["method_text"] != prev["method_text"]
                                 or vp["threshold_text"] != prev["threshold_text"]
                             )
@@ -638,12 +655,14 @@ class WorkCyclesMixin:
                 (td["project_id"], td["cycle_id"], new_rev, actor, rat,
                  json.dumps(diff), 1 if stakeholder_authorized else 0, now),
             )
+            if td["state"] == "accepted" and (plan_changed or new_cver != td["criteria_version"]):
+                self.cycle_reopen_todos(td["cycle_id"], [td["key"]], rat, actor, _commit=False)
             self._conn.commit()
         return self.todo_get(todo_id)
 
     @_rolls_back
     def cycle_reopen_todos(self, cycle_id: int, todo_keys: list[str], reason: str,
-                           actor: str = "manager") -> dict:
+                           actor: str = "manager", *, _commit=True) -> dict:
         """Reopen accepted TODO(s) and downstream dependents into remediation on integration change."""
         rat = str(reason or "").strip()
         if len(rat) < 6:
@@ -657,6 +676,7 @@ class WorkCyclesMixin:
             targets = {k for k in todo_keys if k in by_key}
             if not targets:
                 raise StoreError("no matching todo keys to reopen")
+            roots = targets.copy()
             # Cascade to downstream dependents that were already accepted/verified
             changed = True
             while changed:
@@ -672,6 +692,9 @@ class WorkCyclesMixin:
                 hist = list(t["review_history"])
                 hist.append({"event": "reopened", "actor": actor, "reason": rat, "at": now})
                 next_state = "remediation" if t["state"] in ("accepted", "manager_review", "verification") else t["state"]
+                if (key not in roots or targets.intersection(t["dependencies"])) and t["state"] in (
+                        "ready", "queued", "in_progress"):
+                    next_state = "pending"
                 self._conn.execute(
                     "UPDATE project_todos SET state = ?, accepted_at = NULL, stale_reason = ?, "
                     "review_history_json = ?, updated_at = ? WHERE id = ?",
@@ -688,7 +711,8 @@ class WorkCyclesMixin:
                 "updated_at = ? WHERE id = ?",
                 (now, int(cycle_id)),
             )
-            self._conn.commit()
+            if _commit:
+                self._conn.commit()
         return self.cycle_get(cycle_id)
 
     @_rolls_back
