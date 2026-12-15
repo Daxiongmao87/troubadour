@@ -732,13 +732,13 @@ def uploads_create(request: Request, file: UploadFile = File(...),
     server.uploads; rejections return 400 with a message safe to toast.
     """
     user = user_from_request(request)
+    if chat_id and not store.chat_get(user["id"], chat_id):
+        return _err(404, "chat not found")
     try:
-        meta = uploads.save_upload(user["id"], file.filename, file.file)
+        return uploads.save_attachment(store, user["id"], chat_id or None,
+                                       file.filename, file.file)
     except uploads.UploadError as exc:
         return _err(400, str(exc))
-    cid = chat_id if store.chat_get(user["id"], chat_id) else None
-    return store.attachment_add(user["id"], cid, meta["name"],
-                                meta["mime"], meta["size"], meta["path"])
 
 
 @router.get("/attachments/{attachment_id}/raw")

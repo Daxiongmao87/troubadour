@@ -326,6 +326,8 @@ fix bumps the patch.
   `server/config.py` defaults both to 7200, so a server started from a copied
   `.env.example` gave up on a still-running nightly or cron digest after one or
   two minutes instead of two hours. An existing `.env` keeps its own values.
+- **Attachment storage (#162).** Clean up failed composer uploads, reject
+  inaccessible chat targets and recheck ownership before sandbox copy. Patch.
 - **External links are no longer read as workspace files (`#47`):** the chat
   file-card extractor (`web/preview.js`) and the project deliverables
   extractor (`server/file_preview.py`) blank every `http(s)://` link, found

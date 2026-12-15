@@ -67,8 +67,11 @@ class FilesMixin(ExtensionsMixin):
                 "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, chat_id, direction, name, mime, size, path,
                  self._now()))
+            # Resolve the projection before commit. A failed read must
+            # roll back while the upload handler can still discard its file.
+            row = self.attachment_get(cur.lastrowid)
             self._conn.commit()
-            return self.attachment_get(cur.lastrowid)
+            return row
 
     def attachment_get(self, attachment_id):
         """Return the attachment row dict for ``attachment_id``, or None."""

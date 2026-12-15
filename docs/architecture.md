@@ -124,6 +124,15 @@ are available per account in Settings, each behind a confirmation.
 
 ## Data
 
+The composer sends attachments to the authenticated `POST /api/uploads`
+route. Omitting the chat ID or passing zero leaves the upload unbound.
+An explicit missing or foreign chat returns 404 before file storage.
+The server creates an exclusive per-account file and removes an incomplete
+write or an upload whose row could not be stored. Successful uploads keep
+their original bytes. Download and sandbox copy both check the stored owner.
+The upload allow-list assigns MIME by extension. It does not inspect the
+recording or measure its duration.
+
 SQLite in WAL mode with one connection per thread, `0600`. Tables cover users,
 sessions (stored hashed), settings, chats, events, approvals and grants, goals,
 ideas, the feed and its reactions, crons and their runs, projects, managed
