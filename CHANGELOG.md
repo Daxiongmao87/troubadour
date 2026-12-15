@@ -14,6 +14,11 @@ fix bumps the patch.
 - **Package SDK (#170).** Validate text packages and keep immutable versions
   per account. No execution or activation. Minor.
 
+### Agent skills
+- **Recorded attachments (#161).** Include a sandbox file reference on
+  audio-only and mixed turns and provide built-in audio guidance.
+  Inspect posted audio tracks with FFprobe in the sandbox. Minor.
+
 ### Removed
 - **Arbitrary caps and timers on the agent and its background work.** Only the
   user's stop ends a turn now: the identical-failure halt (`LOOP_STALL_LIMIT`) and

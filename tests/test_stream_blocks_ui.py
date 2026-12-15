@@ -18,6 +18,8 @@ STEPS = [
 def seed(store, uid, chat_id):
     """Avoid the first-meeting turn consuming a scripted response."""
     store.claim_greeting(uid)
+    # Keep the scripted tool response for the turn, not a compaction request.
+    store.settings_put(uid, {"context_window": 32768})
 
 
 def main(width, theme, browser):
