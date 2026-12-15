@@ -478,8 +478,8 @@ def test_retitle_over_the_rest_api() -> None:
     StubAPI.seen = []
     code, out, err = cli(["--root", str(repo), "--slug", "octo/troubadour", "--set", "298",
                           "--no-gh"], env={"GITHUB_API_URL": "file:///tmp", "GH_TOKEN": TOKEN})
-    check("an API base that is not http(s) is refused before anything is sent",
-          code == 2 and "http(s)" in err and not StubAPI.seen, [code, err[:200]])
+    check("an API base that is not https (or loopback http) is refused before sending",
+          code == 2 and "https" in err and not StubAPI.seen, [code, err[:200]])
 
     StubAPI.seen = []
     code, out, err = cli(["--root", str(repo), "--set", "298", "--no-gh"],
@@ -549,13 +549,57 @@ def test_the_cli() -> None:
           code == 2 and "--base" in err, [code, err[:160]])
 
 
+def test_post_merge_review_409() -> None:
+    """Findings from the post-merge review of #318 (issue #409)."""
+    # Diverged base: main advances after branching; title must come from the branch.
+    repo = new_repo("diverged")
+    commit(repo, "fix(notify): ring only for unread replies",
+           {"server/notify.py": "def dial():\n    return 2\n"}, branch="fix/70-ring")
+    git(repo, "checkout", "-q", "main")
+    commit(repo, "feat(server): add a shiny main-only capability",
+           {"server/cards.py": "def validate():\n    return 2\n"})
+    commit(repo, "feat(server): add another main-only capability",
+           {"server/nodes.py": "def poll():\n    return 2\n"})
+    git(repo, "checkout", "-q", "fix/70-ring")
+    check("a diverged base titles from the branch's own commits, not main's",
+          title_of(repo) == "fix(notify): ring only for unread replies (#70)", title_of(repo))
+    # Breaking marker survives composition and parsing.
+    repo = new_repo("breaking")
+    commit(repo, "feat(api)!: drop the old reply API",
+           {"server/notify.py": "def dial():\n    return 3\n"}, branch="feat/api")
+    check("a breaking commit keeps its ! in the composed title",
+          title_of(repo, issue=71) == "feat(api)!: drop the old reply API (#71)",
+          title_of(repo, issue=71))
+    check("a breaking title parses under the check grammar",
+          pr_title.parses("feat(api)!: drop the old reply API", pr_title.release_types())[0])
+    # Slug / API-base / number validation.
+    for bad in ("../..", "owner/..", "owner/repo?x=1", "owner/repo#frag"):
+        try:
+            pr_title.repo_slug(repo, bad); ok = False
+        except pr_title.ConfigError:
+            ok = True
+        check(f"hostile slug {bad!r} is refused", ok)
+    code, out, err = cli(["--root", str(repo), "--issue", "-5"])
+    check("a negative --issue is exit 2", code == 2 and "positive" in err, [code, err[:120]])
+    code, out, err = cli(["--root", str(repo), "--set", "0"])
+    check("a zero --set is exit 2", code == 2 and "positive" in err, [code, err[:120]])
+    # Branch inference and summary cleaning do not invent issue numbers or eat words.
+    check("renovate/release branch numbers are not issue numbers",
+          pr_title.issue_number(repo, "renovate/actions-checkout-5") is None
+          and pr_title.issue_number(repo, "release-2") is None)
+    check("clean_summary keeps a non-type leading word",
+          pr_title.clean_summary("Note: the dial never rings", pr_title.release_types())
+          == "note: the dial never rings")
+
+
 if __name__ == "__main__":
     for fn in (test_the_grammar_is_the_check_s, test_conventional_commits_decide,
                test_class_of_the_change_when_no_commit_is_conventional,
                test_the_scope_is_the_area_the_change_touches,
                test_the_issue_story_never_lands_as_the_title, test_the_issue_reference,
                test_every_composed_title_parses_under_the_check, test_the_titles_on_main_parse_too,
-               test_retitle_over_the_rest_api, test_retitle_through_gh, test_the_cli):
+               test_retitle_over_the_rest_api, test_retitle_through_gh, test_the_cli,
+               test_post_merge_review_409):
         fn()
     SERVER.shutdown()
     failed = sum(1 for _, ok in RESULTS if not ok)
