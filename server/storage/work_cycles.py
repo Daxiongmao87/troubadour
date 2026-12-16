@@ -392,13 +392,15 @@ class WorkCyclesMixin:
                                (now, existing[key]["id"]))
         for key in changed:
             task = active[key]
-            if task.get("specialist_draft"):
-                changed[key]["previous_draft"] = task["specialist_draft"]
-            self._conn.execute("DELETE FROM project_specialists WHERE todo_id=?", (task["id"],))
-            if task.get("specialist"):
-                self._conn.execute(
-                    "INSERT INTO project_specialists(todo_id, assignment_json) VALUES (?,?)",
-                    (task["id"], json.dumps(task["specialist"])))
+            before, after = changed[key]["before"], changed[key]["after"]
+            if before["specialist"] != after["specialist"]:
+                if task.get("specialist_draft"):
+                    changed[key]["previous_draft"] = task["specialist_draft"]
+                self._conn.execute("DELETE FROM project_specialists WHERE todo_id=?", (task["id"],))
+                if task.get("specialist"):
+                    self._conn.execute(
+                        "INSERT INTO project_specialists(todo_id, assignment_json) VALUES (?,?)",
+                        (task["id"], json.dumps(task["specialist"])))
             state = "ready" if accepted.issuperset(task["dependencies"]) else "pending"
             self._conn.execute(
                 "UPDATE project_todos SET assignment = ?, dependencies_json = ?, state = ?, "

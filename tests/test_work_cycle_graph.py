@@ -135,6 +135,12 @@ with tempfile.TemporaryDirectory() as tmp:
     store.project_begin_turn(pid, 1, time.time())
     draft = {"version": ready["expected_revision"], "artifact": "draft.md", "text": "first draft"}
     store.save_specialist_draft(pid, ready["id"], ready["expected_revision"], draft)
+    ok, msg = edit([{"key": "index", "assignment": "Implement index with review notes"}],
+                   revision=status()["expected_revision"])
+    check("assignment-only edit keeps the same role draft",
+          ok and by_key()["index"].get("specialist_draft") == draft
+          and by_key()["index"]["specialist"]["role"] == "author"
+          and "previous_draft" not in status()["revisions"][-1]["diff"]["changed"]["index"])
     ok, msg = edit([{"key": "index", "specialist": specialist("editor")}],
                    revision=status()["expected_revision"])
     check("new role does not inherit draft", ok and "specialist_draft" not in by_key()["index"])
