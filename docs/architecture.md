@@ -360,7 +360,11 @@ When push is unavailable, choose `poll` and explicitly set the interval in
 seconds for the upstream's allowed request rate. The first JSON object sets
 a baseline. Later requests deliver only changes. Whitespace and object key
 order do not count. A pending change is saved before sending. If delivery
-is uncertain, the sender retries that revision before reading a newer one.
+is uncertain, the sender retries the pending content hash before reading a
+newer one. Poll event IDs are content digests, so resetting the sandbox
+volume cannot collide with a previous payload. A hung HTTPS upstream is
+bounded by the configured socket timeout and closes as a retryable
+disconnect.
 
 The server reconciles definitions at the scheduler cadence. An active
 receiver keeps only its own sandbox awake in elastic mode. Closing the
@@ -371,8 +375,10 @@ see the source, most recent lifecycle event and next retry. Pausing the task
 or account blocks intake immediately and stops the sender at reconciliation.
 Deleting the task removes the definition, receipts and lifecycle log.
 Checkpoints live in the sandbox volume, so resetting the volume also erases
-them. Recreate the task to change sources. No polling or stream read calls
-a model until a delivery is accepted.
+them. Recreate the task to change sources. A malformed, missing-ID or
+oversize upstream event is dead-lettered: the listener logs `rejected`, stops
+retrying, and resumes only after the task is re-enabled or its prompt is
+updated. No polling or stream read calls a model until a delivery is accepted.
 
 ### Signed webhook delivery
 

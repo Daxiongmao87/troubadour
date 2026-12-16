@@ -213,7 +213,8 @@ class SchemaMixin:
             CREATE TABLE IF NOT EXISTS event_listeners (
                 trigger_id INTEGER PRIMARY KEY REFERENCES triggers(id) ON DELETE CASCADE,
                 mode TEXT NOT NULL, url TEXT NOT NULL, interval INTEGER,
-                failures INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0
+                failures INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
+                rejected INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS listener_log (
                 trigger_id INTEGER NOT NULL REFERENCES triggers(id) ON DELETE CASCADE,

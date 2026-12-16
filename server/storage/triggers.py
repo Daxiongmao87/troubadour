@@ -111,7 +111,7 @@ class TriggersMixin(ListenerMixin):
 
     def trigger_list(self, user_id):
         rows = self._conn.execute("""
-            SELECT t.id,t.prompt,t.active,l.mode,l.url,l.interval,l.failures,l.retry_at,
+            SELECT t.id,t.prompt,t.active,l.mode,l.url,l.interval,l.failures,l.retry_at,l.rejected,
                 (SELECT state FROM listener_log WHERE trigger_id=t.id
                  ORDER BY rowid DESC LIMIT 1) AS last_listener_event
             FROM triggers t LEFT JOIN event_listeners l ON l.trigger_id=t.id
@@ -132,9 +132,10 @@ class TriggersMixin(ListenerMixin):
             _text(prompt, "task", MAX_TEXT, required=True)
         if active is not None and type(active) is not bool:
             raise StoreError("invalid trigger state")
-        if active and not previous['active']:
-            self._conn.execute("UPDATE event_listeners SET failures=0,retry_at=0 WHERE trigger_id=?",
-                               (trigger_id,))
+        if active and not previous['active'] or prompt is not None:
+            self._conn.execute(
+                "UPDATE event_listeners SET failures=0,retry_at=0,rejected=0 WHERE trigger_id=?",
+                (trigger_id,))
         self._conn.execute("UPDATE triggers SET prompt=coalesce(?,prompt),active=coalesce(?,active) "
                            "WHERE id=? AND user_id=?", (prompt, active, trigger_id, user_id))
         self._conn.commit()

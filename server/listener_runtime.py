@@ -43,20 +43,21 @@ class Listeners:
                 return
             spec = {k: source[k] for k in ('mode', 'url', 'id', 'interval')}
             spec['budget'] = self.runtime.policy.payload_bytes
+            spec['timeout'] = config.EVENT_HTTP_TIMEOUT_S
             proc.stdin.write((json.dumps(spec) + '\n').encode())
             await proc.stdin.drain()
             await asyncio.to_thread(self.store.listener_log, tid, 'started')
-            await proc.wait()
+            returncode = await proc.wait()
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - log only lifecycle, never input
-            pass
+            returncode = None
         finally:
             if proc:
                 proc.stdin.close()
                 await proc.wait()
-        await asyncio.to_thread(self.store.listener_log, tid, 'disconnected',
-                                config.CRON_TICK_S)
+        state = 'rejected' if returncode == 2 else 'disconnected'
+        await asyncio.to_thread(self.store.listener_log, tid, state, config.CRON_TICK_S)
 
     async def close(self):
         for task in self.live.values():

@@ -1,5 +1,6 @@
 """Deterministic SSE/poll and lifecycle checks. No public server or real container."""
 import asyncio
+import hashlib
 import io
 import json
 import runpy
@@ -41,7 +42,7 @@ print('PASS explicit source and interval required, credentials excluded')
 
 def delivery(root):
     send = Mock()
-    spec = dict(id=1, mode='sse', url='https://test.invalid/source', budget=256)
+    spec = dict(id=1, mode='sse', url='https://test.invalid/source', budget=256, timeout=17)
     with patch.dict(consume.__globals__, {'submit': send}):
         consume(spec, root, io.BytesIO(raw))
         assert send.call_args.args[2] == 'release-1'
@@ -52,12 +53,24 @@ def delivery(root):
             except ConnectionError:
                 pass
             assert conn.return_value.request.call_args.kwargs['headers']['Last-Event-ID'] == 'release-1'
+            assert conn.call_args.kwargs['timeout'] == 17
         print('PASS SSE restart sends the acknowledged ID')
         spec.update(id=2, mode='poll', interval=60)
         send.reset_mock()
         for item in (b'{"v":1}', b'{"v": 1}', b'{"v":2}', b'{"v":1}'):
             consume(spec, root, io.BytesIO(item))
-        assert [c.args[2] for c in send.call_args_list] == ['2', '3']
+        d1 = hashlib.sha256(json.dumps({'v': 1}, sort_keys=True).encode()).hexdigest()
+        d2 = hashlib.sha256(json.dumps({'v': 2}, sort_keys=True).encode()).hexdigest()
+        assert [c.args[2] for c in send.call_args_list] == [d2, d1]
+        # Same content after a volume reset reuses the stable digest, not a
+        # colliding revision counter.
+        (root / '.source-2').unlink()
+        send.reset_mock()
+        consume(spec, root, io.BytesIO(b'{"v":1}'))
+        consume(spec, root, io.BytesIO(b'{"v":1}'))
+        consume(spec, root, io.BytesIO(b'{"v":2}'))
+        consume(spec, root, io.BytesIO(b'{"v":1}'))
+        assert [c.args[2] for c in send.call_args_list] == [d2, d1]
         send.side_effect = ConnectionError
         try:
             consume(spec, root, io.BytesIO(b'{"v":3}'))
@@ -81,6 +94,7 @@ class Child:
         self.stdin = self
         self.closed = asyncio.Event()
         self.ready = asyncio.Event()
+        self.exit_code = 0
 
     def write(self, data):
         self.spec = json.loads(data)
@@ -93,6 +107,7 @@ class Child:
 
     async def wait(self):
         await self.closed.wait()
+        return self.exit_code
 
 
 async def lifecycle(root):
@@ -143,6 +158,36 @@ async def lifecycle(root):
         db.trigger_update(uid, tid, active=False)
         db.trigger_update(uid, tid, active=True)
         assert db.listener_sources()[tid]['retry_at'] == 0
+        # Repeated failures cannot overflow SQLite's signed integer retry_at.
+        for _ in range(80):
+            db.listener_log(tid, 'disconnected', 30)
+        assert db.listener_sources()[tid]['retry_at'] < 2**63
+        # A confirmed delivery resets the failure count and retry delay.
+        uid_cap = db.trigger_create(uid, 'reset backoff')
+        cap_tid, cap = uid_cap
+        db.listener_add(uid, cap_tid, dict(mode='poll', url='https://test.invalid/p', interval=30))
+        db.listener_log(cap_tid, 'disconnected', 30)
+        assert db.listener_sources()[cap_tid]['failures'] == 1
+        from server.storage.triggers import IntakePolicy
+        db.event_receive(uid, cap_tid, cap, 'evt', b'{"a":1}', IntakePolicy(256, 4, 4))
+        assert db.listener_sources()[cap_tid]['failures'] == 0 and db.listener_sources()[cap_tid]['retry_at'] == 0
+        db.trigger_delete(uid, cap_tid)
+        # A poison event exit code 2 dead-letters the listener until resume/edit.
+        children[-1].exit_code = 2
+        children[-1].close()
+        await supervisor.live[tid]
+        assert tid not in db.listener_sources()
+        listed = next(t for t in db.trigger_list(uid) if t['id'] == tid)
+        assert listed['rejected'] == 1 and listed['last_listener_event'] == 'rejected'
+        with patch.object(listener_runtime, 'launch', launch):
+            await supervisor.sync()
+            assert len(children) == 3  # no new child for rejected source
+        db.trigger_update(uid, tid, active=False)
+        db.trigger_update(uid, tid, active=True)
+        assert not db.listener_sources()[tid]['rejected']
+        with patch.object(listener_runtime, 'launch', launch):
+            await sync()
+        assert len(children) == 4
         db.settings_put(uid, {'paused': True})
         await supervisor.sync()
         assert children[-1].closed.is_set() and not db.listener_active(uid)

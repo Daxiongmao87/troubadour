@@ -93,13 +93,12 @@ def consume(spec, root, response):
     digest = hashlib.sha256(json.dumps(state, sort_keys=True, allow_nan=False).encode()).hexdigest()
     if checkpoint.get('digest') == digest:
         return
-    revision = checkpoint.get('revision', 0) + 1
     if checkpoint:
         # Persist the exact pending bytes before delivery so a lost receipt
-        # can be replayed even if the next poll returns a newer revision.
-        save({'pending': data.decode(), 'revision': revision, 'digest': digest})
-        submit(root, tid, str(revision), data)
-    save({'revision': revision, 'digest': digest})
+        # can be replayed even if the next poll returns a newer content.
+        save({'pending': data.decode(), 'digest': digest})
+        submit(root, tid, digest, data)
+    save({'digest': digest})
 
 
 def watch(spec, root):
@@ -109,7 +108,7 @@ def watch(spec, root):
         checkpoint = json.loads(path.read_text()) if path.exists() else {}
         if 'pending' in checkpoint:
             data = checkpoint.pop('pending').encode()
-            submit(root, spec['id'], str(checkpoint['revision']), data)
+            submit(root, spec['id'], checkpoint['digest'], data)
             temp = path.with_suffix('.next')
             temp.write_text(json.dumps(checkpoint))
             temp.replace(path)
@@ -118,14 +117,15 @@ def watch(spec, root):
             headers['Accept'] = 'text/event-stream'
             if checkpoint.get('last'):
                 headers['Last-Event-ID'] = checkpoint['last']
-        conn = http.client.HTTPSConnection(url.hostname, url.port)
+        conn = http.client.HTTPSConnection(url.hostname, url.port,
+                                           timeout=spec.get('timeout', 60))
         try:
             conn.request('GET', url.path or '/', headers=headers)
             with conn.getresponse() as response:
                 if response.status != 200:
-                    raise ValueError("source unavailable")
+                    raise RuntimeError("source unavailable")
                 if spec['mode'] == 'sse' and response.headers.get_content_type() != 'text/event-stream':
-                    raise ValueError("not a stream")
+                    raise RuntimeError("not a stream")
                 consume(spec, root, response)
         finally:
             conn.close()
@@ -145,5 +145,7 @@ if __name__ == '__main__':
     threading.Thread(target=disconnected, daemon=True).start()
     try:
         watch(settings, Path('/config'))
+    except ValueError:  # malformed, missing-ID or oversize event: dead-letter
+        sys.exit(2)
     except Exception:  # never log a source body or capability
         sys.exit(1)
