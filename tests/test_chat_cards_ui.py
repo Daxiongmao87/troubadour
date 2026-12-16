@@ -40,7 +40,7 @@ def main():
                 assert card.get_by_text("72.5%", exact=True).is_visible()
                 assert card.get_by_text("Source: Telemetry · As of 2026-12-01", exact=True).is_visible()
                 assert card.get_by_text("Unsupported component: future-widget").is_visible()
-                assert card.get_by_text("Measurements", exact=True).is_visible()
+                assert card.get_by_role("heading", name="Measurements").is_visible()
                 assert card.get_by_text("Monday", exact=True).is_visible()
                 assert card.get_by_text("Ready", exact=True).is_visible()
                 card.get_by_text("Chart data", exact=True).click()
