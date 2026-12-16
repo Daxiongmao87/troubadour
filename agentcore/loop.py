@@ -63,8 +63,9 @@ _VISUAL_TOOL_LABELS = {
 }
 
 
-def _visual_action(round_id, index, call):
-    label = _VISUAL_TOOL_LABELS.get(call["name"])
+def _visual_action(round_id, index, call, label=None):
+    if label is None:
+        label = _VISUAL_TOOL_LABELS.get(call["name"])
     if label is None:
         return None
     return {"kind": "activity", "text": label,
@@ -896,7 +897,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if ok and isinstance(out, node_frame.Frame):
                 observed_node = out if len(calls) == 1 else None
                 shot_idx = out.attach(messages, shot_idx)
-                emit("status", {"text": f"Attached a screen from node {out.node_id} to the model request."})
+                pending_visual = _visual_action(round_id, index, c, label="Node screenshot")
                 continue
             if ok and name == "message.attach":
                 try:
