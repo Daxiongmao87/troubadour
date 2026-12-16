@@ -30,7 +30,8 @@ def exercise(store):
     broker = NodeBroker(store)
     broker._send_ws_async = Mock()
     ws = object()
-    candidate = {"state": "available", "target": "a" * 64, "version": "1.1.0"}
+    candidate = {"state": "available", "target": "a" * 64, "version": "1.1.0",
+                 "notes": ""}
     broker.set_automatic(uid, nid, True)
     broker.register(nid, uid, ws)
     broker.release_offer(nid, ws, {"state": "unavailable"})
