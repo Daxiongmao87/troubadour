@@ -67,7 +67,7 @@ async def deliver(tid: int, request: Request):
     if not hmac.compare_digest(signatures[0], expected):
         raise denied
     try:
-        receipt = await asyncio.to_thread(store.event_receive, uid, tid, key,
+        receipt = await asyncio.to_thread(store.event_receive_webhook, uid, tid,
                                           ids[0], bytes(body), policy)
     except StoreError as exc:
         if str(exc).startswith("event intake busy"):

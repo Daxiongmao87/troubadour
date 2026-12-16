@@ -76,6 +76,15 @@ with TestClient(create_app()) as http:
     assert http.post(path, content=b'x'*257, headers=headers()).status_code == 413
     assert not manager.start.called and not client.chat.called
     print('PASS idle, missing signature, tampered body or ID, wrong shape and oversize')
+    from server.storage.base import StoreError
+    try:
+        store.event_receive(uid, tid, key, "local", b'{"a": 1}', engine.triggers.policy)
+    except StoreError:
+        pass
+    else:
+        raise AssertionError("webhook key accepted as a local trigger capability")
+    assert store._conn.execute("SELECT count(*) FROM trigger_events").fetchone()[0] == 0
+    print('PASS webhook signing key is not a local trigger capability')
     accepted = http.post(path, content=raw, headers=headers())
     assert accepted.status_code == 202
     assert http.post(path, content=raw, headers=headers()).json() == accepted.json()
