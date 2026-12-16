@@ -7,11 +7,16 @@ import subprocess
 import threading
 import uuid
 
-import gi
+try:
+    import gi
 
-gi.require_version("Xdp", "1.0")
-gi.require_version("Gst", "1.0")
-from gi.repository import Gio, GLib, Gst, Xdp
+    gi.require_version("Xdp", "1.0")
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gio, GLib, Gst, Xdp
+    GI_ERROR = None
+except (ImportError, ValueError) as _exc:
+    gi = Gio = GLib = Gst = Xdp = None
+    GI_ERROR = _exc
 
 from .handlers import MAX_TRANSFER_BYTES, HandlerError
 
@@ -93,6 +98,15 @@ def complete(context, start, finish, check):
     finally:
         if not result:
             cancel.cancel()
+            while not result:
+                if not context.iteration(False):
+                    threading.Event().wait(.05)
+            try:
+                late = finish(result[0])
+            except Exception:
+                late = None
+            if late is not None:
+                late.close()
 
 
 def select(context, control, check):
@@ -145,14 +159,19 @@ def click(session, stream, size, params, check):
 class AttendedWayland:
     def __init__(self, confirm):
         self.confirm = confirm
-        self.context = GLib.MainContext.new()
+        self.gi_error = GI_ERROR
+        self.context = GLib.MainContext.new() if GI_ERROR is None else None
         self.lock = threading.Lock()
         self.session = None
         self.last = None
         self.generation = 0
-        Gst.init(None)
+        if GI_ERROR is None:
+            Gst.init(None)
 
     def capabilities(self):
+        if self.gi_error is not None:
+            return dict(desktop=False, desktop_control=False,
+                        desktop_note="Install python3-gi, GStreamer and xdg-desktop-portal")
         try:
             require(unlocked() and available("ScreenCast", "AvailableSourceTypes") & 1)
             require(all(Gst.ElementFactory.find(name) for name in
@@ -175,8 +194,13 @@ class AttendedWayland:
             session.close()
 
     def run(self, method, params, ws, check, control=False):
+        require(GI_ERROR is None)
         require(self.lock.acquire(blocking=False))
-        self.context.push_thread_default()
+        try:
+            self.context.push_thread_default()
+        except Exception:
+            self.lock.release()
+            raise
         try:
             previous, self.last = self.last, None
             check()
@@ -210,8 +234,10 @@ class AttendedWayland:
             data, width, height = snapshot(session, stream, live)
             live()
             require(unlocked() and stream_info(session) == (stream, size))
-            # The shared adapter has one scale. Reject nonuniform transforms.
-            require(width * size[1] == height * size[0])
+            # The shared adapter has one scale. Allow integer rounding of a
+            # fractional scale (at most one pixel per axis) but reject real
+            # nonuniform transforms.
+            require(abs(width * size[1] - height * size[0]) <= size[0] + size[1])
             screen = dict(display="portal", generation=self.generation, origin=[0, 0],
                           scale=width / size[0], frame_id=uuid.uuid4().hex)
             if control and session.get_devices() & Xdp.DeviceType.POINTER:
@@ -224,5 +250,7 @@ class AttendedWayland:
             self.close()
             raise
         finally:
-            self.context.pop_thread_default()
-            self.lock.release()
+            try:
+                self.context.pop_thread_default()
+            finally:
+                self.lock.release()

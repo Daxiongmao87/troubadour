@@ -9,6 +9,24 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from urllib.parse import urlsplit
 
+from .handlers import HandlerError
+
+
+class _UnavailableAttended:
+    """Degraded desktop backend when optional Wayland dependencies are absent."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+
+    def capabilities(self):
+        return dict(desktop=False, desktop_control=False, desktop_note=self.reason)
+
+    def run(self, *args, **kwargs):
+        raise HandlerError(self.reason)
+
+    def close(self):
+        pass
+
 
 class SessionPanel:
     def __init__(self, root, daemon):
@@ -21,6 +39,7 @@ class SessionPanel:
         self._confirms: queue.Queue = queue.Queue()
         self._bounds_lock = threading.Lock()
         self._bounds = None
+        self._point_guard = False
         root.title("Troubadour • Local session")
         root.attributes("-topmost", True)
         root.resizable(False, False)
@@ -51,11 +70,18 @@ class SessionPanel:
         self._poll_id = root.after(10, self._poll_notices)
         daemon.screen_notice = self.notice
         if sys.platform.startswith("linux") and os.getenv("WAYLAND_DISPLAY"):
-            from .wayland import AttendedWayland
-            daemon.attended = AttendedWayland(self.confirm)
+            try:
+                from .wayland import AttendedWayland
+                daemon.attended = AttendedWayland(self.confirm)
+            except Exception as exc:
+                daemon.attended = _UnavailableAttended(
+                    f"Wayland desktop backend unavailable: {exc}")
+            # Portal clicks are stream-local coordinates, not root coordinates.
+            self._point_guard = False
         elif sys.platform.startswith("linux"):
             from .x11 import AttendedX11
             daemon.attended = AttendedX11(self.confirm, self.point_blocked)
+            self._point_guard = True
 
     def _remember_bounds(self, _event=None):
         try:
@@ -88,6 +114,7 @@ class SessionPanel:
         if self.stopped or self.paused or not self.root.winfo_viewable():
             return False
         if (params is not None and params["action"] == "click"
+                and self._point_guard
                 and self.point_blocked(params["x"], params["y"])):
             return False
         request = "Share a screenshot"

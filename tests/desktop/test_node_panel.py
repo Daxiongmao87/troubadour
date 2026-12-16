@@ -120,3 +120,18 @@ panel.end.invoke()
 assert daemon.stop_event.is_set()
 ws.close.assert_called_once()
 print("PASS local stop closes transport")
+
+# Missing optional Wayland GI/portal typelibs must degrade the panel, not kill it.
+import os
+with patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0"}), \
+        patch.dict(sys.modules, {"troubadour_node.wayland": None}):
+    degraded_daemon = NodeDaemon("https://node.example.test", name="Degraded", keystore=Mock())
+    degraded_root = tk.Tk()
+    degraded_panel = SessionPanel(degraded_root, degraded_daemon)
+    degraded_root.update()
+    degraded_caps = degraded_daemon.capabilities()
+    assert degraded_caps["desktop"] is False
+    assert "Wayland desktop backend unavailable" in degraded_caps["desktop_note"]
+    assert degraded_panel._point_guard is False
+    degraded_root.destroy()
+print("PASS missing Wayland dependencies degrade panel capability")

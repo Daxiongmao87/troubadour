@@ -83,3 +83,119 @@ with patch.object(w, "unlocked", return_value=True), patch.object(w, "available"
         session.pointer_button.assert_not_called()
         session.close.assert_called_once()
         print("PASS", case)
+
+# Fractional scaling rounds pixel dimensions; allow integer rounding but reject
+# real nonuniform transforms.
+with patch.object(w, "unlocked", return_value=True), patch.object(w, "available", return_value=3), \
+        patch.object(w, "select") as select, \
+        patch.object(w, "snapshot", return_value=(b"data", 1708, 960)):
+    session = grant()
+    session.get_streams.return_value.unpack.return_value = [(41, dict(size=(1366, 768), source_type=1))]
+    select.return_value = session
+    view = backend.run("desktop.screenshot", {}, ws, check, control=False)
+    assert view["width"] == 1708 and view["height"] == 960
+    assert view["screen"]["scale"] == 1708 / 1366
+    session.close.assert_called_once()
+print("PASS fractional scale rounding accepted")
+with patch.object(w, "unlocked", return_value=True), patch.object(w, "available", return_value=3), \
+        patch.object(w, "select") as select, \
+        patch.object(w, "snapshot", return_value=(b"data", 170, 90)):
+    session = grant()
+    select.return_value = session
+    reject(lambda: backend.run("desktop.screenshot", {}, ws, check, control=False))
+    session.close.assert_called_once()
+print("PASS nonuniform aspect still rejected")
+
+# Cancel during async session creation must finish and close a late-arriving session.
+from types import SimpleNamespace
+
+
+class FakeCancellable:
+    def __init__(self):
+        self.cancelled = False
+
+    def cancel(self):
+        self.cancelled = True
+
+
+class LateContext:
+    def __init__(self):
+        self.callback = None
+
+    def iteration(self, blocking):
+        if self.callback is not None:
+            callback, self.callback = self.callback, None
+            callback(None, "late-session")
+            return True
+        return False
+
+
+late_context = LateContext()
+late_session = Mock()
+starts = []
+finishes = []
+
+
+def late_start(cancel, callback, data):
+    starts.append(cancel)
+    late_context.callback = callback
+
+
+def late_finish(result):
+    finishes.append(result)
+    return late_session
+
+
+def cancel_check():
+    raise w.HandlerError("cancelled")
+
+
+with patch.object(w, "Gio", SimpleNamespace(Cancellable=FakeCancellable)):
+    reject(w.complete, late_context, late_start, late_finish, cancel_check)
+assert starts[0].cancelled and finishes == ["late-session"]
+late_session.close.assert_called_once()
+print("PASS cancelled session creation closes late grant")
+
+# push_thread_default failure must not leak the run lock.
+leaky = w.AttendedWayland(local)
+leaky.context = Mock()
+leaky.context.push_thread_default.side_effect = RuntimeError("boom")
+with patch.object(w, "GI_ERROR", None):
+    try:
+        leaky.run("desktop.screenshot", {}, ws, check, control=False)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("push failure unexpectedly succeeded")
+assert not leaky.lock.locked()
+assert leaky.lock.acquire(blocking=False)
+leaky.lock.release()
+print("PASS thread-default push failure releases lock")
+
+# Missing python3-gi/Xdp/Gst degrades the backend instead of crashing the node.
+import subprocess
+check_missing = r'''
+import builtins, sys
+real_import = builtins.__import__
+def blocked(name, *args, **kwargs):
+    if name == "gi" or name.startswith("gi."):
+        raise ImportError("missing gi")
+    return real_import(name, *args, **kwargs)
+builtins.__import__ = blocked
+sys.path.insert(0, sys.argv[1])
+from troubadour_node import wayland as gw
+assert gw.GI_ERROR is not None
+backend = gw.AttendedWayland(lambda *args: True)
+caps = backend.capabilities()
+assert caps["desktop"] is False and "python3-gi" in caps["desktop_note"], caps
+try:
+    backend.run("desktop.screenshot", {}, object(), lambda: None)
+except gw.HandlerError:
+    pass
+else:
+    raise AssertionError("degraded backend accepted a request")
+assert not backend.lock.locked()
+print("PASS degraded wayland backend refuses without locking")
+'''
+subprocess.run([sys.executable, "-c", check_missing,
+                str(Path(__file__).resolve().parents[2] / "nodes")], check=True)
