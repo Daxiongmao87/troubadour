@@ -241,7 +241,9 @@ execution nodes (`server/storage/nodes.py`, `server/node_broker.py`,
 `agentcore/exec_env.py`, `web/settings-nodes.js`, detailed in
 `docs/remote-nodes.md`) connect outbound over authenticated WebSocket RPC
 (`/ws/nodes`), pair via single-use browser enrollment, enforce dual server+node
-least-privilege permissions and exclusive desktop leases, and integrate with
+least-privilege permissions, separate screen sharing from input control, and
+exclusive desktop leases, offer an optional foreground Tk panel that shows
+screen requests and lets the local user pause or stop the node, and integrate with
 the managed sandbox under one explicit-target execution-environment surface
 (`env.list`, `node.exec`). Declarative chat cards
 (`web/cards.schema.json`, `agentcore/cards.py`, `web/cards.js`,
