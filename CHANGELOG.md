@@ -254,10 +254,6 @@ fix bumps the patch.
   write-time precedence for manual renames (including mid-flight races), stays
   completely silent under `#38`, and updates open sidebars live via transient
   `chat_renamed` WebSocket frames without disrupting active conversations.
-- **Turn-based project alignment review (`#24`):** a hidden background reviewer
-  uses completed worker rounds, coalesces pending reviews and answers explicit
-  questions. Workers can wait for a reply. Projects shows totals and history.
-  Neither a review nor an answer changes acceptance. Minor.
 - **Capability-aware generation budgets & `finish_reason=length` recovery (`#42`):**
   extended `/models` capability discovery to read output limits alongside
   context windows without fabricating unknown caps (`agentcore/client.py`),

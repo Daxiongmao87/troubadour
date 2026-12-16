@@ -36,7 +36,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 
@@ -459,7 +458,6 @@ try:
     # The 16k fixture drops all tools at round 61 with this schema.
     # Use B3's window so we measure project limits independently of
     # the context fit ladder. The input still requires trimming.
-    store.settings_put(uid, {"context_window": 24000})
     s = run_script([("big",)] * 80 + [("ok", "finished. [project: continue]")])
     eng._project_tick(store.project_get(p["id"]))
     wait_for(lambda: store.project_get(p["id"])["status"] == "running"
