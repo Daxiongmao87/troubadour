@@ -506,6 +506,11 @@ fix bumps the patch.
   an attended Linux X11 screen and perform one locally confirmed click or
   typed action on an active unlocked session with unchanged display layout.
   Minor.
+- **Attended Wayland portal sessions (#134).** Use ScreenCast/RemoteDesktop
+  portals in the foreground panel to select one monitor, capture on demand
+  through PipeWire/GStreamer, and allow one locally confirmed stream-local
+  click on an unchanged portal observation. Experimental; no persistent
+  restore token and no keyboard input. Minor.
 - **`.env.example` digest waits matched the source again:** it set
   `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
   `server/config.py` defaults both to 7200, so a server started from a copied
