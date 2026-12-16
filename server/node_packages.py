@@ -8,7 +8,7 @@ Troubadour server (``GET /api/nodes/package?platform=...``):
   plus platform launchers and service/autostart installers (`systemd`,
   `launchd`, Windows Scheduled Task / Service).
 * Embeds ONLY the canonical server endpoint, platform metadata, SHA-256 file
-  checksums, and a package manifest signature in ``instance.json``.
+  checksums, optional public update key and package signature in ``instance.json``.
 * NEVER embeds user credentials, session cookies, API keys, passwords, or
   pre-authorized device tokens.
 """
@@ -154,6 +154,14 @@ def build_package_zip(platform_id: str, server_url: str, data_dir: Path,
         "tls_verify": clean_url.startswith("https://"),
         "checksums": checksums,
     }
+    # Pin the offline signer's public key in the original enrollment bundle.
+    # Existing packages and non-TLS installations remain manual-only.
+    public = data_dir / "node-releases" / "ed25519.der"
+    if manifest["tls_verify"] and public.is_file():
+        anchor = public.read_bytes()
+        if len(anchor) != 44 or not anchor.startswith(bytes.fromhex("302a300506032b6570032100")):
+            raise ValueError("expected an Ed25519 public key in DER format")
+        manifest["update_key"] = anchor.hex()
     canonical_payload = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     sig = hmac.new(_signing_key(data_dir), canonical_payload, hashlib.sha256).hexdigest()
     instance_doc = {**manifest, "signature_alg": "hmac-sha256", "signature": sig}

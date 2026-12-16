@@ -227,8 +227,13 @@ def _first_ready(k: str, mine: tuple) -> bool:
     """True when no waiter on this endpoint that could go right now (not held
     back by the pause) outranks ``mine`` = (priority, ticket)."""
     for t, w in _waiters.items():
-        if w["endpoint"] == k and not w["blocked"] and (w["prio"], t) < mine:
-            return False
+        if w["endpoint"] != k or w["blocked"] or (w["prio"], t) >= mine:
+            continue
+        # Accounts can share a URL but have different limits. Recompute
+        # capacity now, before the earlier waiter has necessarily woken up.
+        if w["limit"] > 0 and _inflight.get(k, 0) >= w["limit"]:
+            continue
+        return False
     return True
 
 
@@ -326,12 +331,10 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
     try:
         while True:
             full = limit > 0 and _inflight.get(k, 0) >= limit
-            # gh #80: the user-first pause binds only when the endpoint
-            # has no free slot for the user -- while it is under its
-            # limit, background requests may go. With no limit (0) there
-            # is no free slot to measure, so the historic pause stands.
-            blocked = (not user) and pause and _user_active(k) \
-                and (limit <= 0 or full)
+            # A full endpoint queues workers in ticket order. Marking them
+            # paused lets a later worker win the lock and skip their tickets
+            # as soon as a slot frees. Only unlimited endpoints pause (#143).
+            blocked = (not user) and pause and limit <= 0 and _user_active(k)
             # gh #99: an endpoint that proved it cannot release a slot
             # on cancel takes no new background work on its only slot
             # while user-first is on -- the person could arrive
@@ -388,7 +391,7 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
             if ticket is None:
                 ticket = call_id
                 _waiters[ticket] = {"chat_id": c.get("_chat_id"), "endpoint": k,
-                                    "since": time.time(), "prio": prio}
+                                    "since": time.time(), "prio": prio, "limit": limit}
                 note = c.get("_wait_note")
                 if callable(note):
                     if nonpre:
@@ -399,14 +402,14 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
                     # back by the pause itself (no limit to measure
                     # against). A request held back because the endpoint
                     # is full gets the queue note, even mid-turn.
-                    elif blocked and limit <= 0:
+                    elif blocked:
                         note("paused while you're chatting")
                     else:
                         note("waiting for the model (it is busy with another request)")
             _waiters[ticket]["why"] = ("non-preemptible" if nonpre else
-                                       "pause" if (blocked and limit <= 0)
+                                       "pause" if blocked
                                        else "queue")
-            _waiters[ticket]["blocked"] = blocked or nonpre
+            _waiters[ticket]["blocked"] = blocked or nonpre or held
             _cv.wait(_POLL_S)
     except BaseException:
         if ticket is not None:

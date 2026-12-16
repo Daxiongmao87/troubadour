@@ -84,7 +84,7 @@ class Env:
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
         (bin_dir / "docker").write_text(
-            '#!/usr/bin/env bash\ncase "$1" in inspect) echo running;;'
+            '#!/usr/bin/env bash\nif [[ "$*" == *"ffmpeg -nostdin"* ]]; then cat >/dev/null; echo out_time_us=1000000; echo progress=end; exit 0; fi\ncase "$1" in inspect) echo running;;'
             ' port) echo "6080/tcp -> 127.0.0.1:1";; *) exit 0;; esac\n')
         (bin_dir / "docker").chmod(0o755)
         fenv = dict(os.environ, FAKE_STEPS=json.dumps(self._steps),

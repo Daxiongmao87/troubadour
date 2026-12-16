@@ -10,7 +10,7 @@
     {
       "type": "pull_request",
       "parameters": {
-        "required_approving_review_count": 0,
+        "required_approving_review_count": 1,
         "dismiss_stale_reviews_on_push": true,
         "require_code_owner_review": false,
         "require_last_push_approval": false,
@@ -23,12 +23,14 @@
         "strict_required_status_checks_policy": false,
         "required_status_checks": [
           { "context": "CI no new failures" },
+          { "context": "release waiver review" },
           { "context": "lint" },
           { "context": "docs" },
           { "context": "secrets" },
           { "context": "dependencies" },
           { "context": "dependency review" },
           { "context": "conventional title" },
+          { "context": "PR evidence" },
           { "context": "Analyze (python)" },
           { "context": "Analyze (javascript-typescript)" },
           { "context": "Android emulator journey (J13)" }

@@ -14,6 +14,17 @@ container per account.
                               └── HTTPS ──► your OpenAI-compatible endpoint
 ```
 
+## Extension packages
+
+The [package SDK](extension-sdk.md) validates manifests without importing
+extension code. The server stores canonical package bytes and their digest
+in SQLite under account, ID and version. Concurrent conflicting imports
+cannot replace an existing version. Staging confers no execution rights. An internal dispatcher checks an
+account generation before and after approval and at completion. Its
+per-invocation Docker worker is separate from the account desktop.
+SQLite holds the suspension flag and generation. The active set belongs
+to a single runtime in the server process.
+
 ## Modules
 
 | Path | Owns |
@@ -23,8 +34,25 @@ container per account.
 | `agentcore/` | The OpenAI-compatible client, the tool loop, tool definitions and safety checks (`project_tools.py`, `work_cycle_tools.py`, `desktop.py`), prompts, history compaction, vision encoding |
 | `sandboxctl/` | Container lifecycle (create, start, stop, reset, delete), `docker exec`, port/IP lookup, and isolated project desktop session brokering (`desktop_sessions.py`) |
 | `web/` | The front end: classic scripts and stylesheets served as files, no build step |
-| `scripts/` | The sandbox image definition and build script, the run script, a scripted fake LLM used by the tests |
+| `scripts/` | The systemd and journal wrapper (`host/troubadour`), host prerequisite check (`doctor.py`), sandbox image definition and build script, the run script, a scripted fake LLM used by the tests |
 | `tests/` | Unit, end-to-end, pixel and journey suites, and the runner `tests/run_all.py` |
+
+### Reopening chat pictures
+
+`chat.attachments` lists metadata for files posted in this conversation.
+The store checks the chat and file owners and requires a message or attachment
+event, so drafts stay private. The text-only result marks pictures actually in
+the request with `in_window`. Neither tool requires cross-chat access.
+
+`chat.show_attachment` takes one of those IDs. With vision enabled it reads the
+stored picture, reports the estimated token cost and sends the encoded image
+to the model for this turn. It shares the desktop and sandbox image slot.
+A context rebuild retains the active picture within the same turn. A new
+user turn starts without the recovery slot.
+A configured `TROUBADOUR_IMAGE_TURNS` window counts the recovered picture as
+the newest picture turn. Zero keeps all picture turns. Image bytes stay out
+of tool results and event history. Missing or unreadable images produce a
+status message and a failed tool result.
 
 ## A turn
 
@@ -36,6 +64,12 @@ container per account.
    sequence number it saw.
 3. The loop sends the history, trimmed by compaction to fit the model's context
    window, to the account's endpoint and streams the reply back as events.
+   StreamRound keeps a lexical state for assistant text only. A newline after
+   an opening fence starts a [provisional view](spikes/openui/README.md).
+   Only the transient payload carries proposed delimiters. The accumulated
+   message, copied text and database still use the original source. A closed
+   fence reports framing completion only. It grants no action or rendering
+   permissions.
    Compaction splits the history by size: the newest ~20% stays word for word
    and only the older ~80% is summarised, into a structured memory that later
    folds update rather than rewrite (`agentcore/fold.py`, `agentcore/summary.py`).
@@ -51,7 +85,19 @@ container per account.
    always* or *Deny*. The `cautious` policy asks for more than `standard`.
 5. Approved calls run in the account's sandbox through `docker exec`; the result
    is appended as a `tool_result` event and the loop continues until the model
-   stops calling tools.
+   stops calling tools. When the model also supplied ordinary prose, an
+   `assistant_progress` event commits it before the calls. Its block ID
+   becomes the round ID on the related calls. Replay restores that text
+   once, on the assistant message containing the calls, with tool results
+   immediately following. The same projection feeds compaction. These
+   segments leave the turn open. Copy on the final reply includes them in
+   order and excludes reasoning and tool output. A user message (including
+   an engine note), completed reply, error or interruption starts a new
+   copy range, matching the history projection. Mid-batch cards accompany
+   their tool result to keep the batch contiguous. Cards after the last
+   result remain separate in replay. The server and browser retain full
+   live text until settlement. Memory use scales with unfinished blocks.
+   Reconnect snapshots cannot reinsert committed progress into live text.
 6. Two kinds of frame never enter the log at all (`engine._TRANSIENT`): stream
    deltas and queue frames, which are pure paint, and the two "something
    changed" notices -- `identity_updated` and `chat_renamed`. Because they are
@@ -75,6 +121,49 @@ container per account.
    poll instead (within 8 s) -- that is the per-process limit, not a
    regression. A user-wide bus would be the fix and is not implemented.
 
+### Recorded attachments
+
+`agentcore/builtin_audio.py` provides the read-only `troubadour-audio`
+skill. When `agentcore/fold.py` projects a user turn, it adds file IDs,
+declared MIME types, sizes and account sandbox paths for audio files,
+including possible audio tracks in WebM or MP4. The stored event and
+original bytes remain unchanged. MIME labels come from the extension.
+The projection never asserts a measured duration, codec or track layout.
+The skill tells the agent to check available tools before claiming it
+can transcribe or recognize a song. No decoder runs in the projection.
+
+For `audio.inspect`, the server verifies that the signed-in user posted the
+attachment in this chat. It sends the stored bytes over standard input to a
+fixed command in the account sandbox. FFprobe accepts only the pipe protocol
+and selected media containers. The tool returns measured audio fields and
+omits tags, stderr and any missing duration. No filename enters the command.
+Each inspection reads the upload and its base64 representation into memory.
+An older sandbox without FFprobe reports that the tool is unavailable.
+
+The `audio.transcribe` tool uses the same posted-file check and stdin
+transport. It follows write approval policy because the transcript returns
+to the configured model. FFmpeg decodes the first audio track to 16 kHz
+mono PCM. The CPU worker processes consecutive blocks through sherpa-onnx
+2.0.4 and [Moonshine Tiny English](https://huggingface.co/UsefulSensors/moonshine-tiny).
+The model's MIT license is installed at `/opt/troubadour-speech/model/LICENSE`.
+Image builds verify the k2-fsa archive checksum and install only the model
+files and license. Wheel hashes cover CPython 3.11 Linux amd64 and arm64.
+Rebuild the sandbox image to add this tool to an existing installation.
+
+For a direct transcript, POST to
+`/api/chats/{chat_id}/attachments/{attachment_id}/transcribe` with the
+account session. This starts the account sandbox on demand. It returns
+`id`, `language` and `untrusted_transcript` with no-store caching and does
+not send text to a model. Drafts and other accounts return 404, pause
+returns 409, concurrent work returns 429 and a missing runtime returns 503.
+The endpoint and agent tool share admission before loading any bytes.
+
+One worker per account acquires a nonblocking file lock in the container's
+writable layer. The existing sandbox CPU and memory settings and command
+timeout apply. Long recordings may fail. Rejected requests are not queued.
+Digital silence yields no transcript. There is no voice activity detector,
+speaker separation, language detection or song recognition.
+
 ## The sandbox
 
 Each account has a single container `troubadour-<user id>` built from
@@ -82,7 +171,13 @@ Each account has a single container `troubadour-<user id>` built from
 xdotool, scrot). It runs unprivileged with memory, CPU and pid limits, one bind
 mount for the account's files, and primary noVNC (`DISPLAY=:1`) published only
 on `127.0.0.1`. The server reverse-proxies `/desktop/*` to it for the signed-in
-owner. The agent drives the desktop with screenshots (unique per-capture temp
+owner. The web client waits for the packaged noVNC credentials dialog
+before requesting the account's desktop password. It checks the session
+and the exact viewer document again before submitting the form. The
+password stays out of the URL. When updating noVNC, verify the dialog
+contract with `tests/test_viewer_signin.py` and a real sandbox.
+
+The agent drives the desktop with screenshots (unique per-capture temp
 files cleaned up immediately) and xdotool; *Take control* pauses the agent while
 the user drives.
 
@@ -110,6 +205,27 @@ account refuses new work and has its desktop stopped. Restart, reset and delete
 are available per account in Settings, each behind a confirmation.
 
 ## Data
+
+The composer sends attachments to the authenticated `POST /api/uploads`
+route. Omitting the chat ID or passing zero leaves the upload unbound.
+An explicit missing or foreign chat returns 404 before file storage.
+The server creates an exclusive per-account file and removes an incomplete
+write or an upload whose row could not be stored. Successful uploads keep
+their original bytes. Download and sandbox copy both check the stored owner.
+For WAV, Ogg, MP3, MP4 and WebM the server also checks the corresponding
+demuxer family and positive decoded duration in the account sandbox. The
+first three require audio. MP4 and WebM can also carry video. The decoder
+uses pipes and a null sink, leaving no derivative files. Rejection removes
+the unindexed original. Successful originals follow normal attachment
+retention. Rebuild the sandbox image to install FFmpeg.
+
+The sandbox manager's 120 second command timeout applies. CPU and memory
+limits follow the operator's sandbox configuration. The host holds the
+encoded file and its Base64 representation in memory. Configure the upload
+byte cap accordingly. The optional duration check uses FFmpeg's final
+output timestamp after decoding. Files requiring seekable input may fail.
+This checks playability of selected streams, not every track or metadata
+field. An account controls its own sandbox, including its installed tools.
 
 SQLite in WAL mode with one connection per thread, `0600`. Tables cover users,
 sessions (stored hashed), settings, chats, events, approvals and grants, goals,
@@ -140,9 +256,105 @@ files live under the account's sandbox directory and are read
 through the store. The secret vault is a separate `0600` JSON file keyed by
 account.
 
+## Event intake
+
+The storage interface in `server/storage/triggers.py` accepts a UTF-8 JSON
+object for one registered source. A trusted local caller supplies the account,
+trigger, scoped capability, stable event ID, raw bytes and a deployment
+policy. Enforce the same byte budget while reading the request. Keep
+credentials separate from event data. Only the capability digest is stored;
+a capability of any other length than the generated 43 characters is refused
+before hashing, and rotation revokes the old value. Event objects nest at
+most 100 levels, an explicit bound rather than the interpreter's recursion
+threshold. A scheduled channel serves one run per account at a time.
+
+### Turn on local delivery
+
+Leave the three event settings at zero to disable local delivery. To opt in,
+set all three to positive integers for the host. Choose
+`TROUBADOUR_EVENT_PAYLOAD_BYTES` for the largest UTF-8 JSON object or event
+ID you want to accept. Set `TROUBADOUR_EVENT_PENDING` for concurrent input
+connections and queued plus running jobs per account, and
+`TROUBADOUR_EVENT_PER_MINUTE` for new jobs per account per rolling minute.
+Send the complete request and close its write side within one intake
+window (60 seconds). Partial requests expire without a receipt. Retry
+unconfirmed requests with the same event ID.
+Restart the server. Rebuild the sandbox image with
+`scripts/build_sandbox_image.sh` and use that image for the sandbox.
+Existing containers need the new `scripts/troubadour` executable installed
+at `/usr/local/bin/troubadour`. The server and sandbox share the Linux
+`/config` volume. No TCP listener or web session is involved.
+
+### Register a local source
+
+In a live chat, ask "Create an event trigger to assess incoming release
+announcements and notify me of important updates." The agent proposes
+`trigger.manage` with action `create` and the task prompt. Review the prompt
+and approve once. Ask to list triggers to see IDs, prompts and active state.
+Use `update` to change the prompt or set `active` to pause or resume, `rotate`
+to replace a capability, or `delete` to remove the trigger. Each change needs
+fresh approval. This registers a receiver. The sending script still needs
+a real event source. Prefer a source's push signal. If polling is required,
+compare the previous state and send only changes.
+
+For example, for trigger 1, run the following inside the sandbox.
+
+```sh
+printf '%s\n' '{"tag":"v2.0"}' > event.json
+troubadour trigger fire 1 --event-id release-v2 --payload event.json
+```
+
+A successful exit prints a durable run ID. Without `--event-id` the script
+uses the SHA-256 digest of the file, so identical files represent the same
+event. Use a stable upstream ID for distinct occurrences. A failed or lost
+reply can be retried with the same file and ID. Never include credentials
+in the file. The event is sent to the configured background model and the
+internal run transcript retains it. The capability file lives in the
+account sandbox, separate from the payload. Any script with access to the
+file can submit to that trigger until revocation. The database stores only
+its digest.
+
+The engine evaluates each event in a separate internal chat without tools.
+It treats event data as untrusted and uses the normal notification verdict.
+Data can still influence the model's judgment. The engine waits behind
+interactive work and checks for queued work after restart or account resume
+at the existing scheduler cadence. No model runs for an idle trigger.
+This does not install a persistent listener, public webhook or mobile push
+provider.
+The receipt is the run ID committed in SQLite. Retry a failed delivery with
+the same ID and body, preserving object member order. A duplicate returns
+the first receipt even under backpressure. Reusing an ID with changed data
+fails. One account shares a rolling minute of admissions and a queue budget
+across all its sources. Deleting a source erases its queue and history
+without resetting the account rate.
+
+A worker claims the oldest eligible event after obtaining background capacity.
+The approved task at receipt time and untrusted event object are separate
+fields. Never merge the data into instructions or authorization. Pausing
+blocks intake and new claims. Resume retains queued tasks including their
+original instructions. Delete a trigger to discard its queued work. Editing
+a task changes future deliveries only. Terminal runs discard payload and task
+text. After restart, queued work remains eligible and a running claim becomes
+interrupted because it might already have caused an effect. Migration-only
+opens leave live claims intact. This gives at-most-once claims, with no
+guarantee that an external effect finished.
+
 ## Background work
 
-- **Scheduled tasks** (crons) fire a turn in their own chat.
+- **Scheduled tasks** share a hidden chat per account. A SQLite claim keeps
+  overlapping turns from mixing their events. Other due tasks stay due.
+  A failed recurring turn with no tool or approval event retries quietly
+  after one scheduler tick. A second failure pauses the normal schedule.
+  The task row holds a single recovery job due after two ticks. Its prompt
+  includes the previous run ID, times and outcome without raw diagnostics.
+  One background verification turn can restore the schedule by completing
+  successfully with a final `[verified]` marker. This is an agent report,
+  not an independent check of external state. A tool or approval before
+  failure, an interrupted retry, or failed verification requires owner
+  review in Settings. A manually edited or disabled task invalidates the
+  pending job and any old watcher. An unavailable model endpoint before
+  tools leaves the failure count unchanged. Missing configuration still
+  asks the owner for the model. A one-off never repeats automatically.
 - **Projects** are long-running tasks with two roles (`server/supervisor.py`).
   A *worker* runs in the project's own hidden chat, one supervision check at a
   time, capped per *stint* (checks and output characters). The *manager* is the
@@ -220,10 +432,12 @@ account.
     the cycle ledger and computed 4-stage progress (`implemented`, `verified`,
     `manager_accepted`, `stakeholder_accepted`) to the Projects UI.
 - **The model is shared by priority.** Every request passes `agentcore/llm_gate.py`
-  (in `client.chat`): a turn the person started has the model first, background work on
-  the same endpoint pauses at its next request, and each endpoint can cap simultaneous
-  requests (Settings → Agent → *Sharing the model*). It is keyed by endpoint address, so
-  a different endpoint is never paused.
+  (in `client.chat`). With *Your chat comes first* enabled under Settings →
+  Agent → *Sharing the model*, background requests can use spare slots on
+  a limited endpoint. When full, chat requests take priority and can preempt
+  workers. Queued workers keep their arrival order. With no limit, background
+  requests on that endpoint pause through the chat turn and its grace period.
+  A different endpoint is unaffected.
 - **The nightly review** distils interests from recent chats, writes Feed posts
   and tidies memory.
 - **Idle automatic chat naming (`server/chat_titles.py`):** an asynchronous
@@ -247,6 +461,22 @@ account.
   start a conversation -- and never decide whether a reply you asked for can
   reach you. That is gh #70, below.
 
+## Browser audio attachments
+
+The chat composer keeps selected audio files and the recorded clip in memory.
+In a secure browser, `web/recording.js` opens a MediaRecorder and Web Audio
+analyser on Start. It prefers Opus in WebM or Ogg and falls back to MP4.
+Voice requests mono at 24 kHz and 32 kbps with speech processing. General
+requests stereo at 48 kHz and 96 kbps without speech processing. The browser
+chooses the actual capture format. Stop releases the microphone. Leaving the
+composer discards the draft and revokes the local playback URL.
+
+Send uses the normal authenticated upload endpoint and forwards attachment
+IDs with the text. The outbox holds uploaded references only. The existing
+server classifies WebM and MP4 by container as video. No new decoder,
+transcription service, native permission bridge or offline blob store is
+included.
+
 ## What a finished turn tells you
 
 Two rows can follow a turn, from one call (`Engine._surface_done`), and a turn
@@ -269,6 +499,10 @@ earns **at most one of them**.
   all hold sockets and none of them means you read the reply. Suppression is
   `chats.last_read_seq`, the same cursor the unread dot subtracts, so the alert
   and the dot agree by construction. Read on any device, no alert on any other.
+  After painting, a visible, focused chat posts the last visible row's sequence
+  as `through` on its read request. The server advances only through that row,
+  even when a later reply arrived while the request was in flight. Older
+  clients omitting the parameter still acknowledge the current chat tip.
 
 Two numbers, deliberately different: a notice is keyed by the closing row's
 **global** `events.id` (unique across chats, so two chats can never dedup each
@@ -283,6 +517,30 @@ channels and project transcripts never do either (gh #38). The deep link is
 `chat/<chat id>/<event id>`: `parseDeepLink` (`web/android.js`) opens exactly
 that chat, and the trailing id keeps two replies in one chat apart, since
 Android dedups a poll batch on `(category, title, target)` (`Notify.java`).
+
+Reply alerts use a generic body. The app resolves the global event ID to a
+sequence within the target chat and focuses the matching message if present.
+The server checks read acknowledgments before returning a reply. Foreground
+status alone only suppresses ordinary Feed alerts. Android posts direct replies
+individually, even in a large batch, with stable notification IDs on retry.
+
+The notification API returns `more`, `next_since` and `after_id` for paged
+responses. The Feed security setting `TROUBADOUR_FEED_MAX_PAGE` also bounds
+each notification page. Resume using `since=next_since` and `after_id` from the last input
+row, including when all its page's rows were filtered. Delivery time then
+row ID orders ties after quiet hours. Android saves progress after posting
+or explicitly suppressing the page. On the final page it saves `now` and
+clears the tie breaker. If Android stops the job, the worker checks for
+cancellation after network reads and between pages. A new job continues
+from the saved cursor.
+
+Posting a notification and saving a cursor are separate operations. If
+a later post on the page fails, the next job retries the page. It can
+update a notification already shown or recreate one that was dismissed.
+Stable IDs and Android’s only-alert-once flag reduce repeated alerts while
+a notification remains visible. Delivery is not exactly once.
+
+Older clients still receive `now` and `items`.
 
 ## Phones and the Android app
 
@@ -314,6 +572,21 @@ Android's native `PackageInstaller` system confirmation dialog. Supported
 Android mobile browsers show an independent **Get the Android app** promotion
 glyph with session dismissal and persistent dismissal (resettable in
 **Settings → Android app**).
+
+The compiled manifest and Gradle output supply the minimum Android API,
+supported ABIs (empty for a universal shell) and build variant to
+`/api/android`. Older records leave those fields null. Browser offers prefer
+[platform version hints](https://developer.chrome.com/docs/privacy-security/user-agent-client-hints)
+and translate known versions using [Android API levels](https://developer.android.com/tools/releases/platforms).
+A reduced Android 10 user agent alone cannot establish compatibility.
+A contradictory platform, conflicting versions or an unsupported hint
+leaves the result unknown. These checks cannot detect a consistent spoof.
+New publications require both build records. Native shells wait for a
+valid SDK and nonempty list of recognized ABIs before deciding. Missing
+or invalid profiles show unknown even if the browser reports a version.
+The shell posts its SDK, ABIs, low-RAM flag and heap class to the main frame
+at the configured origin. These values stay on the device. Only the SDK and
+ABIs affect APK offers. The installer still checks the package itself.
 
 ## Server updates
 

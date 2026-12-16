@@ -15,6 +15,7 @@
 # the next build. No build is performed as part of development.
 
 FROM debian:bookworm-slim
+COPY --chmod=0755 troubadour /usr/local/bin/troubadour
 
 LABEL org.opencontainers.image.description="Troubadour virtual desktop sandbox"
 
@@ -35,6 +36,7 @@ RUN apt-get update \
         novnc \
         python3-websockify \
         chromium \
+        ffmpeg \
         xdotool \
         scrot \
         xclip \
@@ -44,11 +46,23 @@ RUN apt-get update \
         curl \
         git \
         python3 \
+        python3-venv \
+        libgomp1 \
+        ca-certificates \
         nodejs \
         nano \
         supervisor \
         socat \
     && rm -rf /var/lib/apt/lists/*
+
+COPY speech/ /opt/troubadour-speech/
+RUN cd /opt/troubadour-speech \
+    && python3 -m venv venv \
+    && venv/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.txt \
+    && curl -fsSL --proto '=https' --proto-redir '=https' -o /tmp/moonshine.tar.bz2 \
+        https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-int8.tar.bz2 \
+    && python3 -I install_model.py /tmp/moonshine.tar.bz2 model \
+    && rm /tmp/moonshine.tar.bz2
 
 # noVNC version stub: ui.js fetches package.json for its version display;
 # Debian's novnc package omits the npm metadata file (probe: file absent
