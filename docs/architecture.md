@@ -299,8 +299,10 @@ at `/usr/local/bin/troubadour`. The server and sandbox share the Linux
 Open Settings → Agent → Event tasks below Scheduled. Refresh to see the
 local listener status, latest receipt time, queue count, last run ID and
 outcome, and the number of failed or interrupted runs. Listener status
-reflects the server socket. It cannot prove a separate sending script is
-running. Pausing a task stops new receipts and claims. Resume keeps queued
+reflects the server socket. Each row identifies its source; a supervised
+source shows its last recorded lifecycle event and any pending retry. It
+cannot prove a separate sending script is running. Pausing a task stops new
+receipts and claims. Resume keeps queued
 work. Deleting revokes the capability and erases queued events and run
 receipts. A running turn can finish and its internal chat remains.
 The event history panel shows no payloads or capability values.

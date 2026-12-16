@@ -294,6 +294,11 @@ class TriggersMixin(ListenerMixin):
     def trigger_status(self, user_id):
         rows = self._conn.execute("""
             SELECT t.id,t.prompt,t.active,
+                CASE WHEN h.trigger_id IS NOT NULL THEN 'webhook'
+                     ELSE coalesce(l.mode,'script') END AS source,
+                l.retry_at,
+                (SELECT state FROM listener_log WHERE trigger_id=t.id
+                 ORDER BY rowid DESC LIMIT 1) AS lifecycle,
                 max(e.received) AS last_event,
                 count(CASE WHEN e.status='queued' THEN 1 END) AS queued,
                 count(CASE WHEN e.status IN ('failed','interrupted') THEN 1 END) AS failures,
@@ -302,5 +307,7 @@ class TriggersMixin(ListenerMixin):
                  ORDER BY r.run_id DESC LIMIT 1) AS last_status,
                 max(CASE WHEN e.status!='queued' THEN e.run_id END) AS last_run
             FROM triggers t LEFT JOIN trigger_events e ON t.id=e.trigger_id
+            LEFT JOIN event_hooks h ON h.trigger_id=t.id
+            LEFT JOIN event_listeners l ON l.trigger_id=t.id
             WHERE t.user_id=? GROUP BY t.id ORDER BY t.id""", (user_id,))
         return {"paused": self.paused(user_id), "items": [dict(r) for r in rows]}
