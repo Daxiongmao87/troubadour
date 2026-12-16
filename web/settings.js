@@ -193,7 +193,7 @@ async function drawSettings(root) {
   g1.appendChild(save);
   const g2 = el('div', 'settings-group');
   g2.appendChild(el('h3', null, 'Appearance'));
-  g2.appendChild(groupLede('How Troubador looks in this browser.'));
+  g2.appendChild(groupLede('How Troubadour looks in this browser.'));
   const sw = el('label', 'switch');
   const cb = el('input'); cb.type = 'checkbox'; cb.checked = state.theme === 'dark';
   cb.onchange = () => setTheme(cb.checked);
