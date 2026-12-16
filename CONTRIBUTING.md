@@ -10,6 +10,7 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt && playwright install chromium
 ./scripts/build_sandbox_image.sh      # only needed for tests that want a real sandbox
 python3 tests/run_all.py              # every suite, isolated, about ten minutes
+python3 tests/desktop/test_attended_x11.py  # attended X11 node suite (needs Xvfb and Tk)
 ```
 
 A single suite: `python3 tests/test_feed_onboarding.py`. Suites print one
@@ -156,7 +157,8 @@ Every pull request runs these checks (see `.github/workflows/`). A dated invento
 | `docs` | links, named paths, the docs skill's files, `.env.example` against the settings the runtime reads, journey graphs | `python3 scripts/check_docs.py` |
 | `tests (no browser)` | every suite that needs no Chromium | `python3 tests/run_all.py --fast` |
 | `tests (browser)` | the pixel and journey suites in headless Chromium | `python3 tests/run_all.py --browser` |
-| `CI ok` | one status that is green only when the four above are | |
+| `tests (desktop X11)` | attended X11 node suite and Tk panel checks under Xvfb | `python3 tests/desktop/test_attended_x11.py` and `xvfb-run -a python3 tests/desktop/test_node_panel.py` (needs Xvfb, xauth, Tk and `requirements-dev.txt`) |
+| `CI ok` | one status that is green only when the five above are | |
 | `CI no new failures` | fails on any failure main does not already have (below) | `python3 scripts/ci_gate.py .github/ci-baseline.json --fast OUT/results.json` |
 | `secrets` | gitleaks over the whole history (allowlist: `.gitleaks.toml`) | `gitleaks git .` |
 | `dependencies` | `pip-audit` on the pinned `requirements.txt`; also runs weekly | `pip-audit -r requirements.txt --no-deps` |
