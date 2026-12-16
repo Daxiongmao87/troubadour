@@ -189,6 +189,32 @@ check("earlier overflow waiter keeps its place on subagent",
       f"wait={w1},{w2} visible={both_visible} order={order}")
 clear_cool(main, sub)
 
+# A wait held by a reservation on its own endpoint stays skipped by
+# _first_ready, so a later job that arrived after the cancel is not blocked.
+reserve = "http://reserve.test"
+with llm_gate._cv:
+    old_waiters = dict(llm_gate._waiters)
+    old_res = dict(llm_gate._reservations)
+    old_inf = dict(llm_gate._inflight)
+    llm_gate._waiters.clear()
+    llm_gate._reservations.clear()
+    llm_gate._inflight.clear()
+    llm_gate._inflight[reserve] = 1
+    llm_gate._reservations[(reserve, "c")] = (10, time.monotonic() + 30, 20)
+    llm_gate._waiters[15] = {"chat_id": "w", "endpoint": reserve,
+                             "endpoints": {reserve: 2}, "limit": 2,
+                             "prio": 1, "pause": True, "blocked": True,
+                             "why": "queue", "since": time.time()}
+    held_later_ready = llm_gate._first_ready(reserve, (1, 25))
+    llm_gate._waiters.clear()
+    llm_gate._reservations.clear()
+    llm_gate._inflight.clear()
+    llm_gate._waiters.update(old_waiters)
+    llm_gate._reservations.update(old_res)
+    llm_gate._inflight.update(old_inf)
+check("held waiter on its own endpoint does not block later job",
+      held_later_ready is True, str(held_later_ready))
+
 # --- re-entry after preemption on the subagent uses that reservation ---
 clear_cool(main, sub)
 captured = []

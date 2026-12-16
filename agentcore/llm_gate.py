@@ -254,11 +254,18 @@ def _first_ready(k: str, mine: tuple) -> bool:
         endpoints = w.get("endpoints") or {w["endpoint"]: w["limit"]}
         if k not in endpoints or (w["prio"], t) >= mine:
             continue
+        if k == w["endpoint"]:
+            # The waiter's own endpoint keeps its full blocked state
+            # (pause, non-preemptible, reservation hold).
+            if w.get("blocked"):
+                continue
+        else:
+            cap = endpoints[k]
+            blocked = (w["prio"] != 0 and w.get("pause", True)
+                       and cap <= 0 and _user_active(k))
+            if blocked:
+                continue
         cap = endpoints[k]
-        blocked = (w["prio"] != 0 and w.get("pause", True)
-                   and cap <= 0 and _user_active(k))
-        if blocked:
-            continue
         # Accounts can share a URL but have different limits. Recompute
         # capacity now, before the earlier waiter has necessarily woken up.
         if cap > 0 and _inflight.get(k, 0) >= cap:
