@@ -51,6 +51,9 @@ fix bumps the patch.
   levels) instead of relying on the interpreter recursion threshold, and
   length-check capabilities before hashing. Patch.
 ### Test maintenance
+- **J13 reset relaunch (#484).** When the emulator kills the freshly
+  launched app along with its previous task, the J13 reset starts the app
+  once more instead of aborting the segment. No version bump.
 - **OpenUI persistence coverage (#179).** Test-only verification of persistence
   metadata, deterministic replay, raw-source export, legacy v1 card settlement
   and reconnect reconciliation in the isolated spike. No version bump.

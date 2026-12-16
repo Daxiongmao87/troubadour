@@ -38,6 +38,17 @@ def reset_setup(adb, wait, resumed, on_setup, package):
     adb("shell", "am", "force-stop", package)
     adb("shell", "pm", "clear", package)
     adb("shell", "pm", "grant", package, "android.permission.POST_NOTIFICATIONS")
-    result = adb("shell", "am", "start", "-n", f"{package}/.MainActivity")
-    if not wait(lambda: setup_ready(package, resumed(), on_setup)):
-        raise AssertionError(f"setup unavailable, foreground={resumed()}, launch={result}")
+    start = ("shell", "am", "start", "-n", f"{package}/.MainActivity")
+    result = adb(*start)
+    if wait(lambda: setup_ready(package, resumed(), on_setup)):
+        return
+    # gh #484: the old task's remove-task timeout can kill the process just
+    # started for the new one, and nothing relaunches it. Start once more
+    # only when the app is not in front; a launch is not input.
+    front = resumed()
+    if not front.startswith(package + "/"):
+        print(f"reset_setup: relaunching, foreground={front!r}", flush=True)
+        result = adb(*start)
+        if wait(lambda: setup_ready(package, resumed(), on_setup)):
+            return
+    raise AssertionError(f"setup unavailable, foreground={resumed()}, launch={result}")
