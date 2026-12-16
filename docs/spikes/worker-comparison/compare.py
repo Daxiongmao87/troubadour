@@ -107,7 +107,7 @@ def run(endpoint, model, split, slots):
         before = time.perf_counter()
         result = original(*args, **kwargs)
         with lock:
-            usage.append((before, time.perf_counter(), result["usage"]))
+            usage.append((before, time.perf_counter(), result.get("usage") or {}))
         return result
 
     with tempfile.TemporaryDirectory() as folder:
@@ -123,14 +123,24 @@ def run(endpoint, model, split, slots):
         )
         with patch.object(client, "chat", measured):
             started = time.perf_counter()
-            prepare(store, row, cfg)
+            failures = prepare(store, row, cfg)
             seconds = time.perf_counter() - started
         tasks = store.cycle_latest(row["id"])["todos"]
-        assert len(tasks) == len(usage) == len(CASES)
-        passed = [
-            accepts(t["specialist_draft"]["text"], CASES[int(t["key"])][-1])
-            for t in tasks
-        ]
+        assert len(tasks) == len(CASES)
+        failed_by_key = {str(f["task"]): f["error"] for f in failures}
+        passed, reasons = [], []
+        for task in tasks:
+            draft = task.get("specialist_draft")
+            text = draft.get("text") if isinstance(draft, dict) else None
+            ok = isinstance(text, str) and accepts(text, CASES[int(task["key"])][-1])
+            passed.append(ok)
+            if not ok:
+                reasons.append({
+                    "key": task["key"],
+                    "reason": (failed_by_key.get(task["key"], "no specialist draft")
+                               if not isinstance(text, str)
+                               else "answer not exact JSON"),
+                })
     overlap = any(a < c < b for a, b, _ in usage for c, _, _ in usage)
     assert slots > 1 or not overlap
     return {
@@ -140,9 +150,11 @@ def run(endpoint, model, split, slots):
         "accepted": sum(passed),
         "needs_rework": len(passed) - sum(passed),
         "cases": passed,
+        "failures": reasons,
+        "calls": len(usage),
         "overlap": overlap,
-        "prompt": sum(u["prompt_tokens"] for _, _, u in usage),
-        "completion": sum(u["completion_tokens"] for _, _, u in usage),
+        "prompt": sum(u.get("prompt_tokens", 0) for _, _, u in usage),
+        "completion": sum(u.get("completion_tokens", 0) for _, _, u in usage),
     }
 
 

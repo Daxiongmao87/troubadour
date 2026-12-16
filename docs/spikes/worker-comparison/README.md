@@ -1,5 +1,11 @@
 # Project draft comparison (#128)
 
+The table below was measured at the #256 branch code before it merged
+(`55eea7a`, with its test-only follow-up `125e181`, 17 specialist checks at
+the time), not on the merged scheduler which added draft refusal rules. It has
+not been rerun on merged main; `check.py` now also covers refused drafts.
+The published numbers are the original run's record.
+
 No draft met the exact JSON requirement. The general role scored 0/8,
 the split roles scored 0/8 at one slot, and the concurrency check scored
 0/4. The score does not distinguish formatting failures from arithmetic

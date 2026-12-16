@@ -33,9 +33,28 @@ def check(split, slots):
     print("PASS roles", row["roles"], "slots", slots)
 
 
+def check_refusal():
+    def refuse(cfg, messages):
+        return {
+            "content": "",
+            "finish_reason": "length",
+            "usage": {"prompt_tokens": 3, "completion_tokens": 0},
+        }
+
+    with patch.object(client, "chat", refuse):
+        row = run("http://127.0.0.1/v1", "fixture", False, 1)
+    assert row["accepted"] == 0 and row["needs_rework"] == 4
+    assert len(row["failures"]) == 4
+    assert row["cases"] == [False, False, False, False]
+    assert row["calls"] == 1 and (row["prompt"], row["completion"]) == (3, 0)
+    assert "no complete text artifact" in row["failures"][0]["reason"]
+    print("PASS refused drafts count as rework without requiring one call per case")
+
+
 if __name__ == "__main__":
     assert accepts(" 26\n", 26)
     for text in ("1.0", "true", "result 1", "[1]", "invalid"):
         assert not accepts(text, 1)
     for assignment in ((False, 1), (True, 1), (True, 2)):
         check(*assignment)
+    check_refusal()
