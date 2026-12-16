@@ -16,6 +16,10 @@ unit = service.systemd_unit(work, exe)
 assert "WorkingDirectory=/Users/Test & QA/100%%/$node's application" in unit
 assert 'ExecStart="/Users/Test & QA/100%%/$$node\'s application/Python 3" -m troubadour_node' in unit
 assert "Restart=on-failure" in unit
+backslash_work = PurePosixPath("/tmp/troubadour node\\")
+assert "WorkingDirectory=/tmp/troubadour node\\/." in service.systemd_unit(backslash_work, "/usr/bin/python3")
+space_work = PurePosixPath("/tmp/troubadour-node ")
+assert "WorkingDirectory=/tmp/troubadour-node /." in service.systemd_unit(space_work, "/usr/bin/python3")
 print("PASS systemd service preserves path and restart policy")
 plist = plistlib.loads(service.launchd_plist(work, exe).encode())
 assert plist["ProgramArguments"] == [exe, "-m", "troubadour_node"]

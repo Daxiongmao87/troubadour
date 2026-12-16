@@ -19,7 +19,12 @@ def systemd_unit(workdir: Path, python_exe: str | None = None) -> str:
     py = python_exe or sys.executable
     if any(c in str(workdir) or c in py for c in "\r\n"):
         raise ValueError("systemd service paths cannot span lines")
-    directory = str(workdir).replace("%", "%%")
+    directory = str(workdir)
+    if directory.endswith(("\\", " ", "\t")):
+        # A trailing backslash continues the unit line and trailing whitespace
+        # is trimmed; "/." keeps the literal path intact.
+        directory += "/."
+    directory = directory.replace("%", "%%")
     command = py.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
     return (
         "[Unit]\n"
