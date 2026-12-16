@@ -344,7 +344,8 @@ fix bumps the patch.
 - **OpenUI framing (#175).** Report provisional closures on live text
   frames while preserving the original reply. Minor.
 ### Chat activity
-- Desktop frames and image reads share an eye counter in chat activity; expand the group for details, and failed captures stay visible (#56). Patch.
+- Desktop frames and image reads share an eye counter in chat activity;
+  expand the group for details, and failed captures stay visible (#56). Patch.
 ### Fixed
 - The main ruleset now requires one approving review (#372), so a
   release known-failures entry cannot reach main on convention alone.
