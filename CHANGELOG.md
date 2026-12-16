@@ -15,7 +15,8 @@ fix bumps the patch.
 
 - **Live account tools (#171).** Enable an approved package version through
   the account API. The next inference sees the new tool set. Revocation
-  invalidates old calls and cancels the removed worker. Minor.
+  invalidates old calls and cancels the removed worker. Operator maxima
+  bound the package's declared CPU, memory, process and duration values. Minor.
 
 - **Extension Safe Mode (#169).** Pause from chat and resume in Settings
   across the account, including in the Android web interface. Overlapping

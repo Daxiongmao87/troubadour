@@ -4,7 +4,7 @@ import json
 import threading
 from dataclasses import dataclass
 
-from agentcore.extension_sdk import inspect_package
+from agentcore.extension_sdk import PackageError, inspect_package
 
 from . import config
 
@@ -25,10 +25,11 @@ class Lease:
 
 
 class Runtime:
-    def __init__(self, store, worker_factory, authorize):
+    def __init__(self, store, worker_factory, authorize, resource_caps=None):
         self.store = store
         self._factory = worker_factory
         self._authorize = authorize
+        self.resource_caps = resource_caps
         self._lock = threading.RLock()
         self._active = {}
         self._changing = set()
@@ -103,7 +104,10 @@ class Runtime:
         data = self.store.extension_export(uid, digest)
         if data is None:
             raise Denied("Unknown package")
-        meta = inspect_package(data)
+        try:
+            meta = inspect_package(data, self.resource_caps)
+        except PackageError as exc:
+            raise Denied(str(exc)) from None
         if meta["scope"] != "account" or meta["capabilities"] != ["tool"]:
             raise Denied("Unsupported scope or capability")
         # Approval may block. The next critical section rechecks the lease.

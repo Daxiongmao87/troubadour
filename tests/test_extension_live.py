@@ -34,6 +34,24 @@ with tempfile.TemporaryDirectory() as tmp:
 
         print("Using a real Docker worker")
     broker = Broker(store, factory)
+    caps = {"cpu_millis": 500, "memory_bytes": 134217728, "processes": 4, "seconds": 5}
+    limited = Broker(store, Echo, {**caps, "cpu_millis": 499})
+    rejects(Denied, lambda: limited.grant(uid, digest, True, limited.status(uid)["generation"]),
+            "grant refuses declared resources above operator maxima")
+    assert not limited.available(uid)
+    from server import config
+    from server.extension_broker import configured_broker
+    with patch.multiple(config, EXTENSION_IMAGE="sha256:" + "1" * 64,
+                        EXTENSION_OUTPUT_BYTES="1024", EXTENSION_MAX_CPU_MILLIS="",
+                        EXTENSION_MAX_MEMORY_BYTES="", EXTENSION_MAX_PROCESSES="",
+                        EXTENSION_MAX_SECONDS=""):
+        try:
+            configured_broker(store)
+        except ValueError as exc:
+            assert "TROUBADOUR_EXTENSION_MAX_CPU_MILLIS" in str(exc), exc
+        else:
+            raise AssertionError("missing operator maxima must refuse worker setup")
+    print("PASS package resources are bounded by configured operator maxima")
     rejects(Denied, lambda: broker.grant(other, digest, True, 0), "reject cross-account grants")
     assert not broker.available(uid)
     broker.grant(uid, digest, True, 0)

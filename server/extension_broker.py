@@ -2,7 +2,7 @@
 import base64
 import json
 
-from agentcore.extension_sdk import inspect_package
+from agentcore.extension_sdk import PackageError, inspect_package
 
 from .extension_runtime import Denied, Lease, Runtime, Suspended
 
@@ -13,8 +13,8 @@ def tool_name(digest):
 
 
 class Broker(Runtime):
-    def __init__(self, store, worker_factory):
-        super().__init__(store, worker_factory, self._approved)
+    def __init__(self, store, worker_factory, resource_caps=None):
+        super().__init__(store, worker_factory, self._approved, resource_caps)
 
     def _approved(self, lease, capability):
         return (capability == "tool"
@@ -31,6 +31,11 @@ class Broker(Runtime):
             meta = inspect_package(data)
             if meta["scope"] != "account" or meta["capabilities"] != ["tool"]:
                 raise Denied("Only isolated account tools can be activated")
+            if enabled:
+                try:
+                    inspect_package(data, self.resource_caps)
+                except PackageError as exc:
+                    raise Denied(str(exc)) from None
             if enabled and self._factory is None:
                 raise Denied("Extension worker is not configured")
             if not self.store.extension_grant(uid, digest, enabled, expected):
@@ -55,13 +60,24 @@ class Broker(Runtime):
             state = self.status(uid)
             if state["safe"] or self._factory is None:
                 return {}
-            return {tool_name(d): Lease(uid, d, state["generation"])
-                    for d in self.store.extension_grants(uid)}
+            leases = {}
+            for digest in self.store.extension_grants(uid):
+                data = self.store.extension_export(uid, digest)
+                try:
+                    inspect_package(data, self.resource_caps)
+                except PackageError:
+                    continue
+                leases[tool_name(digest)] = Lease(uid, digest, state["generation"])
+            return leases
 
     def schemas(self, uid, leases):
         schemas = []
         for name, lease in leases.items():
-            meta = inspect_package(self.store.extension_export(uid, lease.digest))
+            try:
+                meta = inspect_package(self.store.extension_export(uid, lease.digest),
+                                       self.resource_caps)
+            except PackageError:
+                continue
             schemas.append({"type": "function", "function": {
                 "name": name,
                 "description": f"Isolated account tool {meta['id']} version {meta['version']}. "
@@ -93,5 +109,24 @@ def configured_broker(store):
         return Broker(store, None)
     image = config.EXTENSION_IMAGE
     allowance = int(config.EXTENSION_OUTPUT_BYTES)
-    DockerWorker(image, allowance)  # Validate configuration before accepting grants.
-    return Broker(store, lambda: DockerWorker(image, allowance))
+    raw_caps = {
+        "cpu_millis": ("TROUBADOUR_EXTENSION_MAX_CPU_MILLIS", config.EXTENSION_MAX_CPU_MILLIS),
+        "memory_bytes": ("TROUBADOUR_EXTENSION_MAX_MEMORY_BYTES",
+                         config.EXTENSION_MAX_MEMORY_BYTES),
+        "processes": ("TROUBADOUR_EXTENSION_MAX_PROCESSES", config.EXTENSION_MAX_PROCESSES),
+        "seconds": ("TROUBADOUR_EXTENSION_MAX_SECONDS", config.EXTENSION_MAX_SECONDS),
+    }
+    missing = [name for name, value in raw_caps.values() if not str(value).strip()]
+    if missing:
+        raise ValueError("Configure positive operator maximums: " + ", ".join(missing))
+    caps = {}
+    for key, (name, value) in raw_caps.items():
+        try:
+            number = int(str(value))
+        except ValueError:
+            raise ValueError(f"{name} must be a positive integer") from None
+        if number <= 0:
+            raise ValueError(f"{name} must be a positive integer")
+        caps[key] = number
+    DockerWorker(image, allowance, caps)  # Validate configuration before accepting grants.
+    return Broker(store, lambda: DockerWorker(image, allowance, caps), caps)

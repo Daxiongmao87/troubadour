@@ -18,13 +18,20 @@ class WorkerError(RuntimeError):
 
 
 class DockerWorker:
-    def __init__(self, image, output_bytes):
+    def __init__(self, image, output_bytes, resource_caps=None):
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
             raise ValueError("A locally verified image ID is required")
         if type(output_bytes) is not int or output_bytes <= 0:
             raise ValueError("Specify a positive output allowance")
+        if resource_caps is not None:
+            if (not isinstance(resource_caps, dict)
+                    or set(resource_caps) != {"cpu_millis", "memory_bytes", "processes", "seconds"}
+                    or any(type(resource_caps[k]) is not int or resource_caps[k] <= 0
+                           for k in resource_caps)):
+                raise ValueError("Specify positive operator resource maxima")
         self.image = image
         self.output_bytes = output_bytes
+        self.resource_caps = resource_caps
         self._lock = threading.Lock()
         self._cancelled = False
         self._cid = None
@@ -45,6 +52,10 @@ class DockerWorker:
             self._remove()
 
     def _create(self, limits):
+        if self.resource_caps is not None:
+            for key in ("cpu_millis", "memory_bytes", "processes", "seconds"):
+                if limits[key] > self.resource_caps[key]:
+                    raise WorkerError("Extension resource exceeds the operator maximum")
         cpu = limits["cpu_millis"]
         command = [
             "docker",

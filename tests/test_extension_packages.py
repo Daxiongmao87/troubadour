@@ -53,6 +53,15 @@ with tempfile.TemporaryDirectory() as folder:
         reject(name, lambda: package({**files, name: ""}))
     reject("duplicate keys", lambda: inspect_package(b'{"a":"a","a":"b"}'))
     reject("invalid UTF-8", lambda: inspect_package(bytes([255])))
+    caps = {"cpu_millis": 500, "memory_bytes": 134217728, "processes": 4, "seconds": 5}
+    check("resources at operator maxima accepted",
+          all(inspect_package(data, caps)["resources"][k] == v for k, v in caps.items()))
+    for key, value in (("cpu_millis", 499), ("memory_bytes", 134217727),
+                       ("processes", 3), ("seconds", 4)):
+        reject(f"{key} above operator maximum",
+               lambda key=key, value=value: inspect_package(data, caps | {key: value}))
+    reject("invalid operator maxima",
+           lambda: inspect_package(data, caps | {"processes": 0}))
     store = Store(path)
     a, b = [store.create_user(n + "@example.test", "test-only") for n in ("alice", "bob")]
     meta = store.extension_import(a, data)

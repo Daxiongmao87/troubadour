@@ -70,8 +70,13 @@ dependency installation, hooks or automatic activation.
 
 Set `TROUBADOUR_EXTENSION_IMAGE` to the full verified local image ID and
 `TROUBADOUR_EXTENSION_OUTPUT_BYTES` to the positive response allowance for
-your host. Configure both before starting the server. Without both settings
-the tool surface stays empty. Changing a package grant needs no restart.
+your host, and set positive operator maxima `TROUBADOUR_EXTENSION_MAX_CPU_MILLIS`,
+`TROUBADOUR_EXTENSION_MAX_MEMORY_BYTES`, `TROUBADOUR_EXTENSION_MAX_PROCESSES`
+and `TROUBADOUR_EXTENSION_MAX_SECONDS`. Configure all before starting the
+server; without them the tool surface stays empty, and configuring image and
+output without every maximum refuses startup loudly. A package that requests
+more than any maximum is refused at grant, dispatch and worker creation.
+Changing a package grant needs no restart.
 
 Review the source, digest, declared resources and version before enabling
 an account tool. Every chat and background turn on the account may send
@@ -114,8 +119,10 @@ other files from the package. Do not write diagnostics to standard output.
 Only an exact account and package digest with an approved tool capability
 can run. A lease captures the generation before requesting approval.
 The caller must check all declared resource requests before granting
-the digest. Do not accept a package's own approval. The worker requires
-a trusted local image ID and an explicit response byte allowance. It uses
+the digest. The broker additionally enforces the positive operator maxima;
+a digest above any maximum is denied rather than clamped. Do not accept a
+package's own approval. The worker requires a trusted local image ID, an
+explicit response byte allowance and the same operator maxima. It uses
 the approved CPU, memory, process and duration values. A failure, timeout
 or oversized reply discards the output.
 

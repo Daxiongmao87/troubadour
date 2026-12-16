@@ -7,7 +7,11 @@ from journey_kit import Env
 from test_extension_runtime import MANIFEST, install
 
 with patch.dict(os.environ, TROUBADOUR_EXTENSION_IMAGE="sha256:" + "1" * 64,
-                TROUBADOUR_EXTENSION_OUTPUT_BYTES="1024"):
+                TROUBADOUR_EXTENSION_OUTPUT_BYTES="1024",
+                TROUBADOUR_EXTENSION_MAX_CPU_MILLIS="1000",
+                TROUBADOUR_EXTENSION_MAX_MEMORY_BYTES="268435456",
+                TROUBADOUR_EXTENSION_MAX_PROCESSES="8",
+                TROUBADOUR_EXTENSION_MAX_SECONDS="10"):
     env = Env().start()
 try:
     first = install(env.store, env.uid)
