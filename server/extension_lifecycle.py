@@ -40,7 +40,7 @@ class Lifecycle:
             data = self.store.extension_export(uid, digest)
         else:
             data = package(args["files"])
-        meta = inspect_package(data)
+        meta = inspect_package(data, self.resource_caps)
         digest = meta["digest"]
         if meta["scope"] != "account" or meta["capabilities"] != ["tool"]:
             raise Denied("Only account tools are supported")

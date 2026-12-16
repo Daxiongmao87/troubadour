@@ -89,6 +89,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(seen) == 3 and store.extension_grants(uid) == {digest}
     assert gate.call_count == 1 and digest in str(gate.call_args)
     print("PASS one-time approval despite old grant, installation and use in one turn")
+    capped = Broker(store, factory, {"cpu_millis": 500, "memory_bytes": 64 * 1024 * 1024,
+                                     "processes": 4, "seconds": 5})
+    capped_gate = Mock(return_value="allow_once")
+    over_cap = dict(files=one, **probe)
+    over_cap["files"] = dict(one, **{"extension.toml": MANIFEST.replace("134217728", "999999999999")})
+    capped_cfg = dict(cfg, _extension_broker=capped, _gate=capped_gate)
+    assigned_gen = capped.status(uid)["generation"]
+    ok, error = capped.manage(uid, "extension.install", over_cap, assigned_gen, capped_gate)
+    assert not ok and capped_gate.call_count == 0, (ok, error, capped_gate.call_count)
+    print("PASS over-cap package is refused before the approval gate")
     two = files("1.1.0")
     assert not call("install", files=two, value="test", expected="wrong")[0]
     assert store.extension_grants(uid) == {digest}
