@@ -1,4 +1,8 @@
-"""Run under a disposable Xvfb display with Tk installed. No actual screen access."""
+"""Run under a disposable Xvfb display with Tk installed. No actual screen access.
+
+CI does not run this Tk test; run it locally with:
+    xvfb-run -a python3 tests/desktop/test_node_panel.py
+"""
 from pathlib import Path
 import sys
 import threading
