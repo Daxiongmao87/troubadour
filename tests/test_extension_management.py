@@ -87,5 +87,9 @@ def manage(ctx):
 
 if __name__ == "__main__":
     with patch.dict(os.environ, TROUBADOUR_EXTENSION_IMAGE="sha256:" + "1" * 64,
-                    TROUBADOUR_EXTENSION_OUTPUT_BYTES="1024"):
+                    TROUBADOUR_EXTENSION_OUTPUT_BYTES="1024",
+                    TROUBADOUR_EXTENSION_MAX_CPU_MILLIS="1000",
+                    TROUBADOUR_EXTENSION_MAX_MEMORY_BYTES="268435456",
+                    TROUBADOUR_EXTENSION_MAX_PROCESSES="8",
+                    TROUBADOUR_EXTENSION_MAX_SECONDS="10"):
         sys.exit(run(lambda _: Env(seed=seed), ("J03-E29", "J09-E19"), only_registered=True))
