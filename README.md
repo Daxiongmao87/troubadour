@@ -26,11 +26,16 @@ network except the calls you configure.
   Sessions stream into the browser over noVNC through the app (no sandbox port
   is exposed to the network), and you can switch sessions or click *Take
   control* at any time.
-- **Local event triggers.** An approved trigger lets a script inside the
-  account sandbox submit named events (`troubadour trigger fire`) that the
-  background agent evaluates in an isolated internal chat and reports through
-  the normal notification verdict. Local intake is off until the operator sets
-  all three positive event budgets; try `tests/test_trigger_cli.py`. See
+- **Local event triggers and sandbox listeners.** An approved trigger lets a
+  script inside the account sandbox submit named events (`troubadour trigger
+  fire`) that the background agent evaluates in an isolated internal chat and
+  reports through the normal notification verdict. Rebuild the sandbox image
+  (or install `scripts/troubadour` and `scripts/troubadour-listener` under
+  `/usr/local/bin` in an existing container) to let an approved listener watch
+  a public HTTPS SSE stream or poll for changes from a durable checkpoint, and
+  to accept signed webhooks for dormant sandboxes. Local intake is off until
+  the operator sets all three positive event budgets; try
+  `tests/test_trigger_cli.py`. See
   [Event intake](docs/architecture.md#event-intake).
 - **Managed projects with work cycles and dynamic validation.** Long-running
   projects reject stale reports and decisions, preserving evidence. Managers
