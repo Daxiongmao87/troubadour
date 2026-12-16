@@ -297,6 +297,10 @@ with daemon():
           CANARY in stdin and not any(CANARY in part for call in calls() for part in call))
     check("the call value reaches the entrypoint as a JSON argument",
           "main(json.loads(" in stdin and "hello" in stdin)
+    check("the rest of the package stays behind: only the entrypoint is handed over",
+          not any(text in stdin for text in ("demo.echo", "Worker boundary suite", "cpu_millis")))
+    check("the value is not passed as a command-line argument",
+          not any("hello" in part for call in calls() for part in call), verbs())
 os.environ["TROUBADOUR_FAKE_CREDENTIAL"] = SECRET
 with daemon():
     run(data, meta)
