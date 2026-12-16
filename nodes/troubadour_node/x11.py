@@ -166,7 +166,10 @@ class AttendedX11:
             return dict(desktop=False, desktop_control=False,
                         desktop_note="Check active unlocked X11, logind, MSS, python-xlib, MIT-SHM and XTEST")
 
-    def run(self, method, params, ws, check):
+    def close(self):
+        self.last = None
+
+    def run(self, method, params, ws, check, control=False):
         from mss import MSS
         from mss.tools import to_png
         require(self.lock.acquire(blocking=False))

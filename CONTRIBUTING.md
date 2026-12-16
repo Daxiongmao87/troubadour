@@ -157,7 +157,7 @@ Every pull request runs these checks (see `.github/workflows/`). A dated invento
 | `docs` | links, named paths, the docs skill's files, `.env.example` against the settings the runtime reads, journey graphs | `python3 scripts/check_docs.py` |
 | `tests (no browser)` | every suite that needs no Chromium | `python3 tests/run_all.py --fast` |
 | `tests (browser)` | the pixel and journey suites in headless Chromium | `python3 tests/run_all.py --browser` |
-| `tests (desktop X11)` | attended X11 node suite and Tk panel checks under Xvfb | `python3 tests/desktop/test_attended_x11.py` and `xvfb-run -a python3 tests/desktop/test_node_panel.py` (needs Xvfb, xauth, Tk and `requirements-dev.txt`) |
+| `tests (desktop X11)` | attended X11 and Wayland portal suites and Tk panel checks under Xvfb | `python3 tests/desktop/test_attended_x11.py`, `python3 tests/desktop/test_wayland.py` and `xvfb-run -a python3 tests/desktop/test_node_panel.py` (needs Xvfb, xauth, Tk, GI/GStreamer bindings and `requirements-dev.txt`) |
 | `CI ok` | one status that is green only when the five above are | |
 | `CI no new failures` | fails on any failure main does not already have (below) | `python3 scripts/ci_gate.py .github/ci-baseline.json --fast OUT/results.json` |
 | `secrets` | gitleaks over the whole history (allowlist: `.gitleaks.toml`) | `gitleaks git .` |

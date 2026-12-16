@@ -2,6 +2,7 @@
 import base64
 import json
 
+from agentcore import cards
 from agentcore.extension_sdk import PackageError, inspect_package
 
 from .extension_runtime import Denied, Lease, Runtime, Suspended
@@ -87,13 +88,34 @@ class Broker(Runtime):
             }})
         return schemas
 
-    def dispatch(self, uid, lease, args):
+    def _display(self, uid, lease, spec, emit):
+        if (emit is None or not isinstance(spec, dict)
+                or set(spec) - {"version", "title", "components"}
+                or not isinstance(spec.get("components"), list)):
+            return False, "Invalid extension display"
+        for node in spec["components"]:
+            if (not isinstance(node, dict) or node.get("type") not in ("stat", "progress", "chart")
+                    or "labels" in node or "detail" in node):
+                return False, "Unsupported extension component"
+        with self._lock:
+            self._check(uid, lease.digest, lease)
+            meta = inspect_package(self.store.extension_export(uid, lease.digest))
+
+            def publish(kind, payload):
+                emit(kind, {**payload, "extension": {"id": meta["id"], "version": meta["version"],
+                                                      "digest": lease.digest}})
+
+            return cards.emit_card(uid, {"spec": spec}, self.store, publish)
+
+    def dispatch(self, uid, lease, args, emit=None):
         if not lease:
             return False, "Extension was not offered in this round"
         if not isinstance(args, dict) or set(args) != {"value"} or not isinstance(args["value"], str):
             return False, "Expected a string value"
         try:
             result = self.invoke(uid, lease.digest, lease, args["value"])
+            if isinstance(result, dict) and set(result) == {"extension_card"}:
+                return self._display(uid, lease, result["extension_card"], emit)
             return True, json.dumps({"untrusted_extension_output": result}, allow_nan=False)
         except Suspended:
             return False, "EXTENSIONS_SUSPENDED"

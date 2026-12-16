@@ -219,13 +219,16 @@ jobs:
       - name: Install Xvfb, Tk and desktop test requirements
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth openssl python3-tk python3-venv
+          sudo apt-get install -y --no-install-recommends xvfb xauth openssl python3-tk python3-venv \
+            python3-gi gir1.2-xdp-1.0 gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire
           python3 -m venv "$RUNNER_TEMP/desktop-venv"
           "$RUNNER_TEMP/desktop-venv/bin/pip" install -q -r requirements-dev.txt
-      - name: Run attended X11 and Tk panel suites
+      - name: Run attended X11, Wayland portal and Tk panel suites
         run: |
           "$RUNNER_TEMP/desktop-venv/bin/python" tests/desktop/test_attended_x11.py
           xvfb-run -a "$RUNNER_TEMP/desktop-venv/bin/python" tests/desktop/test_node_panel.py
+          python3 tests/desktop/test_wayland.py
 
   # One status to require in branch protection: green only when every job above is.
   ok:
