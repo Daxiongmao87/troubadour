@@ -38,7 +38,6 @@ log = logging.getLogger("troubadour.agent")
 _CAPTURE_PATH = re.compile(
     r"^(/home/guest/workspace/screenshots/[\w.\-]+\.png)$")
 
-
 def _capture_path(out) -> str | None:
     """The frame a capture tool just saved, else ``None``.
 
@@ -52,10 +51,8 @@ def _capture_path(out) -> str | None:
             return m.group(1)
     return None
 
-
 class _StopStream(Exception):
     """Raised from the delta callback when Stop fires mid-stream."""
-
 
 def _attach_image(messages, sandbox, user_id, path, label, idx=None,
                   emit=None, user_sees: bool = False, kind="desktop frame",
@@ -114,7 +111,6 @@ def _attach_image(messages, sandbox, user_id, path, label, idx=None,
                         f"this request ({label}: {name})"})
     return len(messages) - 1
 
-
 def _vision_setting(cfg) -> str:
     """gh #45: the tri-state vision setting. Maps the legacy boolean
     (True -> auto, False -> off) so cfg dicts written before the
@@ -125,7 +121,6 @@ def _vision_setting(cfg) -> str:
     if v is False:
         return "off"
     return v if v in ("off", "auto", "on") else "auto"
-
 
 def _vision_mode(cfg) -> str:
     """The vision gate as it applies to this request: the setting, except
@@ -140,7 +135,6 @@ def _vision_mode(cfg) -> str:
                         or client.vision_known(cfg) is False):
         return "off"
     return v
-
 
 #: gh #6: a refusal that says the model cannot take images at all (as opposed
 #: to a request-specific one: too many images, an image too large, a rate
