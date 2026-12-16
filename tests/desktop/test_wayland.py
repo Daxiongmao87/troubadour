@@ -156,6 +156,38 @@ assert starts[0].cancelled and finishes == ["late-session"]
 late_session.close.assert_called_once()
 print("PASS cancelled session creation closes late grant")
 
+# Cancel during session.start returns a bool; do not treat it as a session and
+# keep the original cancellation error even if close raises.
+class StartContext:
+    def __init__(self):
+        self.callback = None
+
+    def iteration(self, blocking):
+        if self.callback is not None:
+            callback, self.callback = self.callback, None
+            callback(None, True)
+            return True
+        return False
+
+
+for finish_value, close_error in ((True, False), (Mock(close=Mock(side_effect=RuntimeError("close failed"))), True)):
+    start_context = StartContext()
+    with patch.object(w, "Gio", SimpleNamespace(Cancellable=FakeCancellable)):
+        reject(w.complete, start_context,
+               lambda cancel, callback, data: setattr(start_context, "callback", callback),
+               lambda result, value=finish_value: value, cancel_check)
+print("PASS cancelled start keeps original error and ignores non-session results")
+
+# The drain wait is bounded if a broken portal never invokes its callback.
+stuck_context = Mock()
+stuck_context.iteration.return_value = False
+with patch.object(w, "Gio", SimpleNamespace(Cancellable=FakeCancellable)), \
+        patch.object(w, "CANCEL_DRAIN_TIMEOUT_S", 0.05):
+    reject(w.complete, stuck_context,
+           lambda cancel, callback, data: None,
+           lambda result: True, cancel_check)
+print("PASS cancellation drain timeout is bounded")
+
 # push_thread_default failure must not leak the run lock.
 leaky = w.AttendedWayland(local)
 leaky.context = Mock()

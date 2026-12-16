@@ -5,6 +5,7 @@ import base64
 import os
 import subprocess
 import threading
+import time
 import uuid
 
 try:
@@ -27,6 +28,7 @@ def require(value):
 
 
 LOGINCTL_TIMEOUT_S = 5.0
+CANCEL_DRAIN_TIMEOUT_S = 5.0
 
 
 def unlocked():
@@ -98,15 +100,21 @@ def complete(context, start, finish, check):
     finally:
         if not result:
             cancel.cancel()
-            while not result:
+            deadline = time.monotonic() + CANCEL_DRAIN_TIMEOUT_S
+            while not result and time.monotonic() < deadline:
                 if not context.iteration(False):
                     threading.Event().wait(.05)
-            try:
-                late = finish(result[0])
-            except Exception:
-                late = None
-            if late is not None:
-                late.close()
+            if result:
+                try:
+                    late = finish(result[0])
+                except Exception:
+                    late = None
+                close = getattr(late, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
 
 
 def select(context, control, check):
