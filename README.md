@@ -91,6 +91,8 @@ network except the calls you configure.
   active device card shows its last reported version; an online node with a
   signed update key can be updated to the advertised release from Settings,
   and the card reports the version after it reconnects (`docs/node-updates.md`).
+  With at least two idle eligible devices, **Update all eligible nodes** sends
+  each displayed offer and keeps progress or rejection local to its card.
 - **Built-in offline Troubadour documentation skill (`troubadour-docs`).**
   Shipped automatically with every installation and available offline without
   user setup: indexes the canonical docs on disk with targeted section lookup
