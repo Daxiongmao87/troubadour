@@ -119,30 +119,37 @@ class DockerWorker:
         Every refusal names the boundary that moved, because the operator has
         to know which line of the isolation contract the host did not honour.
         """
-        host, spec = info.get("HostConfig") or {}, info.get("Config") or {}
-        mode = host.get("NetworkMode")
+        host, spec = info.get("HostConfig"), info.get("Config")
 
         def refuse(what):
             raise WorkerError("Worker configuration is not enforced: " + what)
 
+        if not isinstance(host, dict) or not isinstance(spec, dict):
+            refuse("the container configuration record is malformed")
         if info.get("Image") != self.image:
             refuse("the image is not the verified local one")
         if info.get("Mounts") or host.get("Binds") or host.get("VolumesFrom"):
             refuse("the container would receive host files")
-        if not host.get("ReadonlyRootfs"):
+        if host.get("ReadonlyRootfs") is not True:
             refuse("the root filesystem is writable")
         if host.get("NetworkMode") != _NETWORK:
-            refuse(f"the network mode is {mode} instead of {_NETWORK}")
+            refuse(f"the network mode is {host.get('NetworkMode')} instead of {_NETWORK}")
         if host.get("Privileged") or host.get("CapAdd"):
             refuse("the container holds extra privileges")
-        if "ALL" not in {str(item).upper() for item in host.get("CapDrop") or ()}:
+        cap_drop = host.get("CapDrop")
+        if (not isinstance(cap_drop, (list, tuple))
+                or "ALL" not in {str(item).upper() for item in cap_drop}):
             refuse("capabilities were not dropped")
-        if not any(str(option) == _NO_NEW_PRIVS or str(option).startswith(_NO_NEW_PRIVS + ":")
-                   for option in host.get("SecurityOpt") or ()):
+        security = host.get("SecurityOpt")
+        allowed_security = {_NO_NEW_PRIVS, _NO_NEW_PRIVS + ":true"}
+        if (not isinstance(security, (list, tuple)) or not security
+                or any(not isinstance(option, str) or option not in allowed_security
+                       for option in security)):
             refuse("privilege escalation is not prevented")
-        if host.get("User") != _USER:
+        if spec.get("User") != _USER:
             refuse(f"the container does not run as {_USER}")
-        if (host.get("LogConfig") or {}).get("Type") != _LOG:
+        log_config = host.get("LogConfig")
+        if not isinstance(log_config, dict) or log_config.get("Type") != _LOG:
             refuse("worker output would be recorded on the host")
         for key in ("Memory", "MemorySwap"):
             if host.get(key) != limits["memory_bytes"]:
