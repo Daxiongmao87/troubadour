@@ -160,7 +160,7 @@ fix bumps the patch.
   process and switch versions without replacing local credentials.
 - **Automatic updates for paired nodes (#139).** New nodes with a signing
   key default to updating when idle. Owners can turn this off per device.
-  Offline nodes check for verified releases when they reconnect.
+  Offline nodes check for verified releases when they reconnect. Minor.
 - **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
   image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
   instead of the agent having to paint the file onto the user's desktop and screenshot it.
