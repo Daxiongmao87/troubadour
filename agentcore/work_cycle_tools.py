@@ -156,7 +156,8 @@ def execute(name: str, user_id: int, a: dict, store, cfg: dict, chat_id: int) ->
                 rationale=a.get("rationale") or "",
                 actor="manager",
                 deliverable_ref=a.get("deliverable_ref"),
-                expected_revision=a.get("expected_revision"),
+                expected_revision=((a.get("expected_revision") or "")
+                                   if "deliverable_ref" in a else a.get("expected_revision")),
                 acceptance_criteria=a.get("acceptance_criteria"),
                 validation_plan=a.get("validation_plan"),
                 stakeholder_authorized=bool(a.get("stakeholder_authorized")),

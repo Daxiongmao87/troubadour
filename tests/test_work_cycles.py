@@ -613,6 +613,13 @@ def main():
     ok, stale_msg = replace("git:replacement", revision="old")
     check("a stale artifact token says to re-read rather than blaming the task state",
           not ok and "stale TODO revision" in stale_msg and graph() == snapshot, stale_msg)
+    before_missing = graph()
+    ok, missing_msg = work_cycle_tools.execute("project.cycle", u1["id"], {
+        "project_id": fork["id"], "action": "revise", "todo_key": "root",
+        "rationale": "Upstream release rebuilt", "deliverable_ref": "git:no-token"},
+        store, {"_engine": eng}, mgr_chat)
+    check("replacement without expected_revision is refused and leaves the graph unchanged",
+          not ok and "stale TODO revision" in missing_msg and graph() == before_missing, missing_msg)
     ok, msg = replace(" git:verified ")
     check("a whitespace variant of the current reference is the same reference, reported as unchanged",
           ok and graph() == snapshot and json.loads(msg).get("deliverable") == "unchanged", msg[:140])
