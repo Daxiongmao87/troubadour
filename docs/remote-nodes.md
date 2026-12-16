@@ -138,6 +138,27 @@ is absent from stored chat and audit results. Model responses may still
 describe visible information. The current node has no interactive input
 helper.
 
+### Acting on an observed screen
+
+With an interactive helper, select a display by passing its advertised
+`display` name in `desktop.screenshot` parameters. A control-capable frame
+includes a fresh `frame_id`. In the next response, request one
+`desktop.input` action with this ID and either `action: "click"` plus
+zero-based preview coordinates `x` and `y`, or `action: "type"` plus
+`text`. The chat asks again before an action and its follow-up screenshot.
+Typed text is visible in the chat tool request. Keep secrets out of it.
+
+The helper returns a PNG with a `screen` object. Its `display` identifies
+the selected display, `generation` identifies the display configuration,
+`origin` gives signed logical offsets, and `scale` gives native pixels per
+logical unit. Each `frame_id` is a new 32-digit lowercase hexadecimal ID.
+The server maps preview coordinates using the actual JPEG and PNG sizes,
+then applies scale and origin. The helper must verify the observation
+before acting. The resulting screenshot must have a new ID on the same
+display and configuration. If confirmation fails, inspect the current
+screen before trying again. A reconnect, another chat taking control,
+a policy update or a local interruption invalidates the prior observation.
+
 ## Unified Execution Environments & Project Scheduling
 
 `agentcore/exec_env.py` exposes one common discovery and targeting surface for
@@ -149,7 +170,7 @@ both the managed Linux sandbox (`id="sandbox"`) and authorized remote nodes
   `offline`, `revoked`), capabilities, permissions, active leases, and the
   `timeouts` block described below.
 - `node.exec` (`read` for read-only ops, `write` for mutating ops, and one-time
-  approval for screenshots): targets a
+  approval for screen requests): targets a
   specific `node_id` explicitly.
 - **Strict non-substitution:** if a targeted remote node is offline, paused,
   revoked, at capacity, or missing a permission, execution fails explicitly and

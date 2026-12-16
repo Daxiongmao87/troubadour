@@ -82,7 +82,10 @@ network except the calls you configure.
   least-privilege, audited capabilities (`env.list`, `node.exec`) with
   exclusive desktop leases and immediate local interruption. A remote screen
   image is sent to the configured vision provider only after one-time
-  approval; history records the node and dimensions, not the frame. Each
+  approval; history records the node and dimensions, not the frame. After an
+  approved observation, one click or typed action can be approved separately;
+  preview coordinates map through the display's scale and signed origin and
+  the follow-up screenshot verifies the result. Each
   active device card shows its last reported version; an online node with a
   signed update key can be updated to the advertised release from Settings,
   and the card reports the version after it reconnects (`docs/node-updates.md`).

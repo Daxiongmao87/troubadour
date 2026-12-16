@@ -18,6 +18,11 @@ _QUALITY = 85
 
 def data_url(path: str) -> str:
     """Encode the image at ``path`` as a downscaled JPEG data URL."""
+    return encode(path)[0]
+
+
+def encode(path):
+    """Return the image URL and exact encoded dimensions after PIL rounding."""
     with Image.open(path) as im:
         im = im.convert("RGB")
         if max(im.size) > _MAX_SIDE:
@@ -25,4 +30,4 @@ def data_url(path: str) -> str:
         buf = io.BytesIO()
         im.save(buf, format="JPEG", quality=_QUALITY)
     return ("data:image/jpeg;base64,"
-            + base64.b64encode(buf.getvalue()).decode())
+            + base64.b64encode(buf.getvalue()).decode()), im.size

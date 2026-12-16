@@ -463,6 +463,10 @@ fix bumps the patch.
 - **Node screenshots (#135).** Ask before sharing a screen with the model
   provider. Send the image as a vision input and keep only the frame metadata
   in chat history. Minor.
+- **Observed screen actions (#130).** Accept one click or typed action after a
+  screen observation with separate approval; map preview coordinates using the
+  selected display's scale and signed origin and require a fresh verifying
+  screenshot. Minor.
 - **`.env.example` digest waits matched the source again:** it set
   `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
   `server/config.py` defaults both to 7200, so a server started from a copied

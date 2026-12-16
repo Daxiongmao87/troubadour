@@ -38,7 +38,6 @@ log = logging.getLogger("troubadour.agent")
 _CAPTURE_PATH = re.compile(
     r"^(/home/guest/workspace/screenshots/[\w.\-]+\.png)$")
 
-
 def _capture_path(out) -> str | None:
     """The frame a capture tool just saved, else ``None``.
 
@@ -52,10 +51,8 @@ def _capture_path(out) -> str | None:
             return m.group(1)
     return None
 
-
 class _StopStream(Exception):
     """Raised from the delta callback when Stop fires mid-stream."""
-
 
 def _attach_image(messages, sandbox, user_id, path, label, idx=None,
                   emit=None, user_sees: bool = False, kind="desktop frame",
@@ -114,7 +111,6 @@ def _attach_image(messages, sandbox, user_id, path, label, idx=None,
                         f"this request ({label}: {name})"})
     return len(messages) - 1
 
-
 def _vision_setting(cfg) -> str:
     """gh #45: the tri-state vision setting. Maps the legacy boolean
     (True -> auto, False -> off) so cfg dicts written before the
@@ -125,7 +121,6 @@ def _vision_setting(cfg) -> str:
     if v is False:
         return "off"
     return v if v in ("off", "auto", "on") else "auto"
-
 
 def _vision_mode(cfg) -> str:
     """The vision gate as it applies to this request: the setting, except
@@ -140,7 +135,6 @@ def _vision_mode(cfg) -> str:
                         or client.vision_known(cfg) is False):
         return "off"
     return v
-
 
 #: gh #6: a refusal that says the model cannot take images at all (as opposed
 #: to a request-specific one: too many images, an image too large, a rate
@@ -352,6 +346,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # a turn that never called a desktop tool never carries a frame.
     shot_idx = None
     takeover_notified = False
+    observed_node = None
     img_stripped = False
     # gh #75: the subagent endpoint is retried on the main model at
     # most once per turn, and only while this turn has run no tool --
@@ -780,6 +775,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                              for c in calls]})
         recovered = None
         for index, c in enumerate(calls):
+            prior_node, observed_node = observed_node, None
             name = c["name"]
             block_id = blocks.id(index)
             raw = c["arguments"] or "{}"
@@ -825,6 +821,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     frame_error = "No frame taken. Select a vision-capable model and enable vision."
                 elif depth or cfg.get("_priority") != "user" or cfg.get("_project"):
                     frame_error = "Request a screen view in a live user chat."
+                elif str(args.get("op", "")).strip() == "desktop.input":
+                    if len(calls) != 1 or prior_node is None or shot_idx is None:
+                        frame_error = "Observe this desktop first, then request one action."
             decision = "allow"
             if not frame_error and cls != "read" and (fresh or frame or not store.grant_check(user_id, name)):
                 if cls == "sensitive-write" or policy == "cautious":
@@ -885,7 +884,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 else:
                     ok, out = tools.execute(user_id, name, args,
                                             store, sandbox,
-                                            dict(cfg, _approved_frame=True) if frame else cfg,
+                                            dict(cfg, _approved_frame=True, _observed_node=prior_node) if frame else cfg,
                                             chat_id)
             except Exception as exc:  # noqa: BLE001
                 ok, out = False, f"no result: {exc!r}"
@@ -927,6 +926,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             messages.append({"role": "tool", "tool_call_id": c["id"],
                              "content": f"ok={ok} {out}"})
             if ok and isinstance(out, node_frame.Frame):
+                observed_node = out if len(calls) == 1 else None
                 shot_idx = out.attach(messages, shot_idx)
                 emit("status", {"text": f"Attached a screen from node {out.node_id} to the model request."})
                 continue

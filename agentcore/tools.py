@@ -549,6 +549,9 @@ def approval_purpose(user_id, name, args, store):
     persona.write replaces a file the user also edits in Settings, so
     its card shows the before/after of SOUL.md; every other tool keeps
     the original name + JSON form verbatim."""
+    if name == "node.exec" and str(args.get("op", "")).strip() == "desktop.input":
+        return (f"Control node {args.get('node_id')} once and share the resulting screenshot "
+                "with the configured model provider? The screen may contain private information.")
     if name == "node.exec" and str(args.get("op", "")).strip() == "desktop.screenshot":
         return (f"Share a screenshot from node {args.get('node_id')} with the configured "
                 "model provider for this turn? It may contain private information.")

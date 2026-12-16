@@ -145,9 +145,23 @@ else:
     raise AssertionError("input without lease")
 print("PASS input requires a matching lease")
 
+screen = dict(display="main", generation=1, origin=[-1280, 0], scale=1, frame_id="a"*32)
+
+
+def observe(holder):
+    def respond(ws, message):
+        broker.on_frame(nid, {"type": "rpc_result", "ok": True, "id": message["id"],
+                              "result": dict(valid, screen=screen)})
+    broker._send_ws_async = respond
+    return broker.call(uid, nid, "desktop.screenshot", {"display": "main"}, holder=holder)
+
+
 for method in ("desktop.input", "desktop.screenshot"):
     db.node_update(uid, nid, {"permissions": {"desktop": True, "desktop_control": True}})
     broker.reserve_node(uid, nid, "chat:1", desktop=True)
+    params = {}
+    if method == "desktop.input":
+        params = observe("chat:1").command(nid, dict(action="click", x=0, y=0, frame_id="a"*32))
     sent = []
 
     def withdraw(ws, message):
@@ -159,7 +173,7 @@ for method in ("desktop.input", "desktop.screenshot"):
 
     broker._send_ws_async = withdraw
     try:
-        broker.call(uid, nid, method, {}, holder="chat:1")
+        broker.call(uid, nid, method, params, holder="chat:1")
     except NodeError as exc:
         assert "withdrawn" in str(exc)
     else:
@@ -170,3 +184,78 @@ for method in ("desktop.input", "desktop.screenshot"):
     assert sent[1]["id"] == sent[0]["id"]
     assert not db.node_update(uid, nid, {"permissions": {"desktop": True}})["permissions"]["desktop_control"]
     print("PASS revoke cancels", method, "without restoring input on regrant")
+
+db.node_update(uid, nid, {"permissions": {"desktop": True, "desktop_control": True}})
+for change in ("different chat", "interrupt", "disconnect", "policy"):
+    broker.reserve_node(uid, nid, "chat:1", desktop=True)
+    params = observe("chat:1").command(nid, dict(action="type", text="abc", frame_id="a"*32))
+    broker.release_node(nid, "chat:1")
+    if change == "different chat":
+        broker.reserve_node(uid, nid, "chat:2", desktop=True)
+        broker.release_node(nid, "chat:2")
+    elif change == "interrupt":
+        broker.handle_user_interrupt(nid)
+        broker.clear_user_interrupt(nid)
+    elif change == "disconnect":
+        broker.unregister(nid)
+        broker.register(nid, uid, ws=object())
+    else:
+        broker._send_ws_async = lambda *args: None
+        broker.push_permissions(nid, db.node_get(uid, nid)["permissions"], False)
+    broker.reserve_node(uid, nid, "chat:1", desktop=True)
+    try:
+        broker.call(uid, nid, "desktop.input", params, holder="chat:1")
+    except NodeError as exc:
+        assert "changed" in str(exc)
+    else:
+        raise AssertionError("stale input")
+    finally:
+        broker.release_node(nid, "chat:1")
+    print("PASS frame invalidated by", change)
+
+
+def next_action(cfg, messages, tools=None, **kw):
+    response = fake(cfg, messages, tools, **kw)
+    if len(requests) == 2:
+        args = dict(node_id=nid, op="desktop.input", params=dict(action="click", x=512, y=288,
+                                                                  frame_id=screen["frame_id"]))
+        response.update(content=None, tool_calls=[dict(id="click", name="node.exec", arguments=json.dumps(args))])
+    return response
+
+
+client.chat = next_action
+for scenario in ("ok", "deny", "stale", "wrong display"):
+    requests.clear()
+    prompts.clear()
+    calls.clear()
+
+    def rpc(ws, message):
+        calls.append(message["method"])
+        current = screen
+        if message["method"] == "desktop.input":
+            assert message["params"] == dict(screen=screen, action="click", x=-640, y=360)
+            if scenario != "stale":
+                current = dict(screen, frame_id="b"*32)
+            if scenario == "wrong display":
+                current["display"] = "other"
+        broker.on_frame(nid, {"type": "rpc_result", "ok": True, "id": message["id"],
+                              "result": dict(valid, screen=current)})
+
+    def approve(*args):
+        prompts.append(args)
+        return "deny" if scenario == "deny" and len(prompts) == 2 else "allow_once"
+
+    broker._send_ws_async = rpc
+    chat = db.chat_create(uid, "test action", "side")["id"]
+    cfg = dict(db.settings_get(uid), _node_broker=broker, vision="on", _priority="user")
+    loop.run_turn(uid, chat, "Inspect and click", store=db, sandbox=Sandbox(), cfg=cfg,
+                  emit=lambda t, p: db.events_append(chat, t, p), gate=approve)
+    history = db.events_after(chat, 0)
+    outcomes = [e["payload"] for e in history if e["type"] == "tool_result"]
+    assert [r["ok"] for r in outcomes] == [True, scenario == "ok"], outcomes
+    assert len(prompts) == 2 and "provider" in prompts[-1][-1]
+    assert calls == ["desktop.screenshot"] + ([] if scenario == "deny" else ["desktop.input"])
+    assert "data:image" not in json.dumps(history) and png[:100] not in json.dumps(history)
+    assert ("b"*32 in json.dumps(requests[-1])) == (scenario == "ok")
+    assert broker.node_status(db.node_get(uid, nid))["desktop_lease"] is None
+    print("PASS approval, action and verification", scenario)
