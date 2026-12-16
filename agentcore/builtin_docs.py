@@ -38,6 +38,7 @@ CANONICAL_FILES = (
     "android/README.md",
     "CONTRIBUTING.md",
     "docs/journeys/README.md",
+    "docs/extension-sdk.md",
     "CHANGELOG.md",
 )
 

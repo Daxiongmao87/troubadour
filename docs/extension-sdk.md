@@ -66,6 +66,42 @@ An unknown or foreign digest returns None. Invalid packages and conflicting
 versions raise PackageError. No files are extracted. This version has no
 dependency installation, hooks or automatic activation.
 
+## Build an account tool in chat
+
+In a user-initiated conversation, use `docs.lookup` to find this SDK.
+Package source, test inputs and results can be visible in saved chat
+history and model requests. Never include secrets. Do not approve a test
+or installation unless you have reviewed the exact source and resource
+requests. Treat the model's proposed test as a smoke test. It cannot
+establish that the code is safe or correct for other inputs.
+
+1. Call `extension.list` with an empty object. Reuse an existing tool if
+   it already meets the need. Otherwise describe what is missing and
+   choose a test input and expected string before writing the tool.
+2. Supply the file mapping from the example above as `files` to
+   `extension.create`. This validates a draft and returns its digest.
+   Keep the files for subsequent calls. Nothing is installed yet.
+3. Call `extension.test` with the same files, a string `value` and a
+   string `expected`. Approval permits one isolated run. For an echo
+   tool, set both strings to `hello`.
+4. For complex work, create a managed project with validation evidence
+   and manager review. Record `sha256:` followed by the exact digest as
+   the final review's `deliverable_state`. After stakeholder acceptance,
+   include the integer `project_id` in the installation request.
+5. Call `extension.install` with files, value and expected. Review the
+   approval carefully. It names the project or states that there is no
+   managed review. Deny the latter for managed work. Approval permits a
+   new test and, only on a match, activation across the account. The next
+   request can invoke the returned version's tool without restarting.
+6. For an update use a new manifest version. To restore a previously
+   active version use `extension.rollback` with its exact `digest`,
+   `value` and `expected`. Approval and a passing retest are required.
+
+Background turns and subagents cannot call these management tools.
+Safe Mode removes them and invalidates approvals in progress. A stored
+permission cannot substitute for an explicit one-time decision. A failed
+probe leaves the active digest unchanged.
+
 ## Activate a tool in a conversation
 
 Set `TROUBADOUR_EXTENSION_IMAGE` to the full verified local image ID and
@@ -74,7 +110,8 @@ your host, and set positive operator maxima `TROUBADOUR_EXTENSION_MAX_CPU_MILLIS
 `TROUBADOUR_EXTENSION_MAX_MEMORY_BYTES`, `TROUBADOUR_EXTENSION_MAX_PROCESSES`
 and `TROUBADOUR_EXTENSION_MAX_SECONDS`. Configure all before starting the
 server; without them the tool surface stays empty, and configuring image and
-output without every maximum refuses startup loudly. A package that requests
+output without every maximum refuses startup loudly. Listing and draft validation
+remain available without worker execution. A package that requests
 more than any maximum is refused at grant, dispatch and worker creation.
 Changing a package grant needs no restart.
 

@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS extension_packages (
     PRIMARY KEY(user_id, name, version),
     UNIQUE(user_id, digest)
 );
+CREATE TABLE IF NOT EXISTS extension_previously_enabled (
+    user_id INTEGER NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY(user_id, digest),
+    FOREIGN KEY(user_id, digest) REFERENCES extension_packages(user_id, digest) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS extension_grants (
     user_id INTEGER NOT NULL,
     name TEXT NOT NULL,
@@ -81,6 +87,11 @@ class ExtensionsMixin:
             "WHERE excluded.safe = 1 OR safe != excluded.safe", (user_id, int(enabled)))
         self._conn.commit()
 
+    def extension_was_enabled(self, user_id, digest):
+        return self._conn.execute(
+            "SELECT 1 FROM extension_previously_enabled WHERE user_id=? AND digest=?",
+            (user_id, digest)).fetchone() is not None
+
     def extension_grants(self, user_id):
         return {r["digest"] for r in self._conn.execute(
             "SELECT digest FROM extension_grants WHERE user_id=?", (user_id,))}
@@ -91,6 +102,9 @@ class ExtensionsMixin:
         if (config.EXTENSIONS_DISABLED or self.extension_state(user_id) != (False, expected)):
             conn.rollback()
             return False
+        conn.execute(
+            "INSERT OR IGNORE INTO extension_previously_enabled SELECT user_id,digest "
+            "FROM extension_grants WHERE user_id=?", (user_id,))
         if enabled:
             changed = conn.execute(
                 "INSERT INTO extension_grants(user_id,name,digest) "

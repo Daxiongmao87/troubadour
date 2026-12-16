@@ -113,6 +113,9 @@ class Runtime:
         # Approval may block. The next critical section rechecks the lease.
         if self._authorize(lease, "tool") is not True:
             raise Denied("Approval required")
+        return self._run_worker(uid, digest, lease, data, meta, value)
+
+    def _run_worker(self, uid, digest, lease, data, meta, value):
         with self._lock:
             self._check(uid, digest, lease)
             worker = self._factory()

@@ -44,6 +44,14 @@ passes the restricted spec through the core validator and attaches the
 package identity. The normal chat event stream persists and replays the
 result on web and Android. Expansion of chart data is local to the viewer.
 
+Interactive top-level turns can call the built-in management tools in
+`agentcore/extension_management.py`. The broker binds one-time approval
+to the validated package and current suspension generation. Trials use
+the same tracked disposable workers as regular invocations. Only a
+successful trial can proceed to registration. The store records retired
+grants by account and digest for explicit rollback. A managed installation
+checks the latest accepted project cycle before approval and after testing.
+
 ## Modules
 
 | Path | Owns |

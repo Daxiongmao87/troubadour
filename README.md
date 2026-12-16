@@ -423,6 +423,11 @@ digest. New grants take effect on the next model request. Set
 `TROUBADOUR_EXTENSIONS_DISABLED=1` before starting the server to block
 package imports and the extension dispatcher.
 
+In chat, ask the agent to check for an existing tool, draft a package
+and show its source for review. Testing and installing each require a
+one-time decision. The [chat workflow](docs/extension-sdk.md#build-an-account-tool-in-chat)
+also covers managed review and rollback.
+
 In **Settings → Extensions**, open **Package details** to compare the
 digest and resource requests with the version you reviewed. Choose
 **Enable** to grant that tool access across the account or **Disable**

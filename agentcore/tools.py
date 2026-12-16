@@ -15,6 +15,7 @@ import time
 from . import account_settings, builtin_docs, cards, chat_images, desktop, exec_env, project_tools, web_tools
 from .web_tools import SCHEMAS as _WEB_SCHEMAS
 from . import skills as skills_mod
+from . import extension_management
 try:
     from server import config as _scfg
     SUBAGENT_ENABLED = bool(getattr(_scfg, 'SUBAGENT_ENABLED', False))
@@ -239,6 +240,10 @@ _IDENTITY_SCHEMAS = [
 
 
 def schemas_for(cfg):
+    return _tool_schemas(cfg) + extension_management.schemas(cfg)
+
+
+def _tool_schemas(cfg):
     """gh #47: the per-turn tool surface. cross_chat_reads off
     REBUILDS the list without the chat.* tools -- acceptance:
     "tool schemas rebuilt, not just refused" -- so the model never
@@ -650,6 +655,8 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         if broker is None or not lease or lease.user_id != user_id:
             return False, "Extension unavailable"
         return broker.dispatch(user_id, lease, args, cfg.get("_card_emit"))
+    if name in extension_management.ACTIONS:
+        return extension_management.execute(user_id, name, args, cfg)
     a = args or {}
     if name == "trigger.manage":
         from . import trigger_tools
