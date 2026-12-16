@@ -447,6 +447,11 @@ def endpoint_cooling(url) -> float:
     return max(0.0, entry[1] - time.time()) if entry else 0.0
 
 
+# Overflow selection in the gate checks the same cool-down state: a cooling
+# endpoint is unavailable and the other endpoint is tried instead.
+llm_gate.set_cooling_check(lambda url: endpoint_cooling(url) > 0)
+
+
 def _mark_down(cfg, first, ceiling):
     k = _bkey(cfg)
     with _down_lock:

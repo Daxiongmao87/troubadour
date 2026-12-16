@@ -82,6 +82,26 @@ _non_preemptible: set[str] = set()
 #: before the cancel are held, so a job that never returns cannot block
 #: jobs that arrive after it.
 _reservations: dict[tuple, tuple] = {}
+#: Endpoint cooling-off query, supplied by agentcore.client at import.
+#: Overflow selection treats a cooling endpoint as unavailable instead of
+#: claiming a slot and failing at transport time.
+_cooling_check = None
+
+
+def set_cooling_check(fn) -> None:
+    """Install the client's endpoint_cooling(url) query for the gate."""
+    global _cooling_check
+    _cooling_check = fn
+
+
+def _cooling(url) -> bool:
+    fn = _cooling_check
+    if fn is None:
+        return False
+    try:
+        return bool(fn(key(url)))
+    except Exception:  # noqa: BLE001 - a broken query must not stop the gate
+        return False
 
 
 class Stopped(Exception):
@@ -225,13 +245,23 @@ def note_cancel_degraded(call_id: int) -> None:
 
 def _first_ready(k: str, mine: tuple) -> bool:
     """True when no waiter on this endpoint that could go right now (not held
-    back by the pause) outranks ``mine`` = (priority, ticket)."""
+    back by the pause) outranks ``mine`` = (priority, ticket).
+
+    An overflow waiter waits on both its primary and alternate endpoints, so
+    it is visible to fairness checks on either one.
+    """
     for t, w in _waiters.items():
-        if w["endpoint"] != k or w["blocked"] or (w["prio"], t) >= mine:
+        endpoints = w.get("endpoints") or {w["endpoint"]: w["limit"]}
+        if k not in endpoints or (w["prio"], t) >= mine:
+            continue
+        cap = endpoints[k]
+        blocked = (w["prio"] != 0 and w.get("pause", True)
+                   and cap <= 0 and _user_active(k))
+        if blocked:
             continue
         # Accounts can share a URL but have different limits. Recompute
         # capacity now, before the earlier waiter has necessarily woken up.
-        if w["limit"] > 0 and _inflight.get(k, 0) >= w["limit"]:
+        if cap > 0 and _inflight.get(k, 0) >= cap:
             continue
         return False
     return True
@@ -331,6 +361,18 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
     try:
         while True:
             full = limit > 0 and _inflight.get(k, 0) >= limit
+            alternate = c.get("_overflow") if not user else None
+            target = key(alternate["base_url"]) if alternate else None
+            target_cap = ((c.get("_llm_limits") or {}).get(target, 0)
+                          if target and target != k else 0)
+            primary_cooling = bool(alternate) and _cooling(k)
+            target_cooling = bool(alternate and target and target != k
+                                  and _cooling(target))
+            # A cooling endpoint is unavailable for overflow selection. If
+            # the other endpoint is also cooling there is nowhere to route,
+            # so let the transport report the cooling error instead of
+            # parking the job until one cool-down expires.
+            cooling_blocks = primary_cooling and not target_cooling
             # A full endpoint queues workers in ticket order. Marking them
             # paused lets a later worker win the lock and skip their tickets
             # as soon as a slot frees. Only unlimited endpoints pause (#143).
@@ -347,14 +389,14 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
             # its backoff. The holder itself is not held back.
             held = (not user) and _reservation_holds(k, call_id, limit)
             mine = (prio, call_id)
-            ready = not (blocked or nonpre or full or held) and (limit <= 0 or _first_ready(k, mine))
+            ready = not (blocked or nonpre or full or held or cooling_blocks) and (
+                limit <= 0 or _first_ready(k, mine))
             # Select and claim under the same condition lock. While both are
             # busy, either endpoint releasing a slot wakes this ticket.
-            alternate = c.get("_overflow") if not user else None
             if alternate and (not ready or (pause and _user_active(k))):
-                target = key(alternate["base_url"])
                 cap = (c.get("_llm_limits") or {}).get(target, 0)
-                if (target != k and (not cap or _inflight.get(target, 0) < cap)
+                if (target != k and not target_cooling
+                        and (not cap or _inflight.get(target, 0) < cap)
                         and not (pause and not cap and _user_active(target))
                         and not (pause and cap == 1 and target in _non_preemptible)
                         and not _reservation_holds(target, call_id, cap)
@@ -404,7 +446,11 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
                     preempt_state = None
             if ticket is None:
                 ticket = call_id
+                endpoints = {k: limit}
+                if alternate and target != k:
+                    endpoints[target] = ((c.get("_llm_limits") or {}).get(target, 0))
                 _waiters[ticket] = {"chat_id": c.get("_chat_id"), "endpoint": k,
+                                    "endpoints": endpoints, "pause": pause,
                                     "since": time.time(), "prio": prio, "limit": limit}
                 note = c.get("_wait_note")
                 if callable(note):
@@ -450,11 +496,21 @@ def slot(c: dict):
         _seq += 1
         if not user:
             # gh #99: a preempted job re-enters ahead of jobs that queued
-            # behind it -- it keeps the cancelled call's ticket.
-            reserved = _reservations.pop((k, c.get("_chat_id")), None)
-            if reserved is not None:
-                call_id = reserved[0]
-                used_reservation = ((k, c.get("_chat_id")), reserved)
+            # behind it -- it keeps the cancelled call's ticket. An
+            # overflow request may have been preempted on either endpoint
+            # it can use, so look for a reservation on both.
+            candidates = [k]
+            other = c.get("_overflow") or {}
+            other_k = key(other.get("base_url"))
+            if other_k and other_k != k:
+                candidates.append(other_k)
+            for candidate in candidates:
+                rkey = (candidate, c.get("_chat_id"))
+                reserved = _reservations.pop(rkey, None)
+                if reserved is not None:
+                    call_id = reserved[0]
+                    used_reservation = (rkey, reserved)
+                    break
         ticket = _wait_for_turn(c, k, user, limit, pause, call_id)
         k = key(c.get("base_url"))
         if ticket is not None:

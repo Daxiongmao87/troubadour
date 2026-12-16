@@ -445,10 +445,15 @@ guarantee that an external effect finished.
   own endpoint policies.
   - *Main only* waits for main. *Subagent only* reports errors without
     using main. Configure a subagent before selecting a subagent-only or
-    fallback route.
+    fallback route. A missing routing endpoint defers the project with one
+    visible note in its chat and retries; it does not fail the project.
   - *Main with subagent overflow* checks capacity at each request. If main
     is busy or reserved for chat and another endpoint is free, the worker
-    uses it. If both are full, it waits for a slot on either. The same URL
+    uses it. If both are full, it waits for a slot on either. A cooling-off
+    endpoint is unavailable during this selection: the free endpoint is
+    used, and a busy non-cooling endpoint is waited for. Overflow waiters
+    keep one place in line across both endpoints, and a preemption
+    reservation is honoured whichever endpoint carried the call. The same URL
     shares one capacity pool. Without a subagent this mode uses main.
     The conversation, context window, compaction and output budget stay
     with the turn. Set the context window to fit both models.
