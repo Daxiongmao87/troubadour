@@ -40,7 +40,9 @@ network except the calls you configure.
 - **Managed projects with work cycles and dynamic validation.** Long-running
   projects reject stale reports and decisions, preserving evidence. Managers
   can split or reassign unstarted work, change dependencies or retire tasks. Open
-  **Plan revisions** to see transfers, retired tasks and the reason for each edit. Projects
+  **Plan revisions** to see transfers, retired tasks and the reason for each edit.
+  Reporting a replacement for an accepted artifact reopens its task and
+  dependent work for fresh checks. Independent work stays accepted. Projects
   can also assign separate text drafts to specialists. Each role sees its
   own prior drafts and the handoffs from accepted dependencies. The project
   worker checks and integrates the results. Simple projects still use one

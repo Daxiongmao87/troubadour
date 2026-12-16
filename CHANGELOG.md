@@ -497,6 +497,9 @@ fix bumps the patch.
 - **Project reports and reviews** now require the current task revision.
   Rejected stale writes and malformed batches leave evidence unchanged.
   Dependent tasks wait for revised inputs to be accepted again. Minor.
+- **Project artifact revisions (#127).** Managers can report a replacement
+  for an accepted artifact and reopen its dependent work without discarding
+  the results of independent tasks. Minor.
 - **Project assignment changes (#127).** Reassign an unstarted task and
   see its owner, artifact and plan changes in the work cycle. Minor.
 - **Worker comparison (#128).** Measure general and specialist text drafts

@@ -198,11 +198,11 @@
   },
   {
    "id": "J07-E11",
-   "precondition": "Check specialist ownership, artifact and role changes under Plan revisions. For plans with specialist drafts, verify that separate drafts reach the integrating worker and do not count as manager acceptance.",
+   "precondition": "Check ready, in-progress and blocked tasks with the block reason. Check specialist ownership, artifact and role changes under Plan revisions. For plans with specialist drafts, verify that separate drafts reach the integrating worker and do not count as manager acceptance.",
    "from": "J07-V02",
    "to": "J07-V06",
    "trigger": "inspect a managed project's 4-stage work-cycle progress strip and open its Work cycle modal",
-   "expected_before_capture": "card shows compact 4-stage progress (Implemented/Verified/Manager accepted/Final review); Work cycle modal displays dependency-aware TODOs, dynamic validation categories with evidence refs and justified N/A reasons, remediation history, and integrated final review without horizontal overflow",
+   "expected_before_capture": "card shows compact 4-stage progress (Implemented/Verified/Manager accepted/Final review); an active cycle renders its live tasks with states and block reason (Build In progress, Publish Blocked, Verify Ready; Blocked: Awaiting approval); Work cycle modal displays dependency-aware TODOs, specialist assignments and plan-revision diffs, dynamic validation categories with evidence refs and justified N/A reasons, remediation history, and integrated final review without horizontal overflow",
    "oracle": [
     "structural",
     "pixel"

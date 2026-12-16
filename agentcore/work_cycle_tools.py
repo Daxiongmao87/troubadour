@@ -21,6 +21,8 @@ MANAGER_SCHEMA = {"type": "function", "function": {
         "label per task. Only accepted dependencies reach another role. "
         "To replan, pass status top-level expected_revision and rationale. Use todos for new keyed "
         "tasks or unstarted key/assignment/dependencies/specialist edits (null clears the role), drop for retired keys. "
+        "When an accepted artifact changes, revise with its new deliverable_ref, rationale and "
+        "task expected_revision to reopen dependent work. "
         "For review_todo, pass expected_revision from the reviewed task in status."
     ),
     "parameters": {
@@ -51,6 +53,7 @@ MANAGER_SCHEMA = {"type": "function", "function": {
             "summary": {"type": "string"},
             "evidence": {"type": "array", "items": {"type": "string"}},
             "deliverable_state": {"type": "string"},
+            "deliverable_ref": {"type": "string"},
             "objection_resolution": {"type": "string"},
         },
     },
@@ -138,6 +141,8 @@ def execute(name: str, user_id: int, a: dict, store, cfg: dict, chat_id: int) ->
             rationale=a.get("rationale") or "initial work-cycle plan",
         )
     if action == "revise":
+        if "deliverable_ref" in a and (engine is None or not isinstance(a["deliverable_ref"], str)):
+            return False, "artifact changes require the manager and a deliverable reference"
         cyc = store.cycle_latest(pid)
         if cyc is None:
             return False, "project has no active work cycle"
@@ -150,6 +155,9 @@ def execute(name: str, user_id: int, a: dict, store, cfg: dict, chat_id: int) ->
                 td["id"],
                 rationale=a.get("rationale") or "",
                 actor="manager",
+                deliverable_ref=a.get("deliverable_ref"),
+                expected_revision=((a.get("expected_revision") or "")
+                                   if "deliverable_ref" in a else a.get("expected_revision")),
                 acceptance_criteria=a.get("acceptance_criteria"),
                 validation_plan=a.get("validation_plan"),
                 stakeholder_authorized=bool(a.get("stakeholder_authorized")),
@@ -157,8 +165,11 @@ def execute(name: str, user_id: int, a: dict, store, cfg: dict, chat_id: int) ->
             )
         except StoreError as exc:
             return False, str(exc)
-        return True, json.dumps({"todo_key": updated["key"], "criteria_version": updated["criteria_version"],
-                                 "expected_revision": wce.task_revision(updated)})
+        payload = {"todo_key": updated["key"], "criteria_version": updated["criteria_version"],
+                   "expected_revision": wce.task_revision(updated)}
+        if updated.get("deliverable_status"):
+            payload["deliverable"] = updated["deliverable_status"]
+        return True, json.dumps(payload)
     if action == "review_todo":
         return wce.manager_review_todo(
             store, engine, row, chat_id, a.get("todo_key") or "",
