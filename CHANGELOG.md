@@ -486,6 +486,10 @@ fix bumps the patch.
   screen observation with separate approval; map preview coordinates using the
   selected display's scale and signed origin and require a fresh verifying
   screenshot. Minor.
+- **Attended X11 node actions (#133).** With the foreground panel open, capture
+  an attended Linux X11 screen and perform one locally confirmed click or
+  typed action on an active unlocked session with unchanged display layout.
+  Minor.
 - **`.env.example` digest waits matched the source again:** it set
   `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
   `server/config.py` defaults both to 7200, so a server started from a copied

@@ -1,6 +1,6 @@
 """Run under a disposable Xvfb display with Tk installed. No actual screen access.
 
-CI does not run this Tk test; run it locally with:
+CI runs this in the tests (desktop X11) job; locally run:
     xvfb-run -a python3 tests/desktop/test_node_panel.py
 """
 from pathlib import Path
@@ -21,6 +21,12 @@ panel = SessionPanel(root, daemon)
 root.update()
 assert panel.notice("desktop.screenshot")
 assert "screenshot" in panel.status.get()
+root.update()
+geometry = root.winfo_geometry()
+assert panel.notice("desktop.input")
+root.update()
+assert root.winfo_geometry() == geometry
+print("PASS panel bounds stable between observation and input")
 root.withdraw()
 root.update()
 assert not panel.notice("desktop.input")
@@ -51,6 +57,36 @@ assert notice_from_worker("desktop.screenshot") == [False]
 root.deiconify()
 root.update()
 print("PASS worker-thread notice is marshalled to the Tk loop")
+main_thread = threading.current_thread()
+confirm_threads = []
+
+
+def ask(title, message, **kwargs):
+    confirm_threads.append(threading.current_thread())
+    return True
+
+
+with patch("troubadour_node.panel.messagebox.askyesno", side_effect=ask) as ask_mock:
+    result = []
+    worker = threading.Thread(target=lambda: result.append(
+        panel.confirm("HDMI-1", {"action": "type", "text": "hello"})))
+    worker.start()
+    for _ in range(200):
+        root.update()
+        if not worker.is_alive():
+            break
+        time.sleep(0.005)
+    worker.join(timeout=1)
+    assert not worker.is_alive() and result == [True], result
+    assert confirm_threads == [main_thread], confirm_threads
+    assert "hello" in ask_mock.call_args.args[1]
+    root.update()
+    px, py = root.winfo_rootx() + 1, root.winfo_rooty() + 1
+    assert panel.point_blocked(px, py)
+    ask_mock.reset_mock()
+    assert panel.confirm("HDMI-1", {"action": "click", "x": px, "y": py}) is False
+    ask_mock.assert_not_called()
+print("PASS worker-thread confirm is marshalled to Tk and panel clicks are refused")
 event = daemon._cancels["active"] = threading.Event()
 panel.toggle.invoke()
 assert event.is_set() and daemon._paused
@@ -73,8 +109,10 @@ def capture(*args, **kwargs):
     return {"image_b64": "synthetic"}
 
 
-with patch("troubadour_node.client.execute_rpc", side_effect=capture):
+daemon.attended = None  # Exercise the legacy capture path even on X11.
+with patch("troubadour_node.client.execute_rpc", side_effect=capture) as rpc:
     daemon._run_rpc_worker(ws, "test", "desktop.screenshot", {}, {"desktop": True})
+rpc.assert_called_once()
 reply = ws.send_json.call_args.args[0]
 assert reply["ok"] is False and "result" not in reply and "synthetic" not in str(reply)
 print("PASS permission removal discards local result")

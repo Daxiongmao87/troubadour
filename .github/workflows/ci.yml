@@ -209,20 +209,39 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  desktop:
+    name: tests (desktop X11)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Xvfb, Tk and desktop test requirements
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth openssl python3-tk python3-venv
+          python3 -m venv "$RUNNER_TEMP/desktop-venv"
+          "$RUNNER_TEMP/desktop-venv/bin/pip" install -q -r requirements-dev.txt
+      - name: Run attended X11 and Tk panel suites
+        run: |
+          "$RUNNER_TEMP/desktop-venv/bin/python" tests/desktop/test_attended_x11.py
+          xvfb-run -a "$RUNNER_TEMP/desktop-venv/bin/python" tests/desktop/test_node_panel.py
+
   # One status to require in branch protection: green only when every job above is.
   ok:
     name: CI ok
     if: always()
-    needs: [lint, docs, tests-fast, tests-browser]
+    needs: [lint, docs, tests-fast, tests-browser, desktop]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed
         run: |
-          echo "lint=${{ needs.lint.result }} docs=${{ needs.docs.result }} fast=${{ needs.tests-fast.result }} browser=${{ needs.tests-browser.result }}"
+          echo "lint=${{ needs.lint.result }} docs=${{ needs.docs.result }} fast=${{ needs.tests-fast.result }} browser=${{ needs.tests-browser.result }} desktop=${{ needs.desktop.result }}"
           test "${{ needs.lint.result }}" = success
           test "${{ needs.docs.result }}" = success
           test "${{ needs.tests-fast.result }}" = success
           test "${{ needs.tests-browser.result }}" = success
+          test "${{ needs.desktop.result }}" = success
 
   # The merge gate while main is red (issue #83): fails on any failure main does
   # not already have. .github/ci-baseline.json is read from the pull request's
@@ -232,7 +251,7 @@ jobs:
   gate:
     name: CI no new failures
     if: always()
-    needs: [lint, docs, tests-fast, tests-browser]
+    needs: [lint, docs, tests-fast, tests-browser, desktop]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -251,9 +270,10 @@ jobs:
           python-version: "3.12"
       - name: Lint and docs pass (they pass on main)
         run: |
-          echo "lint=${{ needs.lint.result }} docs=${{ needs.docs.result }}"
+          echo "lint=${{ needs.lint.result }} docs=${{ needs.docs.result }} desktop=${{ needs.desktop.result }}"
           test "${{ needs.lint.result }}" = success
           test "${{ needs.docs.result }}" = success
+          test "${{ needs.desktop.result }}" = success
       - name: Bandit, as the static analysis job runs it
         run: |
           pip install bandit==1.9.4

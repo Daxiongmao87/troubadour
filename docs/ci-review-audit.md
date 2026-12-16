@@ -11,7 +11,7 @@ Seven workflows exist in `.github/workflows/`:
 
 | Workflow file | Workflow name | Triggers | Jobs (check names) | Notes |
 | --- | --- | --- | --- | --- |
-| `.github/workflows/ci.yml` | CI | `pull_request`, `push`, `workflow_dispatch` | `lint`, `docs`, `tests (no browser)`, `tests (browser)`, `CI ok`, `CI no new failures` | `CI no new failures` compares against `.github/ci-baseline.json` via `scripts/ci_gate.py`. `docs` runs `scripts/doc_impact.py` on pull requests. |
+| `.github/workflows/ci.yml` | CI | `pull_request`, `push`, `workflow_dispatch` | `lint`, `docs`, `tests (no browser)`, `tests (browser)`, `tests (desktop X11)`, `CI ok`, `CI no new failures` | `CI no new failures` compares against `.github/ci-baseline.json` via `scripts/ci_gate.py`. `docs` runs `scripts/doc_impact.py` on pull requests. |
 | `.github/workflows/android.yml` | Android | `pull_request`, `push`, `workflow_dispatch` | `Android emulator journey (J13)` | Runs end-to-end Android companion journey in an emulator. |
 | `.github/workflows/security.yml` | Security | `pull_request`, `push`, `schedule`, `workflow_dispatch` | `secrets`, `dependencies`, `static analysis`, `dependency review` | `dependency review` runs on `pull_request` for public repos. |
 | `.github/workflows/codeql.yml` | CodeQL | `pull_request`, `push`, `schedule`, `workflow_dispatch` | `Analyze (python)`, `Analyze (javascript-typescript)` | Runs when `!github.event.repository.private`. |
