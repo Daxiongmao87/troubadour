@@ -24,7 +24,7 @@ def main():
         config.UPLOAD_ROOT = str(Path(tmp) / "uploads")
         uid = store.create_user("project-review@example.test", "test passphrase")
         store.settings_put(uid, {"base_url": "http://example.test/v1",
-                                 "api_key": "test-secret-configured-key", "model": "stub",
+                                 "api_key": "test-secret-configured-key", "subagent_api_key": "test-review-key", "model": "stub",
                                  "context_window": 16384, "vision": "off"})
         origin = store.assistant_chat(uid)
         row = store.project_add(uid, "periodic", "scoped goal", 1)
@@ -46,6 +46,8 @@ def main():
                 assert prompt["project"] == pid and prompt["worker_chat"] == worker
                 assert prompt["review_through_round"] == 3
                 assert "evidence marker" in messages[-1]["content"]
+                assert cfg["api_key"] == "test-review-key"
+                assert "test-secret-configured-key" not in str(messages) + str(cfg)
                 assert cfg["api_key"] not in messages[-1]["content"]
                 assert cfg["_chat_id"] not in (worker, origin)
                 assert store.chat_get(uid, cfg["_chat_id"])["internal"]

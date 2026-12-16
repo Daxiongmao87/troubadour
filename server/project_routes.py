@@ -114,12 +114,22 @@ def projects_list(request: Request, archived: int = 0):
             "criteria": acceptance.parse_criteria(r.get("criteria")),
             "proposal": proposal,
             "cycle": cycle,
+            "supervision": store.project_supervision_summary(r),
             "files": _project_files(user["id"], r, proposal, artifacts_by_chat),
             # why this project's worker is waiting for the model or desktop slot
             "llm_wait": waiting.get(r["chat_id"]),
             "desktop_wait": desktop_broker.project_wait_status(user["id"], r["id"]),
         })
     return out
+
+
+@router.get("/projects/{project_id}/supervision")
+def project_supervision(project_id: int, request: Request):
+    uid = user_from_request(request)["id"]
+    if not store.project_get_for(uid, project_id):
+        return _err(404, "project not found")
+    return {"reviews": store.project_review_history(uid, project_id),
+            "questions": store.project_questions(uid, project_id)}
 
 
 @router.get("/projects/{project_id}/cycle")

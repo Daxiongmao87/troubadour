@@ -51,6 +51,9 @@ network except the calls you configure.
   `holistic`, `scope`, `security`, `journey_map`, custom categories, and
   justified N/A), per-TODO manager review/remediation, a separate integrated
   final review gate, and 4-stage progress inspection in the Projects tab.
+  Each card separates worker totals from manager reviews. Expand **Manager
+  reviews and questions** to read guidance or see what a worker is waiting
+  for. A manager reply lets work resume without accepting the deliverable.
 - **An agent that uses that desktop.** Tools for the shell, the filesystem, the
   screen (`desktop.screenshot/click/type/key/scroll/drag/zoom/...`), saving
   artifacts, goals, ideas, scheduled tasks and sub-agents. Anything that

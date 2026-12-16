@@ -497,6 +497,19 @@ alone does not start a sandbox or keep one alive.
   the same worker transcript at the next inference boundary. Periodic review
   cannot accept TODOs, submit a project, or replace independent verification.
 
+  A worker can use `project.ask_manager` for an explicit question. A standalone
+  blocking request yields the worker slot until answered. The project stays
+  running but the scheduler excludes it while any blocking answer is missing.
+  Persisting the last answer makes it eligible on the next scheduler tick.
+  A separate user approval still keeps a project in the waiting state.
+  Other questions let the worker continue.
+  The same background reviewer handles each project's
+  questions in request order, using the configured subagent when separate.
+  Replies and their delivery markers persist across restarts. The next worker
+  boundary consumes replies once, without posting to the visible chat. Projects
+  shows cumulative tool calls and failures, review cadence, and an expandable
+  record of the reviews, questions and replies for that account.
+
   A *worker* runs in the project's own hidden chat, without a routine
   check or character cap. The originating *manager* is the chat that created
   the project. When the worker hands back a stint for review, the project

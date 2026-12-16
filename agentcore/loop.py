@@ -336,9 +336,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # an endpoint rejection tightens it, because that endpoint has just
     # measured what the estimate could not.
     fit_slack = 1.0
-    # gh #62: one transcript line per kind of loss per turn, not one per
-    # round -- a long tool loop trims again and again and must not say so
-    # again and again.
+    # gh #62: report each kind of context loss once per turn.
     fit_told: set = set()
     emit, begin, arm = project_hooks(emit, cfg, depth, messages)
 
@@ -349,6 +347,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
 
     while True:
         begin()
+        if emit.waiting and emit.waiting():
+            emit("assistant_message", {"text": "Waiting for the project manager.", "harness": True})
+            return
         stop = cfg.get("_stop")
         if stop is None or not stop.is_set():
             if not tools_elided and (schemas is None or cfg.get("_extension_broker") is not None):
@@ -573,6 +574,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             emit("error", {"text": "An event evaluation cannot invoke tools."})
             return
         content = resp.get("content")
+        from .project_tools import safe_question_call
+        calls = [safe_question_call(c, cfg) if c["name"] == "project.ask_manager" else c
+                 for c in calls]
         diag = budgets.inspect_completion(resp, cfg, messages, schema_chars,
                                           req_max_tokens)
         if diag.finish_reason == "length":
@@ -759,6 +763,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                    "args": {}, "invalid_arguments": (
                                        "[invalid card schema]" if name == cards.NAME else raw[:4000]),
                                    "block_id": block_id})
+                emit("tool_result", {"call_id": c["id"], "ok": False, "output": result})
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+                continue
+            if name == "project.ask_manager" and args.get("wait") and len(calls) != 1:
+                result = "Ask a blocking question on its own."
+                emit("tool_call", {"call_id": c["id"], "name": name, "args": args, "block_id": block_id})
                 emit("tool_result", {"call_id": c["id"], "ok": False, "output": result})
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
                 continue

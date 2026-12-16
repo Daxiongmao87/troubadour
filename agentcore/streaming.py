@@ -61,7 +61,9 @@ class StreamRound:
 
     def tool_delta(self, index, name, arguments):
         """Show a tool shaping up before approval or execution."""
-        if name == "card.emit":
+        # A question can span many fragments. Only the sanitized final
+        # call can be displayed. An unnamed fragment cannot be classified.
+        if not name or name in ("card.emit", "project.ask_manager"):
             self.stop_check()
         else:
             self._append(index, "tool", arguments, name)

@@ -124,7 +124,9 @@ class ProjectsMixin:
         now = now or time.time()
         rows = self._conn.execute(
             "SELECT * FROM projects WHERE next_check_at <= ? AND "
-            "status IN ('queued', 'running') ORDER BY next_check_at",
+            "status IN ('queued', 'running') AND NOT EXISTS ("
+            "SELECT 1 FROM project_questions q WHERE q.project_id = projects.id "
+            "AND q.blocking AND q.answer IS NULL) ORDER BY next_check_at",
             (now,)).fetchall()
         return [dict(r) for r in rows]
 

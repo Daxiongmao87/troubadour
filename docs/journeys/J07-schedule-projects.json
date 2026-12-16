@@ -45,7 +45,7 @@
    "id": "J07-V06",
    "name": "projects-work-cycle",
    "desc": "Managed project work cycle modal with 4-stage progress, TODO DAG, dynamic validations, N/A reasons, and final review",
-   "invariant": "card shows compact 4-stage progress without clutter; Work cycle modal expands TODO criteria, evidence, N/A reasons, remediation history, and final review"
+   "invariant": "card separates Worker totals from Manager reviews and shows compact 4-stage progress without clutter; Work cycle modal expands TODO criteria, evidence, N/A reasons, remediation history, and final review"
   }
  ],
  "edges": [
@@ -216,7 +216,7 @@
    "from": "J07-V02",
    "to": "J07-V06",
    "trigger": "inspect a managed project's 4-stage work-cycle progress strip and open its Work cycle modal",
-   "expected_before_capture": "card shows compact 4-stage progress (Implemented/Verified/Manager accepted/Final review); an active cycle renders its live tasks with states and block reason (Build In progress, Publish Blocked, Verify Ready; Blocked: Awaiting approval); Work cycle modal displays dependency-aware TODOs, specialist assignments and plan-revision diffs, dynamic validation categories with evidence refs and justified N/A reasons, remediation history, and integrated final review without horizontal overflow",
+   "expected_before_capture": "card separates Worker totals from Manager reviews and shows compact 4-stage progress (Implemented/Verified/Manager accepted/Final review); an active cycle renders its live tasks with states and block reason (Build In progress, Publish Blocked, Verify Ready; Blocked: Awaiting approval); Work cycle modal displays dependency-aware TODOs, specialist assignments and plan-revision diffs, dynamic validation categories with evidence refs and justified N/A reasons, remediation history, and integrated final review without horizontal overflow",
    "oracle": [
     "structural",
     "pixel"

@@ -285,6 +285,7 @@ class ProjectSupervisor:
             stop_ev = self._stops.get(chat_id)
             cfg["_stop"] = stop_ev
             cfg["_project"] = pid
+            cfg["_awaiting_answer"] = lambda: self.store.project_awaiting_answer(pid)
             cfg["_completed_round"] = lambda: self.store.project_supervision_finish_round(
                 uid, pid, chat_id)
             cfg["_project_guidance"] = lambda: self.store.project_supervision_guidance(
