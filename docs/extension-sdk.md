@@ -119,6 +119,17 @@ A host that cannot enforce the limits -- no Linux seccomp, no syscall table for
 its architecture -- reports it through `extension_worker.status()` and `run`
 refuses to start a package there at all rather than running it unbounded.
 
+The same filter also denies the calls a process uses to reach past its own
+boundary, so an extension cannot use its worker as a foothold: `ptrace`,
+`process_vm_readv` and `process_vm_writev` (read or write another process's
+memory), `kcmp`, `userfaultfd`, `perf_event_open` and `bpf`, and the privileged
+machinery -- kernel modules, the keyring, mounts, namespaces, reboot, kexec,
+swap, process accounting and the syslog ring. They are refused with `EPERM`
+whatever the target, so an extension that tries one sees a plain permission
+error in its own result rather than a mystery. Reading its own memory is
+unaffected: an ordinary dereference is not a syscall. None of this changes what
+the worker can read on disk, which is the boundary described below.
+
 ## Permissions
 
 Running an entrypoint needs no capability. A capability is a privilege the

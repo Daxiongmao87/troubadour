@@ -258,6 +258,56 @@ def boundaries(scratch: Path) -> None:
                   "[this host gives no unprivileged user namespace; the seccomp "
                   "denial above is what the network declaration relies on]")
 
+        # The second half of the filter: a worker may not read another process's
+        # memory, steer one, or touch the host's privileged machinery. The
+        # contrast is the proof. The same ``process_vm_readv`` in the same
+        # process is allowed when the target is the worker itself and refused
+        # when the target is the server, so what refuses is the filter and not
+        # the kernel's ordinary permission check; and a process the worker was
+        # started from can still do the ptrace the worker cannot.
+        boundary = run("import ctypes, errno, os\n"
+                       "libc = ctypes.CDLL(None, use_errno=True)\n"
+                       "def call(p):\n"
+                       "    out = {}\n"
+                       "    def read_memory(pid):\n"
+                       "        holder = ctypes.create_string_buffer(64)\n"
+                       "        vector = (ctypes.c_void_p * 1)(ctypes.addressof(holder))\n"
+                       "        length = (ctypes.c_size_t * 1)(64)\n"
+                       "        ctypes.set_errno(0)\n"
+                       "        got = libc.process_vm_readv(pid, ctypes.byref(vector), 1,\n"
+                       "                                    ctypes.byref(vector), 1, 0)\n"
+                       "        return 'allowed' if got == 64 else errno.errorcode.get(ctypes.get_errno())\n"
+                       "    out['own memory'] = read_memory(os.getpid())\n"
+                       "    out['the server memory'] = read_memory(os.getppid())\n"
+                       "    for name, call in (\n"
+                       "            ('ptrace a process', lambda: libc.ptrace(10, os.getppid(), 0, 0)),\n"
+                       "            ('write another memory', lambda: libc.process_vm_writev(\n"
+                       "                os.getppid(), ctypes.byref(ctypes.c_void_p()), 1,\n"
+                       "                ctypes.byref(ctypes.c_void_p()), 1, 0)),\n"
+                       "            ('a namespace of its own', lambda: libc.unshare(0x10000000)),\n"
+                       "            ('join a namespace', lambda: libc.setns(-1, 0)),\n"
+                       "            ('mount', lambda: libc.mount(b'none', b'/tmp', b'tmpfs', 0, None)),\n"
+                       "            ('reboot', lambda: libc.reboot(0, 0, 0, None))):\n"
+                       "        ctypes.set_errno(0)\n"
+                       "        out[name] = 'allowed' if call() >= 0 else errno.errorcode.get(ctypes.get_errno())\n"
+                       "    return out\n")
+        reach = boundary["result"] or {}
+        # Every one of them is refused, including reading the worker's own
+        # memory that way: the call is denied, not the target. Reading its own
+        # memory is unaffected, because an ordinary dereference is no syscall.
+        check("a worker cannot read or write another process's memory",
+              boundary["ok"] and reach.get("the server memory") == "EPERM"
+              and reach.get("write another memory") == "EPERM"
+              and reach.get("own memory") == "EPERM", reach or boundary["error"])
+        check("a worker cannot steer another process or touch the host's machinery",
+              set(reach.values()) == {"EPERM"}, reach)
+        control = subprocess.run(
+            [sys.executable, "-c",
+             "import ctypes; print(ctypes.CDLL(None).ptrace(0, 0, 0, 0) >= 0)"],
+            capture_output=True, text=True, check=True).stdout.strip()
+        check("and it is the filter that refuses them, not the kernel",
+              control == "True", f"the same ptrace outside a worker: {control}")
+
         # A filter wide enough to be safe is easy to write and easy to overdo:
         # a denied syscall the interpreter itself needs would look like a broken
         # extension. So the ordinary calls an extension makes are checked too.

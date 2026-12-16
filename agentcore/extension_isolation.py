@@ -26,26 +26,42 @@ import os
 import platform
 import resource
 
-#: Every call that can create or drive a network socket, and the numbers of the
-#: ``io_uring`` calls: ``IORING_OP_SOCKET`` creates a socket without the
-#: ``socket`` syscall and ``IORING_OP_{SEND,RECV,CONNECT,ACCEPT}`` drive one, so
-#: leaving them allowed would reopen what the rest of the list closes.
+#: Two groups of calls, each with the ``__NR_`` number the kernel's own table
+#: gives it for that ABI -- ``asm/unistd_64.h`` for x86_64, the asm-generic table
+#: aarch64 uses.
 #:
-#: Each entry is ``__NR_`` read from the kernel's own table for that ABI --
-#: ``asm/unistd_64.h`` for x86_64, the asm-generic table aarch64 uses -- and the
-#: whole family is denied, not only ``socket``, so a socket that arrived by any
-#: other route still cannot be bound, connected to, listened on, read or
-#: written. A name an ABI does not have is absent from its row: ``send`` and
-#: ``recv`` belong to the 32-bit x86 table, and ``socketcall``, the multiplexer
-#: that obsolete 32-bit x86 used to reach all of these, has no number on either
-#: ABI here at all -- a call made under another ABI's numbers is stopped by the
-#: architecture check below, and one carrying the x32 alias bit by the range
-#: check in :func:`_deny_program`.
+#: *everything that can create or drive a network socket*, because the manifest
+#: cannot ask for network access: not only ``socket``, so a socket that arrived
+#: by some other route still cannot be bound, connected, listened on, read or
+#: written; and the three ``io_uring`` calls, because ``IORING_OP_SOCKET`` makes
+#: a socket without the ``socket`` syscall and the other operations drive one.
+#:
+#: *the calls a process uses to reach past its own boundary*: ``ptrace`` and
+#: ``process_vm_readv``/``process_vm_writev``, which read and write another
+#: process's memory, ``kcmp``, which compares their objects, ``userfaultfd``,
+#: ``perf_event_open`` and ``bpf``, which observe or hook the kernel, and the
+#: privileged machinery -- modules, keyring, mounts and namespaces, reboot,
+#: kexec, swap, accounting, syslog -- none of which an extension needs and most
+#: of which the kernel would only let a namespace root try anyway. A worker keeps
+#: ``clone`` and ``clone3``: creating a namespace nested inside its own grants
+#: nothing over this host, since the filter and the rlimits are inherited and
+#: neither can be removed from inside.
+#:
+#: A name an ABI does not have is absent from its row -- ``send`` and ``recv``
+#: belong to the 32-bit x86 table, and ``socketcall``, the multiplexer obsolete
+#: 32-bit x86 used to reach all of these, has no number on either ABI here at
+#: all. A call made under another ABI's numbers is stopped by the architecture
+#: check below, and one carrying the x32 alias bit by the range check in
+#: :func:`_deny_program`.
 _DENY = {
-    "x86_64": (41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55,
-               288, 299, 307, 425, 426, 427),
-    "aarch64": (198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210,
-                211, 212, 242, 243, 269, 425, 426, 427),
+    "x86_64": (41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 101,
+               103, 155, 161, 163, 165, 166, 167, 168, 169, 175, 176, 246, 248,
+               249, 250, 272, 288, 298, 299, 307, 308, 310, 311, 312, 313, 320,
+               321, 323, 425, 426, 427),
+    "aarch64": (39, 40, 41, 51, 89, 97, 104, 105, 106, 116, 117, 142, 198, 199,
+                200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212,
+                217, 218, 219, 224, 225, 241, 242, 243, 268, 269, 270, 271, 272,
+                273, 280, 282, 294, 425, 426, 427),
 }
 #: ``AUDIT_ARCH_*`` from ``linux/audit.h``, compared with ``seccomp_data.arch``
 #: so a foreign-ABI call (i386 or x32 on an x86_64 kernel) cannot slip past a

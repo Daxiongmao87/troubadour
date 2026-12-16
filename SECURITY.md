@@ -143,23 +143,28 @@ database space.
 `agentcore/extension_worker.py` (#170) runs a staged package in a second
 process. The child bounds itself before it reads any package source, and the
 bounds cannot be widened from inside: rlimits can only be lowered without
-`CAP_SYS_RESOURCE`, the seccomp filter that denies every socket call -- by
-number, by the `io_uring` operations that can create a socket without one, and
-by a syscall number carrying another ABI's alias bit -- cannot be removed once
-`NO_NEW_PRIVS` is set, and a process cannot rejoin the namespace it left. The
-worker gets an environment the server composes -- `PATH`, `HOME`, `TMPDIR` and
-nothing else -- no store, session or credential handle, its declared cpu,
-address space, process count and wall clock, and a private run directory that
-is removed when the call returns. It runs on a host that cannot enforce those
-declarations not at all.
+`CAP_SYS_RESOURCE`, the seccomp filter cannot be removed once `NO_NEW_PRIVS` is
+set, and a process cannot rejoin the namespace it left. That filter denies
+every socket call -- by number, through the `io_uring` operations that can
+create and drive a socket without one, and under a syscall number carrying
+another ABI's alias bit -- and every call that reaches past the process:
+`ptrace`, `process_vm_readv` and `process_vm_writev` (another process's
+memory), `kcmp`, `userfaultfd`, `perf_event_open`, `bpf`, and the privileged
+machinery a container escape begins with (modules, keyring, mounts, namespaces,
+reboot, kexec, swap, accounting, syslog). The worker gets an environment the
+server composes -- `PATH`, `HOME`, `TMPDIR` and nothing else -- no store,
+session or credential handle, its declared cpu, address space, process count
+and wall clock, and a private run directory that is removed when the call
+returns. It runs on a host that cannot enforce those declarations not at all.
 
-What this is not: a filesystem or user boundary. The worker runs as the server's
-own user and can read what that user can read -- the database file among it --
-and it runs the server's own interpreter, so the packages the server installed
-are importable, and so is the server's own code wherever those paths expose it.
-Nothing calls the worker from a route, staging grants no capability, and a call
-is refused unless the account granted the capability its operation requires.
-Approval, audit, per-package cgroups, namespaced filesystem isolation and the
-emergency stop are #169; registration and activation are #171. Keep the surface
-closed until they land: until then a package runs only when trusted server code
-asks for it, and that code, not the manifest, is the security decision.
+What this is not: a filesystem or user boundary. The worker runs as the
+server's own user and can read what that user can read -- the database file
+among it -- and it runs the server's own interpreter, so the packages the
+server installed are importable, and so is the server's own code wherever those
+paths expose it. Nothing calls the worker from a route, staging grants no
+capability, and a call is refused unless the account granted the capability its
+operation requires. Approval, audit, per-package cgroups, namespaced filesystem
+isolation and the emergency stop are #169; registration and activation are
+#171. Keep the surface closed until they land: until then a package runs only
+when trusted server code asks for it, and that code, not the manifest, is the
+security decision.
