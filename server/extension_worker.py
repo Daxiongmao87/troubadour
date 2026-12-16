@@ -146,23 +146,30 @@ class DockerWorker:
                 or any(not isinstance(option, str) or option not in allowed_security
                        for option in security)):
             refuse("privilege escalation is not prevented")
+        if spec.get("WorkingDir") != _WORKDIR:
+            refuse(f"the working directory is not {_WORKDIR}")
         if spec.get("User") != _USER:
             refuse(f"the container does not run as {_USER}")
         log_config = host.get("LogConfig")
         if not isinstance(log_config, dict) or log_config.get("Type") != _LOG:
             refuse("worker output would be recorded on the host")
-        for key in ("Memory", "MemorySwap"):
-            if host.get(key) != limits["memory_bytes"]:
-                refuse(f"the {key} limit is not the declared {limits['memory_bytes']} bytes")
-        if host.get("OomKillDisable"):
+        memory = host.get("Memory")
+        if type(memory) is not int or memory != limits["memory_bytes"]:
+            refuse(f"the Memory limit is not the declared {limits['memory_bytes']} bytes")
+        swap = host.get("MemorySwap")
+        if type(swap) is not int or swap != limits["memory_bytes"]:
+            refuse(f"the MemorySwap limit is not the declared {limits['memory_bytes']} bytes")
+        if host.get("OomKillDisable") is not False:
             refuse("the memory limit cannot stop the container")
-        if host.get("PidsLimit") != limits["processes"]:
+        pids = host.get("PidsLimit")
+        if type(pids) is not int or pids != limits["processes"]:
             refuse(f"the process limit is not the declared {limits['processes']}")
         if not _cpu_bound(host, limits["cpu_millis"]):
             refuse(f"the CPU limit is not the declared {limits['cpu_millis']} millis")
-        entry, argv = spec.get("Entrypoint") or [], spec.get("Cmd") or []
+        entry, argv = spec.get("Entrypoint"), spec.get("Cmd")
         wrapper = ["--signal=KILL", str(limits["seconds"]), _PYTHON]
-        if entry != [_TIMEOUT] or argv[:3] != wrapper:
+        if (not isinstance(entry, list) or not isinstance(argv, list)
+                or entry != [_TIMEOUT] or argv[:3] != wrapper):
             refuse(f"the {limits['seconds']} second duration limit is not applied")
         if argv[3:] != _INTERPRETER:
             refuse("the interpreter does not run isolated with no bytecode")

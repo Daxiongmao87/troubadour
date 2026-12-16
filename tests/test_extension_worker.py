@@ -86,6 +86,8 @@ def describe(args):
             values["user"] = item.split("=", 1)[1]
         elif item.startswith("--log-driver="):
             values["log"] = item.split("=", 1)[1]
+        elif item.startswith("--workdir="):
+            values["workdir"] = item.split("=", 1)[1]
         elif item in CARRY:
             key, cast = CARRY[item]
             i += 1
@@ -339,6 +341,17 @@ WEAKER = {
     "malformed log config": ({"HostConfig.LogConfig": "json-file"}, "host"),
     "malformed cap drop": ({"HostConfig.CapDrop": 7}, "capabilities"),
     "malformed security options": ({"HostConfig.SecurityOpt": 7}, "escalation"),
+    "a boolean memory limit": ({"HostConfig.Memory": True}, "Memory limit"),
+    "a string memory limit": ({"HostConfig.Memory": "134217728"}, "Memory limit"),
+    "a boolean swap limit": ({"HostConfig.MemorySwap": True}, "MemorySwap limit"),
+    "a boolean process limit": ({"HostConfig.PidsLimit": True}, "process limit"),
+    "a string process limit": ({"HostConfig.PidsLimit": "4"}, "process limit"),
+    "a disabled oom flag stored as a string": (
+        {"HostConfig.OomKillDisable": "false"}, "cannot stop"),
+    "a malformed duration wrapper": (
+        {"Config.Entrypoint": "/usr/bin/timeout"}, "duration limit"),
+    "a malformed duration command": ({"Config.Cmd": "not-a-list"}, "duration limit"),
+    "another working directory": ({"Config.WorkingDir": "/tmp"}, "working directory"),
     "no memory limit": ({"HostConfig.Memory": 0}, "Memory limit"),
     "a memory limit smaller than declared": ({"HostConfig.Memory": 67108864}, "Memory limit"),
     "unlimited swap": ({"HostConfig.MemorySwap": -1}, "MemorySwap limit"),
