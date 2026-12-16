@@ -16,6 +16,7 @@ from .audio_routes import router as audio_router
 from .card_routes import router as card_router
 from .desktop import api_router as desktop_api_router, proxy_ws, router as desktop_router
 from .feed_routes import router as feed_router
+from .event_hooks import router as event_hooks_router
 from .file_preview import router as files_router
 from .node_releases import router as node_release_router
 from .node_routes import router as node_router, ws_node
@@ -87,6 +88,7 @@ def create_app() -> FastAPI:
     app.include_router(router)
     app.include_router(sandbox_router)
     app.include_router(feed_router)
+    app.include_router(event_hooks_router)
     app.include_router(files_router)
     app.include_router(project_router)
     app.include_router(desktop_api_router)

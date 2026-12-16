@@ -80,6 +80,34 @@ class TriggersMixin:
         self._conn.commit()
         return cur.lastrowid, cap
 
+    @_rolls_back
+    def webhook_create(self, user_id, prompt):
+        _text(prompt, "task", MAX_TEXT, required=True)
+        key = secrets.token_urlsafe()
+        # A webhook is authorised only by its HMAC over the hook key. Give
+        # the trigger a capability hash derived from a discarded token so
+        # no one can use the signing key as a local socket capability.
+        cap_hash = _digest(secrets.token_urlsafe(CAPABILITY_BYTES))
+        cur = self._conn.execute(
+            "INSERT INTO triggers(user_id, prompt, cap_hash) VALUES(?,?,?)",
+            (user_id, prompt, cap_hash))
+        tid = cur.lastrowid
+        self._conn.execute("INSERT INTO event_hooks VALUES(?,?)", (tid, key))
+        self._conn.commit()
+        return tid, key
+
+    def webhook_source(self, trigger_id):
+        row = self._conn.execute(
+            "SELECT t.user_id,h.signing_key FROM triggers t JOIN event_hooks h "
+            "ON h.trigger_id=t.id WHERE t.id=?", (trigger_id,)).fetchone()
+        return tuple(row) if row else None
+
+    @_rolls_back
+    def webhook_revoke(self, user_id, trigger_id):
+        if not self.webhook_source(trigger_id):
+            raise StoreError("hook not found")
+        self.trigger_delete(user_id, trigger_id)
+
     def trigger_list(self, user_id):
         return [dict(r) for r in self._conn.execute(
             "SELECT id,prompt,active FROM triggers WHERE user_id=? ORDER BY id", (user_id,))]
@@ -105,6 +133,8 @@ class TriggersMixin:
     @_rolls_back
     def trigger_rotate(self, user_id, trigger_id):
         self._trigger(user_id, trigger_id)
+        if self.webhook_source(trigger_id):
+            raise StoreError("Revoke the webhook and create a new one.")
         cap = secrets.token_urlsafe(CAPABILITY_BYTES)
         self._conn.execute("UPDATE triggers SET cap_hash=? WHERE id=? AND user_id=?",
                            (_digest(cap), trigger_id, user_id))
@@ -118,18 +148,12 @@ class TriggersMixin:
         self._conn.commit()
 
     @_rolls_back
-    def event_receive(self, user_id, trigger_id, capability, event_id, payload, policy):
-        """One trigger represents one source. Return the durable run ID on retry."""
-        row = self._trigger(user_id, trigger_id)
-        if (not row['active'] or self.paused(user_id) or not isinstance(capability, str)
-                or len(capability) != CAPABILITY_CHARS
-                or not capability.isascii() or not hmac.compare_digest(
-                    _digest(capability), row['cap_hash'])):
-            raise StoreError("trigger unavailable")
+    def _event_accept(self, user_id, trigger_id, row, event_id, payload, policy, secret):
+        """Store one accepted event after its caller checked authorisation."""
         if (not isinstance(event_id, str) or not event_id.strip()
                 or not event_id.isprintable() or len(event_id.encode()) > policy.payload_bytes):
             raise StoreError("invalid event ID")
-        data = _body(payload, policy, capability)
+        data = _body(payload, policy, secret)
         key, body = _digest(event_id), _digest(data)
         db = self._conn
         prior = db.execute("SELECT run_id,body_hash FROM trigger_events "
@@ -153,6 +177,32 @@ class TriggersMixin:
                          (user_id, trigger_id, key, body, now, row['prompt'], data))
         db.commit()
         return cur.lastrowid
+
+    @_rolls_back
+    def event_receive(self, user_id, trigger_id, capability, event_id, payload, policy):
+        """One trigger represents one source. Return the durable run ID on retry."""
+        row = self._trigger(user_id, trigger_id)
+        if (self.webhook_source(trigger_id)
+                or not row['active'] or self.paused(user_id)
+                or not isinstance(capability, str)
+                or len(capability) != CAPABILITY_CHARS
+                or not capability.isascii() or not hmac.compare_digest(
+                    _digest(capability), row['cap_hash'])):
+            raise StoreError("trigger unavailable")
+        return self._event_accept(user_id, trigger_id, row, event_id, payload,
+                                  policy, capability)
+
+    @_rolls_back
+    def event_receive_webhook(self, user_id, trigger_id, event_id, payload, policy):
+        """Accept a signed webhook delivery after the route verified its HMAC."""
+        source = self.webhook_source(trigger_id)
+        if source is None or source[0] != user_id:
+            raise StoreError("trigger unavailable")
+        row = self._trigger(user_id, trigger_id)
+        if not row['active'] or self.paused(user_id):
+            raise StoreError("trigger unavailable")
+        return self._event_accept(user_id, trigger_id, row, event_id, payload,
+                                  policy, source[1])
 
     def event_candidate(self, user_id):
         row = self._conn.execute(
@@ -197,6 +247,11 @@ class TriggersMixin:
         if not cur.rowcount:
             raise StoreError("no active run")
         self._conn.commit()
+
+    def local_trigger_owners(self):
+        return {r[0] for r in self._conn.execute(
+            "SELECT DISTINCT t.user_id FROM triggers t LEFT JOIN event_hooks h "
+            "ON h.trigger_id=t.id WHERE h.trigger_id IS NULL")}
 
     def trigger_owners(self):
         """Reopen listener sockets and recover due work after a restart."""

@@ -339,6 +339,40 @@ interrupted because it might already have caused an effect. Migration-only
 opens leave live claims intact. This gives at-most-once claims, with no
 guarantee that an external effect finished.
 
+### Signed webhook delivery
+
+With event intake enabled you can instead provision a webhook. Use HTTPS
+and a private account session to POST a JSON object with your approved
+`prompt` to `/api/event-hooks`. Keep the returned `id`, `key` and relative
+`path` in the sender's protected configuration. The signing key is shown
+once. Do not give the sender your session, or put the key into a chat,
+URL, payload, log or sandbox. The sender needs no sandbox listener.
+
+Send a JSON object as the raw body of a POST to the returned path. Supply
+a stable printable ASCII upstream delivery ID in `X-Troubadour-Event`.
+Compute `X-Troubadour-Signature` in the sender with the exact bytes to send.
+
+```python
+import hashlib
+import hmac
+
+def signature(trigger_id, event_id, body_bytes, key):
+    message = f"{trigger_id}\n{event_id}\n".encode("ascii") + body_bytes
+    return "sha256=" + hmac.new(key.encode("ascii"), message, hashlib.sha256).hexdigest()
+```
+
+A 202 response contains the durable run ID. Retry a lost response or 429
+with the same ID and bytes. Replaying an accepted event never schedules a
+second run for that ID. This protocol does not establish freshness for an
+event that has never arrived. Use an adapter for senders that cannot sign
+this format. Check the upstream's permission requirements first.
+
+To revoke a hook, DELETE `/api/event-hooks/{id}` using your session.
+This removes its event history and signing key. Provision a new hook to
+rotate the key. A run already started can still complete. In elastic mode
+a valid new event wakes the sandbox through the normal engine. A webhook
+alone does not start a sandbox or keep one alive.
+
 ## Background work
 
 - **Scheduled tasks** share a hidden chat per account. A SQLite claim keeps

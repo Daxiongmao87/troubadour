@@ -565,6 +565,9 @@ fix bumps the patch.
   to register a task and approve it once. Sandbox scripts can submit a
   JSON object with `troubadour trigger fire`. Each evaluation runs without
   tools and can request a notification. Minor.
+- **Signed event webhooks (#165).** Register an external sender without
+  a running sandbox listener. A signed delivery receives a durable run ID
+  and retries keep that ID. Minor.
 ## [1.0.0] - 2026-12-02
 
 [Read the 1.0.0 release notes](docs/changelog/1.0.0.md).
