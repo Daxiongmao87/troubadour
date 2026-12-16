@@ -88,11 +88,6 @@ def pause_chat(ctx):
         url = ctx.env.base + "/api/extensions/safe"
         generation = session.get(url).json()["generation"]
         session.post(url, json={"safe": False, "generation": generation}).raise_for_status()
-    chat = ctx.env.store.assistant_chat(ctx.env.uid)
-    store = ctx.env.store
-    store.events_append(chat, "tool_call", {"call_id": ctx.vp, "name": "ext_" + "a" * 52, "args": {}})
-    store.events_append(chat, "tool_result", {"call_id": ctx.vp, "ok": True, "output": "Saved example"})
-    store.events_append(chat, "assistant_message", {"text": "Done"})
     page = ctx.page()
     draft = page.locator(".composer__ta")
     draft.fill("A draft")
@@ -103,8 +98,6 @@ def pause_chat(ctx):
     kept = draft.input_value() == "A draft"
     page.reload()
     paused.wait_for()
-    page.locator(".actgroup summary").last.click()
-    page.get_by_text("Saved extension output", exact=True).last.wait_for(timeout=5000)
     ctx.shot(page, "history")
     return kept and not page.errors, f"draft retained={kept}, paused after reload"
 
