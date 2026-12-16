@@ -68,6 +68,9 @@ device may have changed since then. An unknown version means the server
 has no version to display. Neither value indicates update availability.
 Signed releases can also update a node automatically when idle; see
 [node updates](node-updates.md) for that policy and its manual fallback.
+When multiple idle devices have verified offers, Settings offers **Update all
+eligible nodes**, submitting each card's displayed digest and showing its own
+progress or rejection (busy, leased, reserved or active devices are refused).
 
 1. Use **Download Node** on the same trusted instance. Match the OS and CPU
    architecture. Keep the previous package and record its installation path,
