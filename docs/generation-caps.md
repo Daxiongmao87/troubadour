@@ -112,6 +112,7 @@ scripts/check_docs.py` fails. The row is where a limit has to earn its place:
 | Speech worker lock | 1 per sandbox | technical | #160 requires bounded concurrency. Moonshine peak RSS reached 296 MiB per worker. Median latency increased from 4.31 to 5.58 seconds with two workers on the six-clip CPU probe in #247. Busy calls return an explicit error. |
 | Speech `BLOCK` | 16 s plus up to 1 s lookahead | cadence | The longest English sample in #247 ran just under 17 s. Keep that sample together, stream longer input in consecutive blocks and include the final partial block. |
 | `TROUBADOUR_IMAGE_TURNS` | 0 | opt-in | 0 sends every picture-bearing turn. |
+| `TROUBADOUR_EXTENSION_OUTPUT_BYTES` | blank | opt-in | The operator sets the permitted worker response size before enabling execution (#171). The Docker probe accepts a JSON echo and rejects a 2,000-character reply under a 1,024-byte test allowance. An oversized result fails the call without returning partial data. |
 | `TROUBADOUR_LLM_TIMEOUT_S` | 0 | opt-in | 0 waits for the model; Stop ends the call. |
 | `TROUBADOUR_WARM_ACTIVE_DAYS`, `TROUBADOUR_WARM_MAX` | 0 | opt-in | 0 warms every account, as `always-on` mode promises. |
 | `TROUBADOUR_DESKTOP_IDLE_S` | 0 | opt-in | A project desktop is released when its project ends. |

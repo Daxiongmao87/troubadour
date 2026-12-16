@@ -118,7 +118,6 @@ _IMAGE_REQUEST_LIMIT = re.compile(
     r"|\bsize\b|\bbytes?\b|dimension|resolution|exceed|\bmax(?:imum)?\b"
     r"|per (?:request|message|turn)|\bencod|\bdecod|\bcorrupt|\binvalid")
 
-
 def _refusal_text(body: str) -> str:
     """The human-readable part of an error body: the JSON ``message`` (or
     ``detail``/``error`` string) when the body is an error envelope, so its
@@ -139,7 +138,6 @@ def _refusal_text(body: str) -> str:
     found = re.findall(r'"(?:message|detail)"\s*:\s*"((?:\\.|[^"\\])*)', body)
     return " ".join(found) if found else body
 
-
 def _endpoint_lacks_vision(exc) -> bool:
     """gh #6: True when the endpoint's refusal says it takes no image input
     at all; False for a refusal of this request's particular images."""
@@ -151,12 +149,10 @@ def _endpoint_lacks_vision(exc) -> bool:
     return (bool(_NO_IMAGE_SUPPORT.search(low))
             and not _IMAGE_REQUEST_LIMIT.search(low))
 
-
 def _vision_why(cfg) -> str:
     """Why frames are off, for the prompt: the account's setting, or an
     endpoint that does not take images (gh #6)."""
     return "setting" if _vision_setting(cfg) == "off" else "endpoint"
-
 
 def _attach_turn_images(messages, head, turns, store, emit) -> None:
     """Attach the images of every human turn still inside the window.
@@ -197,14 +193,12 @@ def _attach_turn_images(messages, head, turns, store, emit) -> None:
         parts.extend(urls)
         messages[at] = {"role": "user", "content": parts}
 
-
 def _has_img_parts(messages) -> bool:
     return any(isinstance(m.get("content"), list)
                and any(isinstance(p, dict)
                        and p.get("type") == "image_url"
                        for p in m["content"])
                for m in messages)
-
 
 def _strip_img_parts(messages) -> None:
     """Fallback path: collapse every parts message back to its text,
@@ -216,7 +210,6 @@ def _strip_img_parts(messages) -> None:
                             if isinstance(p, dict)
                             and p.get("type") == "text").strip()
             m["content"] = txt or "(image attachment)"
-
 
 def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
                       with_images=True, previous=(), slot=None):
@@ -240,7 +233,6 @@ def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
         return messages, None
     _attach_turn_images(messages, len(head), t_turns, store, emit)
     return chat_images.restore(messages, previous, slot)
-
 
 # gh #55: a model that mis-serialises tool calls emits them on the
 # text channel (live chat 405 seq 646); that text is not an answer.
