@@ -2,6 +2,11 @@
 
 Only trusted server code supplies the local image identity and output allowance.
 No host directories, workspace, network, package installation or broker tools.
+
+A package's declared resources are a request. The worker states the boundary it
+will enforce, and before the container starts it reads that configuration back
+from the daemon and refuses to run the package when any control is missing or
+weaker than asked. Asking for a limit is not the same as having one.
 """
 
 import json
@@ -12,9 +17,33 @@ import threading
 
 from .extension_runtime import Suspended
 
+_LIMITS = ("cpu_millis", "memory_bytes", "processes", "seconds")
+_NETWORK = "none"                # no route in or out, whatever a package asks for
+_USER = "65534:65534"            # nobody: no image account owns the process
+_NO_NEW_PRIVS = "no-new-privileges"
+_LOG = "none"                    # untrusted output is never recorded on the host
+_WORKDIR = "/"
+_TIMEOUT = "/usr/bin/timeout"
+_PYTHON = "/usr/bin/python3"
+_INTERPRETER = ["-I", "-B", "-"]  # isolated mode, no bytecode, source on stdin
+
 
 class WorkerError(RuntimeError):
     """The process or its result did not meet the worker contract."""
+
+
+def _cpu_bound(host, cpu_millis):
+    """True only when the recorded CPU quota equals the declared one.
+
+    CPU shares are a weight, not a bound: a container holding only shares may
+    use every idle core, so a quota is the enforceable form.
+    """
+    nano = host.get("NanoCpus")
+    if type(nano) is int and nano > 0:
+        return nano == cpu_millis * 1_000_000
+    quota, period = host.get("CpuQuota"), host.get("CpuPeriod")
+    return (type(quota) is int and quota > 0 and type(period) is int and period > 0
+            and quota * 1000 == cpu_millis * period)
 
 
 class DockerWorker:
@@ -25,7 +54,7 @@ class DockerWorker:
             raise ValueError("Specify a positive output allowance")
         if resource_caps is not None:
             if (not isinstance(resource_caps, dict)
-                    or set(resource_caps) != {"cpu_millis", "memory_bytes", "processes", "seconds"}
+                    or set(resource_caps) != set(_LIMITS)
                     or any(type(resource_caps[k]) is not int or resource_caps[k] <= 0
                            for k in resource_caps)):
                 raise ValueError("Specify positive operator resource maxima")
@@ -51,24 +80,21 @@ class DockerWorker:
             self._cancelled = True
             self._remove()
 
-    def _create(self, limits):
-        if self.resource_caps is not None:
-            for key in ("cpu_millis", "memory_bytes", "processes", "seconds"):
-                if limits[key] > self.resource_caps[key]:
-                    raise WorkerError("Extension resource exceeds the operator maximum")
+    def _command(self, limits):
+        """The container this worker will start: one bounded process, no host reach."""
         cpu = limits["cpu_millis"]
-        command = [
+        return [
             "docker",
             "create",
             "--pull=never",
             "--interactive",
             "--read-only",
-            "--network=none",
+            f"--network={_NETWORK}",
             "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--user=65534:65534",
-            "--log-driver=none",
-            "--workdir=/",
+            f"--security-opt={_NO_NEW_PRIVS}",
+            f"--user={_USER}",
+            f"--log-driver={_LOG}",
+            f"--workdir={_WORKDIR}",
             "--pids-limit",
             str(limits["processes"]),
             "--memory",
@@ -78,21 +104,79 @@ class DockerWorker:
             "--cpus",
             f"{cpu // 1000}.{cpu % 1000:03d}",
             "--entrypoint",
-            "/usr/bin/timeout",
+            _TIMEOUT,
             self.image,
             "--signal=KILL",
             str(limits["seconds"]),
-            "/usr/bin/python3",
-            "-I",
-            "-B",
-            "-",
+            _PYTHON,
+            *_INTERPRETER,
         ]
+
+    def _confirm(self, info, limits):
+        """Refuse to start a container the daemon recorded with a weaker boundary.
+
+        A daemon, a wrapper or an older API can accept a flag and not apply it.
+        Every refusal names the boundary that moved, because the operator has
+        to know which line of the isolation contract the host did not honour.
+        """
+        host, spec = info.get("HostConfig") or {}, info.get("Config") or {}
+        mode = host.get("NetworkMode")
+
+        def refuse(what):
+            raise WorkerError("Worker configuration is not enforced: " + what)
+
+        if info.get("Image") != self.image:
+            refuse("the image is not the verified local one")
+        if info.get("Mounts") or host.get("Binds") or host.get("VolumesFrom"):
+            refuse("the container would receive host files")
+        if not host.get("ReadonlyRootfs"):
+            refuse("the root filesystem is writable")
+        if host.get("NetworkMode") != _NETWORK:
+            refuse(f"the network mode is {mode} instead of {_NETWORK}")
+        if host.get("Privileged") or host.get("CapAdd"):
+            refuse("the container holds extra privileges")
+        if "ALL" not in {str(item).upper() for item in host.get("CapDrop") or ()}:
+            refuse("capabilities were not dropped")
+        if not any(str(option) == _NO_NEW_PRIVS or str(option).startswith(_NO_NEW_PRIVS + ":")
+                   for option in host.get("SecurityOpt") or ()):
+            refuse("privilege escalation is not prevented")
+        if host.get("User") != _USER:
+            refuse(f"the container does not run as {_USER}")
+        if (host.get("LogConfig") or {}).get("Type") != _LOG:
+            refuse("worker output would be recorded on the host")
+        for key in ("Memory", "MemorySwap"):
+            if host.get(key) != limits["memory_bytes"]:
+                refuse(f"the {key} limit is not the declared {limits['memory_bytes']} bytes")
+        if host.get("OomKillDisable"):
+            refuse("the memory limit cannot stop the container")
+        if host.get("PidsLimit") != limits["processes"]:
+            refuse(f"the process limit is not the declared {limits['processes']}")
+        if not _cpu_bound(host, limits["cpu_millis"]):
+            refuse(f"the CPU limit is not the declared {limits['cpu_millis']} millis")
+        entry, argv = spec.get("Entrypoint") or [], spec.get("Cmd") or []
+        wrapper = ["--signal=KILL", str(limits["seconds"]), _PYTHON]
+        if entry != [_TIMEOUT] or argv[:3] != wrapper:
+            refuse(f"the {limits['seconds']} second duration limit is not applied")
+        if argv[3:] != _INTERPRETER:
+            refuse("the interpreter does not run isolated with no bytecode")
+
+    def _create(self, limits):
+        if self.resource_caps is not None:
+            for key in _LIMITS:
+                if limits[key] > self.resource_caps[key]:
+                    raise WorkerError("Extension resource exceeds the operator maximum")
         self._cid = subprocess.check_output(
-            command, text=True, stderr=subprocess.DEVNULL
+            self._command(limits), text=True, stderr=subprocess.DEVNULL
         ).strip()
-        info = json.loads(subprocess.check_output(["docker", "inspect", self._cid]))[0]
-        if info["Mounts"] or info["Image"] != self.image:
-            raise WorkerError("Unexpected mounts or image")
+        try:
+            listed = json.loads(subprocess.check_output(
+                ["docker", "inspect", self._cid], text=True, stderr=subprocess.DEVNULL))
+            info = listed[0]
+        except (ValueError, IndexError, KeyError, TypeError) as exc:
+            raise WorkerError("Cannot confirm the worker configuration") from exc
+        if not isinstance(info, dict):
+            raise WorkerError("Cannot confirm the worker configuration")
+        self._confirm(info, limits)
 
     def run(self, files, meta, value):
         # The package crosses the container boundary only over stdin. Output
