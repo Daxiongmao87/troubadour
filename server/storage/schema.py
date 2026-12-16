@@ -387,6 +387,11 @@ class SchemaMixin:
                 FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
                 FOREIGN KEY (cycle_id) REFERENCES project_cycles(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS project_specialists (
+                todo_id INTEGER PRIMARY KEY REFERENCES project_todos(id) ON DELETE CASCADE,
+                assignment_json TEXT NOT NULL,
+                draft_json TEXT
+            );
             CREATE INDEX IF NOT EXISTS idx_project_todos_cycle
                 ON project_todos(cycle_id, state);
             CREATE TABLE IF NOT EXISTS project_plan_revisions (

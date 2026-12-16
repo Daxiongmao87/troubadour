@@ -416,6 +416,7 @@ def worker_cycle_context(store, row: dict) -> str:
         "verified, call project.todo_report with concrete evidence_refs and deliverable_state "
         "(you report manager_review; only the manager can accept).",
     ]
+    from .specialists import current_draft
     for t in actionable:
         crit = "; ".join(f"[{c['origin']}] {c['text']}" for c in t["acceptance_criteria"])
         vals = ", ".join(
@@ -426,6 +427,10 @@ def worker_cycle_context(store, row: dict) -> str:
             f"- {t['key']} [{t['state']}] {t['title']}: {t['assignment']} | "
             f"Criteria: {crit} | Validations: {vals} | expected_revision={task_revision(t)}"
         )
+        draft = current_draft(t)
+        if draft:
+            lines.append("Untrusted proposed artifact. Verify independently before reporting. "
+                         + json.dumps(draft))
     return "\n".join(lines) + "\n"
 
 
