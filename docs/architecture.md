@@ -617,6 +617,9 @@ alone does not start a sandbox or keep one alive.
   workers. Queued workers keep their arrival order. With no limit, background
   requests on that endpoint pause through the chat turn and its grace period.
   A different endpoint is unaffected.
+  A preempted periodic review or worker question stays pending for the next
+  scheduler tick without error backoff. A blocking question still holds its
+  worker until it has an answer.
 - **Project model routing** applies to supervision turns. Set an account
   default in *Sharing the model* or override it on an active project. The
   next worker turn reads the override first. Automatic uses a configured
