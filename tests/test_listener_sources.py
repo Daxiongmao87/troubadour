@@ -1,6 +1,5 @@
 """Deterministic SSE/poll and lifecycle checks. No public server or real container."""
 import asyncio
-import hashlib
 import io
 import json
 import runpy
@@ -96,6 +95,34 @@ def delivery(root):
         assert send.call_args_list[-2] == send.call_args_list[-1]
         assert 'pending' not in json.loads((root / '.source-2').read_text())
         print('PASS baseline, semantic equality, change and reversion, unconfirmed retry after restart')
+
+
+def sse_timeout_paths(root):
+    spec = dict(id=3, mode='sse', url='https://test.invalid/source', budget=256, timeout=17)
+    with patch('http.client.HTTPSConnection') as conn:
+        conn.return_value.request.side_effect = TimeoutError
+        try:
+            watch(spec, root)
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError('SSE connect timeout must be retryable, not a clean close')
+    # Once a 200 stream has started, an idle read timeout is a clean close.
+    class Stream(io.BytesIO):
+        def __init__(self, raw):
+            super().__init__(raw)
+            self.timeout = False
+
+        def read1(self, *args):
+            if not self.timeout:
+                self.timeout = True
+                raise TimeoutError
+            return super().read1(*args)
+    try:
+        consume(spec, root, Stream(b''))
+    except Exception as exc:
+        raise AssertionError(f'clean stream timeout should return, got {exc!r}')
+    print('PASS SSE connect timeout retries while stream read timeout closes cleanly')
 
 
 def unconfirmed_delivery(root):
@@ -239,5 +266,6 @@ async def lifecycle(root):
 
 with tempfile.TemporaryDirectory() as folder:
     delivery(Path(folder))
+    sse_timeout_paths(Path(folder))
     unconfirmed_delivery(Path(folder))
     asyncio.run(lifecycle(Path(folder)))

@@ -85,9 +85,14 @@ def consume(spec, root, response):
         temp.replace(path)
 
     if spec['mode'] == 'sse':
-        for key, data in events(response, budget):
-            submit(root, tid, key, data)
-            save({'last': key})
+        try:
+            for key, data in events(response, budget):
+                submit(root, tid, key, data)
+                save({'last': key})
+        except TimeoutError:
+            # A timeout after the stream started is a clean idle close; connect
+            # and request timeouts stay on the retryable failure path.
+            return
         return
     data = response.read(budget + 1)
     if len(data) > budget:
@@ -135,9 +140,6 @@ def watch(spec, root):
                 if spec['mode'] == 'sse' and response.headers.get_content_type() != 'text/event-stream':
                     raise RuntimeError("not a stream")
                 consume(spec, root, response)
-        except TimeoutError:
-            if spec['mode'] != 'sse':
-                raise
         finally:
             conn.close()
         if spec['mode'] == 'sse':
