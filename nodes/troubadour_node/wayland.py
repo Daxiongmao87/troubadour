@@ -21,12 +21,19 @@ def require(value):
         raise HandlerError("Wayland session changed or unavailable. Request a new view.")
 
 
+LOGINCTL_TIMEOUT_S = 5.0
+
+
 def unlocked():
     if not os.getenv("WAYLAND_DISPLAY") or os.geteuid() == 0:
         return False
-    info = subprocess.run(["loginctl", "show-session", "self", "-p", "Type", "-p", "User",
-                           "-p", "Active", "-p", "LockedHint", "-p", "Remote"],
-                          capture_output=True, text=True, check=True)
+    try:
+        info = subprocess.run(["loginctl", "show-session", "self", "-p", "Type", "-p", "User",
+                               "-p", "Active", "-p", "LockedHint", "-p", "Remote"],
+                              capture_output=True, text=True, timeout=LOGINCTL_TIMEOUT_S,
+                              check=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
     return {"Type=wayland", "Active=yes", "Remote=no", "LockedHint=no",
             f"User={os.geteuid()}"}.issubset(info.stdout.splitlines())
 

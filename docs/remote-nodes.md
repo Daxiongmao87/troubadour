@@ -174,8 +174,8 @@ requirements, then run `python tests/desktop/test_attended_x11.py` as an
 ordinary user. The fixture extracts a node package and uses HTTPS and WSS.
 It substitutes the logind state and local yes/no responses. Test physical
 lock transitions and real prompts separately on the intended desktop. CI's
-`tests (desktop X11)` job runs this suite and `tests/desktop/test_node_panel.py`
-under Xvfb.
+`tests (desktop X11)` job runs this suite, the simulated Wayland portal suite
+(`tests/desktop/test_wayland.py`) and `tests/desktop/test_node_panel.py`.
 
 ### Attended Wayland sessions
 
