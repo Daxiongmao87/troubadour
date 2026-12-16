@@ -1,0 +1,74 @@
+PASS an undeclared capability is refused [the account has not granted demo.echo the tool capability]
+PASS a grant for a capability nobody declared is refused [demo.echo did not declare tool: the grant is refused]
+PASS an unknown capability is refused [SDK v1 has no capability named shell]
+PASS an unknown requirement is refused [SDK v1 has no capability named network]
+PASS a declared and granted capability is permitted
+PASS a call that needs nothing needs no grant
+PASS a call nobody granted runs no worker [the account has not granted demo.echo the tool capability]
+PASS a call nobody granted runs no worker: the package never executed
+PASS a call with a grant for a capability nobody declared runs no worker [demo.echo did not declare tool: the grant is refused]
+PASS a call with a grant for a capability nobody declared runs no worker: the package never executed
+PASS bytes that are not the approved package run no worker [the package bytes do not match the approved digest: e9a8bf2c9cec9ecdd979e80a034ab04dcaf6c1732decb5d36fbc79e57f40bed3 here, 0000000000000000000000000000000000000000000000000000000000000000 approved]
+PASS bytes that are not the approved package run no worker: the package never executed
+PASS a host that cannot enforce limits runs no worker [this host cannot enforce the limits a worker declares: the suite said so]
+PASS a host that cannot enforce limits leaves no package behind
+PASS the worker answers
+PASS the package runs in a second process
+PASS the worker's parent is the server
+PASS no environment is inherited
+PASS the worker's PATH is the worker's own
+PASS no credential crosses into the worker
+PASS HOME is the run directory, not the account's
+PASS the server's own environment is untouched by the worker
+PASS the run directory is removed afterwards
+PASS the worker has no sockets at all
+PASS io_uring cannot be used to get a socket back
+PASS a socket call smuggled through another ABI's syscall number is denied
+PASS a socket call is denied even on a descriptor that is not a socket
+PASS the worker's own network namespace has no interface but lo
+PASS a worker cannot read or write another process's memory
+PASS a worker cannot steer another process or touch the host's machinery
+PASS and it is the filter that refuses them, not the kernel
+PASS the filter denies sockets, not the calls an ordinary extension needs
+PASS an extension under its declaration runs and keeps its memory
+PASS an extension past its memory declaration is stopped, not trusted
+PASS a declaration the interpreter cannot survive stops the run
+PASS the cpu declaration stops a busy extension
+PASS and it is the cpu budget that stopped it, not the wall clock
+PASS a whole-second declaration reports the cpu budget however it was stopped
+PASS a worker killed by SIGXCPU reads as cpu-limit
+PASS a worker killed by SIGKILL reads as crash
+PASS the wall clock stops a sleeping extension
+PASS the whole process tree is stopped, not only the worker
+PASS and the result reports nothing of that tree still running
+PASS cpu burned by a child is inside the worker's budget too
+PASS the busy child is killed with the worker
+PASS and a child that outlived its parent is reported, not hidden
+PASS the process declaration bounds the worker's whole tree
+PASS the worker is told how each limit was enforced
+PASS import-time code runs inside the limits
+PASS the parent sees the processes below a worker
+PASS the parent's cpu accounting reads the clock, not a guess
+PASS the payload reaches call() and the result comes back
+PASS everything the worker printed is returned
+PASS the result carries the package identity and digest
+PASS the result says what the package declared and what it was given
+PASS a call that finishes normally leaves no process of its tree
+PASS a package with no capability still runs a call that needs none
+PASS the approved digest is accepted
+PASS a package whose bytes differ from the approved digest is refused [the package bytes do not match the approved digest: 73499bbb7267f32e9a32df89db57f7f666fee885346663036d2d9784024125b7 here, ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff approved]
+PASS a mutation of the staged bytes is detectable
+PASS source edited after it was staged is refused [the package bytes do not match the approved digest: c0821a47a4effabb6dd3ab54ce300440f7a9b7417a51aa39af0f3fbf76ed65c5 here, 73499bbb7267f32e9a32df89db57f7f666fee885346663036d2d9784024125b7 approved]
+PASS bytes that are not a package are refused [the package is not valid: Include extension.toml and README.md]
+PASS the SDK itself refuses them [Include extension.toml and README.md]
+PASS a worker that dies without reporting is a crash, not a success
+PASS an entrypoint without call() is reported
+PASS an extension's own exception is a result, not a worker failure
+PASS the traceback reaches the log
+PASS a result that is not JSON data is reported
+PASS an awaitable result is reported, not leaked
+PASS a payload that is not JSON data is refused before the worker starts [the payload is not JSON data: Object of type object is not JSON serializable]
+PASS a payload holding a float that is not JSON is refused [the payload is not JSON data: Out of range float values are not JSON compliant: nan]
+PASS two workers never share a run directory
+PASS every worker's run directory is removed when it finishes
+73 of 73 checks passed

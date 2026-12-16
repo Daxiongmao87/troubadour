@@ -1,0 +1,102 @@
+
+==============================================================================
+1. REGISTRY: an import is metadata only, export returns the exact bytes
+==============================================================================
+  manifest id / version                demo.isolated 1.0.0
+  declared resources                   {'cpu_millis': 4000, 'memory_bytes': 268435456, 'processes': 4, 'seconds': 30, 'network': False}
+  declared capabilities                ['tool']
+  stored metadata                      {'id': 'demo.isolated', 'version': '1.0.0', 'scope': 'chat', 'entrypoint': 'main.py', 'digest': '1dba12c2878d7fda...'}
+  export == imported bytes             True
+  another account's export of it       None
+  re-import is idempotent              True
+  same id/version, different bytes     PackageError: Version already staged with different content
+  versions for that account            [('demo.isolated', '1.0.0')]
+  files behind those bytes             ['README.md', 'extension.toml', 'main.py']
+  marker file after staging            exists=False -> staging imported nothing and ran nothing
+
+==============================================================================
+2. PERMISSIONS: every refusal happens before a process exists
+==============================================================================
+  this host can enforce                {'linux': True, 'network': True, 'limits': True, 'namespace': True}
+  or why not                           []
+  operation names an unknown capability refused: SDK v1 has no capability named root
+  operation needs tool, never declared refused: demo.isolated did not declare the tool capability
+  granted a capability nobody knows    refused: SDK v1 has no capability named root
+  granted what the manifest never asked refused: demo.isolated did not declare tool: the grant is refused
+  not a package at all                 refused: the package is not valid: Invalid package encoding
+  marker file after every refusal      exists=False -> not one of them started a process
+  running an entrypoint needs no grant ok=True result=1 -> a call is not a privilege yet; #171 makes one a tool
+
+==============================================================================
+3. ONE CALL: what a worker can see, and what the parent reports
+==============================================================================
+  ok / result                          True {'question': 'what can I see?'}
+  enforced                             {'cpu_seconds': 4, 'memory_bytes': 268435456, 'namespace': 'network', 'network': 'seccomp', 'processes': 4, 'wall_clock': 'parent', 'cpu_accounting': 'parent-tree', 'process_accounting': 'parent-tree'}
+  worker pid / parent pid              45520 / 45514 (this script is 45514)
+  uid inside the worker                0
+  the whole environment it got         ['HOME', 'LC_CTYPE', 'PATH', 'TMPDIR']
+  PATH                                 /usr/local/bin:/usr/bin:/bin
+  HOME and cwd                         /tmp/troubadour-extension-yfae_ihj  (cwd: /tmp/troubadour-extension-yfae_ihj)
+  server settings it was given         []
+  repository on its sys.path           False
+  network interfaces it can see        ['lo']
+  syscall AF_INET                      denied errno=1
+  syscall AF_INET6                     denied errno=1
+  syscall AF_PACKET                    denied errno=1
+  syscall AF_UNIX                      denied errno=1
+  syscall io_uring_enter               denied errno=1
+  syscall io_uring_setup               denied errno=1
+  syscall socket via an x32-aliased number denied errno=1
+  syscall socketpair                   denied errno=1
+  identity taken from the manifest     {'id': 'demo.isolated', 'version': '1.0.0', 'sdk': 1, 'scope': 'chat', 'digest': 'ea0ebaf987e4675aebbac6c56153aca1955ac5f5989417213c4d20914df700a3'}
+  declared / granted capabilities      ['tool'] granted=['tool']
+  usage the parent measured            {'cpu_millis': 70.0, 'processes': 1, 'elapsed_millis': 138.2, 'exit_code': 0, 'leftover': []}
+  marker file after this call          exists=False -> a different package, so nothing was written
+
+==============================================================================
+4. LIMITS: the numbers in the manifest are the boundary
+==============================================================================
+  memory_bytes = 67108864, allocates   {'ok': False, 'kind': 'memory', 'message': 'the extension exceeded its declared 67108864 bytes of address space: '}
+  cpu_millis = 500, busy loop          {'ok': False, 'kind': 'cpu-limit', 'measured': 510.0, 'exit_code': -9}
+  cpu_millis = 1500, busy loop         {'ok': False, 'kind': 'cpu-limit', 'measured': 1510.0, 'exit_code': -9}
+  cpu_millis = 500 burned by a child   {'ok': False, 'kind': 'cpu-limit', 'measured': 510.0, 'processes': 2, 'leftover': []}
+  seconds = 2, sleeps 120              {'ok': False, 'kind': 'time-limit', 'elapsed_millis': 2007.6, 'leftover': []}
+  processes = 3, asks for 24 forks     {'ok': True, 'result': 'stopped after 2 children: BlockingIOError errno=11', 'peak tree the parent saw': 1}
+
+==============================================================================
+5. A HOSTILE PACKAGE, treated as untrusted input
+==============================================================================
+  what the filter refuses an extension, and the same call in a process
+  the server did not bound:
+
+  - read the server's memory: refused errno=1
+  - write the server's memory: refused errno=1
+  - ptrace the server: refused errno=1
+  - make a namespace: refused errno=1
+  - mount something: refused errno=1
+  - load a module: refused errno=1
+  - reboot: refused errno=1
+  - ptrace outside a worker: True
+
+  and the same package's ordinary reach:
+
+  - IMDS 169.254.169.254: URLError <urlopen error [Errno 1] Operation not permitted>
+  - example.org: URLError <urlopen error [Errno -3] Temporary failure in name resolution>
+  - server settings in its environment: []
+  - import server.routes: ModuleNotFoundError: No module named 'server'
+  - import requests (a server dependency): 2.34.2
+  - the database it was told the path of: 4096 bytes readable
+  - its cwd holds: ['instruction.json', 'package', 'worker.log']
+
+==============================================================================
+6. A FAILURE IS A RESULT, AND NOTHING IS LEFT BEHIND
+==============================================================================
+  entrypoint with no call()          ok=False kind=entry msg=main.py defines no call() function
+  entrypoint that raises             ok=False kind=extension-error msg=RuntimeError: extension bug
+  entrypoint broken at import        ok=False kind=entry msg=ModuleNotFoundError: No module named 'defini
+  result that is not JSON data       ok=False kind=result msg=call() returned a value that is not JSON dat
+  result that is a coroutine         ok=False kind=result msg=call() returned an awaitable; SDK v1 entrypo
+  a result bigger than a pipe        ok=True  result=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...
+  worker run directories left          []
+  staged bytes still exportable        True
+  versions still one                   ['1.0.0']

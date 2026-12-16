@@ -1,0 +1,992 @@
+{
+ "kind": "fast",
+ "suites": {
+  "chat_mgmt.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 8,
+   "rc": 0,
+   "skip": 0
+  },
+  "chat_stop.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 7,
+   "rc": 0,
+   "skip": 0
+  },
+  "e2e.py": {
+   "fail": 6,
+   "failed": [
+    "approval_request raised ['user_message', 'error']",
+    "assistant finished after approval ['user_message', 'error']",
+    "assistant_message ['user_message', 'error']",
+    "goal persisted []",
+    "tool_call shell ['user_message', 'error']",
+    "tool_result ok w/ hi []"
+   ],
+   "pass": 7,
+   "rc": 1,
+   "skip": 0
+  },
+  "issue_fixes.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 7,
+   "rc": 0,
+   "skip": 1
+  },
+  "test_acceptance_ledger.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 26,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_account_hygiene.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 14,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_account_jobs.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 3,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_agent_settings.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 6,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_android_server.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 15,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_android_version.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 19,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_api_contract.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 23,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_attach_tool_server.py": {
+   "fail": 10,
+   "failed": [
+    "assistant_message carries attachment row [atts=[]]",
+    "attached bytes match sandbox file [no row id]",
+    "dead sandbox attach errors with container message [tr={}]",
+    "escape hatch",
+    "message.attach tool_result ok [tr={}]",
+    "missing file -> tool error naming the file [tr={}]",
+    "over-cap attach rejected naming the cap [tr={}]",
+    "row stored with direction assistant [no row id]",
+    "tool output names the attachment id [no row id]"
+   ],
+   "pass": 4,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_audio_context.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 5,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_audio_inspect.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 9,
+   "rc": 0,
+   "skip": 2
+  },
+  "test_audio_storage.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 4,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_background_llm.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 13,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_blank_completion.py": {
+   "fail": 20,
+   "failed": [
+    "always_error_names_finish_reason The sandbox could not start",
+    "always_named_error The sandbox could not start",
+    "always_retry_capped hits=None",
+    "control_plain_no_error_status ['user_message', 'error']",
+    "control_plain_one_message ['user_message', 'error']",
+    "once_message_not_empty None",
+    "once_one_message 0",
+    "once_two_upstream_calls hits=None",
+    "pseudo_always_model_text_stored {'text'",
+    "pseudo_always_named_error The sandbox could not start",
+    "pseudo_always_retry_capped hits=None",
+    "pseudo_note_reaches_next_turn calls=0",
+    "pseudo_once_agent_answers ['user_message', 'error']",
+    "pseudo_once_model_text_stored none",
+    "pseudo_once_named_kept_row ['user_message', 'error']",
+    "pseudo_once_not_an_error ['user_message', 'error']",
+    "pseudo_once_resend_differs first=0 second=0",
+    "pseudo_once_two_upstream_calls hits=None",
+    "stream_error_names_length The sandbox could not start",
+    "stream_two_upstream_calls hits=None"
+   ],
+   "pass": 5,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_browser_watch.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 0,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_chat_cards.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 7,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_chat_reads.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 30,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_ci_gate.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 14,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_client_fallback.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 3,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_client_usage.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 21,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_compaction.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 34,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_compaction_fit.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 21,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_compaction_guaranteed.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 6,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_compaction_sota.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 8,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_compaction_tokens.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 26,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_config_env.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 7,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_cron_failures.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 9,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_cron_unreachable.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 9,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_db_poison.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 8,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_db_threads.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 3,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_desktop.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 33,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_desktop_sessions.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 18,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_digest_scoped.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 9,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_doc_impact.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 17,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_docs_gate.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 102,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_engine_prompts.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 6,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_engine_resilience.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 21,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_ensure_race.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 9,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_error_text.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 32,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_extension_packages.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 31,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_extension_worker.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 73,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_feed_dismiss.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 16,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_feed_is_content.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 15,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_feed_notification_batch.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 4,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_feed_onboarding.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 23,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_feed_react.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 21,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_feed_research.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 23,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_feed_signal.py": {
+   "fail": 2,
+   "failed": [
+    "control",
+    "routine cron does not post unrequested digest rows (#38) [[]]"
+   ],
+   "pass": 31,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_feed_topics.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 13,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_file_sizes.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 1,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_fs_image_read.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 13,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_generation_caps_recovery.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 22,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_heartbeat_changes.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 8,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_host_doctor.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 11,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_identity_broadcast.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 24,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_image_turns.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 14,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_interest_logic.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 28,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_lifecycle.py": {
+   "fail": 7,
+   "failed": [
+    "B control",
+    "C reset confirm=true -> 200 500 {\"detail\"",
+    "C restart -> 200 with status 500 {\"detail\"",
+    "C restart = stop then ensure (stub log order) ['inspect -f {{.State.Status}} troubadour-1', 'stop troubadour-1']",
+    "E warm start"
+   ],
+   "pass": 40,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_list_order.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 4,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_live_chat_preempt.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 38,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_live_chat_preempt_review119_r1.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 17,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_llm_gate.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 17,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_llm_gate_engine.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 7,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_memory_tidy.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 18,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_nightly_posts_followups.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 1,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_node_timeout.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 37,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_node_version.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 6,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_persona.py": {
+   "fail": 1,
+   "failed": [
+    "greeting produced an assistant reply [[]]"
+   ],
+   "pass": 35,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_persona_files.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 22,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_pr_title.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 51,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_preview_files.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 16,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_proactive.py": {
+   "fail": 3,
+   "failed": [
+    "cron run finished in the internal Scheduled tasks channel (#38) cron=1 runs=[{'id'",
+    "cron-completion stays quiet in internal channel (#38) fired=False feed 0->0",
+    "nightly fires (digest row appears) before=0 after=0"
+   ],
+   "pass": 38,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_proactive_files.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 26,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_project_acceptance.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 38,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_project_approvals.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 10,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_project_brief.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 4,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_project_cards.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 6,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_project_evidence.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 20,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_project_manager.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 12,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_project_scope.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 23,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_projects.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 53,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_provenance.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 12,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_quiescence.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 6,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_reaper_guards.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 9,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_recall.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 28,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_release_artifacts.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 18,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_release_ci_gate.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 202,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_release_ci_gate_review76.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 86,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_release_ci_gate_round13.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 5,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_release_ci_gate_round5.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 26,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_release_workflow.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 51,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_reply_notice_android_rule.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 7,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_reply_notifications.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 60,
+   "rc": 0,
+   "skip": 1
+  },
+  "test_requirements.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 4,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_routing_rule.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 9,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_scheduled_recovery.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 27,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_secret_input.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 12,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_security_hardening.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 37,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_settings_window.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 20,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_signed_tag_verification.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 11,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_skill_tools.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 9,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_skills_scan.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 14,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_status_cache.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 3,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_subagent_endpoint.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 18,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_thinking.py": {
+   "fail": 11,
+   "failed": [
+    "control",
+    "non-stream",
+    "reload",
+    "stream"
+   ],
+   "pass": 5,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_tool_safety.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 51,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_turn_tails.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 26,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_update_lock_hygiene.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 35,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_update_units.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 32,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_uploads_server.py": {
+   "fail": 2,
+   "failed": [
+    "bogus attachment id -> stored error [errs=[{'id'",
+    "queued event carries attachment ids [qe=[]]"
+   ],
+   "pass": 14,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_vault.py": {
+   "fail": 6,
+   "failed": [
+    "assistant completed the turn ['user_message', 'error']",
+    "revoked secret exec refused none",
+    "secret never on the exec argv (stdin only)",
+    "secret.exec reached the sandbox once 0->0",
+    "tool result masked, value absent",
+    "tool_call secret.exec fired ['user_message', 'error']"
+   ],
+   "pass": 30,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_vault_scope.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 26,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_vision_payload_server.py": {
+   "fail": 10,
+   "failed": [
+    "audio reference reaches provider with original instructions",
+    "audio-only message reaches provider with nonempty content",
+    "auto+always-400",
+    "auto+reject",
+    "big image downscaled",
+    "pdf never becomes an image part [calls=0]",
+    "vision off",
+    "vision on"
+   ],
+   "pass": 5,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_vision_prompt.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 23,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_web_tools.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 16,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_work_cycles.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 57,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_workspace_path_extract.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 20,
+   "rc": 0,
+   "skip": 1
+  },
+  "test_write_fence.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 52,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_write_fence_review110.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 39,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_write_fence_review110_r11.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 18,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_write_fence_review110_r3.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 37,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_write_fence_review110_r4.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 62,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_write_fence_review110_r5.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 49,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_write_fence_review110_r6.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 20,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_write_fence_review110_r8.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 63,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_write_fence_review110_r9.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 15,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_ws_contract.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 6,
+   "rc": 0,
+   "skip": 0
+  }
+ }
+}

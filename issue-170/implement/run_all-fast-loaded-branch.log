@@ -1,0 +1,19 @@
+# the heavy suites run together, at the harness's own default of 6 jobs, on HEAD f30534e
+# command:
+/tmp/venv/bin/python tests/run_all.py --fast /tmp/exp/headload test_extension_worker test_lifecycle test_vault test_thinking test_blank_completion test_proactive e2e
+# why: the isolation suite starts a dozen interpreters and times budgets in
+# milliseconds, which is the first thing to break when the machine is busy.
+
+== e2e.py.log pass=7 fail=6
+== test_blank_completion.py.log pass=5 fail=20
+== test_extension_worker.py.log pass=73 fail=0
+== test_lifecycle.py.log pass=40 fail=7
+== test_proactive.py.log pass=38 fail=3
+== test_proactive_files.py.log pass=26 fail=0
+== test_thinking.py.log pass=5 fail=11
+== test_vault.py.log pass=30 fail=6
+== test_vault_scope.py.log pass=26 fail=0
+
+DONE suites=9 pass=250 fail=53 skip=0 nonzero_rc=6
+the 53 failures are the model-endpoint and sandbox suites, the same ones that
+fail on pristine main here; test_extension_worker.py is rc=0 pass=73 fail=0.
