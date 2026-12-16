@@ -242,7 +242,14 @@ class WorkCyclesMixin:
             vplan = _validate_plan_entries(t.get("validation_plan"))
             raw_deps = t.get("dependencies") if t.get("dependencies") is not None else t.get("depends_on")
             deps = [str(d).strip() for d in (raw_deps or []) if str(d).strip()]
+            specialist = t.get("specialist")
+            if specialist is not None:
+                if (not isinstance(specialist, dict) or set(specialist) != {"role", "brief", "artifact"}
+                        or any(not isinstance(v, str) or not v.strip() for v in specialist.values())):
+                    raise StoreError("a specialist needs exactly role, brief and artifact as nonempty text")
+                specialist = {k: v.strip() for k, v in specialist.items()}
             parsed_todos.append({
+                "specialist": specialist,
                 "key": key, "title": title, "assignment": assignment,
                 "dependencies": deps, "acceptance_criteria": crit,
                 "validation_plan": vplan,
@@ -256,6 +263,16 @@ class WorkCyclesMixin:
             bad = [d for d in td["dependencies"] if d not in key_set or d == td["key"]]
             if bad:
                 raise StoreError(f"todo {td['key']!r} has invalid dependencies: {bad}")
+        roles, artifacts = {}, set()
+        for task in parsed_todos:
+            spec = task.get("specialist")
+            if not spec:
+                continue
+            if spec["artifact"] in artifacts:
+                raise StoreError("specialist artifact labels must be unique in this cycle")
+            artifacts.add(spec["artifact"])
+            if roles.setdefault(spec["role"], spec["brief"]) != spec["brief"]:
+                raise StoreError("a specialist role must have one stable brief")
         self._assert_acyclic(parsed_todos)
 
     @_rolls_back
@@ -272,6 +289,10 @@ class WorkCyclesMixin:
              init_state, now, now),
         )
         todo_id = tcur.lastrowid
+        if td.get("specialist"):
+            self._conn.execute(
+                "INSERT INTO project_specialists(todo_id, assignment_json) VALUES (?,?)",
+                (todo_id, json.dumps(td["specialist"])))
         for vp in td["validation_plan"]:
             self._conn.execute(
                 "INSERT INTO project_validations (project_id, cycle_id, todo_id, category, "
@@ -335,7 +356,7 @@ class WorkCyclesMixin:
                 raise StoreError("dependencies must be an array of task keys")
             if key not in existing:
                 if set(item) - {"key", "title", "assignment", "dependencies", "depends_on",
-                                "acceptance_criteria", "validation_plan"}:
+                                "acceptance_criteria", "validation_plan", "specialist"}:
                     raise StoreError("new tasks require plan fields only")
                 added[key] = self._parse_tasks([item])[0]
                 active[key] = added[key]
@@ -444,7 +465,8 @@ class WorkCyclesMixin:
 
     def _cycle_todos(self, cycle_id: int) -> list[dict]:
         rows = self._conn.execute(
-            "SELECT * FROM project_todos WHERE cycle_id = ? ORDER BY id ASC",
+            "SELECT t.*, s.assignment_json, s.draft_json FROM project_todos t "
+            "LEFT JOIN project_specialists s ON s.todo_id=t.id WHERE t.cycle_id=? ORDER BY t.id ASC",
             (int(cycle_id),),
         ).fetchall()
         vals_by_todo: dict[int, list[dict]] = {}
@@ -458,7 +480,7 @@ class WorkCyclesMixin:
             vals_by_todo.setdefault(vd["todo_id"], []).append(vd)
         out = []
         for r in rows:
-            td = dict(r)
+            td = self._specialist_fields(r)
             td["dependencies"] = _jload(td.pop("dependencies_json", "[]"), [])
             td["acceptance_criteria"] = _jload(td.pop("acceptance_criteria_json", "[]"), [])
             td["validation_plan"] = _jload(td.pop("validation_plan_json", "[]"), [])
@@ -492,13 +514,39 @@ class WorkCyclesMixin:
             "blocked_todos": blocked,
         }
 
+    @staticmethod
+    def _specialist_fields(row):
+        td = dict(row)
+        assignment, draft = td.pop("assignment_json"), td.pop("draft_json")
+        if assignment:
+            td["specialist"] = json.loads(assignment)
+            if draft:
+                td["specialist_draft"] = json.loads(draft)
+        return td
+
+    @_rolls_back
+    def save_specialist_draft(self, project_id, task_id, expected, draft):
+        from ..work_cycle_engine import task_revision
+        project = self.project_get(project_id)
+        cycle = self.cycle_latest(project_id)
+        if not project or project["status"] != "running" or self.paused(project["user_id"]):
+            raise StoreError("specialist project stopped")
+        task = next((t for t in (cycle or {}).get("todos", []) if t["id"] == task_id), None)
+        if (not task or not task.get("specialist") or cycle["status"] not in ("active", "remediation")
+                or task_revision(task) != expected):
+            raise StoreError("stale specialist draft")
+        self._conn.execute("UPDATE project_specialists SET draft_json=? WHERE todo_id=?",
+                           (json.dumps(draft), task_id))
+        self._conn.commit()
+
     def todo_get(self, todo_id: int) -> dict | None:
         row = self._conn.execute(
-            "SELECT * FROM project_todos WHERE id = ?", (int(todo_id),),
+            "SELECT t.*, s.assignment_json, s.draft_json FROM project_todos t "
+            "LEFT JOIN project_specialists s ON s.todo_id=t.id WHERE t.id=?", (int(todo_id),),
         ).fetchone()
         if not row:
             return None
-        td = dict(row)
+        td = self._specialist_fields(row)
         td["dependencies"] = _jload(td.pop("dependencies_json", "[]"), [])
         td["acceptance_criteria"] = _jload(td.pop("acceptance_criteria_json", "[]"), [])
         td["validation_plan"] = _jload(td.pop("validation_plan_json", "[]"), [])

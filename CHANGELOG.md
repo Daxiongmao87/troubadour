@@ -45,7 +45,6 @@ fix bumps the patch.
 - **Android reset sequencing (#397).** Extract the J13 app-reset sequence
   into an injectable helper and unit-test its adb order, delayed readiness,
   and fail-closed abort. No version bump.
-
 - **Main CI green again (#444).** Feed routes split from `server/routes.py`
   into `server/feed_routes.py` (the file-size rule), and the projects
   suite's scripted model no longer lets fold summaries consume scripted
@@ -107,6 +106,7 @@ fix bumps the patch.
 - **Signed release checksums (#149).** The tag job attaches a signed
   provenance bundle for the checksum manifest and verifies the downloaded
   draft against the gated commit before publication. CI only. No version bump.
+- **Update a node from Settings (#138).** Update an idle device from the signed release and verify its version after reconnect. Minor.
 - **CI/CD and Review-O-Tron infrastructure audit (#180).** Dated snapshot of
   workflows, branch protection, local hooks and Review-O-Tron integration
   points with remaining gaps and tracked issues. Documentation only. No
@@ -482,8 +482,11 @@ fix bumps the patch.
 - **Project reports and reviews** now require the current task revision.
   Rejected stale writes and malformed batches leave evidence unchanged.
   Dependent tasks wait for revised inputs to be accepted again. Minor.
+- **Worker comparison (#128).** Measure general and specialist text drafts
+  with one application slot and check overlap separately with two. Research only. No version bump.
 - **Work cycle editing.** Managers can add tasks, split unstarted work,
   change dependencies and retire unused tasks with a recorded reason. Minor.
+- **Project specialists (#126).** Assign independent text drafts to roles with separate context and pass accepted handoffs to a verifier. Requests fit the model context window; a failed draft is skipped with a note while other roles continue. Minor.
 - **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
   instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
   configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI

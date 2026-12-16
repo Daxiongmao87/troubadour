@@ -267,6 +267,33 @@ class NodesMixin:
             (user_id,)).fetchall()
         return [_format_node_row(r) for r in rows]
 
+    def node_release_status(self, node_id: int) -> dict:
+        row = self._conn.execute("SELECT * FROM node_updates WHERE node_id=?", (node_id,)).fetchone()
+        return dict(row) if row else {}
+
+    @_rolls_back
+    def node_release_start(self, user_id: int, node_id: int, target: str, version: str) -> bool:
+        with self._lock:
+            changed = self._conn.execute(
+                "INSERT INTO node_updates(node_id,target,version,phase) "
+                "SELECT id,?,?,'installing' FROM nodes WHERE id=? AND user_id=? "
+                "AND revoked_at IS NULL AND paused=0 AND (token_expires_at=0 OR token_expires_at>=?) "
+                "ON CONFLICT(node_id) DO UPDATE SET target=excluded.target, "
+                "version=excluded.version, phase='installing' WHERE phase!='installing'",
+                (target, version, node_id, user_id, int(time.time()))).rowcount
+            self._conn.commit()
+            return bool(changed)
+
+    @_rolls_back
+    def node_release_finish(self, node_id: int, target: str, success: bool) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE node_updates SET phase=?, last_success=COALESCE(?,last_success) "
+                "WHERE node_id=? AND target=? AND phase='installing'",
+                ('installed' if success else 'failed', int(time.time()) if success else None,
+                 node_id, target))
+            self._conn.commit()
+
     def node_get(self, user_id: int, node_id: int) -> dict | None:
         row = self._conn.execute(
             "SELECT * FROM nodes WHERE user_id = ? AND id = ?",
@@ -349,6 +376,9 @@ class NodesMixin:
             raise StoreError("node not found")
         now = int(time.time())
         with self._lock:
+            self._conn.execute(
+                "DELETE FROM node_updates WHERE node_id=? AND EXISTS "
+                "(SELECT 1 FROM nodes WHERE id=? AND user_id=?)", (node_id, node_id, user_id))
             self._conn.execute(
                 "UPDATE nodes SET revoked_at = ?, paused = 1 WHERE user_id = ? AND id = ?",
                 (now, user_id, int(node_id)))

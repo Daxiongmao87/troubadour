@@ -387,6 +387,11 @@ class SchemaMixin:
                 FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
                 FOREIGN KEY (cycle_id) REFERENCES project_cycles(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS project_specialists (
+                todo_id INTEGER PRIMARY KEY REFERENCES project_todos(id) ON DELETE CASCADE,
+                assignment_json TEXT NOT NULL,
+                draft_json TEXT
+            );
             CREATE INDEX IF NOT EXISTS idx_project_todos_cycle
                 ON project_todos(cycle_id, state);
             CREATE TABLE IF NOT EXISTS project_plan_revisions (
@@ -486,6 +491,14 @@ class SchemaMixin:
             );
             CREATE INDEX IF NOT EXISTS nodes_user_idx ON nodes(user_id);
             CREATE INDEX IF NOT EXISTS nodes_token_idx ON nodes(token_hash);
+
+            CREATE TABLE IF NOT EXISTS node_updates (
+                node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+                target TEXT NOT NULL,
+                version TEXT NOT NULL,
+                phase TEXT NOT NULL,
+                last_success INTEGER
+            );
 
             CREATE TABLE IF NOT EXISTS node_enrollments (
                 id               INTEGER PRIMARY KEY AUTOINCREMENT,

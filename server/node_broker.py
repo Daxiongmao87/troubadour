@@ -19,9 +19,17 @@ import base64
 import concurrent.futures
 import math
 import posixpath
+import re
 import threading
 import time
 import uuid
+
+# Release offers are node-reported and shown verbatim in Settings; validate
+# and normalize them before storing (issue #138).
+_OFFER_STATES = {"manual", "current", "available", "unpublished", "incompatible", "unavailable"}
+_SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+_TARGET_RE = re.compile(r"^[a-f0-9]{64}$")
+_OFFER_NOTES_MAX = 65536  # mirrors the signed release manifest cap
 
 from . import config
 
@@ -240,6 +248,84 @@ class NodeBroker:
             if not fut.done():
                 fut.set_exception(NodeError("remote node disconnected"))
 
+    def release_offer(self, node_id, ws, offer):
+        with self._lock:
+            conn = self._conns.get(node_id)
+            if not (conn and conn["ws"] is ws):
+                return
+            if not isinstance(offer, dict) or offer.get("state") not in _OFFER_STATES:
+                conn["offer"] = {"state": "incompatible"}
+                return
+            state = offer["state"]
+            if state != "available":
+                conn["offer"] = {"state": state}
+                return
+            version, target, notes = offer.get("version"), offer.get("target"), offer.get("notes")
+            if (not isinstance(version, str) or not _SEMVER_RE.fullmatch(version)
+                    or not isinstance(target, str) or not _TARGET_RE.fullmatch(target)
+                    or not isinstance(notes, str) or len(notes) > _OFFER_NOTES_MAX):
+                conn["offer"] = {"state": "incompatible"}
+                return
+            conn["offer"] = {"state": state, "version": version,
+                             "target": target, "notes": notes}
+
+    def confirm_release_hello(self, node_id, ws, frame, user_id):
+        """Finish an installing update only on a fresh connection's hello.
+
+        The connection that was told to install is still marked ``draining``
+        until release_ready unregisters it; a hello sent on that same
+        connection must not self-report success.
+        """
+        with self._lock:
+            conn = self._conns.get(node_id)
+            if not conn or conn["ws"] is not ws or conn.get("draining"):
+                return False
+            pending = self.store.node_release_status(node_id)
+            if pending.get("phase") != "installing":
+                return False
+            healthy = (frame.get("update_error") != pending["target"]
+                       and frame.get("installed_digest") == pending["target"]
+                       and frame.get("version") == pending["version"]
+                       and isinstance(frame.get("capabilities"), dict)
+                       and bool(frame["capabilities"]))
+            self.store.node_release_finish(node_id, pending["target"], healthy)
+            self.store.node_audit_add(user_id, node_id, "node.release", "admin", healthy,
+                                      "verified reconnect" if healthy else "target not running")
+            return True
+
+    def request_release(self, user_id, node_id, target):
+        with self._lock:
+            conn = self._conns.get(node_id)
+            if not conn or conn["user_id"] != user_id:
+                raise NodeError("Node offline")
+            offer = conn.get("offer", {})
+            if (offer.get("state") != "available" or not target or target != offer.get("target")
+                    or not isinstance(offer.get("version"), str)):
+                raise NodeError("Release unavailable or changed")
+            if (conn.get("draining") or conn.get("interrupted_by_user")
+                    or self._reservations.get(node_id) or self._desktop_lease.get(node_id)
+                    or any(item["node_id"] == node_id for item in self._pending.values())):
+                raise NodeError("Node busy or interrupted")
+            if not self.store.node_release_start(user_id, node_id, target, offer["version"]):
+                raise NodeError("Node paused, revoked, expired or updating")
+            conn["draining"] = target
+            self._send_ws_async(conn["ws"], {"type": "install_release", "target": target})
+
+    def release_ready(self, node_id, ws, target, ready):
+        with self._lock:
+            conn = self._conns.get(node_id)
+            if not conn or conn["ws"] is not ws or not target or conn.get("draining") != target:
+                return False
+            row = self.store.node_get(conn["user_id"], node_id)
+            if (ready is not True or conn.get("interrupted_by_user") or not row
+                    or row.get("paused") or row.get("revoked_at")):
+                conn.pop("draining", None)
+                self.store.node_release_finish(node_id, target, False)
+                return False
+            # Drop routing before the device fetches the offline-only ZIP.
+            self.unregister(node_id, ws)
+            return True
+
     def is_online(self, node_id: int) -> bool:
         with self._lock:
             return node_id in self._conns
@@ -262,6 +348,8 @@ class NodeBroker:
         return {
             **node_row,
             "status": status,
+            "release": conn.get("offer") if conn else None,
+            "update": self.store.node_release_status(nid),
             "online": conn is not None,
             "connected_at": int(conn["connected_at"]) if conn else None,
             "desktop_lease": desktop_holder,
@@ -394,6 +482,8 @@ class NodeBroker:
             conn = self._conns.get(node_id)
             if conn is None:
                 raise NodeError(f"remote node {node['name']!r} is offline")
+            if conn.get("draining"):
+                raise NodeError("Node updating")
             if conn.get("interrupted_by_user"):
                 raise NodeError(f"remote node {node['name']!r} was interrupted by the user")
             holders = self._reservations.setdefault(node_id, set())
@@ -518,6 +608,8 @@ class NodeBroker:
             if method == "desktop.screenshot" and (not holder or self._desktop_lease.get(node_id) != holder):
                 raise NodeError("screen capture requires the active chat's desktop lease")
             ws = conn["ws"]
+            if conn.get("draining"):
+                raise NodeError("Node updating")
             req_id = uuid.uuid4().hex
             fut: concurrent.futures.Future = concurrent.futures.Future()
             pending_item = {"node_id": node_id, "method": method, "future": fut,

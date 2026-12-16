@@ -11,8 +11,8 @@ Ed25519 support. Normal node operation still needs no pip packages.
 Keep the original launcher and installation. Older installations without
 a pinned key, HTTP servers and binary-only distributions still require
 manual replacement. This procedure was exercised on Linux x86-64.
-Service recovery, native signing on other systems, automatic scheduling
-and remote controls are separate work.
+Service recovery, native signing on other systems and automatic scheduling
+are separate work.
 
 ## Establish trust before enrollment
 
@@ -61,8 +61,40 @@ the existing platform directory and publish it as
 for recovery. The three files are `release.json`, its detached Ed25519
 signature `release.sig` and `node.zip`. A mixed set during publication
 fails verification. The node authenticates each request with its enrolled
-device token. The server selects the enrolled platform and refuses a
-connected device. The client uses verified HTTPS and follows no redirect.
+device token. The server selects the enrolled platform and refuses archive
+downloads from a connected device. The client uses verified HTTPS and follows no redirect.
+
+## Update from Settings
+
+An online Python node with a provisioned updater checks the signed release
+metadata on connection and during its existing heartbeat cycle. The node
+reports a verified offer only for a newer version with a different payload.
+Signed manifests must include the payload hash from the current signing
+script. Regenerate older manifests before enabling this path.
+
+Open **Settings → Nodes**, check the device name and versions, then read
+the release notes. Choose **Update** on an idle node. An active reservation,
+desktop lease, local interruption or outstanding operation prevents the
+update. Let it finish and retry. A paused node must resume first. An offline
+device must reconnect. Older nodes require a manual package replacement.
+An incompatible release or invalid signature needs operator attention.
+
+Only the signed-in device owner can request the exact advertised digest.
+The server stops assigning work before handing off on the authenticated
+WebSocket. The client disconnects, verifies the release again, tests the
+replacement and restarts in the same user session. No tool receives a
+software installation command or a URL to execute. The archive endpoint
+requires an offline node. Metadata is accessible while connected.
+
+The progress bar indicates work in progress without estimating a percentage.
+Settings checks for completion on its normal presence refresh. A successful
+update requires a fresh connection from the same device reporting the
+selected archive digest, expected version and nonempty capabilities.
+A credential probe alone cannot mark success. A different reported version
+records a failure. Check the operator's release and the local service before
+retrying. If the node never reconnects, check it locally. The server keeps
+the pending record until a reconnect or revocation. The audit log records
+the request and reconnect outcome.
 
 ## Apply and recover
 

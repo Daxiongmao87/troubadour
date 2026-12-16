@@ -17,7 +17,7 @@ def release(part: str, request: Request):
     node, _ = store.node_auth_by_token(token if scheme.lower() == "bearer" else "")
     if not node:
         raise HTTPException(401, "Device credential required")
-    if node_broker.is_online(node["id"]):
+    if part == "node.zip" and node_broker.is_online(node["id"]):
         raise HTTPException(409, "Stop this node before updating")
     platform = node["os"] + "-" + node["arch"]
     if platform not in PLATFORMS or part not in {"release.json", "release.sig", "node.zip"}:

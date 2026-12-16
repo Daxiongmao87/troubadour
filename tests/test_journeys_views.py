@@ -561,6 +561,36 @@ def j09_e12(ctx):
     return ok, json.dumps({k: v for k, v in m.items() if k != "rail"})
 
 
+@edge("J09-E18", vps=("d", "m"))
+def j09_e18(ctx):
+    pg = ctx.page()
+    node = dict(id=42, name='Test laptop', os='linux', arch='x86_64', version='1.0.0',
+                status='online', online=True, permissions={}, capabilities={},
+                release=dict(state='available', version='1.1.0', notes='Improve reconnects.',
+                             target='a' * 64))
+    pg.context.route('**/api/nodes', lambda route: route.fulfill(json={'nodes': [node]}))
+    pg.context.route('**/api/nodes/42/release', lambda route: route.fulfill(json={
+        **node, 'update': dict(phase='installing', version='1.1.0')}))
+    go(ctx, pg, "settings")
+    panel = pg.locator(".node-release")
+    panel.locator("summary").click()
+    offered = panel.inner_text()
+    panel.locator("button").click()
+    panel.locator("progress").wait_for()
+    ctx.shot(pg)
+    ok = all(word in offered for word in ("1.0.0", "1.1.0", "Improve reconnects."))
+    for fields, label, retry in (
+        (dict(online=False, status="offline"), "Offline", False),
+        (dict(release=dict(state="incompatible")), "incompatible", False),
+        (dict(update=dict(phase="failed", version="1.1.0")), "failed", True),
+        (dict(version="1.1.0", release=dict(state="current"),
+              update=dict(phase="installed", version="1.1.0")), "Verified", False),
+    ):
+        panel.evaluate("(p,n) => p.paint(n)", {**node, **fields})
+        ok = ok and label in panel.inner_text() and panel.locator("button").is_visible() == retry
+    return ok, "offer, progress, offline, incompatible, failed, verified"
+
+
 @edge("J09-E13", vps=("d", "m"))
 def j09_e13(ctx):
     pg = ctx.page(); go(ctx, pg, "settings")

@@ -35,8 +35,11 @@ network except the calls you configure.
 - **Managed projects with work cycles and dynamic validation.** Long-running
   projects reject stale reports and decisions, preserving evidence. Managers
   can split unstarted work, change dependencies or retire unused tasks. Open
-  **Plan revisions** in the work cycle to see why the plan changed. They
-  support persisted dependency-aware TODO cycles (`project.cycle`,
+  **Plan revisions** in the work cycle to see why the plan changed. Projects
+  can also assign separate text drafts to specialists. Each role sees its
+  own prior drafts and the handoffs from accepted dependencies. The project
+  worker checks and integrates the results. Simple projects still use one
+  worker. Projects support persisted dependency-aware TODO cycles (`project.cycle`,
   `project.todo_report`) with dynamic evidence-based validation (`local`,
   `holistic`, `scope`, `security`, `journey_map`, custom categories, and
   justified N/A), per-TODO manager review/remediation, a separate integrated
@@ -75,7 +78,9 @@ network except the calls you configure.
   exclusive desktop leases and immediate local interruption. A remote screen
   image is sent to the configured vision provider only after one-time
   approval; history records the node and dimensions, not the frame. Each
-  active device card shows its last reported version and manual update instructions.
+  active device card shows its last reported version; an online node with a
+  signed update key can be updated to the advertised release from Settings,
+  and the card reports the version after it reconnects (`docs/node-updates.md`).
 - **Built-in offline Troubadour documentation skill (`troubadour-docs`).**
   Shipped automatically with every installation and available offline without
   user setup: indexes the canonical docs on disk with targeted section lookup
