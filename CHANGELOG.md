@@ -452,6 +452,9 @@ fix bumps the patch.
   result. Regression suite: `tests/test_provenance.py` (new check
   `auto_frame_does_not_claim_ui_visibility`, red before the fix, and
   `published_frame_claims_ui_visibility` pinning the explicit case).
+- **Node screen permissions (#135).** Sharing and control have separate
+  grants. The optional foreground panel shows screen requests and lets the
+  local user pause or stop the node. Minor.
 - **Node screenshots (#135).** Ask before sharing a screen with the model
   provider. Send the image as a vision input and keep only the frame metadata
   in chat history. Minor.

@@ -178,6 +178,21 @@
    ]
   },
   {
+   "id": "J09-E20",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "open permissions for an interactive device and grant screen sharing, then control, then turn off sharing",
+   "expected_before_capture": "disclose the model provider and require sharing before control. Turning sharing off revokes both grants.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P2"
+   ]
+  },
+  {
    "id": "J09-E11",
    "from": "J09-V01",
    "to": "J09-V01",

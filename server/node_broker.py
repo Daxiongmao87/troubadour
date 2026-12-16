@@ -62,7 +62,7 @@ METHOD_CAPABILITY = {
     "shell": ("shell", False, True),
     "app.launch": ("app_launch", False, True),
     "desktop.screenshot": ("desktop", True, False),
-    "desktop.input": ("desktop", True, True),
+    "desktop.input": ("desktop_control", True, True),
 }
 
 
@@ -402,6 +402,22 @@ class NodeBroker:
         with self._lock:
             conn = self._conns.get(node_id)
             ws = conn["ws"] if conn else None
+            cancelled = []
+            for rid, item in list(self._pending.items()):
+                op = item.get("method")
+                if item["node_id"] != node_id or op not in ("desktop.screenshot", "desktop.input"):
+                    continue
+                if paused or not permissions.get("desktop") or (
+                        op == "desktop.input" and not permissions.get("desktop_control")):
+                    self._pending.pop(rid)
+                    cancelled.append((rid, item["future"]))
+            if not permissions.get("desktop"):
+                self._desktop_lease.pop(node_id, None)
+        for rid, future in cancelled:
+            if not future.done():
+                future.set_exception(NodeError("desktop permission withdrawn"))
+            if ws is not None:
+                self._send_ws_async(ws, {"type": "rpc_cancel", "id": rid})
         if ws is not None:
             self._send_ws_async(ws, {
                 "type": "policy_sync",
@@ -549,6 +565,10 @@ class NodeBroker:
                 "enable it in Settings → Nodes")
 
         caps = node.get("capabilities") or {}
+        if method == "desktop.input" and (
+                not perms.get("desktop") or caps.get("desktop_control") is not True
+                or caps.get("desktop") is not True):
+            raise NodeError("Desktop control requires an interactive session with screen sharing")
         if perm_key in caps and caps[perm_key] is False:
             raise NodeError(
                 f"capability {perm_key!r} is not supported on node {node['name']!r} "
@@ -605,8 +625,10 @@ class NodeBroker:
             conn = self._conns.get(node_id)
             if conn is None:
                 raise NodeError(f"remote node {node['name']!r} is offline")
-            if method == "desktop.screenshot" and (not holder or self._desktop_lease.get(node_id) != holder):
-                raise NodeError("screen capture requires the active chat's desktop lease")
+            if method in ("desktop.screenshot", "desktop.input"):
+                if not holder or self._desktop_lease.get(node_id) != holder:
+                    raise NodeError("desktop access requires the active chat's desktop lease")
+                node = self._authorize(user_id, node_id, method, p, holder=holder)
             ws = conn["ws"]
             if conn.get("draining"):
                 raise NodeError("Node updating")

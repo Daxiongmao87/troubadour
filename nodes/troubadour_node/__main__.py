@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import signal
 import sys
 from pathlib import Path
@@ -64,7 +65,11 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _on_sig)
 
     daemon.ensure_enrolled(open_browser=not args.no_browser)
-    daemon.run_forever()
+    if os.environ.get("TROUBADOUR_DESKTOP_PANEL") == "1":
+        from .panel import run_panel
+        run_panel(daemon)
+    else:
+        daemon.run_forever()
     return 0
 
 

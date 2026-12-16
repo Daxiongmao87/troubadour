@@ -114,3 +114,59 @@ assert not turn(None)["ok"]
 print("PASS remote error text cannot copy the frame into history")
 assert not turn(valid, revoke=True)["ok"] and "data:image" not in json.dumps(requests)
 print("PASS revocation during capture discards the result")
+
+from server.node_broker import NodeError
+from server.storage.nodes import normalize_node_permissions
+from server.db import StoreError
+
+assert not normalize_node_permissions({"desktop": True})["desktop_control"]
+assert not normalize_node_permissions({"desktop": "false"})["desktop"]
+try:
+    db.node_update(uid, nid, {"permissions": {"desktop_control": True}})
+except StoreError:
+    pass
+else:
+    raise AssertionError("control without sharing")
+print("PASS legacy screen access cannot confer input")
+db.node_update(uid, nid, {"permissions": {"desktop": True, "desktop_control": True}})
+try:
+    broker.call(uid, nid, "desktop.input", {}, holder="chat:1")
+except NodeError as exc:
+    assert "interactive session" in str(exc)
+else:
+    raise AssertionError("legacy node permitted input")
+print("PASS unsupported node cannot receive input")
+db.node_touch(nid, capabilities={"desktop": True, "desktop_control": True})
+try:
+    broker.call(uid, nid, "desktop.input", {}, holder="chat:1")
+except NodeError as exc:
+    assert "lease" in str(exc)
+else:
+    raise AssertionError("input without lease")
+print("PASS input requires a matching lease")
+
+for method in ("desktop.input", "desktop.screenshot"):
+    db.node_update(uid, nid, {"permissions": {"desktop": True, "desktop_control": True}})
+    broker.reserve_node(uid, nid, "chat:1", desktop=True)
+    sent = []
+
+    def withdraw(ws, message):
+        sent.append(message)
+        if message["type"] == "rpc_call":
+            row = db.node_update(uid, nid, {"permissions": {"desktop": False}})
+            assert not row["permissions"]["desktop_control"]
+            broker.push_permissions(nid, row["permissions"], False)
+
+    broker._send_ws_async = withdraw
+    try:
+        broker.call(uid, nid, method, {}, holder="chat:1")
+    except NodeError as exc:
+        assert "withdrawn" in str(exc)
+    else:
+        raise AssertionError("delivered after revocation")
+    finally:
+        broker.release_node(nid, "chat:1")
+    assert [m["type"] for m in sent] == ["rpc_call", "rpc_cancel", "policy_sync"]
+    assert sent[1]["id"] == sent[0]["id"]
+    assert not db.node_update(uid, nid, {"permissions": {"desktop": True}})["permissions"]["desktop_control"]
+    print("PASS revoke cancels", method, "without restoring input on regrant")

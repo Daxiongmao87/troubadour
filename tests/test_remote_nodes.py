@@ -268,6 +268,21 @@ def test_live_server_and_daemon_e2e():
             dpg.reload(wait_until="domcontentloaded")
             dpg.wait_for_selector(".node-card .node-status--online", timeout=15000)
             dpg.locator(".node-card .node-perms summary").click()
+            share = dpg.locator('[data-node-perm="desktop"]')
+            control = dpg.locator('[data-node-perm="desktop_control"]')
+            check("#135 separate screen permissions and provider warning",
+                  not share.is_checked() and not control.is_checked() and control.is_disabled()
+                  and "model provider" in dpg.locator(".node-perms").inner_text())
+            with dpg.expect_response(f"{env.base}/api/nodes/{node_id}") as saved:
+                share.check()
+            check("#135 share grants view only on a node without a helper",
+                  saved.value.ok and saved.value.json()["permissions"]["desktop"]
+                  and control.is_disabled() and not control.is_checked())
+            with dpg.expect_response(f"{env.base}/api/nodes/{node_id}") as revoked:
+                share.uncheck()
+            check("#135 disabling view revokes both grants",
+                  not revoked.value.json()["permissions"]["desktop_control"]
+                  and not revoked.value.json()["permissions"]["desktop"])
             dpg.locator(".node-card input[data-node-perm='shell']").check()
             dpg.wait_for_timeout(250)
             warn_vis = dpg.locator(".node-card .node-shell-warn").is_visible()

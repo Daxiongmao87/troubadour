@@ -114,7 +114,21 @@ provider. Close private windows before allowing it. A standing grant for
 other node operations does not authorize sharing. A background job,
 subagent or text-only chat cannot request a screen this way.
 
-The node needs desktop permission and a working capture command. The chat
+In **Settings → Nodes → Permissions & allowed paths**, **Share screen**
+allows an approved capture. **Control screen** is a separate grant that
+requires screen sharing and an active input helper. Existing view grants
+never enable control. Turning off sharing cancels pending desktop requests
+and clears both grants. Enabling sharing again restores only view access.
+
+For an attended foreground session, set `TROUBADOUR_DESKTOP_PANEL=1` in
+the node process environment before starting the usual launcher. Install
+Tk for that Python interpreter. The window identifies the device and server
+and shows the last screen request. Minimize it to refuse new screen requests.
+**Pause** interrupts active work locally. **Resume** clears only that local
+pause. **Stop node** or closing the panel ends the connection. Background
+services do not open this window by default.
+
+The node needs a working capture command. The chat
 holds the desktop lease during capture. The broker checks the existing
 10 MiB raw transfer boundary, PNG content, dimensions and session before
 returning a frame. The vision encoder uses the same JPEG conversion as

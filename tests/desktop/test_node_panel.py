@@ -1,0 +1,84 @@
+"""Run under a disposable Xvfb display with Tk installed. No actual screen access.
+
+CI does not run this Tk test; run it locally with:
+    xvfb-run -a python3 tests/desktop/test_node_panel.py
+"""
+from pathlib import Path
+import sys
+import threading
+import time
+import tkinter as tk
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "nodes"))
+from troubadour_node.client import NodeDaemon
+from troubadour_node.panel import SessionPanel
+
+daemon = NodeDaemon("https://node.example.test", name="Test device", keystore=Mock())
+ws = daemon._ws = Mock()
+root = tk.Tk()
+panel = SessionPanel(root, daemon)
+root.update()
+assert panel.notice("desktop.screenshot")
+assert "screenshot" in panel.status.get()
+root.withdraw()
+root.update()
+assert not panel.notice("desktop.input")
+root.deiconify()
+root.update()
+print("PASS visible request and hidden panel rejection")
+
+
+def notice_from_worker(method):
+    result = []
+    worker = threading.Thread(target=lambda: result.append(panel.notice(method)))
+    worker.start()
+    for _ in range(200):
+        root.update()
+        if not worker.is_alive():
+            break
+        time.sleep(0.005)
+    worker.join(timeout=1)
+    assert not worker.is_alive(), "RPC worker blocked on the Tk event loop"
+    return result
+
+
+assert notice_from_worker("desktop.input") == [True]
+assert "screen input" in panel.status.get()
+root.withdraw()
+root.update()
+assert notice_from_worker("desktop.screenshot") == [False]
+root.deiconify()
+root.update()
+print("PASS worker-thread notice is marshalled to the Tk loop")
+event = daemon._cancels["active"] = threading.Event()
+panel.toggle.invoke()
+assert event.is_set() and daemon._paused
+assert not panel.notice("desktop.screenshot")
+ws.send_json.assert_called_with({"type": "user_interrupt", "reason": "interrupted by local user"})
+daemon._paused = False
+assert daemon._paused
+daemon._paused = True
+panel.toggle.invoke()
+assert daemon._paused
+ws.send_json.assert_called_with({"type": "user_resume"})
+print("PASS local and owner pauses remain independent, active work cancelled")
+daemon._paused = False
+assert not daemon._paused
+daemon._permissions = {"desktop": True}
+
+
+def capture(*args, **kwargs):
+    daemon._permissions["desktop"] = False
+    return {"image_b64": "synthetic"}
+
+
+with patch("troubadour_node.client.execute_rpc", side_effect=capture):
+    daemon._run_rpc_worker(ws, "test", "desktop.screenshot", {}, {"desktop": True})
+reply = ws.send_json.call_args.args[0]
+assert reply["ok"] is False and "result" not in reply and "synthetic" not in str(reply)
+print("PASS permission removal discards local result")
+panel.end.invoke()
+assert daemon.stop_event.is_set()
+ws.close.assert_called_once()
+print("PASS local stop closes transport")
