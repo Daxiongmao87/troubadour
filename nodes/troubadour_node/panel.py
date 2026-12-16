@@ -18,6 +18,9 @@ class SessionPanel:
         self.stopped = False
         self._tk_thread = threading.current_thread()
         self._notices: queue.Queue = queue.Queue()
+        self._confirms: queue.Queue = queue.Queue()
+        self._bounds_lock = threading.Lock()
+        self._bounds = None
         root.title("Troubadour • Local session")
         root.attributes("-topmost", True)
         root.resizable(False, False)
@@ -43,22 +46,60 @@ class SessionPanel:
         self.end = ttk.Button(actions, text="Stop node", command=self.stop)
         self.end.pack(side="right")
         root.protocol("WM_DELETE_WINDOW", self.stop)
+        root.bind("<Configure>", self._remember_bounds, add="+")
+        self._remember_bounds()
         self._poll_id = root.after(10, self._poll_notices)
         daemon.screen_notice = self.notice
         if sys.platform.startswith("linux") and not os.getenv("WAYLAND_DISPLAY"):
             from .x11 import AttendedX11
-            daemon.attended = AttendedX11(self.confirm)
+            daemon.attended = AttendedX11(self.confirm, self.point_blocked)
+
+    def _remember_bounds(self, _event=None):
+        try:
+            bounds = (self.root.winfo_rootx(), self.root.winfo_rooty(),
+                      self.root.winfo_width(), self.root.winfo_height())
+        except tk.TclError:
+            bounds = None
+        with self._bounds_lock:
+            self._bounds = bounds
+
+    def point_blocked(self, x, y):
+        """Whether (x, y) in root coordinates lands on this always-topmost panel."""
+        with self._bounds_lock:
+            bounds = self._bounds
+        return bool(bounds and bounds[0] <= x < bounds[0] + bounds[2]
+                    and bounds[1] <= y < bounds[1] + bounds[3])
 
     def confirm(self, display, params):
+        if threading.current_thread() is self._tk_thread:
+            return self._confirm(display, params)
+        if self.stopped:
+            return False
+        done = threading.Event()
+        result: list[bool] = []
+        self._confirms.put((display, params, done, result))
+        done.wait()
+        return bool(result and result[0])
+
+    def _confirm(self, display, params):
+        if self.stopped or self.paused or not self.root.winfo_viewable():
+            return False
+        if (params is not None and params["action"] == "click"
+                and self.point_blocked(params["x"], params["y"])):
+            return False
         request = "Share a screenshot"
         if params is not None:
-            request = (f"Click at ({params['x']}, {params['y']})" if params["action"] == "click"
-                       else f"Type {params['text']!r} into the focused window")
+            if params["action"] == "click":
+                request = f"Click at ({params['x']}, {params['y']})"
+            else:
+                text = params["text"]
+                shown = text if len(text) <= 80 else text[:77] + "..."
+                request = f"Type {len(text)} characters {shown!r} into the focused window"
             request += " and share the resulting screenshot"
-        return messagebox.askyesno(
+        return bool(messagebox.askyesno(
             "Troubadour • One request",
             f"{urlsplit(self.daemon.server_url).hostname}\n{request} on {display} "
-            "with the configured model provider?", default="no", parent=self.root)
+            "with the configured model provider?", default="no", parent=self.root))
 
     def _show_notice(self, method):
         # Runs on the Tk thread only. A closed or minimized panel never
@@ -71,6 +112,13 @@ class SessionPanel:
     def _poll_notices(self):
         if self.stopped:
             return
+        while True:
+            try:
+                display, params, done, result = self._confirms.get_nowait()
+            except queue.Empty:
+                break
+            result.append(self._confirm(display, params))
+            done.set()
         while True:
             try:
                 method, done, result = self._notices.get_nowait()
@@ -112,6 +160,13 @@ class SessionPanel:
             self.root.after_cancel(self._poll_id)
         except tk.TclError:
             pass
+        while True:
+            try:
+                _, _, done, result = self._confirms.get_nowait()
+            except queue.Empty:
+                break
+            result.append(False)
+            done.set()
         while True:
             try:
                 _, done, result = self._notices.get_nowait()

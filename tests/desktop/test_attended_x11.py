@@ -87,6 +87,7 @@ def run(tmp):
         from troubadour_node.client import NodeDaemon
         from troubadour_node.keystore import NodeKeystore
         from troubadour_node.panel import SessionPanel
+        from troubadour_node import panel as panel_module
         assert Path(x11.__file__).is_relative_to(tmp / "package")
         # Xvfb has no logind seat. Substitute that one assertion and the
         # human's yes/no choices only in the extracted test package.
@@ -97,14 +98,17 @@ def run(tmp):
         root = tk.Tk()
         root.geometry("+0+0")
         panel = SessionPanel(root, daemon)
+        main_thread = threading.current_thread()
         prompts = []
+        prompt_threads = []
         allow = [True]
 
-        def consent(display, action):
-            prompts.append((display, action))
+        def ask(title, message, **kwargs):
+            prompt_threads.append(threading.current_thread())
+            prompts.append((title, message, kwargs))
             return allow[0]
 
-        daemon.attended.confirm = consent
+        panel_module.messagebox.askyesno = ask
         window = tk.Toplevel(root)
         window.geometry("320x180+450+310")
         button = tk.Label(window, bg="#ff0000")
@@ -166,14 +170,21 @@ def run(tmp):
                 allow[0] = True
                 ok, first = request("desktop.screenshot", dict(display=display))
                 assert ok and color(first)[0] > 240, first
+                # A click point over the always-topmost panel is refused
+                # before any confirmation or XTEST event.
+                assert not request("desktop.input",
+                                   dict(action="click", frame_id=first.screen["frame_id"], x=1, y=1),
+                                   first)[0] and not clicked.is_set()
+                ok, first = request("desktop.screenshot", dict(display=display))
+                assert ok and color(first)[0] > 240, first
                 params["frame_id"] = first.screen["frame_id"]
                 ok, after = request("desktop.input", params, first)
                 assert ok and clicked.wait(5), after
                 assert after.screen["frame_id"] != first.screen["frame_id"]
                 ok, final = request("desktop.screenshot", dict(display=display))
                 assert ok and color(final)[1] > 240, final
-                assert len(prompts) == 5
-                print("PASS denied click, approved XTEST click, new frame and green verification")
+                assert len(prompts) == 6 and all(t is main_thread for t in prompt_threads), (len(prompts), prompt_threads)
+                print("PASS denied/panel click, approved XTEST click, new frame and green verification")
                 ok, typed_frame = request("desktop.input", dict(action="type", text="abc",
                                           frame_id=final.screen["frame_id"]), final)
                 assert ok and entered.wait(5), (typed_frame, typed)

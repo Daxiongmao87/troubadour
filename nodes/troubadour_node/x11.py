@@ -16,14 +16,21 @@ def require(condition):
         raise HandlerError("X11 session unavailable or changed. Inspect the display again.")
 
 
+LOGINCTL_TIMEOUT_S = 5.0
+
+
 def unlocked():
     """Fail closed without a local, active, unlocked logind X11 session."""
     if (os.geteuid() == 0 or os.getenv("WAYLAND_DISPLAY")
             or not os.getenv("DISPLAY", "").startswith(":")):
         return False
-    state = subprocess.run(["loginctl", "show-session", "self", "-p", "Active", "-p", "Remote",
-                            "-p", "LockedHint", "-p", "Type", "-p", "Display", "-p", "User"],
-                           capture_output=True, text=True, check=True)
+    try:
+        state = subprocess.run(["loginctl", "show-session", "self", "-p", "Active", "-p", "Remote",
+                                "-p", "LockedHint", "-p", "Type", "-p", "Display", "-p", "User"],
+                               capture_output=True, text=True, timeout=LOGINCTL_TIMEOUT_S,
+                               check=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
     values = dict(line.split("=", 1) for line in state.stdout.splitlines() if "=" in line)
     return (values.get("Active") == "yes" and values.get("Remote") == "no"
             and values.get("LockedHint") == "no" and values.get("Type") == "x11"
@@ -64,19 +71,27 @@ def windows(conn):
     return visible
 
 
-def click(conn, monitor, x, y, check):
+def click(conn, monitor, x, y, check, blocked=None):
     from Xlib import X
     from Xlib.ext import xtest
     for value, offset, size in ((x, "left", "width"), (y, "top", "height")):
         require(type(value) is int and monitor[offset] <= value < monitor[offset] + monitor[size])
+    require(blocked is None or not blocked(x, y))
     root = conn.screen().root
     require(not root.query_pointer().mask)
     check()
+    layout = windows(conn)
     xtest.fake_input(conn, X.MotionNotify, x=x, y=y)
     conn.sync()
     pointer = root.query_pointer()
-    require((pointer.root_x, pointer.root_y) == (x, y) and not pointer.mask)
+    require((pointer.root_x, pointer.root_y) == (x, y) and not pointer.mask
+            and windows(conn) == layout)
+    require(blocked is None or not blocked(x, y))
     check()
+    pointer = root.query_pointer()
+    require((pointer.root_x, pointer.root_y) == (x, y) and not pointer.mask
+            and windows(conn) == layout)
+    require(blocked is None or not blocked(x, y))
     try:
         xtest.fake_input(conn, X.ButtonPress, 1)
     finally:
@@ -88,7 +103,8 @@ def type_text(conn, text, focus, monitor, check):
     """Use only symbols present on this keyboard. Never replace a user's keymap."""
     from Xlib import X, XK
     from Xlib.ext import xtest
-    require(focus and isinstance(text, str) and text and text.isprintable())
+    require(focus and isinstance(text, str) and text and text.isprintable()
+            and len(text.encode("utf-8")) <= MAX_TRANSFER_BYTES)
     root = conn.screen().root
     window = conn.create_resource_object("window", focus)
     rect = window.get_geometry()
@@ -104,25 +120,37 @@ def type_text(conn, text, focus, monitor, check):
                       if level in (0, 1)]
         require(candidates)
         sequence.append(candidates[0])
-    shift = conn.keysym_to_keycode(XK.XK_Shift_L)
+    need_shift = any(level for _, level in sequence)
+    shift = conn.keysym_to_keycode(XK.XK_Shift_L) if need_shift else None
+    require(not need_shift or shift)
     check()
-    for code, level in sequence:
-        check()
-        require(target(conn) == focus and not conn.screen().root.query_pointer().mask)
-        try:
-            if level:
-                xtest.fake_input(conn, X.KeyPress, shift)
-            xtest.fake_input(conn, X.KeyPress, code)
-        finally:
-            xtest.fake_input(conn, X.KeyRelease, code)
-            if level:
-                xtest.fake_input(conn, X.KeyRelease, shift)
-            conn.sync()
+    typed = 0
+    try:
+        for code, level in sequence:
+            check()
+            require(target(conn) == focus and not conn.screen().root.query_pointer().mask)
+            try:
+                if level:
+                    xtest.fake_input(conn, X.KeyPress, shift)
+                xtest.fake_input(conn, X.KeyPress, code)
+            finally:
+                xtest.fake_input(conn, X.KeyRelease, code)
+                if level:
+                    xtest.fake_input(conn, X.KeyRelease, shift)
+                conn.sync()
+            typed += 1
+    except HandlerError:
+        if typed:
+            raise HandlerError(
+                f"Typing stopped after {typed} of {len(sequence)} characters; "
+                "inspect the display before retrying.") from None
+        raise
 
 
 class AttendedX11:
-    def __init__(self, confirm):
+    def __init__(self, confirm, blocked=None):
         self.confirm = confirm
+        self.blocked = blocked
         self.lock = threading.Lock()
         self.last = None
         self.generation = 0
@@ -157,13 +185,17 @@ class AttendedX11:
                     require(previous and previous[0] is ws and previous[1] == params.get("screen")
                             and previous[2] == outputs)
                     display = previous[1]["display"]
-                    require(params.get("action") in ("click", "type") and self.confirm(display, params))
+                    require(params.get("action") in ("click", "type")
+                            and (self.blocked is None or params["action"] != "click"
+                                 or not self.blocked(params["x"], params["y"]))
+                            and self.confirm(display, params))
                     require(unlocked())
                     with MSS(backend="xshmgetimage") as current:
                         require(monitors(current) == outputs)
                     require(windows(conn) == previous[4])
                     if params["action"] == "click":
-                        click(conn, outputs[display], params["x"], params["y"], check)
+                        click(conn, outputs[display], params["x"], params["y"], check,
+                              blocked=self.blocked)
                     else:
                         type_text(conn, params["text"], previous[3], outputs[display], check)
                 check()

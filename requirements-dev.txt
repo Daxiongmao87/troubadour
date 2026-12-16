@@ -7,3 +7,7 @@ httpx==0.29.0
 playwright==1.65.3
 # Dependency audit: pip-audit -r requirements.txt
 pip-audit
+# Attended Linux X11 node test (tests/desktop/test_attended_x11.py); optional
+# at runtime per docs/remote-nodes.md.
+mss==10.2.0
+python-xlib==0.33

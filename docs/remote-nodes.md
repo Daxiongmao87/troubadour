@@ -159,11 +159,21 @@ The focused window must fit on the selected display. The helper refuses
 unmapped characters and leaves clipboard contents and keyboard maps alone.
 It does not handle key combinations or drag gestures.
 
+The panel refuses a click point that lands on its own always-topmost
+window, rechecks the pointer and window layout between motion and press,
+and keeps confirmation dialogs on the Tk thread. A loginctl probe that hangs
+is bounded to 5 seconds. Typed text is bounded by the existing 10 MiB node
+transfer boundary and shown truncated in the confirmation dialog; if typing
+stops partway (pause, focus change or cancellation) the error reports how
+many characters were sent.
+
 To exercise an isolated display, install Xvfb, xauth and the development
 requirements, then run `python tests/desktop/test_attended_x11.py` as an
 ordinary user. The fixture extracts a node package and uses HTTPS and WSS.
 It substitutes the logind state and local yes/no responses. Test physical
-lock transitions and real prompts separately on the intended desktop.
+lock transitions and real prompts separately on the intended desktop. CI's
+`tests (desktop X11)` job runs this suite and `tests/desktop/test_node_panel.py`
+under Xvfb.
 
 ### Acting on an observed screen
 
