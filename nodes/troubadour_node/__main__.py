@@ -69,14 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         daemon.launch_options = options
         daemon.loaded_digest = daemon._installed_digest()
 
-    def _on_sig(_signum, _frame):
-        daemon.trigger_local_interrupt("stopped by local user")
-        daemon.stop()
-
-    signal.signal(signal.SIGINT, _on_sig)
-    signal.signal(signal.SIGTERM, _on_sig)
     install_signal_handlers(daemon)
-
 
     daemon.ensure_enrolled(open_browser=not args.no_browser)
     if os.environ.get("TROUBADOUR_DESKTOP_PANEL") == "1":

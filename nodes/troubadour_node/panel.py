@@ -232,8 +232,6 @@ def run_panel(daemon):
     worker = threading.Thread(target=daemon.run_forever, daemon=True)
     poll_ms = _panel_poll_ms()
 
-    worker = threading.Thread(target=daemon.run_forever, daemon=True)
-
     def observe_worker():
         # An idle native Tk loop can otherwise postpone Python's SIGTERM
         # handler indefinitely. Use a positive Tk polling cadence and
