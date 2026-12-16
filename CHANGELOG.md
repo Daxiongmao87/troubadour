@@ -50,6 +50,8 @@ fix bumps the patch.
   English speech locally with Moonshine Tiny in the updated sandbox image.
   The configured model receives the transcript. Minor.
 ### Fixed
+- **Project review routing (#24).** Honor project and account model routing
+  for periodic reviews and worker questions. Patch.
 - **Preempted project reviews (#24).** Resume periodic reviews and worker
   questions on the next scheduler tick after yielding to foreground chat. Patch.
 - **Node service migration paths (#140).** Preserve interpreter and

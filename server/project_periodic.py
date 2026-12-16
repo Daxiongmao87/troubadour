@@ -9,7 +9,7 @@ from contextlib import closing
 
 from agentcore import client, llm_gate
 from agentcore.context import _budget, _ratio, _request_chars, _window
-from agentcore.loop_subagent import subagent_cfg
+from agentcore.loop_subagent import _fallback_eligible, project_cfg
 
 from . import config, work_cycle_engine
 from .updater import redact_secrets
@@ -159,6 +159,20 @@ def _verdict(value, cfg):
     return (verdict, guidance, interval)
 
 
+def _review_chat(cfg, messages):
+    transport = dict(cfg)
+    transport.pop("_redact_main_key", None)
+    fallback = transport.pop("_fallback", None)
+    try:
+        return client.chat(transport, messages)
+    except client.LLMError as exc:
+        if not fallback or not _fallback_eligible(exc):
+            raise
+        # Reviews make one text-only call, with no tools or streamed output.
+        # Only the explicitly selected fallback policy authorizes a retry.
+        return client.chat(dict(transport, **fallback), messages)
+
+
 class PeriodicReviewer:
     """One read-only review at a time; no worker/sandbox slot is held."""
 
@@ -203,7 +217,7 @@ class PeriodicReviewer:
                     or stop.is_set() or store.paused(uid)):
                 return
             main = engine._cfg(uid)
-            cfg = subagent_cfg(main, allow_main_fallback=False)
+            cfg = project_cfg(main, project.get("model_routing"))
             cfg["_redact_main_key"] = main.get("api_key")
             if not cfg["base_url"] or not cfg["model"]:
                 raise ValueError("project review endpoint is not configured")
@@ -224,9 +238,7 @@ class PeriodicReviewer:
                 prompt.update(reason="explicit worker question", request_id=question,
                               question=_safe(entry["question"], cfg), blocking=bool(entry["blocking"]))
             messages, cursor = _review_messages(store, entry, cfg, prompt)
-            transport = dict(cfg)
-            transport.pop("_redact_main_key")
-            result = client.chat(transport, messages)
+            result = _review_chat(cfg, messages)
             verdict, guidance, interval = _verdict(result.get("content"), cfg)
             if not stop.is_set() and not store.paused(uid):
                 if question:
