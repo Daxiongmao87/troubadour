@@ -203,6 +203,22 @@ is assumed across desktop implementations. Physical GNOME and KDE tests
 are outstanding. The protocol tests use simulated grants and GStreamer
 video test patterns.
 
+### Attended Windows sessions
+
+Run the Python launcher in the local console with
+`TROUBADOUR_DESKTOP_PANEL=1`. Install Tk, Pillow and `dxcam==0.3.0` for
+that interpreter. Choose the advertised DXGI output name. Each capture
+and click needs local confirmation. The helper uses desktop duplication
+and physical screen coordinates. It refuses Session 0, disconnected
+sessions and non-default input desktops. A blocked or partial SendInput
+request is unconfirmed. Do not elevate the node. Inspect the actual
+screen before repeating an action.
+
+This experimental backend supports clicks only. Restart the foreground
+panel after changing adapters. The protocol checks use simulated Windows
+calls. Hardware capture, lock transitions and integrity boundaries need
+an interactive console test before deployment.
+
 ### Acting on an observed screen
 
 With an interactive helper, select a display by passing its advertised

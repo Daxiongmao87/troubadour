@@ -69,7 +69,11 @@ class SessionPanel:
         self._remember_bounds()
         self._poll_id = root.after(10, self._poll_notices)
         daemon.screen_notice = self.notice
-        if sys.platform.startswith("linux") and os.getenv("WAYLAND_DISPLAY"):
+        if sys.platform == "win32":
+            from . import windows
+            from .attended import Attended
+            daemon.attended = Attended(self.confirm, windows)
+        elif sys.platform.startswith("linux") and os.getenv("WAYLAND_DISPLAY"):
             try:
                 from .wayland import AttendedWayland
                 daemon.attended = AttendedWayland(self.confirm)
