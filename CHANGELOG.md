@@ -39,6 +39,9 @@ fix bumps the patch.
   levels) instead of relying on the interpreter recursion threshold, and
   length-check capabilities before hashing. Patch.
 ### Test maintenance
+- **OpenUI persistence coverage (#179).** Test-only verification of persistence
+  metadata, deterministic replay, raw-source export, legacy v1 card settlement
+  and reconnect reconciliation in the isolated spike. No version bump.
 - **Android reset sequencing (#397).** Extract the J13 app-reset sequence
   into an injectable helper and unit-test its adb order, delayed readiness,
   and fail-closed abort. No version bump.
