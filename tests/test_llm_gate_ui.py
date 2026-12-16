@@ -32,6 +32,7 @@ def check(name, ok, detail=""):
 def seed(store, uid, chat):
     a = store.project_add(uid, "waits for the model", "go", time.time())
     store.project_set(a["id"], {"status": "running", "next_check_at": time.time() + 3600})
+    SEED["pid"] = a["id"]
     SEED["wait_chat"] = a["chat_id"]
     b = store.project_add(uid, "runs freely", "go", time.time())
     store.project_set(b["id"], {"status": "running", "next_check_at": time.time() + 3600})
@@ -59,12 +60,16 @@ try:
                       "Sharing the model" in sec.text_content() and cb.is_checked()
                       and nums.count() == 2 and nums.nth(0).input_value() == "" and nums.nth(1).input_value() == "",
                       sec.text_content()[:120])
+                routing = sec.locator(".project-routing")
+                check("automatic routing by default", routing.input_value() == "")
+                routing.select_option("overflow")
                 cb.evaluate("e => e.click()")
                 nums.nth(0).fill("2")
                 nums.nth(1).fill("1")
                 sec.locator("button:has-text('Save')").click()
                 page.wait_for_timeout(800)
                 saved = env.store.settings_get(env.uid)
+                check("account routing saved", saved["project_routing"] == "overflow")
                 check("2. saving writes the settings",
                       saved["user_first"] == "off" and saved["llm_concurrency"] == 2 and saved["subagent_concurrency"] == 1,
                       str({k: saved[k] for k in ("user_first", "llm_concurrency", "subagent_concurrency")}))
@@ -94,6 +99,12 @@ try:
                       "Paused while you are chatting" in waiting.text_content()
                       and "Paused while" not in free.text_content(), waiting.text_content()[:160])
                 page.screenshot(path=str(Path(env.tmp) / "paused_1280.png"))
+            route = waiting.locator(".project-routing")
+            check(f"{label} project routing", route.input_value() == ("" if width == 1280 else "main"))
+            with page.expect_response(lambda r: r.url.endswith("/routing")) as changed:
+                route.select_option("main" if width == 1280 else "")
+            check(f"{label} override persisted", changed.value.ok and
+                  env.store.project_get(SEED["pid"])["model_routing"] == ("main" if width == 1280 else ""))
             sw = page.evaluate("document.documentElement.scrollWidth")
             check(f"5. [{label}] nothing scrolls sideways", sw <= width, f"scrollWidth={sw}")
             ctx.close()

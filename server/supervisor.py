@@ -227,12 +227,18 @@ class ProjectSupervisor:
             if p is None or p["status"] in ("cancelled", "done",
                                             "review", "stakeholder_review"):
                 return
-            # gh #99 (overlaps #80 cause 1): a worker turn runs on the
-            # subagent endpoint and never silently falls back to the
-            # interactive slot; a down subagent endpoint defers the
-            # check instead of spending main-chat capacity.
-            from agentcore.loop import subagent_cfg
-            cfg = subagent_cfg(self._cfg(uid), allow_main_fallback=False)
+            from agentcore.loop_subagent import project_cfg
+            try:
+                cfg = project_cfg(self._cfg(uid), p.get("model_routing"))
+            except ValueError as exc:
+                # A routing setting that lacks its endpoint is a
+                # configuration problem, not a broken project: defer the
+                # check with a visible reason so fixing Settings resumes it.
+                message = str(exc) or "Project worker routing is unavailable"
+                self._note_project_config_failure(pid, chat_id, message)
+                self.store.project_settle(
+                    pid, {"next_check_at": time.time() + config.PROJECT_TICK_S})
+                return
             if not cfg["base_url"] or not cfg["model"]:
                 self._project_fail(p, "set the LLM base URL and model "
                                       "in Settings")
@@ -322,6 +328,22 @@ class ProjectSupervisor:
                 self._project_notify(pid)
             except Exception:  # noqa: BLE001 - the loop retries
                 log.exception("project review notice failed")
+
+    def _note_project_config_failure(self, pid: int, chat_id: int,
+                                     message: str) -> None:
+        """Show one visible note per distinct routing configuration error."""
+        with self._project_lock:
+            warned = getattr(self, "_project_config_warned", None)
+            if warned is None:
+                warned = set()
+                self._project_config_warned = warned
+            key = (pid, message)
+            if key in warned:
+                return
+            warned.add(key)
+        self.emit(chat_id, "error", {
+            "text": f"Project worker routing unavailable: {message}. "
+                    "Fix Settings; the project will retry."})
 
     def _note_specialist_failures(self, pid: int, chat_id: int,
                                   failures: list[dict]) -> None:

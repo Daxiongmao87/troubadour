@@ -8,6 +8,8 @@ through ``self``.
 import json
 import time
 
+from agentcore.loop_subagent import PROJECT_MODES
+
 from .base import (
     StoreError,
     _rolls_back,
@@ -146,7 +148,9 @@ class ProjectsMixin:
 
     @_rolls_back
     def _project_update(self, pid, fields, only_in):
-        cols = {"status", "next_check_at", "checks",
+        if fields.get("model_routing", "") not in PROJECT_MODES:
+            raise StoreError("unknown project routing mode")
+        cols = {"model_routing", "status", "next_check_at", "checks",
                 "spent_chars", "last_report", "error",
                 "started_at", "finished_at", "stint", "stint_checks",
                 "stint_chars", "review_reason", "notified_at",

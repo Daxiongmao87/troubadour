@@ -110,6 +110,11 @@ fix bumps the patch.
   version bump.
 - **Feathered cap (#194, #195).** Use the same silhouette on the sign-in
   screen, sidebar, browser tab, home screen and Android notifications. Patch.
+- Choose how project workers share the main and subagent endpoints in
+  Settings, with an optional override for each active project (#144).
+  Overflow treats a cooling endpoint as unavailable, keeps one wait order
+  across both endpoints, and a missing endpoint defers the project with a
+  visible note instead of failing it. Minor.
 - **Release dry run (troubadour-ops `#7`):** the *Release* workflow now also runs on a pull request
   that changes the release path, and by hand, building and verifying the release files from that
   commit without tagging or publishing, with read-only access, and keeping them as a workflow

@@ -182,21 +182,15 @@ def settings_put(body: dict, request: Request):
                     _acct.check_public_endpoint(val, resolve_required=False)
                 except StoreError as exc:
                     return _err(400, str(exc))
-    # An invalid enum (policy, show_reasoning) is a 400 with the
-    # store's message, not a 500: the save is user input, and the
-    # Settings UI shows the detail. gh #38 added show_reasoning to
-    # this validation path.
+    # Return the store's validation message for invalid enums, including routing.
     try:
         store.settings_put(user["id"], {k: body[k] for k in
                            ("base_url", "api_key", "model", "policy",
                             "show_reasoning", "vision", "paused",
                             "proactive", "quiet_hours", "compact_chars",
                             "cross_chat_reads", "context_window",
-                            # gh #75: the optional subagent endpoint.
-                            "subagent_base_url", "subagent_api_key",
-                            "subagent_model",
-                            # who gets the model first; requests at once
-                            "user_first", "llm_concurrency",
+                            "subagent_base_url", "subagent_api_key", "subagent_model",
+                            "user_first", "llm_concurrency", "project_routing",
                             "subagent_concurrency", "scrolling_headlines",
                             "scrolling_headlines_chars", "scrolling_headlines_days",
                             "show_feed_count",

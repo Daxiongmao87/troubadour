@@ -28,6 +28,7 @@ def subagent_cfg(main_cfg, *, allow_main_fallback=True):
     the fallback: it is the person's turn, not background work.
     """
     cfg = dict(main_cfg)
+    cfg.pop("_overflow", None)  # only the parent worker routes per request
     if not (main_cfg.get("subagent_base_url")
             or main_cfg.get("subagent_api_key")
             or main_cfg.get("subagent_model")):
@@ -60,3 +61,23 @@ def _fallback_eligible(exc):
         return False
     code = int(m.group(1))
     return 400 <= code < 500 and code != 429
+
+
+PROJECT_MODES = ("", "main", "subagent", "overflow", "fallback")
+
+
+def project_cfg(main, override=""):
+    """Resolve project > account > automatic for one supervision turn."""
+    configured = any(main.get("subagent_" + k) for k in ("base_url", "api_key", "model"))
+    mode = override or main.get("project_routing") or ("subagent" if configured else "main")
+    if mode not in PROJECT_MODES:
+        raise ValueError("Unknown project model routing mode")
+    if mode == "main" or (mode == "overflow" and not configured):
+        return dict(main)
+    if not configured:
+        raise ValueError("Set a subagent endpoint or choose Main only in project routing")
+    other = subagent_cfg(main, allow_main_fallback=mode == "fallback")
+    if mode != "overflow":
+        return other
+    # Keep the turn's context and output budgets. Only the transport changes.
+    return dict(main, _overflow={k: other[k] for k in ("base_url", "api_key", "model")})

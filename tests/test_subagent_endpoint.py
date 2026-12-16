@@ -164,7 +164,7 @@ def base_cfg():
     return sub_cfg_fn(cfg) if callable(sub_cfg_fn) else cfg
 
 
-def run_case(scripted):
+def run_case(scripted, cfg=None):
     chat = store.chat_create(uid, "sub fallback", "side")
     store.events_append(chat["id"], "user_message", {"text": "hello"})
     evs: list[tuple[str, dict]] = []
@@ -178,7 +178,7 @@ def run_case(scripted):
                      (True, "tool out"))
     try:
         loop.run_turn(uid, chat["id"], "hello", store=store,
-                      sandbox=StubSandbox(), cfg=base_cfg(), emit=_emit,
+                      sandbox=StubSandbox(), cfg=cfg or base_cfg(), emit=_emit,
                       gate=lambda *a: "allow")
     except client.LLMError as exc:
         evs.append(("error", {"text": str(exc)}))
@@ -197,6 +197,19 @@ def replied(evs):
 
 
 FB = "subagent endpoint failed"
+
+from agentcore.loop_subagent import project_cfg  # noqa: E402
+for mode in ("subagent", "fallback"):
+    worker = Scripted(["net", "ok"])
+    events = run_case(worker, project_cfg(store.settings_get(uid), mode))
+    endpoints = [c["model"] for c in worker.calls]
+    if mode == "subagent":
+        check("subagent-only reports a failed worker without main",
+              endpoints == ["sub-m"] and any(t == "error" for t, _ in events))
+    else:
+        check("explicit worker fallback retries once and announces the switch",
+              endpoints == ["sub-m", "main-m"] and replied(events) == ["done"]
+              and any(FB in t for t in statuses(events)))
 
 s = Scripted([401, "ok"])
 evs = run_case(s)

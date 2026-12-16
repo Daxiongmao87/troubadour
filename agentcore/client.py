@@ -447,6 +447,11 @@ def endpoint_cooling(url) -> float:
     return max(0.0, entry[1] - time.time()) if entry else 0.0
 
 
+# Overflow selection in the gate checks the same cool-down state: a cooling
+# endpoint is unavailable and the other endpoint is tried instead.
+llm_gate.set_cooling_check(lambda url: endpoint_cooling(url) > 0)
+
+
 def _mark_down(cfg, first, ceiling):
     k = _bkey(cfg)
     with _down_lock:
@@ -488,26 +493,30 @@ def _chat_background(cfg, messages, tools, on_delta, max_tokens):
     without parking a thread per job on a dead endpoint. Stop, when the caller
     has one, ends a wait between attempts."""
     idle, retries, first, ceiling, cool, cool_max = _background_policy()
-    left = endpoint_cooling(cfg.get("base_url"))
+    left = 0 if cfg.get("_overflow") else endpoint_cooling(cfg.get("base_url"))
     if left > 0:
         raise LLMError(f"network error: endpoint down, cooling off ({left:.0f}s left)")
-    c = dict(cfg, timeout=idle)
     sink = on_delta or (lambda *_: None)
     stop = cfg.get("_stop")
     for attempt in range(retries + 1):
+        c = dict(cfg, timeout=idle)
         try:
-            with llm_gate.slot(cfg) as call_id:
+            with llm_gate.slot(c) as call_id:
+                if cfg.get("_overflow"):
+                    left = endpoint_cooling(c.get("base_url"))
+                    if left > 0:
+                        raise LLMError(f"endpoint down, cooling off ({left:.0f}s left)")
                 c["_gate_call_id"] = call_id
                 out = _chat_request(c, messages, tools, sink, max_tokens)
-            _mark_up(cfg)
+            _mark_up(c)
             return out
         except (LLMError, requests.RequestException, ValueError) as exc:
             err = exc if isinstance(exc, LLMError) else \
                 LLMError(f"network error: {exc}")
             if transient(err) and (_unreachable(err) or attempt >= retries):
-                wait = _mark_down(cfg, cool, cool_max)
+                wait = _mark_down(c, cool, cool_max)
                 log.warning("background model endpoint %s down (%s); background "
-                            "calls to it pause %ds", cfg.get("base_url"),
+                            "calls to it pause %ds", c.get("base_url"),
                             str(err)[:120], wait)
                 raise err from exc
             if attempt >= retries or not transient(err):

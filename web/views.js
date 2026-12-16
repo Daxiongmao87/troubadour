@@ -360,6 +360,21 @@ function askForChanges(p) {
   });
 }
 
+function projectRoutingSelect(current, defaultLabel) {
+  const select = el('select', 'project-routing');
+  select.setAttribute('aria-label', 'Project model routing');
+  for (const [value, label] of [
+    ['', defaultLabel], ['main', 'Main only'], ['subagent', 'Subagent only'],
+    ['overflow', 'Main with subagent overflow'], ['fallback', 'Subagent with main fallback']
+  ]) {
+    const option = el('option', null, label);
+    option.value = value;
+    select.appendChild(option);
+  }
+  select.value = current || '';
+  return select;
+}
+
 function projectRow(p) {
   const item = el('div', 'list-item project-card');
   item.dataset.id = String(p.id);
@@ -420,6 +435,23 @@ function projectRow(p) {
   if (p.review_rounds > 0) {
     mainEl.appendChild(el('div', 'list-item__meta',
       `You have sent this back ${p.review_rounds} time${p.review_rounds === 1 ? '' : 's'}.`));
+  }
+  if (!p.archived && PROJECT_LIVE.includes(p.status)) {
+    const routing = projectRoutingSelect(p.model_routing, 'Account default');
+    const label = el('label', 'field', 'Project model routing');
+    label.appendChild(routing);
+    mainEl.appendChild(label);
+    routing.onchange = async () => {
+      routing.disabled = true;
+      try {
+        await api(`/api/projects/${p.id}/routing`, { method: 'POST', body: { mode: routing.value } });
+        p.model_routing = routing.value;
+        toast('Saved for the next worker turn');
+      } catch (e) {
+        routing.value = p.model_routing || '';
+        toast(String(e.message || e), { error: true });
+      } finally { routing.disabled = false; }
+    };
   }
   item.append(mainEl);
   const acts = el('div', 'approval__actions');
