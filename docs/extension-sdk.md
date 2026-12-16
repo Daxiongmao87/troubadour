@@ -99,6 +99,9 @@ accepted. Omit `labels` and `detail`. The only top-level spec fields
 are version, title and components. Both worker output and core card
 limits apply. Invalid displays and requests outside a chat fail.
 **Chart data** expands locally without calling the package.
+Saved extension cards are replayed to the model as
+`untrusted_extension_output` with their package provenance, so their text
+is treated as data rather than instructions.
 
 In **Settings → Extensions**, inspect the package digest and resources.
 **Enable** requests confirmation and replaces any active version with
