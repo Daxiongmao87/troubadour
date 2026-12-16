@@ -196,13 +196,19 @@ desktop files or host service credentials. Treat returned JSON as data.
 The Docker daemon, host kernel, selected image and approval callback
 remain trusted. Resource enforcement depends on working Linux cgroups.
 Before a package runs, the worker reads the created container back from the
-daemon and refuses to run when a control it asked for is missing or weaker;
-that record is what the daemon promised, so read the real cgroup controls with
+daemon and refuses to run when a control it asked for is missing or weaker, or
+when the record carries reach it never asked for: the host's or another
+container's process, IPC, hostname or user namespace, a host device, a writable
+path, an added group, or a cgroup taken from another container. That record is
+what the daemon promised, so read the real cgroup controls with
 `python3 tests/_extension_docker.py IMAGE_ID` on the host that will run
-workers. A refusal names the control and leaves the active version unchanged.
-A daemon outage can prevent confirmation of container removal. A server
-crash loses its in-memory worker list. Review remaining containers before
-resuming after a crash. Suspension cannot undo a committed external effect.
+workers; the same probe shows the container cannot see host processes and does
+not carry the host hostname. A refusal names the control and leaves the active
+version unchanged. The worker deletes the container before it returns a result
+and reports an unconfirmed deletion as a failed tool call, keeping the
+container so cancellation retries the removal. A server crash loses its
+in-memory worker list. Review remaining containers before resuming after a
+crash. Suspension cannot undo a committed external effect.
 Only a signed-in account can grant one of its staged package digests.
 The grant covers one immutable tool version, including its declared
 resource requests. Only trusted server code stages packages. Operators

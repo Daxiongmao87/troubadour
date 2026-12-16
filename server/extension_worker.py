@@ -6,7 +6,13 @@ No host directories, workspace, network, package installation or broker tools.
 A package's declared resources are a request. The worker states the boundary it
 will enforce, and before the container starts it reads that configuration back
 from the daemon and refuses to run the package when any control is missing or
-weaker than asked. Asking for a limit is not the same as having one.
+weaker than asked, or when the record carries reach the worker never asked for:
+a namespace, device, writable path, group or cgroup shared with the host or
+with another container. Asking for a limit is not the same as having one, and
+checking the limits one asked for does not notice what else was handed over.
+The same holds at the end: the worker removes the container and treats an
+unconfirmed removal as a failure, because a package that is still running has
+not been stopped.
 """
 
 import json
@@ -26,6 +32,20 @@ _WORKDIR = "/"
 _TIMEOUT = "/usr/bin/timeout"
 _PYTHON = "/usr/bin/python3"
 _INTERPRETER = ["-I", "-B", "-"]  # isolated mode, no bytecode, source on stdin
+
+# Namespace settings the worker never asks for. These four strings are in every
+# Docker record, so a missing one is a record the worker cannot read. "host"
+# shares the host's namespace and "container:" or "ns:" joins a namespace that
+# already exists; both give the package reach outside its container.
+_OWN_NAMESPACES = ("", "private", "shareable", "none")
+_NAMESPACES = (("PidMode", "process"), ("IpcMode", "IPC"),
+               ("UTSMode", "hostname"), ("UsernsMode", "user"))
+# Reach recorded only when someone asked for it, so an absent or empty entry is
+# the private container the worker created. A Go daemon writes an unset list or
+# map as null.
+_REACH = (("Devices", "a host device would be handed to the package"),
+          ("Tmpfs", "a writable path would be handed to the package"),
+          ("GroupAdd", "extra groups would be granted to the package"))
 
 
 class WorkerError(RuntimeError):
@@ -66,13 +86,21 @@ class DockerWorker:
         self._cid = None
 
     def _remove(self):
+        """Delete the container, or refuse to claim the package is finished.
+
+        An unconfirmed removal keeps the container ID so a later cancellation
+        tries again. A daemon that will not delete the container has not stopped
+        the package, and the caller must hear that rather than a package result
+        or a raw daemon error.
+        """
         if self._cid:
-            subprocess.run(
+            done = subprocess.run(
                 ["docker", "rm", "-f", self._cid],
-                check=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
+            if done.returncode != 0:
+                raise WorkerError("Worker container removal is not confirmed")
             self._cid = None
 
     def cancel(self):
@@ -146,6 +174,19 @@ class DockerWorker:
                 or any(not isinstance(option, str) or option not in allowed_security
                        for option in security)):
             refuse("privilege escalation is not prevented")
+        for field, what in _NAMESPACES:
+            shared = host.get(field)
+            if not isinstance(shared, str) or shared not in _OWN_NAMESPACES:
+                refuse(f"the {what} namespace is {shared!r} instead of the container's own")
+        for field, what in _REACH:
+            extra = host.get(field)
+            if extra is not None and (not isinstance(extra, (list, tuple, dict)) or extra):
+                refuse(what)
+        cgroup = host.get("Cgroup")
+        if cgroup is not None and cgroup != "":
+            refuse("the container would run in a cgroup the worker did not create")
+        if host.get("AutoRemove"):
+            refuse("the container would remove itself before its removal could be confirmed")
         if spec.get("WorkingDir") != _WORKDIR:
             refuse(f"the working directory is not {_WORKDIR}")
         if spec.get("User") != _USER:
@@ -232,5 +273,8 @@ class DockerWorker:
         except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
             raise WorkerError("Extension process or output invalid") from exc
         finally:
+            # Removal is the last boundary: a daemon that will not delete the
+            # container has not stopped the package, so that refusal outranks
+            # whatever the run itself reported.
             with self._lock:
                 self._remove()

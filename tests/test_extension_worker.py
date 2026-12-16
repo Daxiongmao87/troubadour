@@ -61,13 +61,21 @@ rules = json.loads(os.environ.get("FAKE_TAMPER", "{}"))
 CARRY = {"--pids-limit": ("pids", int), "--memory": ("memory", int),
          "--memory-swap": ("swap", int), "--cpus": ("cpus", float),
          "--workdir": ("workdir", str), "--entrypoint": ("entrypoint", str)}
+# Reach the worker never asks for, recorded the way a daemon records it when a
+# client or a wrapper did ask: a namespace mode, a device, a tmpfs, a group.
+SHARE = {"--pid=": ("pid", str), "--uts=": ("uts", str), "--userns=": ("userns", str),
+         "--ipc=": ("ipc", str), "--cgroup=": ("cgroup", str),
+         "--device=": ("devices", list), "--tmpfs=": ("tmpfs", dict),
+         "--group-add=": ("groups", list)}
 
 
 def describe(args):
     """The container a daemon would build from the arguments it received."""
     values = {"readonly": False, "network": None, "capDrop": [], "securityOpt": [],
               "user": None, "log": None, "pids": 0, "memory": 0, "swap": 0,
-              "cpus": None, "workdir": "", "entrypoint": None}
+              "cpus": None, "workdir": "", "entrypoint": None,
+              "pid": "", "ipc": "", "uts": "", "userns": "", "cgroup": "",
+              "devices": [], "tmpfs": {}, "groups": []}
     image, cmd, i = "", [], 0
     while i < len(args):
         item = args[i]
@@ -92,6 +100,17 @@ def describe(args):
             key, cast = CARRY[item]
             i += 1
             values[key] = cast(args[i])
+        else:
+            for prefix, (key, cast) in SHARE.items():
+                if item.startswith(prefix):
+                    tail = item[len(prefix):]
+                    found = values[key]
+                    if cast is list:
+                        found.append(tail)
+                    elif cast is dict:
+                        found[tail] = ""
+                    else:
+                        values[key] = tail
         i += 1
     return image, cmd, values
 
@@ -103,6 +122,12 @@ def document(image, cmd, values):
                        "Entrypoint": [values["entrypoint"]] if values["entrypoint"] else None},
             "HostConfig": {"ReadonlyRootfs": values["readonly"],
                            "NetworkMode": values["network"] or "default",
+                           "PidMode": values["pid"], "IpcMode": values["ipc"] or "private",
+                           "UTSMode": values["uts"], "UsernsMode": values["userns"],
+                           "Cgroup": values["cgroup"], "AutoRemove": False,
+                           "Devices": values["devices"] or None,
+                           "Tmpfs": values["tmpfs"] or None,
+                           "GroupAdd": values["groups"] or None,
                            "Privileged": False, "CapDrop": values["capDrop"],
                            "CapAdd": None, "SecurityOpt": values["securityOpt"] or None,
                            "Memory": values["memory"],
@@ -149,6 +174,8 @@ elif command == "inspect":
         json.dump([json.load(open(base + ".json", encoding="utf-8"))], sys.stdout)
     else:
         sys.exit(1)
+elif command == "rm":
+    sys.exit(int(os.environ.get("FAKE_RM", "0")))
 elif command == "start":
     with open(os.path.join(STATE, "stdin.txt"), "wb") as handle:
         handle.write(sys.stdin.buffer.read())
@@ -198,12 +225,13 @@ def staged(source=f"def main(value): return {CANARY!r}", **resources):
 
 
 @contextmanager
-def daemon(tamper=None, payload=b"null", exit_code=0):
+def daemon(tamper=None, payload=b"null", exit_code=0, rm_code=0):
     """A fresh call log, an optionally weakened daemon record, and container output."""
     (ROOT / "calls.log").write_text("")
     (ROOT / "payload.bin").write_bytes(payload)
     os.environ["FAKE_TAMPER"] = json.dumps(tamper or {})
     os.environ["FAKE_EXIT"] = str(exit_code)
+    os.environ["FAKE_RM"] = str(rm_code)
     yield
 
 
@@ -368,6 +396,32 @@ WEAKER = {
         "duration limit"),
     "an interpreter that writes bytecode": (
         {"Config.Cmd": ["--signal=KILL", "5", "/usr/bin/python3", "-B", "-"]}, "no bytecode"),
+    "the host process namespace": ({"HostConfig.PidMode": "host"}, "process namespace"),
+    "another container's process namespace": (
+        {"HostConfig.PidMode": "container:other"}, "process namespace"),
+    "no process namespace recorded": ({"HostConfig.PidMode": "@drop"}, "process namespace"),
+    "a malformed process namespace": ({"HostConfig.PidMode": 7}, "process namespace"),
+    "the host IPC namespace": ({"HostConfig.IpcMode": "host"}, "IPC namespace"),
+    "another container's IPC namespace": (
+        {"HostConfig.IpcMode": "container:other"}, "IPC namespace"),
+    "an IPC namespace recorded as a number": ({"HostConfig.IpcMode": 7}, "IPC namespace"),
+    "the host hostname namespace": ({"HostConfig.UTSMode": "host"}, "hostname namespace"),
+    "no hostname namespace recorded": ({"HostConfig.UTSMode": "@drop"}, "hostname namespace"),
+    "the host user namespace": ({"HostConfig.UsernsMode": "host"}, "user namespace"),
+    "a user namespace that already exists": (
+        {"HostConfig.UsernsMode": "ns:/proc/1/ns/user"}, "user namespace"),
+    "a host device handed to the package": (
+        {"HostConfig.Devices": [{"PathOnHost": "/dev/sda",
+                                 "PathInContainer": "/dev/sda",
+                                 "CgroupPermissions": "rwm"}]}, "host device"),
+    "a device recorded as a path": ({"HostConfig.Devices": "/dev/sda"}, "host device"),
+    "a writable path handed to the package": ({"HostConfig.Tmpfs": {"/tmp": "rw"}},
+                                              "writable path"),
+    "a tmpfs recorded as a path": ({"HostConfig.Tmpfs": "/tmp"}, "writable path"),
+    "extra groups granted to the package": ({"HostConfig.GroupAdd": ["0", "docker"]},
+                                            "extra groups"),
+    "another container's cgroup": ({"HostConfig.Cgroup": "container:other"}, "cgroup"),
+    "a container that removes itself": ({"HostConfig.AutoRemove": True}, "remove itself"),
     "another image than the verified one": ({"Image": "sha256:" + "b" * 64}, "image"),
     "no inspect record at all": ({"__raw__": "[]"}, "Cannot confirm"),
     "an unreadable inspect reply": ({"__raw__": "not json at all"}, "Cannot confirm"),
@@ -389,7 +443,13 @@ for tamper, label in (
          "privilege escalation blocked in its equality form"),
         ({"HostConfig.CapDrop": ["all", "SYS_ADMIN"]}, "capabilities dropped case-insensitively"),
         ({"HostConfig.MemorySwap": 134217728, "HostConfig.PidsLimit": 4},
-         "the declared memory and process bounds recorded again")):
+         "the declared memory and process bounds recorded again"),
+        ({"HostConfig.PidMode": "private", "HostConfig.IpcMode": "",
+          "HostConfig.UTSMode": "", "HostConfig.UsernsMode": ""},
+         "namespaces recorded in either private spelling"),
+        ({"HostConfig.Devices": [], "HostConfig.Tmpfs": {}, "HostConfig.GroupAdd": [],
+          "HostConfig.Cgroup": ""},
+         "no device, writable path, group or foreign cgroup recorded")):
     with daemon(tamper=tamper, payload=b'"echo"'):
         check(label + " is accepted", run(data, meta)[1] == "echo" and verbs()[:1] == ["create"])
 
@@ -420,6 +480,20 @@ with daemon(payload=b'"echo"'):
     rejects(Suspended, lambda: worker.run(json.loads(data), meta, "hello"), "a cancelled worker")
     check("a cancelled worker never starts another container", verbs() == before, verbs())
 
+# --- the worker only reports a result once the container is gone ---------------------
+with daemon(rm_code=1, payload=b'"echo"'):
+    stalled = DockerWorker(IMAGE, 4096)
+    error = rejects(WorkerError, lambda: stalled.run(json.loads(data), meta, "hello"),
+                    "a container the daemon will not delete")
+    check("an unconfirmed removal is refused instead of returned as a result",
+          "removal" in str(error).lower() and stalled._cid is not None, str(error))
+    check("the reply of a container that was not deleted is not a tool result",
+          verbs() == ["create", "inspect", "start", "rm"], verbs())
+with daemon():
+    stalled.cancel()
+    check("cancellation deletes the container a failed removal left behind",
+          stalled._cid is None and verbs() == ["rm"], verbs())
+
 # --- a refusal reaches the caller as a tool failure, not as a package result ---------
 with tempfile.TemporaryDirectory() as folder:
     store = Store(str(Path(folder) / "state.db"))
@@ -435,5 +509,12 @@ with tempfile.TemporaryDirectory() as folder:
           not ok and "network mode" in output, output)
     check("a refusal leaves the grant and the account usable",
           meta["digest"] in store.extension_grants(uid) and not broker.status(uid)["safe"])
+    with daemon(rm_code=1, payload=b'"echo"'):
+        ok, output = broker.dispatch(uid, lease, {"value": "hello"})
+    check("an unconfirmed removal is reported as a tool failure naming the removal",
+          not ok and "removal" in output, output)
+    check("an account keeps its tool after a container could not be deleted",
+          meta["digest"] in store.extension_grants(uid) and not broker.status(uid)["safe"]
+          and broker.status(uid)["active"] == 0, broker.status(uid))
 
 shutil.rmtree(ROOT, ignore_errors=True)
