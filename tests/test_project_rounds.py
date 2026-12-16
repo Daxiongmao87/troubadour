@@ -80,12 +80,12 @@ def main():
             assert third_tool_started.wait(5), "worker did not reach third tool round"
             reviewer = PeriodicReviewer(engine)
             reviewer.tick(threading.Event())
-            assert reviewer.thread is None, "review started before threshold tool output persisted"
+            assert not reviewer.threads, "review started before threshold tool output persisted"
             release_third_tool.set()
             assert fourth_request.wait(5), "worker did not advance to the next request"
             reviewer.tick(threading.Event())
-            assert reviewer.thread is not None, "review was not ready at the next inference"
-            reviewer.thread.join(5)
+            assert reviewer.threads, "review was not ready at the next inference"
+            for thread in list(reviewer.threads.values()): thread.join(5)
             assert len(review_prompts) == 1 and "third-round-tool-marker" in review_prompts[0]
             release_fourth_request.set()
             end = time.monotonic() + 5

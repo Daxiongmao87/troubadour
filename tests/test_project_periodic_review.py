@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agentcore import client  # noqa: E402
+from agentcore import client, fold  # noqa: E402
 from server import config  # noqa: E402
 from server.db import Store  # noqa: E402
 from server.engine import Engine  # noqa: E402
@@ -67,8 +67,9 @@ def main():
             engine = Engine(store, None, None)
             reviewer = PeriodicReviewer(engine)
             reviewer.tick(threading.Event())
-            reviewer.thread.join(3)
-            assert not reviewer.thread.is_alive()
+            for thread in list(reviewer.threads.values()):
+                thread.join(3)
+            assert not reviewer.threads
             assert not calls_error, calls_error
             manager, = calls
         finally:
@@ -84,10 +85,70 @@ def main():
         notes = reopened.project_supervision_guidance(uid, pid, worker)
         assert notes == ["[Project manager guidance after round 3] Stay on the scoped task."], notes
         assert not reopened.project_supervision_guidance(uid, pid, worker)
-        assert reopened.events_after(worker)[-1]["payload"]["text"] == notes[0]
+        delivered = reopened.events_after(worker)[-1]
+        assert delivered["payload"]["text"] == notes[0] and delivered["payload"]["guidance"] is True
+        replay, _ride = fold._project(reopened.events_after(worker), reopened, worker)
+        assert replay[-1]["role"] == "system" and replay[-1]["content"] == notes[0], replay[-1]
         assert not reopened.project_supervision_settle(target, manager, "stale", "duplicate", None)
         assert reopened.events_after(manager) == [verdict]
         print("PASS periodic review is private, concurrent, redacted and restart-safe")
+
+        # Oversized newest evidence must not hide older evidence; the cursor
+        # stays before the omission so the next review re-presents it.
+        store.settings_put(uid, {"base_url": "http://example.test/v1",
+                                 "api_key": "test-secret-configured-key", "model": "stub",
+                                 "context_window": 16384, "vision": "off"})
+        row2 = store.project_add(uid, "evidence", "scoped goal", 1)
+        pid2, worker2 = row2["id"], row2["chat_id"]
+        store.project_begin_turn(pid2, 1, 1)
+        store.events_append(worker2, "tool_result", {"output": "older-marker " + "a" * 300})
+        store.events_append(worker2, "tool_result", {"output": "huge " + "x" * 60000})
+        for _ in range(3):
+            store.project_supervision_finish_round(uid, pid2, worker2)
+        target2, = [e for e in store.project_supervision_due(100) if e["project_id"] == pid2]
+        calls2 = []
+
+        def fake_chat2(cfg, messages):
+            prompt = json.loads(messages[-1]["content"])
+            calls2.append(prompt)
+            return {"content": json.dumps({"verdict": "Reviewed older evidence."})}
+
+        client.chat = fake_chat2
+        try:
+            reviewer2 = PeriodicReviewer(Engine(store, None, None))
+            reviewer2.tick(threading.Event())
+            for thread in list(reviewer2.threads.values()):
+                thread.join(3)
+                assert not thread.is_alive()
+        finally:
+            client.chat = original
+        assert calls2 and "older-marker" in json.dumps(calls2[0])
+        assert calls2[0]["evidence"]["omitted_count"] >= 1
+        state2 = Store(path, migrate_only=True).project_supervision_state(uid, pid2)
+        assert state2["reviewed_after_seq"] < target2["pending_after_seq"], state2
+        print("PASS oversized newest evidence keeps older evidence and defers cursor")
+
+        # Oversized metadata is trimmed to budget instead of deferring forever.
+        row3 = store.project_add(uid, "metadata", "x" * 60000, 1, ask="goal " + "g" * 60000)
+        pid3, worker3 = row3["id"], row3["chat_id"]
+        store.project_begin_turn(pid3, 1, 1)
+        store.events_append(worker3, "assistant_message", {"text": "marker done"})
+        for _ in range(3):
+            store.project_supervision_finish_round(uid, pid3, worker3)
+        calls3 = []
+        client.chat = lambda cfg, messages: (calls3.append(messages), {"content": '{"verdict":"ok"}'})[1]
+        try:
+            reviewer3 = PeriodicReviewer(Engine(store, None, None))
+            reviewer3.tick(threading.Event())
+            for thread in list(reviewer3.threads.values()):
+                thread.join(3)
+                assert not thread.is_alive()
+        finally:
+            client.chat = original
+        assert len(calls3) == 1
+        meta_prompt = json.loads(calls3[0][-1]["content"])
+        assert meta_prompt.get("metadata_note") and "marker done" in json.dumps(meta_prompt)
+        print("PASS oversized review metadata is trimmed to the context budget")
     print("TOTAL 1 FAIL 0")
 
 

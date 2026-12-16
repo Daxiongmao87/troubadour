@@ -8,7 +8,7 @@ import time
 from contextlib import closing
 
 from agentcore import client
-from agentcore.context import _budget, _request_chars
+from agentcore.context import _budget, _ratio, _request_chars, _window
 
 from . import config, work_cycle_engine
 from .updater import redact_secrets
@@ -55,17 +55,33 @@ def _review_messages(store, target, cfg, prompt):
         return [{"role": "system", "content": _SYSTEM},
                 {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}]
 
-    if not cfg.get("cross_chat_reads", True):
-        prompt["evidence"] = {"access": "Worker transcript disabled in Settings. Do not infer its contents."}
-        return messages()
-    evidence = {"events": [], "omitted_at_or_before_seq": target["pending_after_seq"]}
-    prompt["evidence"] = evidence
     token_budget, chars_per_token = _budget(cfg)
     char_budget = token_budget * chars_per_token if token_budget is not None else None
+    if char_budget is not None:
+        marker = " [truncated to fit review context]"
+        fields = ("title", "goal", "scope", "todo_context", "prior_verdict")
+        trimmed = False
+        while _request_chars(cfg, messages()) + len("null") > char_budget:
+            field = max(fields, key=lambda key: len(str(prompt.get(key) or "")))
+            value = str(prompt.get(field) or "")
+            if not value:
+                break
+            keep = max(0, len(value) // 2)
+            prompt[field] = value[:keep] + marker
+            trimmed = True
+        if trimmed:
+            prompt["metadata_note"] = "Context budget trimmed metadata fields."
+    prompt["evidence"] = {}
+    if not cfg.get("cross_chat_reads", True):
+        prompt["evidence"] = {"access": "Worker transcript disabled in Settings. Do not infer its contents."}
+        cursor = target["pending_after_seq"]
+        return messages(), cursor
     used = _request_chars(cfg, messages()) + len("null")
-    evidence["omitted_at_or_before_seq"] = None
     if char_budget is not None and used > char_budget:
         raise ValueError("project review metadata does not fit the configured context window")
+    evidence = {"events": [], "omitted_at_or_before_seq": None, "omitted_count": 0}
+    prompt["evidence"] = evidence
+    omitted: list[int] = []
     with closing(store.project_supervision_evidence(
             target["user_id"], target["project_id"], target["pending_after_seq"],
             target["reviewed_after_seq"] or 0)) as rows:
@@ -85,12 +101,20 @@ def _review_messages(store, target, cfg, prompt):
             item = {"seq": row["seq"], "kind": kind, "detail": _sanitize(data, cfg)}
             chars = len(json.dumps(item, ensure_ascii=False)) + 2
             if char_budget is not None and used + chars > char_budget:
-                evidence["omitted_at_or_before_seq"] = row["seq"]
-                break
+                omitted.append(row["seq"])
+                continue
             evidence["events"].append(item)
             used += chars
     evidence["events"].reverse()
-    return messages()
+    if omitted:
+        evidence["omitted_at_or_before_seq"] = min(omitted)
+        evidence["omitted_count"] = len(omitted)
+        # Keep the cursor before the earliest omitted event so the next
+        # review re-presents it; older included rows stay reviewed.
+        cursor = max(0, min(target["pending_after_seq"], min(omitted) - 1))
+    else:
+        cursor = target["pending_after_seq"]
+    return messages(), cursor
 
 
 def _verdict(value, cfg):
@@ -103,7 +127,16 @@ def _verdict(value, cfg):
             or not isinstance(guidance, str)
             or interval is not None and (type(interval) is not int or not 0 < interval < 2**31)):
         raise ValueError("invalid periodic review")
-    return (_safe(verdict, cfg), _safe(guidance, cfg), interval)
+    verdict, guidance = _safe(verdict, cfg), _safe(guidance, cfg)
+    window = _window(cfg)
+    if window:
+        # A verdict/guidance longer than the resolved model context cannot
+        # be replayed to the worker or manager intact; refuse it instead of
+        # storing an unusable row. Documented in docs/generation-caps.md.
+        limit = int(window * _ratio(cfg))
+        if len(verdict) + len(guidance) > limit:
+            raise ValueError("periodic review output exceeds the model context budget")
+    return (verdict, guidance, interval)
 
 
 class PeriodicReviewer:
@@ -111,11 +144,12 @@ class PeriodicReviewer:
 
     def __init__(self, engine):
         self.engine = engine
-        self.thread = None
+        self.threads: dict[int, threading.Thread] = {}
+        self._lock = threading.Lock()
         self.previous_pid = 0
 
     def tick(self, stop):
-        if stop.is_set() or self.thread is not None and self.thread.is_alive():
+        if stop.is_set():
             return
         now = time.time()
         store = self.engine.store
@@ -123,13 +157,18 @@ class PeriodicReviewer:
         for entry in sorted(due, key=lambda row: (
             row["project_id"] <= self.previous_pid, row["project_id"],
         )):
+            pid = entry["project_id"]
             uid = entry["user_id"]
             if store.paused(uid):
                 continue
-            self.previous_pid = entry["project_id"]
-            self.thread = threading.Thread(target=self.run, args=(entry, stop), daemon=True)
-            self.thread.start()
-            break
+            with self._lock:
+                active = self.threads.get(pid)
+                if active is not None and active.is_alive():
+                    continue
+                self.previous_pid = pid
+                thread = threading.Thread(target=self.run, args=(entry, stop), daemon=True)
+                self.threads[pid] = thread
+                thread.start()
 
     def run(self, entry, stop):
         engine, pid, uid = self.engine, entry["project_id"], entry["user_id"]
@@ -155,10 +194,12 @@ class PeriodicReviewer:
                 "todo_context": _safe(work_cycle_engine.worker_cycle_context(store, project), cfg),
                 "prior_verdict": store.project_supervision_last_verdict(pid),
             }
-            result = client.chat(cfg, _review_messages(store, entry, cfg, prompt))
+            messages, cursor = _review_messages(store, entry, cfg, prompt)
+            result = client.chat(cfg, messages)
             verdict, guidance, interval = _verdict(result.get("content"), cfg)
             if not stop.is_set() and not store.paused(uid):
-                store.project_supervision_settle(entry, manager_chat, verdict, guidance, interval)
+                store.project_supervision_settle(entry, manager_chat, verdict, guidance, interval,
+                                                 cursor=cursor)
         except Exception:  # noqa: BLE001 - failed review remains pending for a later pass
             log.warning("periodic review did not finish for project %s", pid)
             if not stop.is_set():
@@ -166,3 +207,7 @@ class PeriodicReviewer:
                     store.project_supervision_defer(pid, time.time() + config.BACKGROUND_BACKOFF_S)
                 except Exception:  # noqa: BLE001 - a fence may also prevent persistence
                     log.warning("could not defer periodic review for project %s", pid)
+        finally:
+            with self._lock:
+                if self.threads.get(pid) is threading.current_thread():
+                    self.threads.pop(pid, None)

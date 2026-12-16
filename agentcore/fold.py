@@ -131,7 +131,7 @@ def _project(events, store=None, chat_id=None):
             atts = p.get("attachments") or []
             if any(_is_image(a) for a in atts):
                 image_turns.append((len(messages), atts))
-            messages.append({"role": "user",
+            messages.append({"role": "system" if p.get("guidance") else "user",
                              "content": p.get("text", "")
                              + (p.get("note") or "")
                              + builtin_audio.attachment_note(atts, store, chat_id)})

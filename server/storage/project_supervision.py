@@ -70,10 +70,12 @@ class ProjectSupervisionMixin:
         return row["verdict"] if row else ""
 
     @_rolls_back
-    def project_supervision_settle(self, target, manager_chat, verdict, guidance, interval):
+    def project_supervision_settle(self, target, manager_chat, verdict, guidance, interval,
+                                   cursor=None):
         """A newer trigger can queue during a review. Never clear it by accident."""
         pid, uid = target["project_id"], target["user_id"]
-        reviewed_round, cursor = target["pending_round"], target["pending_after_seq"]
+        reviewed_round = target["pending_round"]
+        cursor = target["pending_after_seq"] if cursor is None else cursor
         row = self.project_get_for(uid, pid)
         if not row or row["chat_id"] != target["chat_id"] or row["status"] not in ("running", "queued"):
             return False
@@ -125,7 +127,8 @@ class ProjectSupervisionMixin:
         for row in rows:
             note = f"[Project manager guidance after round {row['reviewed_round']}] {row['guidance']}"
             self.events_append(
-                chat_id, "user_message", {"text": note, "source": "engine", "keep": True},
+                chat_id, "user_message",
+                {"text": note, "source": "engine", "keep": True, "guidance": True},
                 _commit=False,
             )
             self._conn.execute(
@@ -145,8 +148,9 @@ class ProjectSupervisionMixin:
             """SELECT e.seq, e.type, e.payload FROM events e
                  JOIN projects p ON p.chat_id = e.chat_id
                 WHERE p.id = ? AND p.user_id = ? AND e.seq <= ? AND e.seq > ?
-                  AND e.type IN ('assistant_message', 'assistant_partial', 'thinking',
-                                 'tool_call', 'tool_result', 'attachment', 'error')
+                  AND e.type IN ('assistant_message', 'assistant_progress', 'assistant_partial',
+                                 'thinking', 'tool_call', 'tool_result', 'attachment',
+                                 'error', 'user_message')
                 ORDER BY e.seq DESC""",
             (project_id, user_id, through_seq, after_seq),
         )
