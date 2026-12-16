@@ -147,6 +147,7 @@ class TriggersMixin:
         self._conn.execute("DELETE FROM triggers WHERE id=? AND user_id=?", (trigger_id, user_id))
         self._conn.commit()
 
+    @_rolls_back
     def _event_accept(self, user_id, trigger_id, row, event_id, payload, policy, secret):
         """Store one accepted event after its caller checked authorisation."""
         if (not isinstance(event_id, str) or not event_id.strip()
