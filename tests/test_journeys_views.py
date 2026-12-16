@@ -664,6 +664,7 @@ def j09_e13(ctx):
                 f"all={all_rows}, left={left}, server-gone={gone}")
 
 
+not_run({"J09-E19": "owned by tests/test_extension_management.py"})
 not_run({"J09-E17": "owned by tests/test_extension_safe_ui.py"})
 not_run({"J09-E04": "memory save + mtime stamp pinned by tests/test_memory_dirty.py, test_persona_files.py",
          "J09-E05": "quiet-hours validation pinned by tests/test_proactive_ui.py (45 checks)",

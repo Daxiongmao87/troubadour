@@ -78,6 +78,20 @@
    ]
   },
   {
+   "id": "J03-E29",
+   "from": "J03-V01",
+   "to": "J03-V09",
+   "trigger": "View a chart from an approved extension and expand its data with Enter",
+   "expected_before_capture": "The saved output identifies the tool and version. The chart values are accessible by keyboard. Unsupported components are refused.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
    "id": "J03-E01",
    "from": "J03-V01",
    "to": "J03-V02",

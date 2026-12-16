@@ -670,6 +670,10 @@ function renderCard(spec, meta = null, seq = null) {
     root.appendChild(cardFallback(spec || {}));
     return root;
   }
+  if (meta?.extension) {
+    const source = meta.extension;
+    root.appendChild(el('div', 'card__meta', `Saved extension output · ${source.id} ${source.version}`));
+  }
   if (spec.title) root.appendChild(el('h3', null, spec.title));
   spec.components.forEach(component => root.appendChild(renderComponent(component, 0, {})));
   const bits = [];

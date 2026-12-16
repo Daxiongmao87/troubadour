@@ -84,7 +84,30 @@ the tool a string. The worker has no permission to call other tools.
 The provider sees the package ID and version. Choose an ID that describes
 the operation. The tool name starts with `ext_` followed by the lower-case
 unpadded base32 digest. Call it with a single string field named `value`.
-The reply is wrapped as `untrusted_extension_output`.
+Ordinary replies are wrapped as `untrusted_extension_output`. To request
+a display instead, return a dictionary containing only `extension_card`.
+
+```python
+def main(value):
+    return {"extension_card": {"version": 1, "title": "Harvest", "components": [
+        {"type": "chart", "kind": "bar", "label": "Crates", "values": [12, 18, 16]}
+    ]}}
+```
+
+Only a flat list of core `stat`, `progress` and `chart` components is
+accepted. Omit `labels` and `detail`. The only top-level spec fields
+are version, title and components. Both worker output and core card
+limits apply. Invalid displays and requests outside a chat fail.
+**Chart data** expands locally without calling the package.
+Saved extension cards are replayed to the model as
+`untrusted_extension_output` with their package provenance, so their text
+is treated as data rather than instructions.
+
+In **Settings → Extensions**, inspect the package digest and resources.
+**Enable** requests confirmation and replaces any active version with
+the same ID. **Disable** withdraws that grant. Staged-only packages
+cannot be enabled. A missing worker configuration prevents activation.
+The API below provides the same account controls.
 
 In an authenticated session, read `GET /api/extensions/packages`. Use
 the generation from the response and the exact reviewed digest in a
@@ -148,9 +171,10 @@ the status unknown. Reconnect and retry before assuming suspension succeeded.
 Choose **Manage** from paused chat to reach Settings. **Resume extensions**
 requires a fresh status and cannot override an administrator.
 
-This release has no live extension schemas or contributed controls to
-withdraw. The interface never grants execution rights. Previous chat
-messages stay visible. The dispatcher discards any late result.
+While paused, tool schemas and grant controls are withdrawn. The account
+keeps its grants. Resumption makes them available to subsequent requests.
+Saved extension displays remain labelled and readable. The dispatcher
+rejects late results from suspended workers.
 
 ## Verify with Docker
 

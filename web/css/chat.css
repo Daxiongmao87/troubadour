@@ -329,6 +329,10 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
   .composer__footer .composer__hint { display: none; }
 }
 .extension-status { color: var(--muted); font-size: var(--fs-sm); }
+.extension-item { border-top: 1px solid var(--border); padding-block: var(--s3); overflow-wrap: anywhere; }
+.extension-item .extension-actions button { margin-inline-start: auto; }
+.extension-item details { margin-top: var(--s2); font-size: var(--fs-sm); }
+.extension-item summary { cursor: pointer; }
 .extension-status:empty { display: none; }
 .extension-actions button[hidden] { display: none; }
 
