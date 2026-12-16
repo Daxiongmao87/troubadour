@@ -19,13 +19,13 @@ from . import chat_images
 from .fit import _fit, _FIT_STATUS
 from .loop_images import _attach_image
 from .fold import _is_image, _maybe_compact, _replay
+from .loop_rounds import project_hooks
 from .loop_subagent import _fallback_eligible, subagent_cfg  # noqa: F401 - re-exported: server code imports subagent_cfg from agentcore.loop
 from .streaming import StreamRound
 from .summary import _summary_head
 from server.storage.base import StoreError
 
 log = logging.getLogger("troubadour.agent")
-
 
 #: gh #77: a capture tool's entire output IS the path it saved --
 #: tools._screenshot_to_file returns ``(ok, path)``. Anchor on that shape
@@ -347,6 +347,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # round -- a long tool loop trims again and again and must not say so
     # again and again.
     fit_told: set = set()
+    emit, begin, arm = project_hooks(emit, cfg, depth, messages)
 
     def check_stream_stop():
         stop = cfg.get("_stop")
@@ -354,7 +355,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             raise _StopStream()
 
     while True:
-        stop = cfg.get("_stop")
+        begin(); stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
             if partial_parts:
                 emit("assistant_partial", {"text": "".join(partial_parts)})
@@ -567,7 +568,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if rtext:
             emit("thinking", {"text": rtext, "block_id": blocks.id("thinking"),
                               "ms": 0, "words": len(rtext.split()), **blocks.stats("thinking")})
-        calls = resp.get("tool_calls") or []
+        arm(); calls = resp.get("tool_calls") or []
         if cfg.get("_event_task") and calls:
             emit("error", {"text": "An event evaluation cannot invoke tools."})
             return
