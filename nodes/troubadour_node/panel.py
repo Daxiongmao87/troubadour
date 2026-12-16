@@ -216,18 +216,36 @@ class SessionPanel:
         self.root.destroy()
 
 
+def _panel_poll_ms() -> int:
+    """Return a positive Tk polling cadence so an idle panel wakes for SIGTERM without spinning."""
+    try:
+        ms = int(tk._tkinter.getbusywaitinterval())
+    except (AttributeError, TypeError, ValueError):
+        ms = 20
+    return ms if ms > 0 else 20
+
+
 def run_panel(daemon):
     root = tk.Tk()
     panel = SessionPanel(root, daemon)
 
-    def run():
-        try:
-            daemon.run_forever()
-        finally:
-            if not panel.stopped:
-                root.after(0, panel.stop)
+    worker = threading.Thread(target=daemon.run_forever, daemon=True)
+    poll_ms = _panel_poll_ms()
 
-    root.after_idle(lambda: threading.Thread(target=run, daemon=True).start())
+    def observe_worker():
+        # An idle native Tk loop can otherwise postpone Python's SIGTERM
+        # handler indefinitely. Use a positive Tk polling cadence and
+        # keep window teardown on its owning thread.
+        if daemon.stop_event.is_set() or not worker.is_alive():
+            panel.stop()
+        else:
+            root.after(poll_ms, observe_worker)
+
+    def start():
+        worker.start()
+        observe_worker()
+
+    root.after_idle(start)
     try:
         root.mainloop()
     finally:

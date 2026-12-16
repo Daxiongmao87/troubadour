@@ -668,6 +668,7 @@ not_run({"J09-E19": "owned by tests/test_extension_management.py"})
 not_run({"J09-E17": "owned by tests/test_extension_safe_ui.py"})
 not_run({"J09-E04": "memory save + mtime stamp pinned by tests/test_memory_dirty.py, test_persona_files.py",
          "J09-E05": "quiet-hours validation pinned by tests/test_proactive_ui.py (45 checks)",
+         "J09-E21": "X11 attended desktop journey pinned by tests/desktop/test_attended_x11.py (J09-E21 PASS line; requires Xvfb + Tk outside Chromium)",
          **{eid: "owned by tests/test_journeys_backlog.py" for eid in (
              "J05-E13", "J07-E09", "J07-E10", "J08-E08",
              "J09-E14", "J09-E15", "J10-E11",

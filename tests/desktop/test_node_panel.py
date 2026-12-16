@@ -135,3 +135,14 @@ with patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0"}), \
     assert degraded_panel._point_guard is False
     degraded_root.destroy()
 print("PASS missing Wayland dependencies degrade panel capability")
+
+# The native Tk loop must also let Python handle termination while no
+# mouse, keyboard or network event is arriving. Sized explicitly for Python +
+# Tk startup, a 200 ms idle CPU sample, and SIGTERM drain (independent of
+# WebSocket transport defaults; an unpatched idle panel hangs past 15 s).
+IDLE_PANEL_TIMEOUT_S = 30.0
+if sys.platform.startswith("linux"):
+    import subprocess
+    subprocess.run([sys.executable, str(Path(__file__).with_name("idle_panel.py"))],
+                   check=True, timeout=IDLE_PANEL_TIMEOUT_S)
+    print("PASS idle panel responds to SIGTERM and stops its worker")
