@@ -40,6 +40,8 @@ fix bumps the patch.
   English speech locally with Moonshine Tiny in the updated sandbox image.
   The configured model receives the transcript. Minor.
 ### Fixed
+- **Preempted project reviews (#24).** Resume periodic reviews and worker
+  questions on the next scheduler tick after yielding to foreground chat. Patch.
 - **Node service migration paths (#140).** Preserve interpreter and
   installation paths when generating systemd, LaunchAgent and Windows logon
   task entries across migrations; write Windows task scripts with a UTF-8

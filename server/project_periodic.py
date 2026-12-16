@@ -7,7 +7,7 @@ import threading
 import time
 from contextlib import closing
 
-from agentcore import client
+from agentcore import client, llm_gate
 from agentcore.context import _budget, _ratio, _request_chars, _window
 from agentcore.loop_subagent import subagent_cfg
 
@@ -236,6 +236,11 @@ class PeriodicReviewer:
                     return
                 store.project_supervision_settle(entry, manager_chat, verdict, guidance, interval,
                                                  cursor=cursor)
+        except llm_gate.Preempted:
+            # Foreground chat interrupted this background call. The request is
+            # already durable and due; leave the gate's reservation usable on
+            # the next scheduler tick instead of applying error backoff.
+            pass
         except Exception:  # noqa: BLE001 - failed review remains pending for a later pass
             log.warning("periodic review did not finish for project %s", pid)
             if not stop.is_set():
