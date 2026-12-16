@@ -11,7 +11,7 @@ Ed25519 support. Normal node operation still needs no pip packages.
 Keep the original launcher and installation. Older installations without
 a pinned key, HTTP servers and binary-only distributions still require
 manual replacement. This procedure was exercised on Linux x86-64.
-Service recovery and native signing on other systems are separate work.
+For an existing installation, follow the migration procedure below.
 
 ## Establish trust before enrollment
 
@@ -41,6 +41,42 @@ download could replace both the verifier and its key. The package HMAC
 cannot independently authenticate an update to the node. Complete normal
 browser enrollment. A later manifest cannot rotate this key. To change it,
 repeat trusted provisioning and retire the old installation.
+
+## Migrate an existing installation
+
+If Settings shows no verified offer on a legacy installation, install
+the trusted bootstrap once on that machine. Keep the same OS login,
+Python interpreter, working directory, server URL and credential store.
+Record the device ID, version, allowed paths and startup configuration.
+Finish active work. Stop the existing process and suspend automatic
+restart. Retain the previous installation and user profile for recovery.
+
+Verify the new package and key as above. Extract into a separate directory.
+Compare the old and new server addresses before starting the new code.
+Move the old installation aside and place the new one at the original
+path. Do not overwrite a running executable or move the user state into
+the package. If the interpreter lives inside that directory, preserve the
+interpreter and its environment. Use the same startup entry:
+
+- Linux uses the user unit `troubadour-node.service`. Keep its interpreter
+  and working directory. Start the unit again under the enrolled user.
+- macOS uses the user LaunchAgent `org.troubadour.node`. Preserve the
+  signed application and helper paths and their signing identities. This
+  Python update procedure does not replace or re-sign native helpers.
+  Verify OS consent locally. If permission is missing, stop and ask the
+  user to review it in System Settings.
+- Windows uses the logon task `TroubadourNode`. End the running task
+  before replacing a legacy directory. If a file is locked, keep the
+  existing installation and retry after the owning process exits.
+  Subsequent signed releases switch a pointer between separate version
+  directories and leave the old executable in place.
+
+A foreground installation uses the original launcher. If a pairing prompt
+appears, stop and check the account, credential store and server URL.
+Confirm that the original device returns online with the intended version
+and permissions, then choose its automatic update preference. If migration
+fails, stop the replacement, restore the previous directory at the same
+path and restart the same entry. Do not revoke or re-enroll the device.
 
 ## Publish an update
 

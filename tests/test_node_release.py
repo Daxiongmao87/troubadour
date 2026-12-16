@@ -286,6 +286,29 @@ def run(tmp):
         wait_for(lambda: not node_broker.is_online(node_id))
         assert policy(False).status_code == 200
         print('PASS disclosed default, owner setting, offline queue, automatic signed reconnect')
+        # Run the service command from a migrated installation, using
+        # the same account and profile. No actual startup job is registered.
+        migrated = tmp / 'Node & Tools 100%'
+        migrated.mkdir()
+        shutil.copytree(node_packages.NODES_SRC_DIR, migrated / 'troubadour_node')
+        shutil.copy2(original, migrated / 'instance.json')
+        from troubadour_node.service import systemd_unit
+        import shlex
+        unit = systemd_unit(migrated)
+        argv = shlex.split(unit.split('ExecStart=')[1].splitlines()[0])
+        assert argv == [sys.executable, '-m', 'troubadour_node']
+        before = store.node_get(uid, node_id)['permissions']
+        child = subprocess.Popen(argv, cwd=migrated)
+        try:
+            wait_for(lambda: node_broker.is_online(node_id) and status()['version'] == '1.1.2')
+            assert node_broker.call(uid, node_id, 'sysinfo', {})
+            assert ks.load_token(url) == saved
+            assert store.node_get(uid, node_id)['permissions'] == before
+        finally:
+            child.terminate()
+            child.wait(timeout=SimpleWSClient('wss://localhost').timeout)
+        wait_for(lambda: not node_broker.is_online(node_id))
+        print('PASS service command reconnect, authorized RPC and unchanged enrollment and permissions')
         shutil.rmtree(published)
         broken = tmp / 'broken'
         shutil.copytree(node_packages.NODES_SRC_DIR, broken, ignore=shutil.ignore_patterns('__pycache__'))
