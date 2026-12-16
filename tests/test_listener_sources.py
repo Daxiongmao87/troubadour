@@ -59,18 +59,27 @@ def delivery(root):
         send.reset_mock()
         for item in (b'{"v":1}', b'{"v": 1}', b'{"v":2}', b'{"v":1}'):
             consume(spec, root, io.BytesIO(item))
-        d1 = hashlib.sha256(json.dumps({'v': 1}, sort_keys=True).encode()).hexdigest()
-        d2 = hashlib.sha256(json.dumps({'v': 2}, sort_keys=True).encode()).hexdigest()
-        assert [c.args[2] for c in send.call_args_list] == [d2, d1]
-        # Same content after a volume reset reuses the stable digest, not a
-        # colliding revision counter.
+        first_ids = [c.args[2] for c in send.call_args_list]
+        assert len(first_ids) == 2 and len(set(first_ids)) == 2
+        # Returning to an earlier state must use a fresh event ID so the agent
+        # wakes again; the semantic digest still suppresses whitespace/key-order
+        # duplicates.
         (root / '.source-2').unlink()
         send.reset_mock()
         consume(spec, root, io.BytesIO(b'{"v":1}'))
         consume(spec, root, io.BytesIO(b'{"v":1}'))
         consume(spec, root, io.BytesIO(b'{"v":2}'))
         consume(spec, root, io.BytesIO(b'{"v":1}'))
-        assert [c.args[2] for c in send.call_args_list] == [d2, d1]
+        second_ids = [c.args[2] for c in send.call_args_list]
+        assert len(second_ids) == 2 and len(set(second_ids)) == 2
+        # Reordered keys with the same state do not send.
+        spec2 = dict(spec, id=22)
+        send.reset_mock()
+        consume(spec2, root, io.BytesIO(b'{"v":1,"w":2}'))
+        consume(spec2, root, io.BytesIO(b'{"w":2,"v":1}'))
+        assert send.call_count == 0
+        consume(spec2, root, io.BytesIO(b'{"v":2,"w":2}'))
+        assert send.call_count == 1
         send.side_effect = ConnectionError
         try:
             consume(spec, root, io.BytesIO(b'{"v":3}'))
@@ -87,6 +96,31 @@ def delivery(root):
         assert send.call_args_list[-2] == send.call_args_list[-1]
         assert 'pending' not in json.loads((root / '.source-2').read_text())
         print('PASS baseline, semantic equality, change and reversion, unconfirmed retry after restart')
+
+
+def unconfirmed_delivery(root):
+    import socket
+    cap = root / '.trigger-9'
+    cap.write_text('cap')
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(str(root / '.troubadour-events'))
+    srv.listen(1)
+    import threading
+    def serve():
+        conn, _ = srv.accept()
+        while conn.recv(4096):
+            pass
+        conn.close()
+        srv.close()
+    threading.Thread(target=serve, daemon=True).start()
+    pending = runpy.run_path(str(ROOT / 'scripts/troubadour-listener'))
+    try:
+        pending['submit'](root, 9, 'evt', b'{}')
+    except pending['DeliveryUnconfirmed']:
+        assert not issubclass(pending['DeliveryUnconfirmed'], ValueError)
+        print('PASS missing receipt is a retryable DeliveryUnconfirmed, not poison')
+    else:
+        raise AssertionError('expected DeliveryUnconfirmed')
 
 
 class Child:
@@ -145,6 +179,7 @@ async def lifecycle(root):
         assert not db.listener_active(uid) and children[0].closed.is_set()
         db.trigger_update(uid, tid, active=True)
         await sync()
+        children[-1].exit_code = 1
         children[-1].close()
         await supervisor.live[tid]
         delayed = db.listener_sources()[tid]['retry_at']
@@ -162,6 +197,10 @@ async def lifecycle(root):
         for _ in range(80):
             db.listener_log(tid, 'disconnected', 30)
         assert db.listener_sources()[tid]['retry_at'] < 2**63
+        # A clean SSE close resets failures instead of escalating backoff.
+        db.listener_log(tid, 'closed', 30)
+        assert db.listener_sources()[tid]['failures'] == 0
+        assert db.listener_sources()[tid]['retry_at'] == 0
         # A confirmed delivery resets the failure count and retry delay.
         uid_cap = db.trigger_create(uid, 'reset backoff')
         cap_tid, cap = uid_cap
@@ -200,4 +239,5 @@ async def lifecycle(root):
 
 with tempfile.TemporaryDirectory() as folder:
     delivery(Path(folder))
+    unconfirmed_delivery(Path(folder))
     asyncio.run(lifecycle(Path(folder)))

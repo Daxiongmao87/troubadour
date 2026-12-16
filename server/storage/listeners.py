@@ -60,6 +60,9 @@ class ListenerMixin:
             self._conn.execute(
                 "UPDATE event_listeners SET failures=failures+1,retry_at=? WHERE trigger_id=?",
                 (now + delay, tid))
+        elif state == 'closed':
+            self._conn.execute(
+                "UPDATE event_listeners SET failures=0,retry_at=0 WHERE trigger_id=?", (tid,))
         elif state == 'rejected':
             self._conn.execute(
                 "UPDATE event_listeners SET rejected=1,retry_at=0 WHERE trigger_id=?", (tid,))

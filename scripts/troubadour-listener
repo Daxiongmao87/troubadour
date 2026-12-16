@@ -5,6 +5,7 @@ import http.client
 import io
 import json
 import os
+import secrets
 import socket
 import struct
 import sys
@@ -54,6 +55,10 @@ def events(response, budget):
             parts.append(part)
 
 
+class DeliveryUnconfirmed(Exception):
+    """The server gave no receipt (busy/capacity/transient); retry same ID."""
+
+
 def submit(root, tid, key, data):
     cap = (root / f'.trigger-{tid}').read_bytes()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
@@ -65,7 +70,7 @@ def submit(root, tid, key, data):
         with client.makefile('rb') as response:
             receipt = response.readline()
     if not receipt.endswith(b'\n') or not receipt[:-1].isdigit():
-        raise ValueError("delivery unconfirmed")
+        raise DeliveryUnconfirmed("delivery unconfirmed")
 
 
 def consume(spec, root, response):
@@ -94,10 +99,12 @@ def consume(spec, root, response):
     if checkpoint.get('digest') == digest:
         return
     if checkpoint:
-        # Persist the exact pending bytes before delivery so a lost receipt
-        # can be replayed even if the next poll returns a newer content.
-        save({'pending': data.decode(), 'digest': digest})
-        submit(root, tid, digest, data)
+        # Persist the exact pending bytes and a fresh event ID before delivery
+        # so a lost receipt can be replayed with the same ID, while a later
+        # return to this state gets a new ID and wakes the agent again.
+        event_id = secrets.token_hex(16)[:budget] if budget < 32 else secrets.token_hex(16)
+        save({'pending': data.decode(), 'event_id': event_id, 'digest': digest})
+        submit(root, tid, event_id, data)
     save({'digest': digest})
 
 
@@ -108,7 +115,8 @@ def watch(spec, root):
         checkpoint = json.loads(path.read_text()) if path.exists() else {}
         if 'pending' in checkpoint:
             data = checkpoint.pop('pending').encode()
-            submit(root, spec['id'], checkpoint['digest'], data)
+            event_id = checkpoint.pop('event_id')
+            submit(root, spec['id'], event_id, data)
             temp = path.with_suffix('.next')
             temp.write_text(json.dumps(checkpoint))
             temp.replace(path)
@@ -127,6 +135,9 @@ def watch(spec, root):
                 if spec['mode'] == 'sse' and response.headers.get_content_type() != 'text/event-stream':
                     raise RuntimeError("not a stream")
                 consume(spec, root, response)
+        except TimeoutError:
+            if spec['mode'] != 'sse':
+                raise
         finally:
             conn.close()
         if spec['mode'] == 'sse':

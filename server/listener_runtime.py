@@ -56,7 +56,12 @@ class Listeners:
             if proc:
                 proc.stdin.close()
                 await proc.wait()
-        state = 'rejected' if returncode == 2 else 'disconnected'
+        if returncode == 2:
+            state = 'rejected'
+        elif returncode == 0:
+            state = 'closed'
+        else:
+            state = 'disconnected'
         await asyncio.to_thread(self.store.listener_log, tid, state, config.CRON_TICK_S)
 
     async def close(self):

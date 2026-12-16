@@ -360,11 +360,15 @@ When push is unavailable, choose `poll` and explicitly set the interval in
 seconds for the upstream's allowed request rate. The first JSON object sets
 a baseline. Later requests deliver only changes. Whitespace and object key
 order do not count. A pending change is saved before sending. If delivery
-is uncertain, the sender retries the pending content hash before reading a
-newer one. Poll event IDs are content digests, so resetting the sandbox
-volume cannot collide with a previous payload. A hung HTTPS upstream is
-bounded by the configured socket timeout and closes as a retryable
-disconnect.
+is uncertain, the sender retries the pending bytes with the same saved
+event ID before reading a newer one. Each changed poll state gets a fresh
+event ID (saved with the pending bytes), so returning to an earlier state
+wakes the agent again; a semantic digest detects unchanged content across
+whitespace or key order, and resetting the volume cannot collide with old
+IDs. A hung HTTPS upstream is bounded by the configured socket timeout;
+an idle or cleanly closed SSE stream reconnects without adding to failure
+backoff. A missing delivery receipt (busy intake or capacity) is retryable
+and is not dead-lettered.
 
 The server reconciles definitions at the scheduler cadence. An active
 receiver keeps only its own sandbox awake in elastic mode. Closing the
