@@ -152,3 +152,34 @@ The harness displays surrounding prose as plain text. It uses the data
 fallbacks for charts, links and images. Actual Markdown integration, live
 stream batching, serving the modules under the app policy, and server
 authorization remain separate work. No user action is submitted.
+
+## Persistence, replay, export and legacy compatibility (#179)
+
+`persistence.mjs` and `persistence.test.mjs` (plus the Python integration suite
+`tests/test_openui_persistence.py`) verify the persistence and migration
+boundaries against the real SQLite `Store`, `ChatStreams`, `StreamRound`,
+`WS /ws/chat/{id}`, `agentcore/cards.py`, and `server/card_routes.py`:
+
+- **Deterministic replay:** `describePersisted(raw, { completed })` derives
+  versioned metadata (`openui-inline/1`) strictly from stored raw bytes without
+  mutating `raw` or appending synthetic suffixes; `replayPersisted()` verifies
+  exact reload determinism across multi-block, CRLF, Unicode, and interrupted
+  records (interrupted/unclosed blocks never promote to finalized cards).
+- **Raw-source export:** `exportMarkdown(events)` and `exportJson(events)` emit
+  each assistant message's exact raw text with zero synthetic closures on both
+  closed and interrupted blocks while preserving legacy v1 `card` events.
+- **Reconnect reconciliation:** `reconcileReconnect()` and live
+  `WS /ws/chat/{id}?after=...` checks verify mid-stream `stream_snapshot`
+  recovery, revision deduplication, long live snapshots matching the full
+  persisted `assistant_message` row (a flagged truncated snapshot refuses to
+  finalize its partial preview and reconciles on settle), and empty snapshots
+  after settle.
+- **Legacy card isolation:** legacy v1 `card` events emitted by `card.emit`
+  continue to persist and settle once via `/api/chats/{id}/card_action`
+  (200 then 409) in the same chat, while an inline OpenUI `assistant_message`
+  sequence is refused (404).
+
+Run `OPENUI_TELEMETRY_DISABLED=1 npm test` from this directory and
+`python3 tests/test_openui_persistence.py` from the repository root. The
+OpenUI CI workflow runs `npm ci --ignore-scripts --no-audit --no-fund` and
+`npm test` (which includes `persistence.test.mjs`) for changes here.
