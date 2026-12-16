@@ -76,6 +76,20 @@
    ]
   },
   {
+   "id": "J07-E14",
+   "from": "J07-V07",
+   "to": "J07-V07",
+   "trigger": "Open Settings, check a failed event task, pause, resume, cancel a test, confirm a test, refresh the result, cancel deletion, then confirm deletion",
+   "expected_before_capture": "The listener and last run are visible. The confirmed sample produces one run even on retry. Changes persist for this account only. Notification settings and quiet hours govern event delivery.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
+  },
+  {
    "id": "J07-E02",
    "from": "J07-V01",
    "to": "J07-V01",

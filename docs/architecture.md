@@ -304,6 +304,35 @@ Existing containers need the new `scripts/troubadour` executable installed
 at `/usr/local/bin/troubadour`. The server and sandbox share the Linux
 `/config` volume. No TCP listener or web session is involved.
 
+### Manage event tasks
+
+Open Settings → Agent → Event tasks below Scheduled. Refresh to see the
+local listener status, latest receipt time, queue count, last run ID and
+outcome, and the number of failed or interrupted runs. Listener status
+reflects the server socket. Each row identifies its source; a supervised
+source shows its last recorded lifecycle event and any pending retry. It
+cannot prove a separate sending script is running. Pausing a task stops new
+receipts and claims. Resume keeps queued
+work. Deleting revokes the capability and erases queued events and run
+receipts. A running turn can finish and its internal chat remains.
+The event history panel shows no payloads or capability values.
+
+Choose **Test** on an active task and confirm **Run test**. This runs
+the approved prompt with a fixed `{"test":true}` sample. It can use model
+capacity and send a notification. Refresh to check the returned run ID.
+The test exercises the evaluation, not the sender or its connection.
+It shares the account's queue, rate and payload budgets without resetting
+the listener's retry delay. No sender credentials are needed.
+
+The signed-in owner can POST a JSON object with only a `request_id` UUID
+to `/api/triggers/{id}/test`. Retry with the same UUID to retrieve the same
+receipt. Each new UUID represents another requested evaluation. Test IDs
+and source delivery IDs are independent.
+
+The proactive setting governs whether the model's notification request
+is accepted. Quiet hours hold notifications until the end of the window.
+The Android notification poll applies the Scheduled updates preference.
+
 ### Register a local source
 
 In a live chat, ask "Create an event trigger to assess incoming release

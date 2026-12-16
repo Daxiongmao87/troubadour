@@ -721,6 +721,7 @@ async function drawSettings(root) {
   sched.append(cronAdd, cronList);
   gag.appendChild(sched);
   renderCrons();
+  drawEventTasks(sched);
 
   /* Proactive sub-section */
   const gpro = el('div', 'settings-group settings-proactive');

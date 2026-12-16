@@ -509,3 +509,12 @@ html.dark .card__more { color: var(--accent-ink); }
 .node-perm-row input { margin-top: var(--s0); width: 16px; height: 16px; flex: 0 0 auto; }
 .node-paths { display: flex; flex-direction: column; gap: var(--s1h); margin-top: var(--s2h); }
 .node-paths > .btn { align-self: flex-start; }
+
+.event-tasks:not(:empty) { margin-top: var(--s4); }
+.event-tasks__head, .event-task__actions { display: flex; align-items: center; gap: var(--s2); }
+.event-tasks__head { justify-content: space-between; }
+.event-tasks__head h4 { margin: 0; }
+.event-task { flex-direction: column; gap: var(--s2); overflow-wrap: anywhere; }
+.event-task__info { font-size: var(--fs-sm); color: var(--muted); }
+.event-task__actions { flex-wrap: wrap; }
+.event-task__actions .btn { min-height: 44px; }

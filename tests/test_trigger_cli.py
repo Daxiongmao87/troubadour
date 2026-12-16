@@ -2,6 +2,7 @@
 import asyncio
 import json
 import sys
+import time
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock
@@ -59,7 +60,7 @@ async def scenario(root):
         if cfg.get('_event_task'):
             assert not tools
             events.append(messages[-1]['content'])
-            text = 'New release\n[notify: feed]' if len(events) == 1 else '[notify: none]'
+            text = 'New release\n[notify: feed]' if len(events) in (1, 4, 5) else '[notify: none]'
             if len(events) == 3:
                 calls = [{'id': 'refused', 'name': 'trigger.manage',
                           'arguments': json.dumps({'action': 'delete', 'id': 1})}]
@@ -136,6 +137,20 @@ async def scenario(root):
         assert [r[0] for r in db._conn.execute(
             'SELECT status FROM trigger_events ORDER BY run_id')] == ['done', 'done', 'failed']
         print('PASS silent verdict and refused tool call from event evaluation')
+        db.settings_put(uid, {'proactive': 'off'})
+        assert (await fire('muted'))[0] == 0
+        await settle()
+        assert len([r for r in db.feed_list(uid) if r['title'] == 'Event task']) == 1
+        now = time.time()
+        fmt = lambda stamp: time.strftime('%H:%M', time.localtime(stamp))
+        db.settings_put(uid, {'proactive': 'all', 'quiet_hours': {
+            'on': True, 'start': fmt(now - 3600), 'end': fmt(now + 3600)}})
+        assert (await fire('quiet'))[0] == 0
+        await settle()
+        assert len([r for r in db.feed_list(uid) if r['title'] == 'Event task']) == 1
+        after = db.feed_list(uid, now=now + 86400)
+        assert len([r for r in after if r['title'] == 'Event task']) == 2
+        print('PASS muted delivery and quiet-window release')
         assert (await fire('huge', 'x' * 513))[0]
         assert (await fire('bad', '{'))[0]
         await asyncio.to_thread(manage, 'allow_once', action='update', id=1, active=False)
