@@ -355,8 +355,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         if stop is not None and stop.is_set():
             raise _StopStream()
 
-    while begin() or True:
-        stop = cfg.get("_stop")
+    while True:
+        begin(); stop = cfg.get("_stop")
         if stop is not None and stop.is_set():
             if partial_parts:
                 emit("assistant_partial", {"text": "".join(partial_parts)})
