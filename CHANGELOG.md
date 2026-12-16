@@ -482,6 +482,8 @@ fix bumps the patch.
 - **Project reports and reviews** now require the current task revision.
   Rejected stale writes and malformed batches leave evidence unchanged.
   Dependent tasks wait for revised inputs to be accepted again. Minor.
+- **Project assignment changes (#127).** Reassign an unstarted task and
+  see its owner, artifact and plan changes in the work cycle. Minor.
 - **Worker comparison (#128).** Measure general and specialist text drafts
   with one application slot and check overlap separately with two. Research only. No version bump.
 - **Work cycle editing.** Managers can add tasks, split unstarted work,

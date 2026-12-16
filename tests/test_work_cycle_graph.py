@@ -98,3 +98,52 @@ with tempfile.TemporaryDirectory() as tmp:
         [{"key": "design", "assignment": "Replace"}], revision=status()["expected_revision"])[0])
     check("a stale snapshot cannot add a task after work starts",
           not edit([task("late")], revision=old["expected_revision"])[0])
+
+    def specialist(role):
+        return dict(role=role, brief="Check " + role, artifact="draft.md")
+
+    def assign(role):
+        return edit([{"key": "draft", "specialist": specialist(role) if role else None}],
+                    revision=status()["expected_revision"])
+
+    check("manager assigns pending task", assign("author")[0])
+    before_transfer = by_key()["draft"]
+    check("manager transfers pending ownership", assign("reviewer")[0])
+    after_transfer = by_key()["draft"]
+    change = status()["revisions"][-1]["diff"]["changed"]["draft"]
+    check("transfer audited and old version invalidated",
+          change["before"]["specialist"]["role"] == "author" and
+          change["after"]["specialist"]["role"] == "reviewer" and
+          before_transfer["expected_revision"] != after_transfer["expected_revision"])
+    check("conflicting output rejected", not edit(
+        [{"key": "verify", "specialist": specialist("another")}],
+        revision=status()["expected_revision"])[0])
+    check("cannot redirect active work", not edit(
+        [{"key": "design", "specialist": dict(specialist("lead"), artifact="design.md")}],
+        revision=status()["expected_revision"])[0])
+    store = Store(db)
+    eng = _FakeEngine(store)
+    check("transfer survives restart", by_key()["draft"] == after_transfer)
+    check("manager returns task to single worker", assign(None)[0] and
+          "specialist" not in by_key()["draft"])
+
+    # A draft can finish before its task is claimed by the integrating worker.
+    ok, msg = edit([dict(task("index"), specialist=specialist("author"))],
+                   revision=status()["expected_revision"])
+    assert ok, msg
+    ready = by_key()["index"]
+    store.project_begin_turn(pid, 1, time.time())
+    draft = {"version": ready["expected_revision"], "artifact": "draft.md", "text": "first draft"}
+    store.save_specialist_draft(pid, ready["id"], ready["expected_revision"], draft)
+    ok, msg = edit([{"key": "index", "assignment": "Implement index with review notes"}],
+                   revision=status()["expected_revision"])
+    check("assignment-only edit keeps the same role draft",
+          ok and by_key()["index"].get("specialist_draft") == draft
+          and by_key()["index"]["specialist"]["role"] == "author"
+          and "previous_draft" not in status()["revisions"][-1]["diff"]["changed"]["index"])
+    ok, msg = edit([{"key": "index", "specialist": specialist("editor")}],
+                   revision=status()["expected_revision"])
+    check("new role does not inherit draft", ok and "specialist_draft" not in by_key()["index"])
+    check("previous output survives in manager history",
+          status()["revisions"][-1]["diff"]["changed"]["index"]["previous_draft"] == draft)
+    check("finished work unchanged after transfers", by_key()["saved"] == prior["saved"])

@@ -135,6 +135,10 @@ function buildTodoCard(todo, idx) {
   if (todo.criteria_version > 1) metaBits.push(`Criteria v${todo.criteria_version}`);
   if (metaBits.length) inner.appendChild(el('div', 'list-item__meta', metaBits.join(' · ')));
 
+  if (todo.specialist) {
+    const { role, artifact } = todo.specialist;
+    inner.appendChild(el('div', 'cycle-owner', `Assigned to ${role} · ${artifact}`));
+  }
   if (todo.assignment) {
     inner.appendChild(el('div', 'cycle-todo__assign', todo.assignment));
   }
@@ -280,6 +284,18 @@ async function openProjectCycle(p) {
     cycle.revisions.forEach((rv) => {
       const row = el('div', 'cycle-history__row');
       row.textContent = `Rev ${rv.revision} · ${rv.actor}${rv.created_at ? ' (' + ago(rv.created_at) + ')' : ''}: ${rv.rationale || ''}`;
+      const diff = rv.diff || {};
+      if (diff.event === 'graph_revised') {
+        const changes = [];
+        for (const key of Object.keys(diff.added || {})) changes.push(`Added ${key}`);
+        for (const key of diff.dropped || []) changes.push(`Retired ${key}`);
+        for (const [key, edit] of Object.entries(diff.changed || {})) {
+          const prior = edit.before.specialist?.role || 'project worker';
+          const next = edit.after.specialist?.role || 'project worker';
+          changes.push(prior === next ? `Revised ${key}` : `${key} · ${prior} → ${next}`);
+        }
+        row.appendChild(el('div', 'cycle-owner', changes.join(' · ')));
+      }
       revDet.appendChild(row);
     });
     body.appendChild(revDet);

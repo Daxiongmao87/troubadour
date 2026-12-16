@@ -20,7 +20,7 @@ MANAGER_SCHEMA = {"type": "function", "function": {
         "{role,brief,artifact} per TODO. Reuse a stable brief per role and a unique artifact "
         "label per task. Only accepted dependencies reach another role. "
         "To replan, pass status top-level expected_revision and rationale. Use todos for new keyed "
-        "tasks or unstarted key/assignment/dependencies edits, drop for retired keys. "
+        "tasks or unstarted key/assignment/dependencies/specialist edits (null clears the role), drop for retired keys. "
         "For review_todo, pass expected_revision from the reviewed task in status."
     ),
     "parameters": {

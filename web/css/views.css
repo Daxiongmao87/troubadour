@@ -451,6 +451,7 @@ html.dark .card__more { color: var(--accent-ink); }
 .cycle-val__evidence { font-family: var(--font-mono, monospace); font-size: var(--fs-2xs); color: var(--muted);
   margin-top: var(--s0); word-break: break-all; }
 .cycle-history { font-size: var(--fs-xs); color: var(--muted); }
+.cycle-owner { overflow-wrap: anywhere; color: var(--text); font-size: var(--fs-sm); }
 .cycle-history__row { padding: var(--s0) 0; border-top: 1px dashed var(--border); }
 .chip--muted { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
 .feed-about__topic--new { color: var(--topic-new); }
