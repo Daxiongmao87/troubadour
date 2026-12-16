@@ -363,8 +363,6 @@ def _wait_for_turn(c: dict, k: str, user: bool, limit: int, pause: bool,
             full = limit > 0 and _inflight.get(k, 0) >= limit
             alternate = c.get("_overflow") if not user else None
             target = key(alternate["base_url"]) if alternate else None
-            target_cap = ((c.get("_llm_limits") or {}).get(target, 0)
-                          if target and target != k else 0)
             primary_cooling = bool(alternate) and _cooling(k)
             target_cooling = bool(alternate and target and target != k
                                   and _cooling(target))
