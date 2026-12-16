@@ -56,8 +56,11 @@ after tapping. Chrome can expose the “Open the app” link behind a fixed
 bottom tab. The driver skips a covered center and continues its existing
 scroll search. It still requires the installed app to show the expected
 server address. Every reset starts the activity without waiting for Android launch timing, then waits
-for both the app's foreground activity and the address field. A launch
-failure aborts the segment before any address is typed. Check the saved
+for both the app's foreground activity and the address field. If no app
+activity is in front after that wait, the reset starts the activity once
+more and logs `reset_setup: relaunching`: Android can kill the new process
+when the previous task's removal times out (#484). A launch that still
+fails aborts the segment before any address is typed. Check the saved
 abort screenshot, launch result and filtered device log for the cause.
 
 Run `python3 tests/test_android_handoff_target.py` from the project root

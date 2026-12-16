@@ -53,6 +53,9 @@ fix bumps the patch.
   levels) instead of relying on the interpreter recursion threshold, and
   length-check capabilities before hashing. Patch.
 ### Test maintenance
+- **J13 reset relaunch (#484).** When the emulator kills the freshly
+  launched app along with its previous task, the J13 reset starts the app
+  once more instead of aborting the segment. No version bump.
 - **OpenUI persistence coverage (#179).** Test-only verification of persistence
   metadata, deterministic replay, raw-source export, legacy v1 card settlement
   and reconnect reconciliation in the isolated spike. No version bump.
@@ -179,6 +182,8 @@ fix bumps the patch.
 - **Automatic updates for paired nodes (#139).** New nodes with a signing
   key default to updating when idle. Owners can turn this off per device.
   Offline nodes check for verified releases when they reconnect. Minor.
+- **Update all eligible nodes (#112).** Submit the displayed releases for
+  idle devices together and track each result on its own card. Minor.
 - **Agent-side vision for sandbox image files (`#64`):** `fs.read_image` attaches a sandbox
   image to its own tool round (downscaled to ≤1024px JPEG q85, the same contract uploads use)
   instead of the agent having to paint the file onto the user's desktop and screenshot it.

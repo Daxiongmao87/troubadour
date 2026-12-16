@@ -66,6 +66,34 @@ def exercise(browser, env, width, theme):
         panel.evaluate('(p,n)=>p.paint(n)', {**node, **fields})
         assert label in panel.inner_text() and button.is_visible() == retry, panel.inner_text()
     print('PASS', width, theme, 'offline, incompatible, retry and verified states')
+    # Two eligible devices and five exclusions. One eligible device gets
+    # busy in the gap between the presence refresh and dispatch.
+    nodes = [{**node, 'id': i, 'name': f'Device {i}',
+              'release': {**node['release'], 'target': str(i) * 64}, **fields}
+             for i, fields in enumerate([{}, {}, dict(online=False), dict(status='paused'),
+                                         dict(desktop_lease='held'), dict(reservations=['job']),
+                                         dict(release_busy=True)], 1)]
+    calls = {}
+
+    def batch(route):
+        i = int(route.request.url.split('/')[-2])
+        calls[i] = route.request.post_data_json['target']
+        if i == 2:
+            return route.fulfill(status=409, json={'detail': 'Node busy or interrupted'})
+        nodes[i-1]['update'] = dict(phase='installing', version='1.1.0')
+        route.fulfill(json=nodes[i-1])
+
+    ctx.route('**/api/nodes', lambda route: route.fulfill(json={'nodes': nodes}))
+    ctx.route('**/api/nodes/*/release', batch)
+    page.reload()
+    action = page.get_by_role('button', name='Update all eligible nodes')
+    action.click()
+    expect(page.locator('[data-node-id="1"] progress')).to_be_visible()
+    expect(page.locator('[data-node-id="2"] .node-release [role="alert"]')).to_contain_text('busy')
+    expect(action).to_be_hidden()
+    assert calls == {1: '1' * 64, 2: '2' * 64}
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    print('PASS', width, theme, 'bulk eligibility, exact offers, independent progress and rejection')
     ctx.close()
 
 
