@@ -126,3 +126,28 @@ The registry module exports a library for the pinned upstream parser and a
 validator for a restricted, data-only subset. Web and Android WebView can use
 the same module. Neither shipping client imports the prototype yet. Run the
 same npm test command above to exercise it.
+
+## Browser preview (#177)
+
+The isolated preview module takes a container for one message and an optional
+host gate. Its update function accepts cumulative text and a completion flag.
+It keeps the last validated view through partial syntax. Each component is
+keyed by its position, upstream identity, type and input name. A replacement
+reply drops local input. Repeating the same final snapshot preserves it.
+
+Use the Python test environment with Chromium installed. After npm ci as
+above, run `python3 preview_test.py` from this directory. Supply an optional
+output directory to keep the screenshots. The browser fixture intercepts
+all requests and uses local modules only.
+
+The test checks every prefix of a mixed reply for premature source display.
+It types before the card closes, checks focus, disables incomplete actions,
+then exercises the stub with touch or keyboard. It repeats final delivery,
+interrupts a new reply and renders two blocks in one message. It checks
+accessible names through browser roles. Human screen reader and native
+WebView checks remain open.
+
+The harness displays surrounding prose as plain text. It uses the data
+fallbacks for charts, links and images. Actual Markdown integration, live
+stream batching, serving the modules under the app policy, and server
+authorization remain separate work. No user action is submitted.
