@@ -82,7 +82,8 @@ def install_service(workdir: Path, target_dir: Path | None = None) -> Path:
     out_dir = target_dir or workdir
     out_dir.mkdir(parents=True, exist_ok=True)
     ps_path = out_dir / "install-troubadour-node-task.ps1"
-    ps_path.write_text(windows_task_script(workdir), encoding="utf-8")
+    # PowerShell 5.1 reads BOM-less scripts as ANSI; non-ASCII paths need the BOM.
+    ps_path.write_text(windows_task_script(workdir), encoding="utf-8-sig")
     return ps_path
 
 

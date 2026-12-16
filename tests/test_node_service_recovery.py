@@ -29,6 +29,21 @@ assert '-TaskName "TroubadourNode"' in task
 print("PASS logon task uses literal paths and stable name")
 
 with tempfile.TemporaryDirectory() as td:
+    target = Path(td) / "windows-out"
+    # Exercise the real writer regardless of the host OS.
+    original_platform = service.platform.system
+    try:
+        service.platform.system = lambda: "Windows"
+        script_path = service.install_service(Path("C:/Users/Élodie/Dépôt"), target)
+        raw = script_path.read_bytes()
+        assert raw.startswith(b"\xef\xbb\xbf"), raw[:8]
+        assert "Élodie" in raw.decode("utf-8-sig")
+        assert "Dépôt" in raw.decode("utf-8-sig")
+    finally:
+        service.platform.system = original_platform
+print("PASS Windows logon task writer emits UTF-8 BOM for non-ASCII paths")
+
+with tempfile.TemporaryDirectory() as td:
     base = Path(td)
     if sys.platform == "darwin":
         agent = base / "org.troubadour.node.plist"
