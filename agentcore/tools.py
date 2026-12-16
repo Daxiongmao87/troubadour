@@ -263,7 +263,15 @@ def schemas_for(cfg):
                            "List returns current tasks. Rotate replaces a trigger's capability.",
                            {"action": {"type": "string", "enum": ["list", "create", "update",
                                                                   "rotate", "delete"]},
-                            "prompt": _P, "active": {"type": "boolean"}, "id": _I}, ["action"]))
+                            "prompt": _P, "active": {"type": "boolean"}, "id": _I,
+                            "source": {"type": "object", "description": "Create only. Public HTTPS "
+                                       "SSE with explicit event IDs or change-only JSON polling. "
+                                       "Use poll only when push is unavailable. No credentials.",
+                                       "properties": {"url": _P, "mode": {"type": "string",
+                                                      "enum": ["sse", "poll"]},
+                                                      "interval": {"type": "integer",
+                                                                   "description": "Poll seconds"}},
+                                       "required": ["url", "mode"]}}, ["action"]))
     return schemas
 
 

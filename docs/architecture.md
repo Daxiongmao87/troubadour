@@ -295,8 +295,8 @@ announcements and notify me of important updates." The agent proposes
 and approve once. Ask to list triggers to see IDs, prompts and active state.
 Use `update` to change the prompt or set `active` to pause or resume, `rotate`
 to replace a capability, or `delete` to remove the trigger. Each change needs
-fresh approval. This registers a receiver. The sending script still needs
-a real event source. Prefer a source's push signal. If polling is required,
+fresh approval. Without a source this registers a receiver for an existing
+script. Prefer a source's push signal. If polling is required,
 compare the previous state and send only changes.
 
 For example, for trigger 1, run the following inside the sandbox.
@@ -321,8 +321,9 @@ It treats event data as untrusted and uses the normal notification verdict.
 Data can still influence the model's judgment. The engine waits behind
 interactive work and checks for queued work after restart or account resume
 at the existing scheduler cadence. No model runs for an idle trigger.
-This does not install a persistent listener, public webhook or mobile push
-provider.
+This does not install a public webhook or mobile push provider; local
+senders are described above. Background phone delivery still uses the
+existing notification poll.
 The receipt is the run ID committed in SQLite. Retry a failed delivery with
 the same ID and body, preserving object member order. A duplicate returns
 the first receipt even under backpressure. Reusing an ID with changed data
@@ -340,6 +341,50 @@ text. After restart, queued work remains eligible and a running claim becomes
 interrupted because it might already have caused an effect. Migration-only
 opens leave live claims intact. This gives at-most-once claims, with no
 guarantee that an external effect finished.
+
+### Supervise a local sender
+
+After enabling local event delivery, rebuild the sandbox image. For an existing
+container install both executables from `scripts/troubadour` and
+`scripts/troubadour-listener` under `/usr/local/bin`. Ask in a live chat to
+watch a public HTTPS source. Review the proposed URL, task and method before
+approving. Do not put tokens or private data in the URL. The sender runs
+inside your sandbox and uses its network rules. It does not follow redirects.
+
+Use `trigger.manage` with action `create`, the task prompt and a `source`.
+For push, set `mode` to `sse` and give the stream `url`. The supported SSE
+subset requires each JSON object to have a stable printable ASCII event ID.
+The receiver handles multiline data, waits for the blank record terminator
+and reconnects with the last acknowledged ID. The upstream must support
+resuming from that ID to recover missed events.
+
+When push is unavailable, choose `poll` and explicitly set the interval in
+seconds for the upstream's allowed request rate. The first JSON object sets
+a baseline. Later requests deliver only changes. Whitespace and object key
+order do not count. A pending change is saved before sending. If delivery
+is uncertain, the sender retries the pending bytes with the same saved
+event ID before reading a newer one. Each changed poll state gets a fresh
+event ID (saved with the pending bytes), so returning to an earlier state
+wakes the agent again; a semantic digest detects unchanged content across
+whitespace or key order, and resetting the volume cannot collide with old
+IDs. A hung HTTPS upstream is bounded by the configured socket timeout;
+an idle or cleanly closed SSE stream reconnects without adding to failure
+backoff. A missing delivery receipt (busy intake or capacity) is retryable
+and is not dead-lettered.
+
+The server reconciles definitions at the scheduler cadence. An active
+receiver keeps only its own sandbox awake in elastic mode. Closing the
+control stream ends the child on server shutdown. Disconnections retry
+after one scheduler tick, then double the delay on repeated failures.
+A confirmed new delivery clears the failure count, as does resuming a paused task. Ask to list triggers to
+see the source, most recent lifecycle event and next retry. Pausing the task
+or account blocks intake immediately and stops the sender at reconciliation.
+Deleting the task removes the definition, receipts and lifecycle log.
+Checkpoints live in the sandbox volume, so resetting the volume also erases
+them. Recreate the task to change sources. A malformed, missing-ID or
+oversize upstream event is dead-lettered: the listener logs `rejected`, stops
+retrying, and resumes only after the task is re-enabled or its prompt is
+updated. No polling or stream read calls a model until a delivery is accepted.
 
 ### Signed webhook delivery
 
