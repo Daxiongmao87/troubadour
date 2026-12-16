@@ -60,6 +60,9 @@ def run(tmp):
                 await send({'type': 'http.response.start', 'status': 403, 'headers': []})
                 await send({'type': 'http.response.body', 'body': b''})
             return
+        if scope['type'] == 'websocket':
+            from server.deps import node_broker
+            node_broker.bind_loop(asyncio.get_running_loop())
         await app(scope, receive, send)
 
     server = uvicorn.Server(uvicorn.Config(
@@ -147,12 +150,80 @@ def run(tmp):
             while not condition():
                 assert time.monotonic() < deadline
                 time.sleep(.05)
+        import shutil
+        import requests
+        shutil.rmtree(published)
+        with patch.object(node_packages, '_readme_bytes', return_value=b'next payload'):
+            archive.write_bytes(package('1.1.1')[0])
+        sign(archive, key, 'new release', published)
+        target = json.loads(info.read_bytes())['sha256']
+        owner = store.new_session(uid)
+        other = store.new_session(store.create_user('other@example.org', os.urandom(16).hex()))
+        def install(digest, cookie=owner):
+            return requests.post(f'{url}/api/nodes/{node_id}/release', cookies={'tb_session': cookie},
+                                 verify=str(cert), json={'target': digest})
+        assert install(target).status_code == 409
+        assert install(target, other).status_code == 404
+        def status():
+            return node_broker.node_status(store.node_get(uid, node_id))
+        class _WS:
+            async def close(self, *args, **kwargs):
+                pass
+            async def send_json(self, *args, **kwargs):
+                pass
+        same_ws = _WS()
+        node_broker.register(node_id, uid, same_ws)
+        node_broker.release_offer(node_id, same_ws, {
+            'state': 'available', 'version': '1.2.3', 'target': 'a' * 64,
+            'notes': 'x' * 70000})
+        assert status()['release'] == {'state': 'incompatible'}
+        node_broker.release_offer(node_id, same_ws, {
+            'state': 'available', 'version': 'bad', 'target': 'a' * 64, 'notes': 'ok'})
+        assert status()['release'] == {'state': 'incompatible'}
+        node_broker.release_offer(node_id, same_ws, {
+            'state': 'available', 'version': '1.2.3', 'target': 'a' * 64,
+            'notes': 'ok', 'extra': 'stripped'})
+        assert status()['release'] == {'state': 'available', 'version': '1.2.3',
+                                       'target': 'a' * 64, 'notes': 'ok'}
+        assert store.node_release_start(uid, node_id, 'a' * 64, '1.2.3')
+        node_broker._conns[node_id]['draining'] = 'a' * 64
+        hello = {'type': 'hello', 'installed_digest': 'a' * 64, 'version': '1.2.3',
+                 'capabilities': {'exec': True}}
+        assert node_broker.confirm_release_hello(node_id, same_ws, hello, uid) is False
+        assert store.node_release_status(node_id)['phase'] == 'installing'
+        node_broker.unregister(node_id, ws=same_ws)
+        fresh_ws = _WS()
+        node_broker.register(node_id, uid, fresh_ws)
+        assert node_broker.confirm_release_hello(node_id, fresh_ws, hello, uid) is True
+        assert store.node_release_status(node_id)['phase'] == 'installed'
+        node_broker.unregister(node_id, ws=fresh_ws)
+        print('PASS release offers validated; same-connection hello cannot confirm update')
         child = subprocess.Popen([*command, '--no-browser'], cwd=ROOT / 'nodes')
         try:
             wait_for(lambda: node_broker.is_online(node_id)
                      and store.node_get(uid, node_id)['version'] == '1.1.0')
             assert child.poll() is None
             rejects(update)
+            wait_for(lambda: (status()['release'] or {}).get('target') == target)
+            from server.node_broker import NodeError
+            with patch.object(node_broker, 'request_release', side_effect=NodeError('private diagnostic')):
+                denied = install(target)
+                assert denied.status_code == 409
+                assert 'private diagnostic' not in denied.text
+            print('PASS broker diagnostics stay out of owner responses')
+            assert install('stale').status_code == 409
+            node_broker.reserve_node(uid, node_id, 'project')
+            assert install(target).status_code == 409
+            node_broker.release_node(node_id, 'project')
+            response = install(target)
+            assert response.status_code == 200, response.text
+            assert response.json()['update']['phase'] == 'installing'
+            wait_for(lambda: status()['update'].get('phase') == 'installed')
+            assert status()['version'] == '1.1.1' and status()['update']['last_success']
+            installed = updates.active(root)
+            assert installed.name == target
+            assert install(target).status_code == 409
+            print('PASS owner-only idle update, target reconnect and duplicate refusal')
         finally:
             child.terminate()
             try:

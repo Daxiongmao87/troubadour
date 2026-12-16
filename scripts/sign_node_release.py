@@ -19,7 +19,8 @@ def sign(archive, key, notes, output):
     with dest.open('rb') as f:
         digest = hashlib.file_digest(f, 'sha256').hexdigest()
     release = {k: cfg[k] for k in ('server_url', 'version', 'platform', 'arch', 'os')}
-    release.update(sha256=digest, size=dest.stat().st_size, protocol=1, updater=1,
+    payload_hash = hashlib.sha256(json.dumps(cfg['checksums'], sort_keys=True).encode()).hexdigest()
+    release.update(payload=payload_hash, sha256=digest, size=dest.stat().st_size, protocol=1, updater=1,
                    notes=notes, rollback='previous-healthy')
     payload = output / 'release.json'
     payload.write_text(json.dumps(release, sort_keys=True), encoding='utf-8')

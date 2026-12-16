@@ -206,6 +206,21 @@
    ]
   },
   {
+   "id": "J09-E18",
+   "from": "J09-V01",
+   "to": "J09-V01",
+   "trigger": "open a paired device in Settings, read the release notes and update an idle device",
+   "expected_before_capture": "show installed and available versions, progress and verified reconnect. Failed updates offer retry. Offline and incompatible nodes have distinct messages and no install action",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
    "id": "J09-E13",
    "from": "J09-V01",
    "to": "J09-V05",

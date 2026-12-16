@@ -131,6 +131,7 @@ function nodesSettingsGroup() {
       || cards.some((c) => !byId.has(c.dataset.nodeId))) return false;
     cards.forEach((card) => {
       const n = byId.get(card.dataset.nodeId);
+      card.querySelector('.node-release')?.paint(n);
       const chip = card.querySelector('.node-status');
       if (chip) {
         chip.textContent = n.status;
@@ -144,6 +145,7 @@ function nodesSettingsGroup() {
     return true;
   };
   const markPresenceStale = () => {
+    listWrap.querySelectorAll('.node-release').forEach(panel => panel.paint(null));
     listWrap.querySelectorAll('.node-status').forEach((chip) => {
       chip.textContent = 'Status unavailable';
       chip.className = 'chip node-status node-status--unknown';
@@ -274,6 +276,7 @@ function renderNodeRow(node, refresh) {
   }
   head.append(titleWrap, acts);
   card.appendChild(head);
+  if (!node.revoked_at) card.appendChild(nodeReleasePanel(node));
 
   if (node.revoked_at) {
     card.appendChild(el('div', 'field__hint',
@@ -354,4 +357,82 @@ function renderNodeRow(node, refresh) {
   details.append(shellWarn, permGrid, pathsWrap);
   card.appendChild(details);
   return card;
+}
+
+/* Update just the release controls. Preserve edits and focus between polls. */
+function nodeReleasePanel(node) {
+  const panel = el('div', 'node-release');
+  const status = el('div', 'field__hint');
+  status.setAttribute('role', 'status');
+  const notes = el('details', 'node-release__notes');
+  const text = el('div', 'field__hint');
+  notes.append(el('summary', null, 'Release notes'), text);
+  const progress = el('progress');
+  progress.setAttribute('aria-label', 'Updating node');
+  const install = el('button', 'btn btn--sm btn--primary', 'Update');
+  install.type = 'button';
+  install.dataset.nodeAction = 'update';
+  const error = el('div', 'field__hint');
+  error.setAttribute('role', 'alert');
+  panel.append(status, notes, progress, install, error);
+  let current = node;
+  let sending = false;
+  panel.paint = (n) => {
+    if (sending) return;
+    current = n;
+    if (n) {
+      const info = panel.closest('.node-card')?.querySelector('.node-card__head .field__hint');
+      if (info && !info.classList.contains('node-reported')) {
+        info.textContent = n.os + '/' + n.arch + (n.version ? ' · v' + n.version : '')
+          + (n.desktop_lease ? ' · desktop lease: ' + n.desktop_lease : '');
+      }
+    }
+    const offer = n?.release;
+    const job = n?.update;
+    const running = job?.phase === 'installing';
+    const eligible = n?.online && offer?.state === 'available' && n.status === 'online' && !running;
+    const msg = [];
+    if (!n) msg.push('Update status unavailable.');
+    else if (running) msg.push(`Updating to ${job.version}. Waiting for the node to reconnect.`);
+    else {
+      if (job?.phase === 'failed') msg.push(`Update to ${job.version} failed. Check the node and retry.`);
+      if (!n.online) msg.push('Offline. Reconnect to check for updates.');
+      else if (n.status === 'paused') msg.push('Paused. Resume before updating.');
+      else if (eligible) msg.push(`Installed ${n.version} · Version ${offer.version} available`);
+      else if (offer?.state === 'current') msg.push(`Version ${n.version} is current.`);
+      else if (offer?.state === 'incompatible') msg.push('Release incompatible or signature invalid.');
+      else if (offer?.state === 'unavailable') msg.push('Could not check for updates.');
+      else if (offer?.state === 'unpublished') msg.push('No release published for this platform.');
+      else if (job?.phase !== 'installed') msg.push('No verified offer. Older nodes need a manual update.');
+      if (job?.phase === 'installed') msg.push(`Verified version ${job.version} after reconnect.`);
+    }
+    if (job?.last_success) msg.push('Last updated ' + new Date(job.last_success * 1000).toLocaleString());
+    const label = msg.join(' ');
+    if (status.textContent !== label) status.textContent = label;
+    progress.hidden = !running;
+    notes.hidden = !eligible || !offer.notes;
+    text.textContent = eligible ? offer.notes : '';
+    install.hidden = !eligible;
+    install.textContent = job?.phase === 'failed' ? 'Retry update' : 'Update';
+  };
+  install.onclick = async () => {
+    if (sending || !current || install.hidden) return;
+    sending = true;
+    install.disabled = true;
+    error.textContent = '';
+    try {
+      const next = await api(`/api/nodes/${node.id}/release`, {
+        method: 'POST', body: { target: current.release.target },
+      });
+      sending = false;
+      panel.paint(next);
+    } catch (e) {
+      error.textContent = String(e.message || e);
+    } finally {
+      install.disabled = false;
+      sending = false;
+    }
+  };
+  panel.paint(node);
+  return panel;
 }

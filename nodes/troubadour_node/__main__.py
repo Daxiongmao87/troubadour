@@ -51,6 +51,11 @@ def main(argv: list[str] | None = None) -> int:
         version=node_version(cfg),
     )
 
+    if cfg.get("update_key"):
+        daemon.update_config = cfg
+        daemon.launch_options = options
+        daemon.loaded_digest = daemon._installed_digest()
+
     def _on_sig(_signum, _frame):
         daemon.trigger_local_interrupt("stopped by local user")
         daemon.stop()
