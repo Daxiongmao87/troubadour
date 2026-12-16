@@ -343,11 +343,8 @@ fix bumps the patch.
 
 - **OpenUI framing (#175).** Report provisional closures on live text
   frames while preserving the original reply. Minor.
-
 ### Chat activity
-- Desktop frames and image reads now share an eye counter in chat activity.
-  Expand the group for details. Capture failures remain visible (#56). Patch.
-
+- Desktop frames and image reads share an eye counter in chat activity; expand the group for details, and failed captures stay visible (#56). Patch.
 ### Fixed
 - The main ruleset now requires one approving review (#372), so a
   release known-failures entry cannot reach main on convention alone.
@@ -514,8 +511,6 @@ fix bumps the patch.
   Keep the complete live preview as in #209. The Android resource report
   compares cold launches, app memory and desktop connections on three
   emulator images.
-- Desktop frames and image reads now share an eye counter in chat activity.
-  Expand the group for details. Capture failures remain visible (#56). Patch.
 - **Vision `auto` learns when the model cannot see (`#6`):** after an endpoint
   refuses images, the rest of the turn attaches no frame (a second desktop
   action used to attach one, get refused again and fail the turn). A refusal

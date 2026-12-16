@@ -38,7 +38,7 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from agentcore import client, loop, tools  # noqa: E402
+from agentcore import client, llm_gate, loop, tools  # noqa: E402
 from server.db import Store  # noqa: E402
 
 RESULTS: list[tuple[str, bool]] = []
@@ -342,6 +342,58 @@ def desktop_rounds():
 
 
 safe("two_sent_desktop_frames_count_but_a_failed_replacement_does_not", desktop_rounds)
+
+def _preempted_visual_events():
+    tmp = Path(tempfile.mkdtemp(prefix="tb56-",
+                                dir=os.environ.get("TMPDIR")))
+    store = Store(str(tmp / "t.db"))
+    uid = store.create_user("img56@x.io", "pass-1234")
+    cid = store.chat_create(uid, "look")["id"]
+    evs: list = []
+
+    def emit(kind, payload):
+        evs.append((kind, payload))
+        store.events_append(cid, kind, payload)
+
+    store.events_append(cid, "user_message", {"text": "look at this"})
+    path = "/home/guest/workspace/red.png"
+    calls = []
+
+    class PreemptClient:
+        def chat(self, cfg, messages, tools=None, on_delta=None, **kw):
+            if tools is None:
+                return {"content": "SUMMARY", "reasoning": None,
+                        "tool_calls": [], "usage": {}}
+            calls.append(len(_img_parts(messages)))
+            if len(calls) == 1:
+                return {"content": None, "reasoning": None, "usage": {},
+                        "tool_calls": [{"id": "c1", "name": "fs.read_image",
+                                        "arguments": json.dumps({"path": path})}]}
+            raise llm_gate.Preempted("live user request")
+
+    orig = client.chat
+    try:
+        client.chat = PreemptClient().chat
+        try:
+            loop.run_turn(uid, cid, "look at this", store=store,
+                          sandbox=FakeSandbox(),
+                          cfg={"base_url": "http://f/v1", "api_key": "k",
+                               "model": "m", "policy": "standard",
+                               "vision": "on", "compact_enabled": False,
+                               "timeout": 5},
+                          emit=emit, gate=lambda *a: "deny")
+        except llm_gate.Preempted:
+            pass
+    finally:
+        client.chat = orig
+    return calls, evs
+
+
+safe("preempted_call_carries_image_but_emits_no_action", lambda: (
+    (lambda calls, evs: (
+        calls == [0, 1]
+        and not any(p.get("visual_action") for t, p in evs),
+        f"calls={calls}"))(*_preempted_visual_events())))
 
 # --- fs.read is unchanged --------------------------------------------------
 safe("fs_read_still_fails_on_png", lambda: (

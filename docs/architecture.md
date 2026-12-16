@@ -804,3 +804,10 @@ during compaction or stripped on text fallback contribute nothing.
 Failures retain their visible explanation. Older success notices have
 no action identifier, so replay hides those notices without guessing
 a count. User attachments and published screenshots keep their own rows.
+Only the allowlisted tools (`fs.read_image`, `desktop.screenshot`,
+`desktop.zoom`, `chat.show_attachment`) emit a visual action; a capture path
+from any other tool is not counted. A model call preempted mid-flight or lost
+to a process restart emits no action: the requeued turn rebuilds from events
+and counts only a later successful call that actually carries an image. That
+is an accepted undercount for the aborted request, pinned by the image-read
+suite.

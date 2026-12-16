@@ -52,11 +52,22 @@ class _StopStream(Exception):
     """Raised from the delta callback when Stop fires mid-stream."""
 
 
+#: Tools whose successful image attachment is a counted visual action.
+#: A tool that merely emits a capture path is not counted until it is
+#: added here explicitly.
+_VISUAL_TOOL_LABELS = {
+    "fs.read_image": "Image read",
+    "desktop.screenshot": "Desktop screenshot",
+    "desktop.zoom": "Desktop zoom",
+    "chat.show_attachment": "Chat image reopened",
+}
+
+
 def _visual_action(round_id, index, call):
-    name = call["name"]
-    labels = {"fs.read_image": "Image read", "desktop.screenshot": "Desktop screenshot",
-              "chat.show_attachment": "Chat image reopened"}
-    return {"kind": "activity", "text": labels.get(name, f"{name} → frame"),
+    label = _VISUAL_TOOL_LABELS.get(call["name"])
+    if label is None:
+        return None
+    return {"kind": "activity", "text": label,
             "visual_action": f"{round_id}:{index}", "call_id": call["id"]}
 
 
@@ -919,7 +930,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                          name, shot_idx, emit,
                                          user_sees=shown)
                 if prior_slot != shot_idx:
-                    pending_visual = _visual_action(round_id, index, c)
+                    pending_visual = _visual_action(round_id, index, c) or pending_visual
             if ok and name == "fs.read_image":
                 # gh #64: the image rides this tool round, in the single slot
                 # the desktop frame maintains; the tool output IS the path.
@@ -938,7 +949,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     if len(messages) == before:
                         reason = "the file could not be read or decoded"
                     else:
-                        pending_visual = _visual_action(round_id, index, c)
+                        pending_visual = _visual_action(round_id, index, c) or pending_visual
                 if reason is not None:
                     # The failure is already a status row; the model needs
                     # the same news in-array, or it proceeds as if it saw

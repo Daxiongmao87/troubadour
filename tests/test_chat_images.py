@@ -15,8 +15,8 @@ from server import config  # noqa: E402
 from server.db import Store  # noqa: E402
 
 
-def check(name, condition):
-    print("PASS" if condition else "FAIL", name)
+def check(name, condition, detail=""):
+    print("PASS" if condition else "FAIL", name, detail)
     assert condition, name
 
 
@@ -28,7 +28,28 @@ def send(chat, uid, color):
     return row
 
 
-def turn(actions, vision="on", fold=False):
+def visual_actions(events):
+    return [p for kind, p in events
+            if kind == "status" and p.get("kind") == "activity"
+            and p.get("visual_action")]
+
+
+class FileSandbox(Mock):
+    """Serve test files for fs.read_image checks in a mixed batch."""
+
+    def run(self, user_id, cmd, *args, **kwargs):
+        if cmd.startswith("test -f "):
+            path = cmd[len("test -f "):].strip().strip("'\"")
+            return {"rc": 0 if Path(path).is_file() else 1, "out": ""}
+        if cmd.startswith("base64 -w0 "):
+            path = cmd[len("base64 -w0 "):].strip().strip("'\"")
+            if Path(path).is_file():
+                return {"rc": 0, "out": base64.b64encode(Path(path).read_bytes()).decode()}
+            return {"rc": 1, "out": ""}
+        return {"rc": 0, "out": ""}
+
+
+def turn(actions, vision="on", fold=False, sandbox=None):
     events, frames = [], []
 
     def emit(kind, payload):
@@ -46,18 +67,24 @@ def turn(actions, vision="on", fold=False):
                         colors.append("red" if r > 200 else "blue" if b > 200 else "green")
         frames.append(colors)
         if actions:
-            name, args = actions.pop(0)
-            if args == "first":
-                result = next(p for t, p in events if t == "tool_result")
-                args = {"id": json.loads(result["output"])[0]["id"]}
-            return {"tool_calls": [{"id": str(len(frames)), "name": name,
-                                    "arguments": json.dumps(args)}], "content": None}
+            step = actions.pop(0)
+            calls = step if isinstance(step, list) else [step]
+            out = []
+            for i, (name, args) in enumerate(calls):
+                if args == "first":
+                    result = next(p for t, p in events if t == "tool_result")
+                    args = {"id": json.loads(result["output"])[0]["id"]}
+                cid_i = str(len(frames)) if len(calls) == 1 else f"{len(frames)}.{i}"
+                out.append({"id": cid_i, "name": name,
+                            "arguments": json.dumps(args)})
+            return {"tool_calls": out, "content": None}
         return {"content": "red" if "red" in colors else "unknown", "tool_calls": []}
 
     store.events_append(cid, "user_message", {"text": "What color was the first photo?"})
     with patch.object(client, "chat", chat), patch.object(
             loop, "_maybe_compact", side_effect=lambda *a, **k: len(frames) == 2):
-        loop.run_turn(uid, cid, "", store=store, sandbox=Mock(get_takeover=lambda _: False),
+        loop.run_turn(uid, cid, "", store=store,
+                      sandbox=sandbox or Mock(get_takeover=lambda _: False),
                       cfg={"vision": vision, "compact_enabled": fold, "context_window": 32768, "cross_chat_reads": 0},
                       emit=emit, gate=lambda *args: "deny")
     return frames, [p for t, p in events if t == "tool_result"], events
@@ -110,6 +137,42 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(config, "UPLOAD_ROOT", t
     frames, results, ev = turn([listing, (show, {"id": document["id"]})])
     check("posted document listed without vision", json.loads(results[0]["output"])[-1]["id"] == document["id"]
           and not results[1]["ok"] and frames[-1] == ["blue"])
+    # Visual action counting for chat.show_attachment.
+    frames, results, ev = turn([(show, {"id": old["id"]})])
+    actions = visual_actions(ev)
+    check("show_attachment counts once after the model call",
+          results[0]["ok"] and frames[-1][-1] == "red"
+          and [(a.get("text"), a.get("call_id")) for a in actions]
+          == [("Chat image reopened", "1")],
+          f"{results} {frames[-1:]} {actions}")
+    frames, results, ev = turn([(show, {"id": document["id"]})])
+    actions = visual_actions(ev)
+    check("failed show_attachment counts nothing",
+          not results[0]["ok"] and actions == [])
+    frames, _, ev = turn([(show, {"id": old["id"]})], vision="off")
+    check("vision-off show_attachment counts nothing", visual_actions(ev) == [])
+    # show then a later image read/capture replaces the slot: only the read counts.
+    green_path = str(root / "read-green.png")
+    Image.new("RGB", (24, 24), "green").save(green_path)
+    frames, results, ev = turn(
+        [[(show, {"id": old["id"]}), ("fs.read_image", {"path": green_path})]],
+        sandbox=FileSandbox(get_takeover=lambda _: False))
+    actions = visual_actions(ev)
+    check("show then capture counts the capture only",
+          results[0]["ok"] and results[1]["ok"]
+          and [a.get("text") for a in actions] == ["Image read"]
+          and [a.get("call_id") for a in actions] == ["1.1"],
+          f"{results} {frames[-1:]} {actions}")
+    # read then show in one batch: the recovered picture wins the slot.
+    frames, results, ev = turn(
+        [[("fs.read_image", {"path": green_path}), (show, {"id": old["id"]})]],
+        sandbox=FileSandbox(get_takeover=lambda _: False))
+    actions = visual_actions(ev)
+    check("capture then show counts the reopened picture only",
+          results[0]["ok"] and results[1]["ok"]
+          and [a.get("text") for a in actions] == ["Chat image reopened"]
+          and [a.get("call_id") for a in actions] == ["1.1"],
+          f"{results} {frames[-1:]} {actions}")
     for corrupt in (True, False):
         path = root / old["path"]
         if corrupt:
