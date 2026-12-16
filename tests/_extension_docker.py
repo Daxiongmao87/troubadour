@@ -1,5 +1,12 @@
-"""Explicit live Docker probe. Pass a trusted local image SHA-256 ID."""
+"""Explicit live Docker probe. Pass a trusted local image SHA-256 ID.
 
+Beyond the limits themselves, the first run is also the proof that the worker's
+read-back confirmation accepts a real daemon's record of a container it created,
+and that the kernel applied what the daemon recorded: a control the worker would
+refuse on a host that dropped it cannot pass this probe.
+"""
+
+import json
 import subprocess
 import sys
 import tempfile
@@ -8,7 +15,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from test_extension_runtime import MANIFEST, Runtime, Store, Suspended, install, rejects
+from agentcore.extension_sdk import inspect_package, package
 from server.extension_worker import DockerWorker, WorkerError
+
+FILES = {"extension.toml": MANIFEST, "main.py": "def main(value): return value",
+         "README.md": "Live probe"}
+DATA = package(FILES)
+META = inspect_package(DATA)
 
 workers = []
 
@@ -28,6 +41,13 @@ with tempfile.TemporaryDirectory() as tmp:
         d = install(store, uid, source, MANIFEST.replace("1.0.0", "1.0." + str(n)))
         return lambda: rt.invoke(uid, d, rt.lease(uid, d), {"n": 42})
 
+    capped = DockerWorker(
+        sys.argv[1], 1024,
+        {"cpu_millis": 1, **{key: META["resources"][key]
+                             for key in ("memory_bytes", "processes", "seconds")}})
+    rejects(WorkerError, lambda: capped.run(json.loads(DATA), META, "hello"),
+            "declaration above the operator maximum, before any container")
+    assert capped._cid is None, "a container was created above an operator maximum"
     assert load(
         1,
         """def main(value):

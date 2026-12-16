@@ -417,7 +417,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and
 
 The [Python package SDK](docs/extension-sdk.md) can validate and stage
 extension source. A separate Docker worker can exercise approved packages
-in an explicit integration test. To offer reviewed tools to an account,
+in an explicit integration test. Before it runs a package, the worker
+confirms with the Docker daemon that the container carries the isolation and
+resource limits it was asked to enforce, and refuses to run without them.
+To offer reviewed tools to an account,
 follow the SDK guide to provision the worker and grant a specific package
 digest. New grants take effect on the next model request. Set
 `TROUBADOUR_EXTENSIONS_DISABLED=1` before starting the server to block

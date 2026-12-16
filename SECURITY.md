@@ -195,6 +195,11 @@ mounts, runs without network access beyond loopback and receives no
 desktop files or host service credentials. Treat returned JSON as data.
 The Docker daemon, host kernel, selected image and approval callback
 remain trusted. Resource enforcement depends on working Linux cgroups.
+Before a package runs, the worker reads the created container back from the
+daemon and refuses to run when a control it asked for is missing or weaker;
+that record is what the daemon promised, so read the real cgroup controls with
+`python3 tests/_extension_docker.py IMAGE_ID` on the host that will run
+workers. A refusal names the control and leaves the active version unchanged.
 A daemon outage can prevent confirmation of container removal. A server
 crash loses its in-memory worker list. Review remaining containers before
 resuming after a crash. Suspension cannot undo a committed external effect.

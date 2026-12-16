@@ -13,6 +13,16 @@ fix bumps the patch.
   recordings with one and two workers. Documentation only. No version bump.
 ### Extension development
 
+- **Worker limit confirmation (#170).** A package runs only after the Docker
+  worker has read its created container back from the daemon and confirmed
+  every boundary it asked for: no host files, a read-only root filesystem, no
+  network, all capabilities dropped and none added, no privilege escalation,
+  the unprivileged user, and the package's own CPU, memory, swap, process and
+  duration declarations. A control the host did not apply is a refusal that
+  names it; the container is removed, no package code runs, and the account
+  keeps its active version. A unit suite proves each refusal against a
+  stand-in daemon. Patch.
+
 - **Account tool lifecycle (#172).** Preview a package, approve an
   isolated test and install it from chat. Restore an exact earlier
   version after a passing retest. Minor.

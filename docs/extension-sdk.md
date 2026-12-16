@@ -186,6 +186,17 @@ explicit response byte allowance and the same operator maxima. It uses
 the approved CPU, memory, process and duration values. A failure, timeout
 or oversized reply discards the output.
 
+Asking for those limits is not the same as having them. Before the container
+starts, the worker reads the created container back from the daemon and runs
+the package only when every control it asked for is recorded: no host files, a
+read-only root filesystem, no network, every capability dropped and none
+added, privilege escalation prevented, the unprivileged user, the declared
+CPU, memory, swap and process values, and the declared duration on an isolated
+interpreter that writes no bytecode. A control the host did not apply is a
+refusal that names it; the container is removed, nothing of the package runs,
+and the account keeps its active version. A refusal reaches the model as a
+failed tool call, never as a package result.
+
 Calling `set_safe(user_id, True)` on the shared runtime persists a new
 generation, prevents staging and cancels registered workers. Read status
 until the active count reaches zero. A changed generation rejects late
@@ -225,7 +236,8 @@ exercise activation and revocation during a scripted conversation with
 real workers. The default test uses an in-process echo fixture.
 
 The probe uses a 1,024-byte result allowance for a small JSON echo and
-a 2,000-character rejection case. It reads the actual cgroup controls
+a 2,000-character rejection case. It refuses a declaration above an operator
+maximum before any container exists, reads the actual cgroup controls
 for the example manifest, checks loopback-only networking, read-only root,
 non-root execution and absence of the Docker socket. It tests failure,
 timeout and interruption with a running child process. These values are

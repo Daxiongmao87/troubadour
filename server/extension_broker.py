@@ -7,6 +7,7 @@ from agentcore.extension_sdk import PackageError, inspect_package
 
 from .extension_lifecycle import Lifecycle
 from .extension_runtime import Denied, Lease, Runtime, Suspended
+from .extension_worker import DockerWorker, WorkerError
 
 
 def tool_name(digest):
@@ -122,11 +123,14 @@ class Broker(Lifecycle, Runtime):
             return False, "EXTENSIONS_SUSPENDED"
         except Denied:
             return False, "Extension permission denied"
+        except WorkerError as exc:
+            # A worker refusal (an unapplied limit, a failed or overlong run) is
+            # a tool failure the model can act on, never a package's result.
+            return False, str(exc)
 
 
 def configured_broker(store):
     from . import config
-    from .extension_worker import DockerWorker
 
     if not config.EXTENSION_IMAGE or not config.EXTENSION_OUTPUT_BYTES:
         return Broker(store, None)
