@@ -346,14 +346,9 @@ class SchemaMixin:
             CREATE TABLE IF NOT EXISTS project_questions (
                 id INTEGER PRIMARY KEY,
                 project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-                worker_seq INTEGER NOT NULL,
-                question TEXT NOT NULL,
-                blocking INTEGER NOT NULL,
-                answer TEXT,
-                delivered INTEGER NOT NULL DEFAULT 0,
-                retry_after REAL NOT NULL DEFAULT 0,
-                UNIQUE(project_id, worker_seq)
-            );
+                worker_seq INTEGER NOT NULL, question TEXT NOT NULL, blocking INTEGER NOT NULL,
+                answer TEXT, delivered INTEGER NOT NULL DEFAULT 0, retry_after REAL NOT NULL DEFAULT 0,
+                UNIQUE(project_id, worker_seq));
             CREATE TABLE IF NOT EXISTS project_periodic_reviews (
                 project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                 reviewed_round INTEGER NOT NULL,
