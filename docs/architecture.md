@@ -201,6 +201,12 @@ account.
     can be retried. A draft cannot mark a validation passed or accept work.
     The integrating worker receives drafts as untrusted data. Context use
     grows with earlier work in the same role and the size of handoffs.
+    Each specialist request is fitted to the configured model context window
+    with the same fit ladder turns use, and an output longer than one window
+    is refused. A failed, stale or oversized draft is skipped with one
+    visible note in the project transcript; the supervision turn continues
+    without it and other roles still rotate. A live-user preemption still
+    requeues the turn.
     Revising an accepted task's criteria or validation plan reopens the task
     and its dependents. Active descendants wait for their inputs again.
     Manager acceptance of the last missing input refreshes the child revision.

@@ -131,12 +131,11 @@ with tempfile.TemporaryDirectory() as tmp:
         return answer(*args)
 
     with patch("agentcore.client._chat_request", side_effect=revise):
-        try:
-            prepare(store, stopped, cfg)
-        except StoreError as exc:
-            check("changed task refuses stale draft", "stale" in str(exc))
-        else:
-            raise AssertionError("stale draft accepted")
+        failures = prepare(store, stopped, cfg)
+    check("changed task skips stale draft with a failure note",
+          len(failures) == 1 and failures[0]["task"] == "halt"
+          and "stale" in failures[0]["error"]
+          and "specialist_draft" not in store.cycle_latest(stopped["id"])["todos"][0])
 
     from unittest.mock import Mock
     from server.engine import Engine
@@ -160,15 +159,71 @@ with tempfile.TemporaryDirectory() as tmp:
     check("subagent endpoint and integration prompt", endpoints == ["https://worker.example.test"] and
           turn.call_count == 1 and "draft overview" in turn.call_args.args[2])
 
+    # A failing specialist still lets the supervision turn run and leaves
+    # one visible note in the project chat.
+    broken = plan([task("broken", "writer")])
+    bcid = broken["chat_id"]
+    engine._stops[bcid] = threading.Event()
+    with patch.object(engine, "_cfg", return_value=dict(cfg, subagent_base_url="https://worker.example.test")), \
+            patch("agentcore.client._chat_request", side_effect=RuntimeError("provider down")), \
+            patch("agentcore.loop.run_turn") as turn:
+        engine._project_turn(broken, 0, threading.Event())
+    events = [e for e in store.events_after(bcid, 0)
+              if e["type"] == "error" and "Specialist draft unavailable" in str(e["payload"])]
+    check("specialist failure notes and continues turn",
+          turn.call_count == 1 and len(events) == 1
+          and "provider down" in str(events[0]["payload"]))
+
     for invalid in ({"content": "partial", "finish_reason": "length"},
                     {"content": "run it", "tool_calls": [{"name": "shell"}]},
                     {"content": ""}):
         refused = plan([task("refusal", "reader")])
         with patch("agentcore.client._chat_request", return_value=invalid):
-            try:
-                prepare(store, refused, cfg)
-            except ValueError:
-                check("no incomplete or tool output saved", "specialist_draft" not in
-                      store.cycle_latest(refused["id"])["todos"][0])
-            else:
-                raise AssertionError("accepted invalid output")
+            failures = prepare(store, refused, cfg)
+        check("no incomplete or tool output saved", len(failures) == 1 and
+              "specialist_draft" not in store.cycle_latest(refused["id"])["todos"][0])
+
+    # One failing task degrades to no draft; other roles still rotate.
+    isolate = plan([task("bad", "author"), task("good", "editor")])
+
+    def mixed(config, messages, tools, *args):
+        body = json.loads(messages[-1]["content"])
+        if body["task"]["key"] == "bad":
+            raise RuntimeError("provider refused")
+        return answer(config, messages, tools, *args)
+
+    with patch("agentcore.client._chat_request", side_effect=mixed):
+        failures = prepare(store, isolate, cfg)
+    todos = {t["key"]: t for t in store.cycle_latest(isolate["id"])["todos"]}
+    check("specialist failure isolates task",
+          len(failures) == 1 and failures[0]["task"] == "bad"
+          and "provider refused" in failures[0]["error"]
+          and "specialist_draft" not in todos["bad"]
+          and "draft good" in todos["good"]["specialist_draft"]["text"])
+
+    # Oversized output is refused, not stored.
+    huge = plan([task("huge", "author")])
+    limit = __import__("server.specialists", fromlist=["_artifact_limit"])._artifact_limit(cfg)
+    with patch("agentcore.client._chat_request",
+               return_value={"content": "x" * (limit + 1), "finish_reason": "stop"}):
+        failures = prepare(store, huge, cfg)
+    check("oversized draft degrades", len(failures) == 1 and
+          "context budget" in failures[0]["error"] and
+          "specialist_draft" not in store.cycle_latest(huge["id"])["todos"][0])
+
+    # Long brief/assignment/history is trimmed to the configured window.
+    long_plan = plan([task("long", "author")])
+    store._conn.execute("UPDATE project_todos SET assignment=? WHERE project_id=?",
+                        ("y" * 200000, long_plan["id"]))
+    store._conn.commit()
+    seen = []
+    fitted = dict(cfg, context_window=12000)
+
+    def capture(config, messages, tools, *args):
+        seen.append(len(messages[-1]["content"]))
+        return {"content": "draft long", "finish_reason": "stop"}
+
+    with patch("agentcore.client._chat_request", side_effect=capture):
+        failures = prepare(store, long_plan, fitted)
+    check("specialist request fits the context window",
+          not failures and len(seen) == 1 and seen[0] <= 12000 * 2)

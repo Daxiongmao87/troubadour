@@ -251,10 +251,12 @@ class ProjectSupervisor:
             from .specialists import prepare
             cfg["_stop"] = self._stops.get(chat_id)
             try:
-                prepare(self.store, p, cfg)
+                failures = prepare(self.store, p, cfg)
             except llm_gate.Preempted:
                 preempted = True
                 return
+            if failures:
+                self._note_specialist_failures(pid, chat_id, failures)
             if cfg["_stop"] and cfg["_stop"].is_set():
                 return
             brief = project_brief.read(uid, pid)
@@ -320,6 +322,35 @@ class ProjectSupervisor:
                 self._project_notify(pid)
             except Exception:  # noqa: BLE001 - the loop retries
                 log.exception("project review notice failed")
+
+    def _note_specialist_failures(self, pid: int, chat_id: int,
+                                  failures: list[dict]) -> None:
+        """Tell the project transcript that a draft was skipped.
+
+        The turn still runs with no draft for that task. A repeated
+        failure for the same task revision is not re-announced, so a
+        persistent provider problem leaves one visible note instead of
+        an error on every supervision check.
+        """
+        fresh = []
+        with self._project_lock:
+            warned = getattr(self, "_specialist_warned", None)
+            if warned is None:
+                warned = set()
+                self._specialist_warned = warned
+            for failure in failures:
+                key = (pid, failure["task"], failure.get("version"), failure["error"])
+                if key not in warned:
+                    warned.add(key)
+                    fresh.append(failure)
+        if not fresh:
+            return
+        text = "; ".join(
+            f"{f['task']}: {f['error'][:160]}" for f in fresh[:5]
+        )[:500]
+        self.emit(chat_id, "error",
+                  {"text": f"Specialist draft unavailable ({text}); "
+                           "continuing without it."})
 
     def _requeue_preempted(self, row: dict) -> None:
         """gh #99: a preempted turn goes back to the front of the queue.

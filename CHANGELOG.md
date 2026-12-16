@@ -255,7 +255,9 @@ fix bumps the patch.
   Rejected stale writes and malformed batches leave evidence unchanged.
   Dependent tasks wait for revised inputs to be accepted again. Minor.
 - **Project specialists (#126).** Assign independent text drafts to roles
-  with separate context and pass accepted handoffs to a verifier. Minor.
+  with separate context and pass accepted handoffs to a verifier. Requests
+  fit the model context window; a failed draft is skipped with a note while
+  other roles continue. Minor.
 - **Work cycle editing.** Managers can add tasks, split unstarted work,
   change dependencies and retire unused tasks with a recorded reason. Minor.
 - **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
