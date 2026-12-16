@@ -1,0 +1,22 @@
+# Static analysis and documentation gates on the merged branch
+# HEAD 6bb5d34 (merge of origin/main 983eb9b)
+
+$ /tmp/venv/bin/ruff check --select E9,F --output-format concise server agentcore sandboxctl scripts tests docs/spikes/html
+All checks passed!
+rc=0
+
+$ /tmp/venv/bin/python -m compileall -q server agentcore sandboxctl scripts tests
+rc=0 (silent)
+
+$ /tmp/venv/bin/python scripts/check_docs.py
+PASS docs/links: relative links and #anchors in docs resolve
+PASS docs/paths: repository paths named in docs exist
+PASS docs/canonical: every file the built-in docs skill serves exists
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+rc=0
+
+$ grep -rn "^<<<<<<<\|^>>>>>>>" (tracked files)
+rc=0 (no output = no markers)

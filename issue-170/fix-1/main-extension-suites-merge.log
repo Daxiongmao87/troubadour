@@ -1,0 +1,12 @@
+=== test_extension_runtime (main's container-tool suites, run on the merged tree) ===
+PASS cannot resume a still-running worker
+PASS late completion remains suspended
+PASS explicit recovery after the worker exits
+=== test_extension_grants (main's container-tool suites, run on the merged tree) ===
+PASS sign-in, origin, shape, foreign digest and private inventory
+PASS grant survives restart and rejects stale requests
+PASS version replacement and suspension
+=== test_extension_live (main's container-tool suites, run on the merged tree) ===
+PASS hot activation, dispatch and mid-inference revoke with paired results
+PASS approved package produced one saved card with server-bound provenance
+PASS extension card replay keeps provenance and untrusted framing

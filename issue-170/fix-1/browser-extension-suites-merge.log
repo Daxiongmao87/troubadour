@@ -1,0 +1,6 @@
+$ /tmp/venv/bin/python tests/run_all.py --browser /tmp/pw-out test_extension   # after playwright 1.65.3 + chromium-headless-shell 159 were installed in the container
+base server on 21000 logs in /tmp/pw-out2
+test_extension_grants.py                   rc=0 pass=3 fail=0 skip=0 7s
+test_extension_management.py               rc=0 pass=2 fail=0 skip=0 21s
+test_extension_safe_ui.py                  rc=0 pass=7 fail=0 skip=0 26s
+DONE suites=3 pass=12 fail=0 skip=0 nonzero_rc=0

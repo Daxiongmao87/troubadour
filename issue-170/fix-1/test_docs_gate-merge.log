@@ -1,0 +1,105 @@
+PASS clean fixture passes every check (code spans, fences, URLs, globs, line anchors, duplicate headings, CHANGELOG history all ignored) {}
+PASS links: a link to a missing file fails {'links': ['docs/guide.md:5: link to a missing file: ../nope.md']}
+PASS links: a #fragment with no matching heading fails {'links': ['README.md:7: no heading for #first-steps in docs/guide.md#first-steps']}
+PASS links: punctuation and code marks drop out of a heading's anchor {}
+PASS links: percent-escapes in a path and a fragment are decoded first {}
+PASS links: an <a id> anchor answers a fragment {}
+PASS links: an <a id> keeps its case; a heading anchor matches any case {}
+PASS links: a double-backtick code span is code; a heading indented 1-3 spaces is a heading {}
+PASS links: \[ is literal text and a backslash-escaped destination is decoded {'links': ['README.md:3: link to a missing file: gone.md']}
+PASS links: a code span wrapped over two lines is code; a list item starts a new paragraph {'links': ['README.md:4: link to a missing file: gone.md', 'README.md:6: link to a missing file: gone2.md']}
+PASS links: a destination or link text on the next line of the paragraph is checked {'links': ['README.md:3: link to a missing file: docs/nope.md', 'README.md:5: link to a missing file: docs/gone.md']}
+PASS comments: a <!-- shown in indented code opens no comment {'links': ['README.md:7: link to a missing file: missing.md']}
+PASS links: character references in a destination are decoded first {}
+PASS links: a link title is tooltip text, not a link {'links': ['README.md:3: link to a missing file: nope.md']}
+PASS links: a link wrapping a badge image checks both the link and the image {'links': ['README.md:3: link to a missing file: missing.md', 'README.md:3: link to a missing file: docs/gone.svg']}
+PASS links: a character reference in a heading is decoded before the anchor is made {}
+PASS links: an <angle-bracketed> reference destination may hold spaces {'links': ['README.md:6: link to a missing file: docs/gone file.md']}
+PASS html blocks: Markdown inside <pre> or a <div> block is not a link; prose after is, and an <a id> inside still anchors {'links': ['README.md:13: link to a missing file: nope.md']}
+PASS links: a repeated heading's anchor skips one an earlier heading already took {}
+PASS links: a reference definition whose destination wraps to the next line is checked {'links': ['README.md:5: link to a missing file: missing.md']}
+PASS html blocks: an unclosed <!-- inside <pre> does not hide links after the block {'links': ['README.md:7: link to a missing file: missing.md']}
+PASS links: a heading's link with parentheses in its destination slugs as its label {}
+PASS fences: an unclosed fence ends with its blockquote or list item {'links': ['README.md:6: link to a missing file: missing.md', 'README.md:11: link to a missing file: gone.md']}
+PASS links: underscore emphasis in a heading is not in its anchor; an underscore inside a word is {}
+PASS links: a heading's reference link slugs as its text when the label is defined, and a link in a code span stays literal {'links': ['README.md:3: no heading for #latornope in docs/guide.md#latornope']}
+PASS links: a reference definition's title is text, not a link {}
+PASS links: an autolink in a heading keeps its text in the anchor {}
+PASS links: an escaped backtick does not open a code span {}
+PASS links: an <a> id after another attribute anchors; data-id does not {'links': ['README.md:3: no heading for #not-one in docs/guide.md#not-one']}
+PASS links: a reference definition inside a blockquote is checked {'links': ['README.md:5: link to a missing file: missing.md']}
+PASS links: a character reference inside a heading's code span stays literal {}
+PASS indented code: four spaces past a list item's content is code; the item's own continuation is prose {'links': ['README.md:7: link to a missing file: gone.md']}
+PASS indented code: indentation inside a blockquote counts after the > {'links': ['README.md:7: link to a missing file: gone.md']}
+PASS indented code: a quoted list item's continuation is prose {'links': ['README.md:5: link to a missing file: gone.md']}
+PASS links: an inline HTML tag's attribute is not a link; prose beside it is checked {'links': ['README.md:3: link to a missing file: gone.md']}
+PASS links: <...> right after ]( is a destination, not a tag {'links': ['README.md:3: link to a missing file: span']}
+PASS html blocks: an HTML block inside a blockquote is read inside the quote {'links': ['README.md:10: link to a missing file: gone.md']}
+PASS links: an <a id> shown in a code span is no anchor; in an HTML block it is {'links': ['README.md:5: no heading for #not-real in #not-real']}
+PASS comments: a <!-- inside a code span that wraps a line is text {'links': ['README.md:6: link to a missing file: missing.md']}
+PASS html blocks: an HTML block inside a list item is read inside the item {'links': ['README.md:7: link to a missing file: gone.md']}
+PASS links: a reference definition cannot interrupt a paragraph {'links': ['README.md:6: link to a missing file: gone.md']}
+PASS links: a Setext heading inside a blockquote anchors; a lazy underline does not {'links': ['README.md:3: no heading for #lazy in docs/guide.md#lazy']}
+PASS links: a Setext heading in a list item anchors; definitions above one are not its text {'links': ['README.md:3: no heading for #not-one in docs/guide.md#not-one']}
+PASS links: a code span's padding spaces in a heading are not in its anchor {}
+PASS indented code: follows a heading or thematic break directly; not a paragraph {'links': ['README.md:8: link to a missing file: gone.md']}
+PASS links: a reference definition right after a heading or break is checked {'links': ['README.md:2: link to a missing file: missing.md', 'README.md:6: link to a missing file: gone.md', 'README.md:9: link to a missing file: lost.md']}
+PASS links: an escaped angle bracket in a heading is text, not a tag {}
+PASS fences: an unquoted fence after an unclosed quoted one opens a new block {'links': ['README.md:9: link to a missing file: gone.md']}
+PASS html blocks: a lone tag on its line starts a block, but not inside a paragraph {'links': ['README.md:9: link to a missing file: gone.md']}
+PASS links: a heading inside a blockquote or list item answers a fragment {}
+PASS comments: an HTML comment is not prose; a <!-- in a code span opens none {'links': ['README.md:7: link to a missing file: missing.md']}
+PASS comments: two comments on a line, one running on, leave only the text between {'links': ['README.md:4: link to a missing file: missing.md']}
+PASS links: a /root-relative link resolves from the repository root {}
+PASS links: a /root-relative link to a missing file fails {'links': ['README.md:3: link to a missing file: /docs/nope.md']}
+PASS links: -1 suffix only exists for a repeated heading {'links': ['README.md:5: no heading for #setup-1 in #setup-1']}
+PASS links: a Setext heading (text over === or ---) answers a fragment {}
+PASS links: a Setext heading's anchor is its whole paragraph {}
+PASS links: --- under a list item or a fence is a rule, not a heading {'links': ['README.md:7: no heading for #first-steps in docs/guide.md#first-steps']}
+PASS links: a reference definition to a missing file fails {'links': ['README.md:5: link to a missing file: ../nope.md']}
+PASS links: a reference definition's #fragment is checked too {'links': ['README.md:5: no heading for #later in docs/guide.md#later']}
+PASS links: a valid reference definition and a footnote pass {}
+PASS links: parentheses in a destination, <...> destinations and a link in parentheses all resolve {}
+PASS links: a missing file with parentheses is named whole {'links': ['README.md:3: link to a missing file: docs/gone(v2).md']}
+PASS fences: a ```` block holding a ``` block, and ~~~ closed by ~~~~, stay code {}
+PASS fences: a marker with text after it does not close; prose after the close is checked {'links': ['README.md:7: link to a missing file: missing.md']}
+PASS indented code: a 4-space or tab block after a blank line is code {}
+PASS fences: a fence inside a blockquote or list item is code, and prose after it is checked {'links': ['README.md:17: link to a missing file: missing3.md']}
+PASS indented code: an indent inside a list is the list item and is checked {'links': ['README.md:5: link to a missing file: missing.md']}
+PASS links: a query is not part of the path, and //host is another site {}
+PASS links: the fragment after a query is still checked {'links': ['README.md:3: no heading for #later in docs/guide.md?plain=1#later']}
+PASS paths: a backticked repo path that does not exist fails {'paths': ['docs/guide.md:5: names a path that does not exist: server/gone.py']}
+PASS paths: a path with a :symbol or #anchor suffix is checked by its path {}
+PASS paths: a path under a directory the repo does not track is not checked {}
+PASS paths: CHANGELOG.md may name files that are gone (it is history) {}
+PASS paths: versioned release notes may name files that are gone {}
+PASS paths: non-release docs in the archive directory are still checked {'paths': ['docs/changelog/guide.md:3: names a path that does not exist: server/gone.py']}
+PASS canonical: a CANONICAL_FILES entry that does not exist fails {'links': ['README.md:7: link to a missing file: docs/guide.md#first-steps', 'README.md:8: link to a missing file: docs/guide.md#L1-L2'], 'canonical': ['agentcore/builtin_docs.py: CANONICAL_FILES list
+PASS canonical: a docs module with no CANONICAL_FILES is an error, not a pass 
+PASS config: a setting the runtime reads but .env.example omits fails {'config': ['.env.example: TROUBADOUR_NEW_KNOB is read by the runtime but not documented']}
+PASS config: a setting .env.example names but nothing reads fails {'config': ['.env.example: TROUBADOUR_GONE is documented but nothing in server, agentcore, sandboxctl reads it']}
+PASS config: a name in a comment, docstring, message or f-string is not a read {}
+PASS config: a read left only in a comment leaves the documented setting stale {'config': ['.env.example: TROUBADOUR_SEARCH_URL is documented but nothing in server, agentcore, sandboxctl reads it']}
+PASS config: a shown value that differs from the source default fails {'config': [".env.example:2: TROUBADOUR_PORT=80 differs from its default '8123' in server/config.py"]}
+PASS config: a default left in a comment or docstring does not hide a wrong value {'config': [".env.example:2: TROUBADOUR_PORT=80 differs from its default '8123' in server/config.py"]}
+PASS config: a commented-out value is still held to a non-empty default {'config': [".env.example:2: TROUBADOUR_PORT=80 differs from its default '8123' in server/config.py"]}
+PASS config: an example value for an empty default must be commented out {'config': ['.env.example:3: TROUBADOUR_SEARCH_URL=http://127.0.0.1:8888 is set, but its default is empty; show an example commented out']}
+PASS config: 'export TROUBADOUR_PORT=80' is read as the loader reads it and differs from the default {'config': [".env.example:2: TROUBADOUR_PORT=80 differs from its default '8123' in server/config.py"]}
+PASS config: 'TROUBADOUR_PORT = 80' is read as the loader reads it and differs from the default {'config': [".env.example:2: TROUBADOUR_PORT=80 differs from its default '8123' in server/config.py"]}
+PASS config: "export TROUBADOUR_PORT = '80'" is read as the loader reads it and differs from the default {'config': [".env.example:2: TROUBADOUR_PORT=80 differs from its default '8123' in server/config.py"]}
+PASS config: 'TROUBADOUR_PORT="8123"' is the default once quotes and export are read {}
+PASS config: "export TROUBADOUR_PORT = '8123'" is the default once quotes and export are read {}
+PASS config: a name inside an f-string message is not a setting the runtime reads {}
+PASS config: a setting given two different defaults is not value-checked {}
+PASS limits: a limit-like setting with no ledger row fails {'limits': ['docs/generation-caps.md: TROUBADOUR_NEW_MAX_ITEMS reads as a limit but has no row in the limit ledger (give its kind and the evidence that requires it)']}
+PASS limits: a ledger row clears it {}
+PASS limits: a setting that does not read as a limit needs no row {}
+PASS journeys: a duplicate edge id fails {'journeys': ['docs/journeys/J01-flow.json: duplicate edge J01-E01']}
+PASS journeys: an edge to an unknown vertex fails {'journeys': ["docs/journeys/J01-flow.json: J01-E02 to unknown vertex 'V9'"]}
+PASS journeys: an edge with no oracle fails {'journeys': ['docs/journeys/J01-flow.json: J01-E01 has no oracle']}
+PASS journeys: an edge with no id fails (the journey tooling indexes it) {'journeys': ['docs/journeys/J01-flow.json: edge #2 has no id']}
+PASS journeys: an edge that is not an object fails instead of crashing {'journeys': ['docs/journeys/J01-flow.json: edge #3 is not an object']}
+PASS journeys: a file that is not JSON fails instead of crashing {'journeys': ['docs/journeys/J01-flow.json: not a journey graph (JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1))']}
+PASS main: exits 1 and prints a FAIL line naming the check env.example matches the settings the runtime reads | PASS docs/limits: every limit-like setting has a ledger row with its evidence | PASS docs/journeys: journey maps are well-formed graphs | TOTAL 6 F
+PASS this repository passes its own documentation gate  docs/links: relative links and #anchors in docs resolve | PASS docs/paths: repository paths named in docs exist | PASS docs/canonical: every file the built-in docs skill serves exists | PASS docs/con
+TOTAL 104 FAIL 0

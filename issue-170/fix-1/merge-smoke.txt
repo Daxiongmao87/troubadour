@@ -1,0 +1,10 @@
+server booted on the merged tree; /healthz -> {"ok":true,"store":"ok"}
+GET / -> 200
+GET /api/extensions/packages -> 401 (#171/#173 session routes: a signed-in account is required)
+GET /api/extensions/safe -> 401 (#171/#173 session routes: a signed-in account is required)
+POST /api/extensions/run -> 405 (no route runs a package: the only routes under /api/extensions are /safe, /packages and /grant)
+staged: demo.merge 1.0.0 granted = [] | store rows = ['60228975bae6']
+operator maxima path (#171): inspect_package(bytes, caps) -> 60228975bae6 == digest 60228975bae6
+an operator maximum below the declaration still refuses: Requested cpu_millis exceeds the operator maximum
+worker ok = True | result = {'echo': {'text': 'hello'}} | error = None | enforced = {"cpu_seconds": 1, "memory_bytes": 134217728, "namespace": "network", "network": "seccomp", "processes": 2, "wall_clock": "parent", "cpu_accounting": "parent-tree", "process_accounting": "parent-tree"}
+a second package: ok = True | its own log = socket refused: [Errno 1] Operation not permitted / ptrace returned: -1
