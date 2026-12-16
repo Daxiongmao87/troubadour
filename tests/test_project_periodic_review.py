@@ -95,8 +95,8 @@ def main():
         assert reopened.events_after(manager) == [verdict]
         print("PASS periodic review is private, concurrent, redacted and restart-safe")
 
-        # Oversized newest evidence must not hide older evidence; the cursor
-        # stays before the omission so the next review re-presents it.
+        # An unfittable newest event must not hide older evidence or stall
+        # the review cursor.
         store.settings_put(uid, {"base_url": "http://example.test/v1",
                                  "api_key": "test-secret-configured-key", "model": "stub",
                                  "context_window": 16384, "vision": "off"})
@@ -124,8 +124,10 @@ def main():
                 assert not thread.is_alive()
         finally:
             client.chat = original
-        assert calls2 and "older-marker" in json.dumps(calls2[0])
-        assert calls2[0]["evidence"]["omitted_count"] >= 1
+        # Both projects can be due, and their review threads finish in either order.
+        evidence_prompt, = [prompt for prompt in calls2 if prompt["project"] == pid2]
+        assert "older-marker" in json.dumps(evidence_prompt)
+        assert evidence_prompt["evidence"]["omitted_count"] >= 1
         state2 = Store(path, migrate_only=True).project_supervision_state(uid, pid2)
         assert state2["reviewed_after_seq"] == target2["pending_after_seq"], state2
         print("PASS oversized newest evidence keeps older evidence and counts an unfittable event as seen")
