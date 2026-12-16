@@ -481,6 +481,8 @@ fix bumps the patch.
   Dependent tasks wait for revised inputs to be accepted again. Minor.
 - **Project assignment changes (#127).** Reassign an unstarted task and
   see its owner, artifact and plan changes in the work cycle. Minor.
+- **Worker comparison (#128).** Measure general and specialist text drafts
+  with one application slot and check overlap separately with two. Research only. No version bump.
 - **Work cycle editing.** Managers can add tasks, split unstarted work,
   change dependencies and retire unused tasks with a recorded reason. Minor.
 - **Project specialists (#126).** Assign independent text drafts to roles with separate context and pass accepted handoffs to a verifier. Requests fit the model context window; a failed draft is skipped with a note while other roles continue. Minor.
