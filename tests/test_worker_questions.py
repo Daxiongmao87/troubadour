@@ -100,7 +100,9 @@ def main():
             check(len(replies) == 1, "stale reviewer does not repeat an answer")
             check(not store.project_due(time.time() + 1), "earlier reply cannot release a later wait")
             reviewer.tick(stop)
-            reviewer.thread.join()
+            for thread in list(reviewer.threads.values()):
+                thread.join(5)
+                assert not thread.is_alive()
             check(len(set(replies)) == 2, "two independent responses")
             check(all(marker not in request and "[REDACTED]" in request for request in manager_inputs),
                   "both manager calls received redacted questions")
