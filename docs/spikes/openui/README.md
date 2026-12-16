@@ -138,7 +138,8 @@ reply drops local input. Repeating the same final snapshot preserves it.
 Use the Python test environment with Chromium installed. After npm ci as
 above, run `python3 preview_test.py` from this directory. Supply an optional
 output directory to keep the screenshots. The browser fixture intercepts
-all requests and uses local modules only.
+all requests and uses local modules only. GitHub CI does not run this test;
+the OpenUI workflow runs only the npm suite.
 
 The test checks every prefix of a mixed reply for premature source display.
 It types before the card closes, checks focus, disables incomplete actions,
