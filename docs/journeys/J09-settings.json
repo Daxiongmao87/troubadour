@@ -238,8 +238,8 @@
    "id": "J09-E18",
    "from": "J09-V01",
    "to": "J09-V01",
-   "trigger": "open a paired device in Settings, read the release notes and update an idle device",
-   "expected_before_capture": "show installed and available versions, progress and verified reconnect. Failed updates offer retry. Offline and incompatible nodes have distinct messages and no install action",
+   "trigger": "read the automatic update disclosure, open a paired device in Settings, read the release notes and update an idle device",
+   "expected_before_capture": "disclose the idle update default and show the per-device choice, queued check, installed and available versions, progress and verified reconnect. Failed updates offer retry. Offline and incompatible nodes have distinct messages and no install action",
    "oracle": [
     "structural",
     "pixel"

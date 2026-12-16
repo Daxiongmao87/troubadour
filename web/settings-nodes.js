@@ -86,7 +86,10 @@ function nodesSettingsGroup() {
   pairBtn.type = 'button';
   const pairMsg = el('div', 'field__hint', '');
   pairRow.append(codeInp, nameInp, pairBtn);
-  pairCard.append(pairRow, pairMsg);
+  pairCard.append(el('p', 'field__hint',
+    'When you pair a device with signed updates, it installs verified releases automatically when idle. '
+    + 'You can turn this off on the device card. Pairing again keeps your previous choice.'),
+  pairRow, pairMsg);
 
   /* 3. Connected & enrolled nodes list */
   const listWrap = el('div', 'node-list');
@@ -95,6 +98,7 @@ function nodesSettingsGroup() {
   /* Bumped on every full list rebuild so an in-flight presence refresh can
      tell its data is stale and drop it instead of patching a rebuilt list. */
   let listSeq = 0;
+  listWrap.addEventListener('releasecommitted', () => { listSeq += 1; });
 
   const loadNodes = async () => {
     listSeq += 1;
@@ -400,7 +404,11 @@ function nodeReleasePanel(node) {
   install.dataset.nodeAction = 'update';
   const error = el('div', 'field__hint');
   error.setAttribute('role', 'alert');
-  panel.append(status, notes, progress, install, error);
+  const auto = el('input');
+  auto.type = 'checkbox';
+  const label = el('label', 'field__hint');
+  label.append(auto, ' Automatically update when idle');
+  panel.append(status, notes, progress, install, label, error);
   let current = node;
   let sending = false;
   panel.paint = (n) => {
@@ -418,7 +426,12 @@ function nodeReleasePanel(node) {
     const running = job?.phase === 'installing';
     const eligible = n?.online && offer?.state === 'available' && n.status === 'online' && !running;
     const msg = [];
+    auto.checked = !!n?.update_policy?.automatic;
+    auto.disabled = !n || running;
     if (!n) msg.push('Update status unavailable.');
+    else if (n.update_policy?.queued) msg.push(n.online
+      ? 'Queued. Waiting for the node to be idle.'
+      : 'Offline. Update check queued for reconnect.');
     else if (running) msg.push(`Updating to ${job.version}. Waiting for the node to reconnect.`);
     else {
       if (job?.phase === 'failed') msg.push(`Update to ${job.version} failed. Check the node and retry.`);
@@ -441,19 +454,43 @@ function nodeReleasePanel(node) {
     install.hidden = !eligible;
     install.textContent = job?.phase === 'failed' ? 'Retry update' : 'Update';
   };
+  auto.onchange = async () => {
+    sending = true;
+    install.disabled = true;
+    auto.disabled = true;
+    error.textContent = '';
+    try {
+      const next = await api(`/api/nodes/${node.id}/update-policy`, {
+        method: 'PATCH', body: { automatic: auto.checked },
+      });
+      panel.dispatchEvent(new Event('releasecommitted', { bubbles: true }));
+      sending = false;
+      panel.paint(next);
+    } catch (e) {
+      auto.checked = !auto.checked;
+      auto.disabled = false;
+      error.textContent = String(e.message || e);
+    } finally {
+      sending = false;
+      install.disabled = false;
+    }
+  };
   install.onclick = async () => {
     if (sending || !current || install.hidden) return;
     sending = true;
     install.disabled = true;
+    auto.disabled = true;
     error.textContent = '';
     try {
       const next = await api(`/api/nodes/${node.id}/release`, {
         method: 'POST', body: { target: current.release.target },
       });
+      panel.dispatchEvent(new Event('releasecommitted', { bubbles: true }));
       sending = false;
       panel.paint(next);
     } catch (e) {
       error.textContent = String(e.message || e);
+      auto.disabled = false;
     } finally {
       install.disabled = false;
       sending = false;

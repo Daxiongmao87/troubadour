@@ -236,6 +236,10 @@ class NodesMixin:
                      row["capabilities"], json.dumps(DEFAULT_NODE_PERMISSIONS),
                      tok_hash, tok_exp, now, now))
                 node_id = int(cur.lastrowid)
+            if json.loads(row["capabilities"]).get("signed_updates") is True:
+                self._conn.execute(
+                    "INSERT INTO node_update_policy(node_id,automatic) VALUES (?,1) "
+                    "ON CONFLICT(node_id) DO NOTHING", (node_id,))
 
             self._conn.execute(
                 "UPDATE node_enrollments SET consumed_at = ? WHERE id = ?",
@@ -273,6 +277,24 @@ class NodesMixin:
             (user_id,)).fetchall()
         return [_format_node_row(r) for r in rows]
 
+    def node_policy(self, node_id):
+        row = self._conn.execute("SELECT * FROM node_update_policy WHERE node_id=?", (node_id,)).fetchone()
+        return {"automatic": bool(row and row["automatic"]), "queued": bool(row and row["queued"])}
+
+    @_rolls_back
+    def node_set_policy(self, user_id, node_id, automatic, queued=False):
+        if type(automatic) is not bool or type(queued) is not bool:
+            raise StoreError("Expected boolean update settings")
+        with self._lock:
+            changed = self._conn.execute(
+                "INSERT INTO node_update_policy(node_id,automatic,queued) "
+                "SELECT id,?,? FROM nodes WHERE id=? AND user_id=? AND revoked_at IS NULL "
+                "ON CONFLICT(node_id) DO UPDATE SET automatic=excluded.automatic,queued=excluded.queued",
+                (automatic, queued and automatic, node_id, user_id)).rowcount
+            if not changed:
+                raise StoreError("node not found")
+            self._conn.commit()
+
     def node_release_status(self, node_id: int) -> dict:
         row = self._conn.execute("SELECT * FROM node_updates WHERE node_id=?", (node_id,)).fetchone()
         return dict(row) if row else {}
@@ -287,6 +309,8 @@ class NodesMixin:
                 "ON CONFLICT(node_id) DO UPDATE SET target=excluded.target, "
                 "version=excluded.version, phase='installing' WHERE phase!='installing'",
                 (target, version, node_id, user_id, int(time.time()))).rowcount
+            if changed:
+                self._conn.execute("UPDATE node_update_policy SET queued=0 WHERE node_id=?", (node_id,))
             self._conn.commit()
             return bool(changed)
 
@@ -384,6 +408,9 @@ class NodesMixin:
             raise StoreError("node not found")
         now = int(time.time())
         with self._lock:
+            self._conn.execute(
+                "DELETE FROM node_update_policy WHERE node_id=? AND EXISTS "
+                "(SELECT 1 FROM nodes WHERE id=? AND user_id=?)", (node_id, node_id, user_id))
             self._conn.execute(
                 "DELETE FROM node_updates WHERE node_id=? AND EXISTS "
                 "(SELECT 1 FROM nodes WHERE id=? AND user_id=?)", (node_id, node_id, user_id))

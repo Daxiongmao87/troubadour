@@ -88,7 +88,8 @@ def run(tmp):
         platform = os_name + '-' + arch
         uid = store.create_user("test@example.org", os.urandom(16).hex())
         ks = NodeKeystore()
-        enrollment = store.node_enroll_start(ks.device_id(), 'test', os_name, arch, '1.0.0')
+        enrollment = store.node_enroll_start(ks.device_id(), 'test', os_name, arch, '1.0.0',
+                                             capabilities={'signed_updates': True})
         store.node_enroll_approve(uid, enrollment['user_code'])
         approved = store.node_enroll_poll(enrollment['enroll_id'], ks.device_id())
         ks.save_token(url, approved['device_token'], approved['node_id'])
@@ -162,6 +163,14 @@ def run(tmp):
         def install(digest, cookie=owner):
             return requests.post(f'{url}/api/nodes/{node_id}/release', cookies={'tb_session': cookie},
                                  verify=str(cert), json={'target': digest})
+        def policy(automatic, cookie=owner):
+            return requests.patch(f'{url}/api/nodes/{node_id}/update-policy',
+                                  cookies={'tb_session': cookie}, verify=str(cert),
+                                  json={'automatic': automatic})
+        assert store.node_policy(node_id)['automatic']
+        assert policy(False, other).status_code == 404
+        assert policy('false').status_code == 400
+        assert policy(False).json()['update_policy'] == {'automatic': False, 'queued': False}
         assert install(target).status_code == 409
         assert install(target, other).status_code == 404
         def status():
@@ -237,6 +246,47 @@ def run(tmp):
         print('PASS original launcher reports new version and refuses live updates')
         import shutil
         shutil.rmtree(published)
+        with patch.object(node_packages, '_readme_bytes', return_value=b'new automatic payload'):
+            archive.write_bytes(package('1.1.2')[0])
+        sign(archive, key, 'automatic', published)
+        # An automatic offer cannot preempt a reservation. A fresh offer
+        # after release must be rechecked, including withdrawal by the signer.
+        from server.node_broker import NodeBroker
+        broker = NodeBroker(store)
+        ws = object()
+        broker.register(node_id, uid, ws)
+        broker.reserve_node(uid, node_id, 'busy')
+        broker.set_automatic(uid, node_id, True)
+        candidate = updates.inspect_offer(ks, json.loads((installed / 'instance.json').read_bytes()))
+        assert candidate['state'] == 'available'
+        broker.release_offer(node_id, ws, candidate)
+        assert store.node_policy(node_id)['queued']
+        assert store.node_release_status(node_id)['phase'] == 'installed'
+        broker.release_node(node_id, 'busy')
+        broker.release_offer(node_id, ws, {'state': 'unpublished'})
+        assert not store.node_policy(node_id)['queued']
+        broker.unregister(node_id, ws)
+        assert policy(False).status_code == 200
+        print('PASS busy reservation defers and a withdrawn offer clears the queue')
+        assert policy(True).json()['update_policy'] == {'automatic': True, 'queued': True}
+        # The installing node disconnects while it changes versions. During
+        # that gap preserve progress instead of showing a second queued check.
+        with patch.object(store, 'node_release_status', return_value={'phase': 'installing'}):
+            assert not status()['update_policy']['queued']
+        child = subprocess.Popen([*command, '--no-browser'], cwd=ROOT / 'nodes')
+        try:
+            wait_for(lambda: status()['version'] == '1.1.2'
+                     and status()['update'].get('phase') == 'installed')
+            assert not store.node_policy(node_id)['queued']
+            installed = updates.active(root)
+            assert installed.name == json.loads(info.read_bytes())['sha256']
+        finally:
+            child.terminate()
+            child.wait(timeout=SimpleWSClient('wss://localhost').timeout)
+        wait_for(lambda: not node_broker.is_online(node_id))
+        assert policy(False).status_code == 200
+        print('PASS disclosed default, owner setting, offline queue, automatic signed reconnect')
+        shutil.rmtree(published)
         broken = tmp / 'broken'
         shutil.copytree(node_packages.NODES_SRC_DIR, broken, ignore=shutil.ignore_patterns('__pycache__'))
         (broken / '__main__.py').write_text('raise SystemExit(42)\n', encoding='utf-8')
@@ -250,7 +300,10 @@ def run(tmp):
         else:
             raise AssertionError('broken entry point was accepted')
         assert updates.active(root) == installed
+        assert policy(True).json()['update_policy']['queued']
         store.node_revoke(uid, approved['node_id'])
+        assert store.node_policy(node_id) == {'automatic': False, 'queued': False}
+        assert policy(True).status_code == 404
         rejects(update)
         assert updates.active(root) == installed
         print('PASS failed restart and revocation preserve healthy version')

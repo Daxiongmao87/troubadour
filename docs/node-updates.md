@@ -11,8 +11,7 @@ Ed25519 support. Normal node operation still needs no pip packages.
 Keep the original launcher and installation. Older installations without
 a pinned key, HTTP servers and binary-only distributions still require
 manual replacement. This procedure was exercised on Linux x86-64.
-Service recovery, native signing on other systems and automatic scheduling
-are separate work.
+Service recovery and native signing on other systems are separate work.
 
 ## Establish trust before enrollment
 
@@ -95,6 +94,21 @@ records a failure. Check the operator's release and the local service before
 retrying. If the node never reconnects, check it locally. The server keeps
 the pending record until a reconnect or revocation. The audit log records
 the request and reconnect outcome.
+
+## Automatic updates
+
+Settings discloses the default before pairing. Newly enrolled Python nodes
+with signed updates enabled install verified releases when idle. A device paired again with signed update
+support for the first time gets the disclosed default. Pairing again keeps
+any explicit preference. Devices that do not pair again stay unchanged. Open the device in **Settings → Nodes**
+and clear **Automatically update when idle** to require manual approval.
+
+An offline device shows a queued check. On reconnect the device checks the
+currently published release. A busy device checks again on its normal
+heartbeat after work finishes. A withdrawn offer clears the queue. Turning
+off automatic updates cancels a queued check. Revoking the device also
+removes its policy. Neither action can undo an installation already sent
+to the device. A failed digest requires a manual retry or a new release.
 
 ## Apply and recover
 

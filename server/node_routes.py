@@ -134,6 +134,20 @@ def nodes_list(request: Request):
     return {"nodes": [node_broker.node_status(r) for r in rows]}
 
 
+@router.patch("/api/nodes/{node_id}/update-policy")
+def update_policy(node_id: int, body: dict, request: Request):
+    uid = user_from_request(request)["id"]
+    enabled = body.get("automatic")
+    if type(enabled) is not bool:
+        return JSONResponse({"detail": "expected a boolean"}, status_code=400)
+    try:
+        node_broker.set_automatic(uid, node_id, enabled)
+    except StoreError:
+        return JSONResponse({"detail": "node not found"}, status_code=404)
+    store.node_audit_add(uid, node_id, "node.policy", "admin", True, f"automatic={enabled}")
+    return node_broker.node_status(store.node_get(uid, node_id))
+
+
 @router.post("/api/nodes/{node_id}/release")
 def install_node_release(node_id: int, body: dict, request: Request):
     uid = user_from_request(request)["id"]

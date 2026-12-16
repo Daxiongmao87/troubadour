@@ -607,11 +607,14 @@ def j09_e18(ctx):
     panel = pg.locator(".node-release")
     panel.locator("summary").click()
     offered = panel.inner_text()
+    assert "automatically when idle" in pg.locator(".settings-nodes").inner_text()
+    assert panel.get_by_role("checkbox").is_enabled()
     panel.locator("button").click()
     panel.locator("progress").wait_for()
     ctx.shot(pg)
     ok = all(word in offered for word in ("1.0.0", "1.1.0", "Improve reconnects."))
     for fields, label, retry in (
+        (dict(online=False, update_policy=dict(automatic=True, queued=True)), "queued", False),
         (dict(online=False, status="offline"), "Offline", False),
         (dict(release=dict(state="incompatible")), "incompatible", False),
         (dict(update=dict(phase="failed", version="1.1.0")), "failed", True),

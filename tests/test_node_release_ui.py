@@ -1,6 +1,6 @@
 """Update controls under the existing authenticated Settings page."""
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from journey_kit import Env
 
 
@@ -20,12 +20,32 @@ def exercise(browser, env, width, theme):
 
     ctx.route('**/api/nodes', lambda route: route.fulfill(json={'nodes': [node]}))
     ctx.route('**/api/nodes/42/release', install)
+    def policy(route):
+        assert route.request.method == 'PATCH'
+        prefs = route.request.post_data_json
+        assert type(prefs['automatic']) is bool
+        node['update_policy'] = prefs
+        route.fulfill(json=node)
+
+    ctx.route('**/api/nodes/42/update-policy', policy)
     page = ctx.new_page()
     page.goto(env.base + '/#settings')
     panel = page.locator('.node-release')
     button = panel.locator('button')
     button.wait_for()
     assert '1.0.0' in panel.inner_text() and '1.1.0' in panel.inner_text()
+    assert 'automatically when idle' in page.locator('.settings-nodes').inner_text()
+    toggle = panel.get_by_role('checkbox')
+    assert not toggle.is_checked()
+    with page.expect_response('**/api/nodes/42/update-policy'):
+        toggle.check()
+    expect(toggle).to_be_enabled()
+    expect(toggle).to_be_checked()
+    with page.expect_response('**/api/nodes/42/update-policy'):
+        toggle.uncheck()
+    expect(toggle).to_be_enabled()
+    expect(toggle).not_to_be_checked()
+    print('PASS', width, theme, 'enrollment disclosure and policy toggle')
     panel.locator('summary').click()
     assert 'Improve reconnects.' in panel.inner_text()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -36,6 +56,7 @@ def exercise(browser, env, width, theme):
     assert requests == [{'target': 'a' * 64}] and not button.is_visible()
     print('PASS', width, theme, 'installed and available, notes, owner request and progress')
     for fields, label, retry in [
+        (dict(online=False, update_policy=dict(automatic=True, queued=True)), 'queued', False),
         (dict(online=False), 'Offline', False),
         (dict(release={'state': 'incompatible'}), 'incompatible', False),
         (dict(update=dict(phase='failed', version='1.1.0')), 'failed', True),

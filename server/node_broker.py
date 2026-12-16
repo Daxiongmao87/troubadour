@@ -255,19 +255,52 @@ class NodeBroker:
                 return
             if not isinstance(offer, dict) or offer.get("state") not in _OFFER_STATES:
                 conn["offer"] = {"state": "incompatible"}
+                self._schedule_release(conn["user_id"], node_id, conn["offer"])
                 return
             state = offer["state"]
             if state != "available":
                 conn["offer"] = {"state": state}
+                self._schedule_release(conn["user_id"], node_id, conn["offer"])
                 return
             version, target, notes = offer.get("version"), offer.get("target"), offer.get("notes")
             if (not isinstance(version, str) or not _SEMVER_RE.fullmatch(version)
                     or not isinstance(target, str) or not _TARGET_RE.fullmatch(target)
                     or not isinstance(notes, str) or len(notes) > _OFFER_NOTES_MAX):
                 conn["offer"] = {"state": "incompatible"}
+                self._schedule_release(conn["user_id"], node_id, conn["offer"])
                 return
             conn["offer"] = {"state": state, "version": version,
                              "target": target, "notes": notes}
+            self._schedule_release(conn["user_id"], node_id, conn["offer"])
+
+    def set_automatic(self, user_id, node_id, enabled):
+        with self._lock:
+            conn = self._conns.get(node_id)
+            offer = conn.get("offer") if conn else None
+            self.store.node_set_policy(user_id, node_id, enabled, queued=not bool(offer))
+            if enabled and offer:
+                self._schedule_release(user_id, node_id, offer)
+
+    def _schedule_release(self, user_id, node_id, offer):
+        # Called under the same lock as reservations and manual requests.
+        policy = self.store.node_policy(node_id)
+        if not policy["automatic"]:
+            return
+        job = self.store.node_release_status(node_id)
+        if job.get("phase") == "installing":
+            return
+        if (offer.get("state") != "available" or not isinstance(offer.get("target"), str)
+                or job.get("target") == offer.get("target")):
+            if policy["queued"] and offer.get("state") != "unavailable":
+                self.store.node_set_policy(user_id, node_id, True)
+            return
+        try:
+            self.request_release(user_id, node_id, offer["target"])
+        except NodeError:
+            if not policy["queued"]:
+                self.store.node_set_policy(user_id, node_id, True, queued=True)
+            return
+        self.store.node_audit_add(user_id, node_id, "node.release", "admin", True, "automatic")
 
     def confirm_release_hello(self, node_id, ws, frame, user_id):
         """Finish an installing update only on a fresh connection's hello.
@@ -345,11 +378,18 @@ class NodeBroker:
             status = "paused"
         else:
             status = "online"
+        policy = self.store.node_policy(nid)
+        update = self.store.node_release_status(nid)
+        if update.get("phase") == "installing":
+            policy["queued"] = False
+        elif status == "offline" and policy["automatic"]:
+            policy["queued"] = True
         return {
             **node_row,
             "status": status,
             "release": conn.get("offer") if conn else None,
-            "update": self.store.node_release_status(nid),
+            "update": update,
+            "update_policy": policy,
             "online": conn is not None,
             "connected_at": int(conn["connected_at"]) if conn else None,
             "desktop_lease": desktop_holder,

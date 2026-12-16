@@ -250,7 +250,9 @@ least-privilege permissions, separate screen sharing from input control, and
 exclusive desktop leases, map approved preview click/text actions through the
 selected display's scale and signed origin and require a fresh verifying frame,
 offer an optional foreground Tk panel that shows screen requests and lets the
-local user pause or stop the node, and integrate with
+local user pause or stop the node, verify signed node releases before install
+with a per-node automatic policy that queues a check while busy or offline and
+installs when idle (`docs/node-updates.md`), and integrate with
 the managed sandbox under one explicit-target execution-environment surface
 (`env.list`, `node.exec`). Declarative chat cards
 (`web/cards.schema.json`, `agentcore/cards.py`, `web/cards.js`,
