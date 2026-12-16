@@ -2,7 +2,6 @@
    One of the classic scripts index.html loads in order; they share one
    global scope (no bundler, no modules). */
 'use strict';
-
 /* gh #45 + #52: one row of the attachment preview matrix.
    Non-svg images inline lazily, open a lightbox, and carry a
    download anchor (the lightbox too); audio/video get native

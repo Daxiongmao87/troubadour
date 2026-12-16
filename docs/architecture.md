@@ -25,6 +25,11 @@ per-invocation Docker worker is separate from the account desktop.
 SQLite holds the suspension flag and generation. The active set belongs
 to a single runtime in the server process.
 
+The session routes in `server/extension_routes.py` use the signed-in
+account. They expose status and suspension through `/api/extensions/safe`.
+Resumption requires the generation displayed to that user. The web service
+worker and Android API cache both bypass these requests.
+
 ## Modules
 
 | Path | Owns |

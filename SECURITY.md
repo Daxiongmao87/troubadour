@@ -201,3 +201,8 @@ pushes the tested Linux amd64 desktop image to GHCR, and publishes only after
 the downloaded manifest and registry digest verify against the gated commit.
 Pull request dry runs hold `contents: read` only and skip registry access and
 signing.
+
+The Safe Mode endpoints accept the current session's account only.
+A stale generation cannot resume after another pause. A successful pause
+rejects new dispatches. Check the active count before assuming every
+worker exited. Neither web nor Android should serve cached status.

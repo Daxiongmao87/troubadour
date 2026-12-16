@@ -320,6 +320,17 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
 .composer__send:disabled { opacity: 0.4; cursor: not-allowed; }
 .composer__send.composer__stop { background: var(--danger); }
 .composer__hint { font-size: var(--fs-xs); color: var(--muted-2); margin: var(--s1h) 0 0; text-align: center; }
+/* Core Safe Mode control stays reachable while a response streams. */
+.extension-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.composer__footer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; column-gap: var(--s3); }
+.composer__footer .composer__hint { margin: 0; }
+.extension-quick .extension-actions { justify-content: center; }
+@media (max-width: 600px) {
+  .composer__footer .composer__hint { display: none; }
+}
+.extension-status { color: var(--muted); font-size: var(--fs-sm); }
+.extension-status:empty { display: none; }
+.extension-actions button[hidden] { display: none; }
 
 /* gh #45: paperclip, pending chips, bubble attachment strip */
 .composer__clip { flex: 0 0 auto; width: 38px; height: 38px; display: flex;
@@ -395,6 +406,7 @@ details.b__attach__text summary a.b__attach__dlbtn { margin-left: var(--s2); }
   color: var(--text); font-size: var(--fs-md); }
 .setup-banner .icon { color: var(--primary); }
 .setup-banner span { flex: 1 1 240px; }
+
 
 .recording:not([hidden]) {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2);

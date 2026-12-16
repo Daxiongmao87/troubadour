@@ -1,10 +1,11 @@
 """One trusted extension dispatcher per server. No package imports or tool routes."""
 
-from dataclasses import dataclass
 import json
 import threading
+from dataclasses import dataclass
 
 from agentcore.extension_sdk import inspect_package
+
 from . import config
 
 
@@ -30,21 +31,35 @@ class Runtime:
         self._authorize = authorize
         self._lock = threading.RLock()
         self._active = {}
+        self._changing = set()
 
     def status(self, uid):
         with self._lock:
             safe, generation = self.store.extension_state(uid)
-            return dict(
-                safe=safe or config.EXTENSIONS_DISABLED,
-                generation=generation,
-                admin=config.EXTENSIONS_DISABLED,
-                active=len(self._active.get(uid, ())),
-            )
+            return {
+                "safe": safe or config.EXTENSIONS_DISABLED,
+                "generation": generation,
+                "admin": config.EXTENSIONS_DISABLED,
+                "active": len(self._active.get(uid, ())),
+            }
 
-    def set_safe(self, uid, enabled):
+    def set_safe(self, uid, enabled, *, expected=None):
+        with self._lock:
+            if uid in self._changing:
+                raise Suspended("Extension transition in progress. Check status again.")
+            self._changing.add(uid)
+        try:
+            return self._change(uid, enabled, expected)
+        finally:
+            with self._lock:
+                self._changing.discard(uid)
+
+    def _change(self, uid, enabled, expected):
         if type(enabled) is not bool:
             raise ValueError("Expected a boolean")
         with self._lock:
+            if expected is not None and self.status(uid)["generation"] != expected:
+                raise Suspended("Extension status changed. Check the current setting.")
             if not enabled and (config.EXTENSIONS_DISABLED or self._active.get(uid)):
                 raise Suspended(
                     "Cannot resume during suspension or administrative recovery"
@@ -57,7 +72,7 @@ class Runtime:
         for worker in active:
             try:
                 worker.cancel()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - still attempt to cancel every worker
                 failures.append(exc)
         if failures:
             raise Suspended("Worker cancellation unconfirmed") from failures[0]
