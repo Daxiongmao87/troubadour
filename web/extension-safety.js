@@ -7,6 +7,8 @@ function markExtensionHistory(group, event, node) {
   if (!p.call_id) return;
   if (event.type === 'tool_call') {
     if (!group.extensionCalls) group.extensionCalls = new Set();
+    // ext_ + lowercase unpadded base32 of the package SHA-256 (52 chars);
+    // the contract is in docs/extension-sdk.md (Account recovery).
     if (/^ext_[a-z2-7]{52}$/.test(p.name)) group.extensionCalls.add(p.call_id);
     else group.extensionCalls.delete(p.call_id);
   } else if (event.type === 'tool_result' && group.extensionCalls?.delete(p.call_id)) {

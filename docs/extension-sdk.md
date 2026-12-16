@@ -89,7 +89,9 @@ until the active count reaches zero. A changed generation rejects late
 responses and approvals. Resumption is explicit and does not replay a
 request. A server started with `TROUBADOUR_EXTENSIONS_DISABLED=1` refuses
 resumption. Removing this override requires a restart. Account suspension
-survives that restart.
+survives that restart. Extension-contributed tools are named `ext_` followed
+by the lowercase unpadded base32 of the package SHA-256 digest (52
+characters); the chat activity labels a matching saved tool result.
 
 ## Account recovery
 
