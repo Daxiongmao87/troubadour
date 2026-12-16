@@ -1,0 +1,30 @@
+round 3 static analysis and docs gates (head 6249632, Python 3.12, venv with requirements.txt + httpx, ruff 0.17.6)
+
+$ python3 -m ruff check --select E9,F server agentcore sandboxctl scripts tests
+All checks passed!
+exit=0
+
+$ python3 -m compileall -q server agentcore sandboxctl scripts tests
+exit=0
+
+$ python3 scripts/check_docs.py
+PASS docs/links: relative links and #anchors in docs resolve
+PASS docs/paths: repository paths named in docs exist
+PASS docs/canonical: every file the built-in docs skill serves exists
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+exit=0
+
+$ python3 tests/test_docs_gate.py | tail -1
+TOTAL 104 FAIL 0
+exit=0
+
+$ python3 tests/test_pr_evidence.py | tail -1
+PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+exit=0
+
+$ python3 tests/test_file_sizes.py | tail -1
+TOTAL 1 FAIL 0
+exit=0

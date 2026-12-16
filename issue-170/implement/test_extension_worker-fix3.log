@@ -1,0 +1,85 @@
+PASS only a verified local image ID is accepted, never a re-pointable tag
+PASS the output allowance must be a positive whole number
+PASS all four operator maxima are required and positive
+PASS a package above an operator maximum never reaches the daemon
+PASS a package exactly at the operator maxima is allowed
+PASS the container is created with --pull=never
+PASS the container is created with --read-only
+PASS the container is created with --network=none
+PASS the container is created with --cap-drop=ALL
+PASS the container is created with --security-opt=no-new-privileges
+PASS the container is created with --user=65534:65534
+PASS the container is created with --log-driver=none
+PASS the container is created with --workdir=/
+PASS the interpreter reads stdin in isolated mode and writes no bytecode
+PASS the container is not created with --mount
+PASS the container is not created with -v
+PASS the container is not created with --volume
+PASS the container is not created with --privileged
+PASS the container is not created with --env
+PASS the container is not created with -e
+PASS the container is not created with --env-file
+PASS the container is not created with --network=host
+PASS the container is not created with --network=bridge
+PASS the container is not created with --cap-add
+PASS the container is not created with --pid=host
+PASS the container is not created with --ipc=host
+PASS the container is not created with --uts=host
+PASS the container is not created with --device
+PASS the container is not created with --tmpfs
+PASS the container is not created with --security-opt=unconfined
+PASS the container is not created with --label
+PASS the container is not created with --dns
+PASS no host path is handed to the container
+PASS the CPU share the package declared is the container quota
+PASS memory and swap are both capped at the declared bytes
+PASS the process count is the declared one
+PASS the container is killed at the declared duration
+PASS each package draws its own lines rather than inheriting another's
+PASS the package source crosses the boundary over stdin and nowhere else
+PASS the call value reaches the entrypoint as a JSON argument
+PASS the rest of the package stays behind: only the entrypoint is handed over
+PASS the value is not passed as a command-line argument
+PASS host credentials stay out of the container
+PASS the recorded configuration is confirmed after create and before start
+PASS a bind mount is refused before the container starts
+PASS a volume taken from another container is refused before the container starts
+PASS a bind recorded on the host config is refused before the container starts
+PASS a writable root filesystem is refused before the container starts
+PASS a bridge network is refused before the container starts
+PASS the daemon default network is refused before the container starts
+PASS a privileged container is refused before the container starts
+PASS one added capability is refused before the container starts
+PASS capabilities left in place is refused before the container starts
+PASS no privilege-escalation block is refused before the container starts
+PASS the privileged user is refused before the container starts
+PASS worker output recorded on the host is refused before the container starts
+PASS no memory limit is refused before the container starts
+PASS a memory limit smaller than declared is refused before the container starts
+PASS unlimited swap is refused before the container starts
+PASS a memory limit that cannot kill is refused before the container starts
+PASS no process limit is refused before the container starts
+PASS a process limit larger than declared is refused before the container starts
+PASS no CPU quota is refused before the container starts
+PASS CPU weight instead of a quota is refused before the container starts
+PASS a CPU quota larger than declared is refused before the container starts
+PASS no duration limit is refused before the container starts
+PASS a duration limit longer than declared is refused before the container starts
+PASS an interpreter that writes bytecode is refused before the container starts
+PASS another image than the verified one is refused before the container starts
+PASS no inspect record at all is refused before the container starts
+PASS an unreadable inspect reply is refused before the container starts
+PASS an empty inspect reply is refused before the container starts
+PASS a malformed inspect reply is refused before the container starts
+PASS a CPU quota recorded as quota and period is accepted
+PASS privilege escalation blocked in its equality form is accepted
+PASS capabilities dropped case-insensitively is accepted
+PASS the declared memory and process bounds recorded again is accepted
+PASS a reply exactly filling the allowance is returned whole
+PASS a reply over the allowance is refused for its size, not truncated into garbage
+PASS a half-written reply is not reported as a tool result
+PASS a failed or timed-out container produces no tool result
+PASS cancellation removes the container
+PASS a cancelled worker never starts another container
+PASS an unenforced limit is reported as a tool failure naming the boundary
+PASS a refusal leaves the grant and the account usable

@@ -1,64 +1,121 @@
-"""End-to-end behaviour check for #170: does the worker run a package whose
-container the host bounded only partially? Uses the stand-in daemon from
-tests/test_extension_worker.py (importing it also runs that suite)."""
+"""Drive the real dispatcher and worker against a stand-in Docker daemon.
+
+Shows what a granted account tool sees on a healthy host, and what it sees when
+the daemon records reach the worker never asked for, or will not delete the
+container. Nothing here is a unit test: it prints the argv the worker hands the
+daemon and the exact tool result the model receives.
+"""
+import ast
 import json
 import os
 import sys
+import tempfile
+from pathlib import Path
 
-sys.path.insert(0, "tests")
-sys.path.insert(0, ".")
-import test_extension_worker as suite  # noqa: E402  (importing runs the suite)
+ROOT = Path("/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-170")
+sys.path.insert(0, str(ROOT))
 
-# The suite removes its scratch directory when it finishes; build it again.
-suite.ROOT.mkdir(exist_ok=True)
-(suite.ROOT / "bin").mkdir(exist_ok=True)
-(suite.ROOT / "bin" / "docker").write_text(suite.FAKE_DAEMON)
-(suite.ROOT / "bin" / "docker").chmod(0o755)
-os.environ["FAKE_DOCKER_STATE"] = str(suite.ROOT)
-os.environ["FAKE_PAYLOAD"] = str(suite.ROOT / "payload.bin")
+from agentcore.extension_sdk import inspect_package, package
+from server.db import Store
+from server.extension_broker import Broker
+from server.extension_worker import DockerWorker
 
-from server.db import Store  # noqa: E402
-from server.extension_broker import Broker  # noqa: E402
-import tempfile  # noqa: E402
-from pathlib import Path  # noqa: E402
+IMAGE = "sha256:" + "a" * 64
+MANIFEST = """id = "demo.harvest"
+version = "1.0.0"
+sdk = 1
+entrypoint = "main.py"
+scope = "account"
+capabilities = ["tool"]
+[resources]
+cpu_millis = 500
+memory_bytes = 134217728
+processes = 4
+seconds = 5
+network = false
+"""
 
-print("\n" + "=" * 78)
-print("BEHAVIOUR DEMO (the suite output above is the same code under test)")
-print("=" * 78)
+# The same stand-in daemon the unit suite uses, taken from its source verbatim.
+DAEMON = None
+for node in ast.walk(ast.parse((ROOT / "tests" / "test_extension_worker.py").read_text())):
+    if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "FAKE_DAEMON":
+        DAEMON = ast.literal_eval(node.value)
+assert DAEMON, "the stand-in daemon was not found"
 
-data, meta = suite.staged()
-print(f"\n1. package {meta['id']} {meta['version']} declares {json.dumps(meta['resources'])}")
+STATE = Path(tempfile.mkdtemp(prefix="demo-daemon-"))
+(STATE / "bin").mkdir(exist_ok=True)
+(STATE / "bin" / "docker").write_text("#!/usr/bin/env python3\n" + DAEMON)
+(STATE / "bin" / "docker").chmod(0o755)
+os.environ["PATH"] = str(STATE / "bin") + os.pathsep + os.environ["PATH"]
+os.environ["FAKE_DOCKER_STATE"] = str(STATE)
+os.environ["FAKE_PAYLOAD"] = str(STATE / "payload.bin")
+(STATE / "payload.bin").write_bytes(json.dumps({"baskets": 12}).encode())
 
-with suite.daemon(payload=b'"echo-from-the-package"'):
-    _, result = suite.run(data, meta)
-    print(f"2. host that applies every limit  -> result {result!r}")
-    print(f"   daemon calls                  : {suite.verbs()}")
-    print(f"   create asked for              : {' '.join(suite.created())}")
 
-for label, record in (
-        ("host that left the network on", {"HostConfig.NetworkMode": "bridge"}),
-        ("host that ignored the memory limit", {"HostConfig.Memory": 0}),
-        ("host that mounted a directory in",
-         {"Mounts": [{"Type": "bind", "Source": "/home", "Destination": "/mnt/home"}]}),
-        ("host that killed the duration limit", {"Config.Entrypoint": "@drop"})):
-    with suite.daemon(tamper=record):
-        try:
-            suite.run(data, meta)
-            print(f"3. {label:34} -> RAN THE PACKAGE (defect)")
-        except Exception as exc:  # noqa: BLE001 - the refusal is the point
-            print(f"3. {label:34} -> refused: {exc}")
-            print(f"   {'':34}   calls {suite.verbs()}; package code never ran")
+def calls():
+    log = STATE / "calls.log"
+    text = log.read_text() if log.exists() else ""
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def reset(tamper=None, rm_code=0):
+    (STATE / "calls.log").write_text("")
+    os.environ["FAKE_TAMPER"] = json.dumps(tamper or {})
+    os.environ["FAKE_EXIT"] = "0"
+    os.environ["FAKE_RM"] = str(rm_code)
+
+
+data = package({"extension.toml": MANIFEST, "main.py": "def main(value): return value",
+                "README.md": "Demo"})
+meta = inspect_package(data)
 
 with tempfile.TemporaryDirectory() as folder:
     store = Store(str(Path(folder) / "state.db"))
     uid = store.create_user("demo@example.test", "fixture")
     store.extension_import(uid, data)
-    store.extension_grant(uid, meta["digest"], True, 0)
-    broker = Broker(store, lambda: suite.DockerWorker(suite.IMAGE, 4096))
+    broker = Broker(store, lambda: DockerWorker(IMAGE, 4096))
+    generation = broker.status(uid)["generation"]
+    store.extension_grant(uid, meta["digest"], True, generation)
     lease = broker.lease(uid, meta["digest"])
-    with suite.daemon(tamper={"HostConfig.PidsLimit": 0}):
+
+    print("staged digest        ", meta["digest"][:16] + "...")
+    print("tool offered to model", broker.schemas(uid, broker.available(uid))[0]["function"]["name"])
+
+    reset()
+    ok, output = broker.dispatch(uid, lease, {"value": "hello"})
+    create = next(call for call in calls() if call[:2] == ["docker", "create"])
+    print("\n[healthy host] tool ok =", ok, "result =", output)
+    print("daemon verbs        ", [c[1] for c in calls()])
+    print("create argv         ", " ".join(create))
+
+    print("\nA record the worker never asked for, or a control it did not get:")
+    WEAK = {
+        "the host process namespace": {"HostConfig.PidMode": "host"},
+        "another container's IPC namespace": {"HostConfig.IpcMode": "container:sandbox"},
+        "the host hostname namespace": {"HostConfig.UTSMode": "host"},
+        "the host user namespace": {"HostConfig.UsernsMode": "host"},
+        "the Docker socket as a device": {"HostConfig.Devices": [
+            {"PathOnHost": "/var/run/docker.sock",
+             "PathInContainer": "/var/run/docker.sock"}]},
+        "a raw disk as a device": {"HostConfig.Devices": [
+            {"PathOnHost": "/dev/sda", "PathInContainer": "/dev/sda"}]},
+        "a writable path": {"HostConfig.Tmpfs": {"/tmp": "rw,size=1g"}},
+        "the host docker group": {"HostConfig.GroupAdd": ["999"]},
+        "another container's cgroup": {"HostConfig.Cgroup": "container:sandbox"},
+        "a container that removes itself": {"HostConfig.AutoRemove": True},
+        "a bridge network": {"HostConfig.NetworkMode": "bridge"},
+    }
+    for label, tamper in WEAK.items():
+        reset(tamper)
         ok, output = broker.dispatch(uid, lease, {"value": "hello"})
-    print(f"\n4. model calls the granted tool on an unbounded host -> ok={ok}")
-    print(f"   tool result the model sees  : {output}")
-    print(f"   grant still in place        : {meta['digest'] in store.extension_grants(uid)}")
-    print(f"   account safe mode           : {broker.status(uid)['safe']}")
+        verbs = [c[1] for c in calls()]
+        print("  {:<36} tool ok = {:<5} package ran = {:<5} -> {}".format(
+            label, str(ok), str("start" in verbs), output))
+
+    print("\nThe daemon will not delete the container:")
+    reset(rm_code=1)
+    ok, output = broker.dispatch(uid, lease, {"value": "hello"})
+    print("  tool ok =", ok, "->", output)
+    print("  daemon verbs =", [c[1] for c in calls()])
+    print("  grant still in place =", meta["digest"] in store.extension_grants(uid))
+    print("  account safe mode =", broker.status(uid)["safe"])

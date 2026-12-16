@@ -1,0 +1,56 @@
+WARNING: IPv4 forwarding is disabled. Networking will not work.
+docker daemon: 29.1.3
+the worker's own create arguments with one change the worker did not choose
+
+  nothing changed: the worker's own argv ACCEPTED
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "PidsL
+  --pid=host                             privilege escalation is not prevented
+      record: {"PidMode": "host", "IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges", "label=disable"], "ReadonlyRootfs": true, "Memory": 134217
+  --ipc=host                             privilege escalation is not prevented
+      record: {"IpcMode": "host", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges", "label=disable"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134
+  --uts=host                             the hostname namespace is 'host' instead of the container's own
+      record: {"IpcMode": "private", "UTSMode": "host", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap"
+  --userns=host                          the user namespace is 'host' instead of the container's own
+      record: {"IpcMode": "private", "UsernsMode": "host", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySw
+  --tmpfs /tmp                           a writable path would be handed to the package
+      record: {"IpcMode": "private", "Tmpfs": {"/tmp": ""}, "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemoryS
+  --device /dev/null                     a host device would be handed to the package
+      record: {"IpcMode": "private", "Devices": [{"PathOnHost": "/dev/null", "PathInContainer": "/dev/null", "CgroupPermissions": "rwm"}], "NetworkMode": "none", "SecurityOpt
+  --group-add 0                          extra groups would be granted to the package
+      record: {"IpcMode": "private", "GroupAdd": ["0"], "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap"
+  --rm (removes itself)                  the container would remove itself before its removal could be confirmed
+      record: {"IpcMode": "private", "AutoRemove": true, "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap
+  --privileged                           the container holds extra privileges
+      record: {"IpcMode": "private", "NetworkMode": "none", "Privileged": true, "SecurityOpt": ["no-new-privileges", "label=disable"], "ReadonlyRootfs": true, "Memory": 13421
+  --cap-add SYS_ADMIN                    the container holds extra privileges
+      record: {"IpcMode": "private", "NetworkMode": "none", "CapAdd": ["CAP_SYS_ADMIN"], "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "M
+  --security-opt seccomp=unconfined      privilege escalation is not prevented
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges", "seccomp=unconfined"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySw
+  --volumes-from another container       the container would receive host files
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "VolumesFrom": ["tb-helper"], "ReadonlyRootfs": true, "Memory": 134217728, "
+  --mount of a host file                 the container would receive host files
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "PidsL
+  the host network instead of none       the network mode is host instead of none
+      record: {"IpcMode": "private", "NetworkMode": "host", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "PidsL
+  no network setting at all              the network mode is bridge instead of none
+      record: {"IpcMode": "private", "NetworkMode": "bridge", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "Pid
+  no --read-only                         the root filesystem is writable
+      record: {"IpcMode": "private", "NetworkMode": "bridge", "SecurityOpt": ["no-new-privileges"], "Memory": 134217728, "MemorySwap": 134217728, "PidsLimit": 4, "NanoCpus": 
+  no --memory-swap                       the MemorySwap limit is not the declared 134217728 bytes
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 268435456, "PidsL
+  no --cpus                              the CPU limit is not the declared 500 millis
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "PidsL
+  no --pids-limit                        the process limit is not the declared 4
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "NanoC
+  host-side logging instead of none      worker output would be recorded on the host
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "PidsL
+  a bigger CPU quota                     the CPU limit is not the declared 500 millis
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "PidsL
+  a bigger process limit                 the process limit is not the declared 4
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "PidsL
+  the root user                          the container does not run as 65534:65534
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "PidsL
+  another working directory              the working directory is not /
+      record: {"IpcMode": "private", "NetworkMode": "none", "SecurityOpt": ["no-new-privileges"], "ReadonlyRootfs": true, "Memory": 134217728, "MemorySwap": 134217728, "PidsL
+
+rows where a package would have run: none

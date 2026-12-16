@@ -1,3 +1,4 @@
+$ python3 tests/test_extension_worker.py
 PASS only a verified local image ID is accepted, never a re-pointable tag
 PASS the output allowance must be a positive whole number
 PASS all four operator maxima are required and positive
@@ -83,3 +84,4 @@ PASS cancellation removes the container
 PASS a cancelled worker never starts another container
 PASS an unenforced limit is reported as a tool failure naming the boundary
 PASS a refusal leaves the grant and the account usable
+exit=0

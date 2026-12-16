@@ -1,0 +1,74 @@
+Every run of .github/workflows/waiver-review.yml in the repository (3 API pages, 259 runs)
+window 2026-12-13T03:46:36Z .. 2026-12-16T20:06:40Z   (workflow introduced by #201)
+
+conclusions: {'success': 212, 'cancelled': 41, 'failure': 6}  -> 41 of 259 runs (15%) end 'cancelled'
+cancelled runs on 22 different branches:
+    4  feat/node-update-batch
+    3  fix/changed-deliverable
+    3  feat/event-management
+    3  feat/worker-requests
+    2  feat/openui-persistence
+    2  feat/node-frame-coordinates
+    2  lodestar/24-turn-supervision
+    2  feat/attended-x11
+    2  feat/live-extension-tools
+    2  feat/extension-management
+    2  feat/extension-lifecycle
+    2  feat/attended-windows
+    2  feat/attended-macos
+    2  work-o-tron/issue-170
+    1  ci/waiver-review
+    1  feat/openui-preview
+    1  feat/event-webhook
+    1  feat/node-screen-consent
+    1  feat/extension-safe-mode
+    1  feat/event-listeners
+    1  feat/wayland-portal
+    1  test/desktop-acceptance
+
+the cancelled runs, with the run that replaced each one:
+   2026-12-15T23:30:19Z  run=49674386329  ci/waiver-review                 0e4fe88b  pull_request          replaced by 49674389074 at 2026-12-15T23:30:32Z
+   2026-12-16T00:20:30Z  run=49682431080  feat/openui-preview              b5a77345  pull_request          replaced by 49682434838 at 2026-12-16T00:20:42Z
+   2026-12-16T00:36:03Z  run=49684920232  feat/openui-persistence          11918591  pull_request          replaced by 49684943353 at 2026-12-16T00:36:34Z
+   2026-12-16T00:41:06Z  run=49685707628  feat/event-webhook               ad4402c7  pull_request          replaced by 49685708815 at 2026-12-16T00:41:17Z
+   2026-12-16T00:42:43Z  run=49685958469  feat/node-screen-consent         41afc1df  pull_request_review   replaced by 49685968901 at 2026-12-16T00:43:00Z
+   2026-12-16T00:53:30Z  run=49687674635  feat/extension-safe-mode         820c0577  pull_request          replaced by 49687698007 at 2026-12-16T00:53:51Z
+   2026-12-16T01:27:53Z  run=49692952043  feat/node-frame-coordinates      3828186f  pull_request          replaced by 49692953184 at 2026-12-16T01:28:08Z
+   2026-12-16T01:27:53Z  run=49692952899  feat/node-frame-coordinates      3828186f  pull_request          replaced by 49692953184 at 2026-12-16T01:28:08Z
+   2026-12-16T01:29:07Z  run=49693128352  feat/event-listeners             2a084048  pull_request          replaced by 49693130151 at 2026-12-16T01:29:22Z
+   2026-12-16T01:31:45Z  run=49693529411  fix/changed-deliverable          aa5d2daa  pull_request          replaced by 49693531388 at 2026-12-16T01:31:55Z
+   2026-12-16T01:31:46Z  run=49693530478  fix/changed-deliverable          aa5d2daa  pull_request          replaced by 49693531388 at 2026-12-16T01:31:55Z
+   2026-12-16T01:36:38Z  run=49694244938  feat/openui-persistence          b372ec37  pull_request          replaced by 49694260299 at 2026-12-16T01:37:02Z
+   2026-12-16T01:40:11Z  run=49694762120  fix/changed-deliverable          9b771b21  pull_request          replaced by 49694762293 at 2026-12-16T01:40:27Z
+   2026-12-16T01:42:34Z  run=49695114310  lodestar/24-turn-supervision     4320fdc0  pull_request_review   replaced by 49695132397 at 2026-12-16T01:42:52Z
+   2026-12-16T01:45:19Z  run=49695509366  lodestar/24-turn-supervision     5b7b9bec  pull_request          replaced by 49695510175 at 2026-12-16T01:45:30Z
+   2026-12-16T01:50:06Z  run=49696196704  feat/event-management            97803c2f  pull_request          replaced by 49696201777 at 2026-12-16T01:50:23Z
+   2026-12-16T01:50:07Z  run=49696197862  feat/event-management            97803c2f  pull_request          replaced by 49696201777 at 2026-12-16T01:50:23Z
+   2026-12-16T01:50:07Z  run=49696198755  feat/event-management            97803c2f  pull_request          replaced by 49696201777 at 2026-12-16T01:50:23Z
+   2026-12-16T01:51:13Z  run=49696359360  feat/attended-x11                65c27b08  pull_request          replaced by 49696362704 at 2026-12-16T01:51:27Z
+   2026-12-16T02:00:53Z  run=49697729014  feat/live-extension-tools        2e958b3c  pull_request          replaced by 49697730409 at 2026-12-16T02:01:07Z
+   2026-12-16T02:16:03Z  run=49699975301  feat/attended-x11                f7b70a57  pull_request          replaced by 49699990740 at 2026-12-16T02:16:21Z
+   2026-12-16T02:19:43Z  run=49700522737  feat/live-extension-tools        81f14ffc  pull_request          replaced by 49700551475 at 2026-12-16T02:20:09Z
+   2026-12-16T02:28:36Z  run=49701844936  feat/worker-requests             5007901c  pull_request          replaced by 49701850553 at 2026-12-16T02:28:51Z
+   2026-12-16T02:38:15Z  run=49703246827  feat/worker-requests             5007901c  pull_request_review   replaced by 49703253910 at 2026-12-16T02:38:36Z
+   2026-12-16T02:43:38Z  run=49703998071  feat/node-update-batch           6586efb8  pull_request          replaced by 49704002445 at 2026-12-16T02:43:53Z
+   2026-12-16T02:43:38Z  run=49703998483  feat/node-update-batch           6586efb8  pull_request          replaced by 49704002445 at 2026-12-16T02:43:53Z
+   2026-12-16T02:43:38Z  run=49703998663  feat/node-update-batch           6586efb8  pull_request          replaced by 49704002445 at 2026-12-16T02:43:53Z
+   2026-12-16T02:44:02Z  run=49704052275  feat/node-update-batch           6df5f132  pull_request          replaced by 49704053557 at 2026-12-16T02:44:14Z
+   2026-12-16T02:47:26Z  run=49704523455  feat/extension-management        c43a4182  pull_request          replaced by 49704524837 at 2026-12-16T02:47:38Z
+   2026-12-16T02:47:26Z  run=49704523608  feat/extension-management        c43a4182  pull_request          replaced by 49704524837 at 2026-12-16T02:47:38Z
+   2026-12-16T02:49:40Z  run=49704828846  feat/wayland-portal              e82e635b  pull_request          replaced by 49704832891 at 2026-12-16T02:49:56Z
+   2026-12-16T03:26:43Z  run=49710044170  feat/worker-requests             806a0658  pull_request_review   replaced by 49710058143 at 2026-12-16T03:27:05Z
+   2026-12-16T06:07:04Z  run=49732022730  feat/extension-lifecycle         80fa1c27  pull_request          replaced by 49732024777 at 2026-12-16T06:07:20Z
+   2026-12-16T06:07:05Z  run=49732023702  feat/extension-lifecycle         80fa1c27  pull_request          replaced by 49732024777 at 2026-12-16T06:07:20Z
+   2026-12-16T06:38:15Z  run=49736587220  feat/attended-windows            beff3f31  pull_request          replaced by 49736587572 at 2026-12-16T06:38:31Z
+   2026-12-16T06:38:15Z  run=49736587223  feat/attended-windows            beff3f31  pull_request          replaced by 49736587572 at 2026-12-16T06:38:31Z
+   2026-12-16T12:32:04Z  run=49797309746  feat/attended-macos              e6c77e97  pull_request          replaced by 49797311375 at 2026-12-16T12:32:18Z
+   2026-12-16T12:32:04Z  run=49797310084  feat/attended-macos              e6c77e97  pull_request          replaced by 49797311375 at 2026-12-16T12:32:18Z
+   2026-12-16T15:59:41Z  run=49839975918  test/desktop-acceptance          c0760983  pull_request          replaced by 49839976306 at 2026-12-16T15:59:54Z
+   2026-12-16T18:53:35Z  run=49877441173  work-o-tron/issue-170            b098978f  pull_request          replaced by 49877443343 at 2026-12-16T18:53:47Z
+   2026-12-16T20:06:40Z  run=49892753940  work-o-tron/issue-170            b098978f  pull_request_review   replaced by 49892754450 at 2026-12-16T20:06:54Z
+
+heads whose last waiver run is still 'cancelled' (a red attempt nobody replaced): 0 of 124 heads
+Each cancelled attempt is the older of two runs started in the same second for the same head;
+the later run in the same concurrency group executes the job to completion.

@@ -1,0 +1,33 @@
+# Point check-1, round 3: the 'PR evidence' job on PR #560 (Daxiongmao87/troubadour)
+# head 62496329510c54549cb7a90f67c7bdb05b1f0ae0; job runs: python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+# checker = scripts/check_pr_evidence.py from this branch; identical to origin/main:
+  yes - this branch changes neither the checker nor the workflow
+# title: feat(extensions): confirm the container limits before a package runs (#170)
+
+## 1. The body as published on the pull request right now (GET /repos/Daxiongmao87/troubadour/pulls/560 -> .body)
+$ python3 -I scripts/check_pr_evidence.py --event published_event.json     # CI's form: {"pull_request": {"title", "body"}}
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+$ python3 -I scripts/check_pr_evidence.py --body published_body.md --title "$TITLE"
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+
+## 2. The description this round publishes (jobs/.../pr-description.md)
+$ python3 -I scripts/check_pr_evidence.py --body pr-description.md --title "$TITLE"
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+
+## 3. Reproducing the cited failure (run 49851726118 job 153612516459, started 2026-12-16T16:52:41Z)
+# The body at that moment carried no fenced pr-evidence block. The published body with only
+# that block (and its section lead-in) removed gives the job's exact output:
+$ python3 -I scripts/check_pr_evidence.py --body body_without_block.md --title "$TITLE"
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+exit=1
+# jobs/.../checks/153612516459.log, lines 162-163, for comparison:
+#   Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+#   ##[error]Process completed with exit code 1.
+
+## 4. The checker's own contract, unchanged by this branch
+$ python3 tests/test_pr_evidence.py
+PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+exit=0   (30 PASS)

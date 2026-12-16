@@ -1,0 +1,35 @@
+Check runs on head 62496329510c54549cb7a90f67c7bdb05b1f0ae0 of Daxiongmao87/troubadour PR #560
+(GET /repos/Daxiongmao87/troubadour/commits/<head>/check-runs, every attempt)
+
+PR evidence / conventional title attempts, oldest first:
+  2026-12-16T16:52:41Z  conventional title   success  https://github.com/Daxiongmao87/troubadour/actions/runs/49851726118/job/153612517141
+  2026-12-16T16:52:41Z  PR evidence          failure  https://github.com/Daxiongmao87/troubadour/actions/runs/49851726118/job/153612516459
+  2026-12-16T17:26:39Z  PR evidence          success  https://github.com/Daxiongmao87/troubadour/actions/runs/49859131307/job/153638826414
+  2026-12-16T17:26:39Z  conventional title   success  https://github.com/Daxiongmao87/troubadour/actions/runs/49859131307/job/153638825660
+  2026-12-16T17:41:18Z  conventional title   success  https://github.com/Daxiongmao87/troubadour/actions/runs/49862244031/job/153649893456
+  2026-12-16T17:41:19Z  PR evidence          success  https://github.com/Daxiongmao87/troubadour/actions/runs/49862244031/job/153649894186
+  2026-12-16T17:50:09Z  conventional title   success  https://github.com/Daxiongmao87/troubadour/actions/runs/49864093523/job/153656465113
+  2026-12-16T17:50:10Z  PR evidence          success  https://github.com/Daxiongmao87/troubadour/actions/runs/49864093523/job/153656465821
+
+Latest attempt of every check on this head:
+  Analyze (javascript-typescript)     success  2026-12-16T16:52:41Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851726082/job/153612517535
+  Analyze (python)                    success  2026-12-16T16:52:42Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851726082/job/153612516686
+  Android emulator journey (J13)      success  2026-12-16T16:52:41Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725077/job/153612513180
+  CI no new failures                  success  2026-12-16T16:59:30Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725443/job/153617712800
+  CI ok                               success  2026-12-16T16:59:30Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725443/job/153617712971
+  CodeQL                              success  2026-12-16T16:53:26Z  https://github.com/Daxiongmao87/troubadour/runs/153613122141
+  GitGuardian Security Checks         success  2026-12-16T16:52:37Z  https://dashboard.gitguardian.com
+  PR evidence                         success  2026-12-16T17:50:10Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49864093523/job/153656465821
+  conventional title                  success  2026-12-16T17:50:09Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49864093523/job/153656465113
+  dependencies                        success  2026-12-16T16:52:41Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725957/job/153612518391
+  dependency review                   success  2026-12-16T16:52:42Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725957/job/153612519274
+  docs                                success  2026-12-16T16:52:42Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725443/job/153612522909
+  lint                                success  2026-12-16T16:52:43Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725443/job/153612522775
+  release waiver review               success  2026-12-16T17:50:10Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49864093609/job/153656467060
+  secrets                             success  2026-12-16T16:52:42Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725957/job/153612519345
+  static analysis                     success  2026-12-16T16:52:42Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725957/job/153612519091
+  tests (browser)                     success  2026-12-16T16:52:42Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725443/job/153612522555
+  tests (desktop X11)                 success  2026-12-16T16:52:41Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725443/job/153612520667
+  tests (no browser)                  success  2026-12-16T16:52:41Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49851725443/job/153612519753
+
+names checked: 19 | all latest conclusions success: True

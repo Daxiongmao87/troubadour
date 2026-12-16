@@ -1,0 +1,40 @@
+GET /repos/Daxiongmao87/troubadour/pulls/560        fetched 2026-12-16T20:35:20Z
+and the same endpoint fetched at the start of this round, before the merge:
+  state=open  mergeable=True  mergeable_state=clean  head=b098978f  base=9bc900d8  user=work-o-tron[bot]
+
+  state              closed
+  merged             True
+  merged_at          2026-12-16T20:06:49Z
+  closed_at          2026-12-16T20:06:49Z
+  merge_commit_sha   fe37ed2c46c8fd3ac6d127ad22cefbe35cb0c04f
+  title              feat(extensions): confirm the container limits before a package runs (#170)
+  commits            4
+  additions          620
+  deletions          27
+  changed_files      10
+  head               b098978faf49cafb1cbf17767e57a681e8eb0666 (work-o-tron/issue-170)
+  base               9bc900d80f44a32f154670f9d26da1e674573d29 (main)
+  body               23463 chars, first line 'Refs #170'
+
+  -> 'release waiver review' is a required status check (.github/rulesets/main.json), so a
+     failing attempt of it on this head would have blocked the merge. The merge went in at
+     2026-12-16T20:06:49Z, i.e. GitHub evaluated the required checks on b098978 as satisfied.
+
+reviews:
+  2026-12-16T18:47:12Z  DISMISSED  on 62496329  by Daxiongmao87
+
+check runs on the merge commit fe37ed2 (main):
+  Analyze (javascript-typescript)      success
+  Analyze (python)                     success
+  Android emulator journey (J13)       success
+  CI no new failures                   success
+  CI ok                                success
+  dependencies                         success
+  dependency review                    skipped
+  docs                                 success
+  lint                                 success
+  secrets                              success
+  static analysis                      success
+  tests (browser)                      success
+  tests (desktop X11)                  success
+  tests (no browser)                   success

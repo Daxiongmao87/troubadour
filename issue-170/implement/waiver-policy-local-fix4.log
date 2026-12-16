@@ -1,0 +1,9 @@
+# date: 2026-12-16T20:20:02Z  HEAD=b098978faf49cafb1cbf17767e57a681e8eb0666
+# runs the policy script exactly as .github/workflows/waiver-review.yml does (git + gh api), with the API read stubbed
+PR #560 as it stands (head b098978, base 9bc900d, author work-o-tron[bot]):
+    git merge-base 9bc900d80f44a32f154670f9d26da1e674573d29 b098978faf49cafb1cbf17767e57a681e8eb0666  ->  ad99fbfdf30744a9c46ade758bd389ef2ec73fee
+    git diff --name-only --no-renames ad99fbfdf30744a9c46ade758bd389ef2ec73fee b098978faf49cafb1cbf17767e57a681e8eb0666 -- .github/release-known-failures.json  ->  <empty>
+    waiver_review.check() -> None => the workflow prints 'Release waiver review passed'
+
+Control (same head, but a head that edits the waivers file, e.g. PR #500's head):
+    waiver_review.check() -> 'The previous known-failures waiver author must ask another contributor to propose this change.'

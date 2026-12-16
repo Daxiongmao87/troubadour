@@ -1,0 +1,15 @@
+# mutation check on merged head 6a90409 2026-12-16T19:38:19Z
+# each line weakens one finished control in the new code, then runs tests/test_extension_worker.py
+CAUGHT       skip the read-back confirmation: rc=1 last=PASS the recorded configuration is confirmed after create and before start
+CAUGHT       ask for a bridge network: rc=1 last=PASS the container is created with --read-only
+CAUGHT       drop the swap cap: rc=1 last=PASS a package above an operator maximum never reaches the daemon
+CAUGHT       trust any CPU record: rc=1 last=PASS a process limit larger than declared is refused before the container starts
+CAUGHT       ignore the operator maxima: rc=1 last=PASS all four operator maxima are required and positive
+CAUGHT       let the daemon reply go unbounded: rc=1 last=PASS a reply exactly filling the allowance is returned whole
+CAUGHT       run a cancelled worker again: rc=1 last=PASS cancellation removes the container
+CAUGHT       report a refusal as an internal error: rc=1 last=PASS a cancelled worker never starts another container
+CAUGHT       hand the whole package to the container: rc=1 last=PASS the call value reaches the entrypoint as a JSON argument
+CAUGHT       let host files in: rc=1 last=PASS the recorded configuration is confirmed after create and before start
+
+worktree after the run (must be clean):
+git status exit=0 (no output above = clean)

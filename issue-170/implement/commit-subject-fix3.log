@@ -1,0 +1,13 @@
+# commit-subject policy on merged head 6a90409 2026-12-16T19:50:48Z
+
+$ python3 tests/test_commit_subject.py
+PASS installer works from a subdirectory, invalid subject rejected and scoped breaking accepted
+PASS linked worktree rejects malformed subjects, accepts twelve types and generated subjects
+PASS foreign commit-msg hook preserved
+PASS unusable core.hooksPath (/dev/null) refuses clearly
+exit=0
+
+$ git log --first-parent --format='%h %s' origin/main..HEAD
+6a90409 Merge origin/main into work-o-tron/issue-170
+6249632 test(extensions): pin that only the entrypoint crosses the boundary (#170)
+949c450 feat(extensions): confirm the container limits before a package runs (#170)

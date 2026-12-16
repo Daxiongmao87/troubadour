@@ -1,4 +1,4 @@
-$ ruff check --select E9,F server agentcore sandboxctl scripts tests   (ruff 0.17.6, the CI selection)
+$ ruff check --select E9,F server agentcore sandboxctl scripts tests
 All checks passed!
 exit=0
 

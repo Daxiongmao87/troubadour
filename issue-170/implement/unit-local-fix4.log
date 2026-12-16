@@ -1,0 +1,31 @@
+# date: 2026-12-16T20:16:45Z  HEAD=b098978faf49cafb1cbf17767e57a681e8eb0666  python: Python 3.12.3  ruff: ruff 0.17.7
+
+$ /tmp/venv/bin/python tests/test_waiver_review.py
+PASS recovery note covers unattributed/deleted base author 
+PASS release waiver review is in the checked-in required checks 
+TOTAL 11 FAIL 0
+exit=0
+
+$ /tmp/venv/bin/python tests/test_extension_worker.py
+PASS a cancelled worker never starts another container
+PASS an unenforced limit is reported as a tool failure naming the boundary
+PASS a refusal leaves the grant and the account usable
+exit=0
+
+$ /tmp/venv/bin/python tests/test_pr_evidence.py
+PASS missing dependencies
+PASS missing limitations
+PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+exit=0
+
+$ /tmp/venv/bin/python tests/test_file_sizes.py
+PASS no tracked file exceeds 1000 lines [582 checked; over: []]
+TOTAL 1 FAIL 0
+exit=0
+
+$ /tmp/venv/bin/python tests/test_commit_subject.py
+PASS linked worktree rejects malformed subjects, accepts twelve types and generated subjects
+PASS foreign commit-msg hook preserved
+PASS unusable core.hooksPath (/dev/null) refuses clearly
+exit=0
+
