@@ -169,6 +169,16 @@ MAX_MEDIA_SECONDS = int(_env("TROUBADOUR_MAX_MEDIA_SECONDS", "0"))
 #: Server-wide recovery override for package imports and extension work.
 EXTENSIONS_DISABLED = _env("TROUBADOUR_EXTENSIONS_DISABLED", "0") == "1"
 
+#: Provision both fields to allow isolated account tool grants.
+EXTENSION_IMAGE = _env("TROUBADOUR_EXTENSION_IMAGE", "")
+EXTENSION_OUTPUT_BYTES = _env("TROUBADOUR_EXTENSION_OUTPUT_BYTES", "")
+#: Positive operator maxima for one package's declared resources; all required
+#: once image and output are configured so a package cannot set live host caps.
+EXTENSION_MAX_CPU_MILLIS = _env("TROUBADOUR_EXTENSION_MAX_CPU_MILLIS", "")
+EXTENSION_MAX_MEMORY_BYTES = _env("TROUBADOUR_EXTENSION_MAX_MEMORY_BYTES", "")
+EXTENSION_MAX_PROCESSES = _env("TROUBADOUR_EXTENSION_MAX_PROCESSES", "")
+EXTENSION_MAX_SECONDS = _env("TROUBADOUR_EXTENSION_MAX_SECONDS", "")
+
 #: Container image name for the virtualized Linux desktop.
 SANDBOX_IMAGE = _env("TROUBADOUR_SANDBOX_IMAGE", "troubadour-sandbox:latest")
 #: Seconds of inactivity before an idle container is stopped. Only used

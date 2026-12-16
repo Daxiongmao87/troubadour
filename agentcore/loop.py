@@ -118,7 +118,6 @@ _IMAGE_REQUEST_LIMIT = re.compile(
     r"|\bsize\b|\bbytes?\b|dimension|resolution|exceed|\bmax(?:imum)?\b"
     r"|per (?:request|message|turn)|\bencod|\bdecod|\bcorrupt|\binvalid")
 
-
 def _refusal_text(body: str) -> str:
     """The human-readable part of an error body: the JSON ``message`` (or
     ``detail``/``error`` string) when the body is an error envelope, so its
@@ -139,7 +138,6 @@ def _refusal_text(body: str) -> str:
     found = re.findall(r'"(?:message|detail)"\s*:\s*"((?:\\.|[^"\\])*)', body)
     return " ".join(found) if found else body
 
-
 def _endpoint_lacks_vision(exc) -> bool:
     """gh #6: True when the endpoint's refusal says it takes no image input
     at all; False for a refusal of this request's particular images."""
@@ -151,12 +149,10 @@ def _endpoint_lacks_vision(exc) -> bool:
     return (bool(_NO_IMAGE_SUPPORT.search(low))
             and not _IMAGE_REQUEST_LIMIT.search(low))
 
-
 def _vision_why(cfg) -> str:
     """Why frames are off, for the prompt: the account's setting, or an
     endpoint that does not take images (gh #6)."""
     return "setting" if _vision_setting(cfg) == "off" else "endpoint"
-
 
 def _attach_turn_images(messages, head, turns, store, emit) -> None:
     """Attach the images of every human turn still inside the window.
@@ -197,14 +193,12 @@ def _attach_turn_images(messages, head, turns, store, emit) -> None:
         parts.extend(urls)
         messages[at] = {"role": "user", "content": parts}
 
-
 def _has_img_parts(messages) -> bool:
     return any(isinstance(m.get("content"), list)
                and any(isinstance(p, dict)
                        and p.get("type") == "image_url"
                        for p in m["content"])
                for m in messages)
-
 
 def _strip_img_parts(messages) -> None:
     """Fallback path: collapse every parts message back to its text,
@@ -216,7 +210,6 @@ def _strip_img_parts(messages) -> None:
                             if isinstance(p, dict)
                             and p.get("type") == "text").strip()
             m["content"] = txt or "(image attachment)"
-
 
 def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
                       with_images=True, previous=(), slot=None):
@@ -240,7 +233,6 @@ def _rebuild_messages(store, chat_id, cfg, emit, system, user_id,
         return messages, None
     _attach_turn_images(messages, len(head), t_turns, store, emit)
     return chat_images.restore(messages, previous, slot)
-
 
 # gh #55: a model that mis-serialises tool calls emits them on the
 # text channel (live chat 405 seq 646); that text is not an answer.
@@ -334,8 +326,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # gh #58: the tool schemas ride every real request while
     # _context_chars only sees system + history; charge them with the
     # same number in the estimate and in the calibration sample.
-    schemas = tools.schemas_for(cfg)
-    schema_chars = len(json.dumps(schemas)) if schemas else 0
+    cfg["_extension_uid"] = user_id
+    schemas = None
+    tools_elided = False
     # gh #58: the reactive fold runs at most once per turn; a second
     # context-length failure raises exactly as the pre-#58 code did.
     ctx_recovery_used = False
@@ -355,8 +348,13 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             raise _StopStream()
 
     while True:
-        begin(); stop = cfg.get("_stop")
-        if stop is not None and stop.is_set():
+        begin()
+        stop = cfg.get("_stop")
+        if stop is None or not stop.is_set():
+            if not tools_elided and (schemas is None or cfg.get("_extension_broker") is not None):
+                schemas = tools.schemas_for(cfg)
+                schema_chars = len(json.dumps(schemas)) if schemas else 0
+        else:
             if partial_parts:
                 emit("assistant_partial", {"text": "".join(partial_parts)})
             emit("assistant_message", {"text": "Stopped.", "harness": True})
@@ -391,6 +389,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # estimate or the calibration after that would bill
                 # bytes the endpoint never saw.
                 schemas = []
+                tools_elided = True
+                cfg.pop("_extension_leases", None)
                 schema_chars = 0
             for kind in kinds:
                 if kind not in fit_told:

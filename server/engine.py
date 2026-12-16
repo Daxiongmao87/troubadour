@@ -321,6 +321,7 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         # rows, stop), so the engine travels by reference like the
         # vault. Only the project handlers reach through it.
         cfg["_engine"] = self
+        cfg["_extension_broker"] = getattr(self, "extension_broker", None)
         if getattr(self.manager, "desktop_broker", None) is not None:
             cfg["_desktop_broker"] = self.manager.desktop_broker
         return cfg

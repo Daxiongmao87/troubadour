@@ -189,7 +189,17 @@ remain trusted. Resource enforcement depends on working Linux cgroups.
 A daemon outage can prevent confirmation of container removal. A server
 crash loses its in-memory worker list. Review remaining containers before
 resuming after a crash. Suspension cannot undo a committed external effect.
-There is no public execution endpoint or privileged capability broker.
+Only a signed-in account can grant one of its staged package digests.
+The grant covers one immutable tool version, including its declared
+resource requests. Only trusted server code stages packages. Operators
+must inspect the source and resource settings before staging and must
+configure positive extension resource maxima; declarations above any
+maximum are refused at grant and worker creation. Do not
+stage unreviewed packages or mount host data into the worker image.
+Revocation cancels workers for the removed version and invalidates
+outstanding account leases. Requests already sent cannot be recalled.
+Tool input and output may contain conversation data and are recorded
+in history. No privileged host capabilities are offered to workers.
 
 ## Release publishing
 

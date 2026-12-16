@@ -75,7 +75,7 @@ def package(files):
         raise PackageError("Invalid Unicode") from exc
 
 
-def inspect_package(data):
+def inspect_package(data, resource_caps=None):
     """Return validated metadata for the exact bytes an approval would cover."""
     if not isinstance(data, bytes):
         raise PackageError("Expected package bytes")
@@ -85,4 +85,13 @@ def inspect_package(data):
         raise PackageError("Invalid package encoding") from exc
     if package(files) != data:
         raise PackageError("Use the SDK package encoding")
-    return dict(_manifest(files), digest=hashlib.sha256(data).hexdigest(), granted=[])
+    meta = _manifest(files)
+    if resource_caps is not None:
+        if (not isinstance(resource_caps, dict) or set(resource_caps) != _RESOURCES
+                or any(type(resource_caps[k]) is not int or resource_caps[k] <= 0
+                       for k in _RESOURCES)):
+            raise PackageError("Invalid operator resource maxima")
+        for key in sorted(_RESOURCES):
+            if meta["resources"][key] > resource_caps[key]:
+                raise PackageError(f"Requested {key} exceeds the operator maximum")
+    return dict(meta, digest=hashlib.sha256(data).hexdigest(), granted=[])

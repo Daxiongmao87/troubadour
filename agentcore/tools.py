@@ -250,6 +250,11 @@ def schemas_for(cfg):
     if cfg.get("_web") is None:
         drop |= _WEB_TOOLS
     schemas = [s for s in TOOL_SCHEMAS if s["function"]["name"] not in drop]
+    broker = cfg.get("_extension_broker")
+    if broker is not None and "_extension_uid" in cfg:
+        uid = cfg["_extension_uid"]
+        leases = cfg["_extension_leases"] = broker.available(uid)
+        schemas += broker.schemas(uid, leases)
     if cfg.get("_engine") is not None:
         schemas += project_tools.schemas(cfg, SUBAGENT_ENABLED)
         if cfg.get("_project_brief") is None:
@@ -639,6 +644,12 @@ def execute(user_id, name, args, store, sandbox, cfg, chat_id):
 
 
 def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
+    if name.startswith("ext_"):
+        broker = cfg.get("_extension_broker")
+        lease = cfg.get("_extension_leases", {}).get(name)
+        if broker is None or not lease or lease.user_id != user_id:
+            return False, "Extension unavailable"
+        return broker.dispatch(user_id, lease, args)
     a = args or {}
     if name == "trigger.manage":
         from . import trigger_tools

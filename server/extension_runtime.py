@@ -4,7 +4,7 @@ import json
 import threading
 from dataclasses import dataclass
 
-from agentcore.extension_sdk import inspect_package
+from agentcore.extension_sdk import PackageError, inspect_package
 
 from . import config
 
@@ -25,10 +25,11 @@ class Lease:
 
 
 class Runtime:
-    def __init__(self, store, worker_factory, authorize):
+    def __init__(self, store, worker_factory, authorize, resource_caps=None):
         self.store = store
         self._factory = worker_factory
         self._authorize = authorize
+        self.resource_caps = resource_caps
         self._lock = threading.RLock()
         self._active = {}
         self._changing = set()
@@ -68,6 +69,11 @@ class Runtime:
             active = list(self._active.get(uid, ())) if enabled else []
         # Release the lock so other accounts can continue and late completions
         # can observe the generation change while cancellation is in progress.
+        self._cancel(active)
+        return self.status(uid)
+
+    @staticmethod
+    def _cancel(active):
         failures = []
         for worker in active:
             try:
@@ -76,7 +82,6 @@ class Runtime:
                 failures.append(exc)
         if failures:
             raise Suspended("Worker cancellation unconfirmed") from failures[0]
-        return self.status(uid)
 
     def lease(self, uid, digest):
         with self._lock:
@@ -99,7 +104,10 @@ class Runtime:
         data = self.store.extension_export(uid, digest)
         if data is None:
             raise Denied("Unknown package")
-        meta = inspect_package(data)
+        try:
+            meta = inspect_package(data, self.resource_caps)
+        except PackageError as exc:
+            raise Denied(str(exc)) from None
         if meta["scope"] != "account" or meta["capabilities"] != ["tool"]:
             raise Denied("Unsupported scope or capability")
         # Approval may block. The next critical section rechecks the lease.
@@ -108,12 +116,12 @@ class Runtime:
         with self._lock:
             self._check(uid, digest, lease)
             worker = self._factory()
-            self._active.setdefault(uid, set()).add(worker)
+            self._active.setdefault(uid, {})[worker] = lease
         try:
             result = worker.run(json.loads(data), meta, value)
         finally:
             with self._lock:
-                self._active[uid].remove(worker)
+                del self._active[uid][worker]
                 if not self._active[uid]:
                     del self._active[uid]
                 self._check(uid, digest, lease)

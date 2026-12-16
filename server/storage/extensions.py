@@ -20,6 +20,13 @@ CREATE TABLE IF NOT EXISTS extension_packages (
     PRIMARY KEY(user_id, name, version),
     UNIQUE(user_id, digest)
 );
+CREATE TABLE IF NOT EXISTS extension_grants (
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY(user_id, name),
+    FOREIGN KEY(user_id, digest) REFERENCES extension_packages(user_id, digest) ON DELETE CASCADE
+);
 """
 
 
@@ -73,3 +80,31 @@ class ExtensionsMixin:
             "ON CONFLICT(user_id) DO UPDATE SET safe=excluded.safe, generation=generation+1 "
             "WHERE excluded.safe = 1 OR safe != excluded.safe", (user_id, int(enabled)))
         self._conn.commit()
+
+    def extension_grants(self, user_id):
+        return {r["digest"] for r in self._conn.execute(
+            "SELECT digest FROM extension_grants WHERE user_id=?", (user_id,))}
+
+    @_rolls_back
+    def extension_grant(self, user_id, digest, enabled, expected):
+        conn = self._conn
+        if (config.EXTENSIONS_DISABLED or self.extension_state(user_id) != (False, expected)):
+            conn.rollback()
+            return False
+        if enabled:
+            changed = conn.execute(
+                "INSERT INTO extension_grants(user_id,name,digest) "
+                "SELECT user_id,name,digest FROM extension_packages WHERE user_id=? AND digest=? "
+                "ON CONFLICT(user_id,name) DO UPDATE SET digest=excluded.digest",
+                (user_id, digest)).rowcount
+        else:
+            changed = conn.execute(
+                "DELETE FROM extension_grants WHERE user_id=? AND digest=?", (user_id, digest)).rowcount
+        if not changed:
+            conn.rollback()
+            return False
+        conn.execute(
+            "INSERT INTO extension_control(user_id,safe,generation) VALUES(?,0,1) "
+            "ON CONFLICT(user_id) DO UPDATE SET generation=generation+1", (user_id,))
+        conn.commit()
+        return True

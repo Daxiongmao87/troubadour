@@ -18,7 +18,7 @@ id = "demo.echo"
 version = "1.0.0"
 sdk = 1
 entrypoint = "main.py"
-scope = "chat"
+scope = "account"
 capabilities = ["tool"]
 
 [resources]
@@ -29,7 +29,7 @@ seconds = 5
 network = false
 """,
     "README.md": "A description for reviewers.",
-    "main.py": "def echo(value): return value",
+    "main.py": "def main(value): return value",
 })
 digest = inspect_package(archive)["digest"]
 ```
@@ -37,7 +37,7 @@ digest = inspect_package(archive)["digest"]
 The resource declarations in the example are illustrative. The registry
 does not allocate resources or enforce a runtime policy. All four numbers
 must be positive integers. Network access must be false. Capabilities may
-be empty or request the tool capability once. Nothing grants it.
+be empty or request the tool capability once. Staging grants no permissions.
 
 Use a dot-separated ID with at least two lower-case components. Each
 starts with a letter and can contain digits and hyphens. The version is
@@ -66,10 +66,51 @@ An unknown or foreign digest returns None. Invalid packages and conflicting
 versions raise PackageError. No files are extracted. This version has no
 dependency installation, hooks or automatic activation.
 
+## Activate a tool in a conversation
+
+Set `TROUBADOUR_EXTENSION_IMAGE` to the full verified local image ID and
+`TROUBADOUR_EXTENSION_OUTPUT_BYTES` to the positive response allowance for
+your host, and set positive operator maxima `TROUBADOUR_EXTENSION_MAX_CPU_MILLIS`,
+`TROUBADOUR_EXTENSION_MAX_MEMORY_BYTES`, `TROUBADOUR_EXTENSION_MAX_PROCESSES`
+and `TROUBADOUR_EXTENSION_MAX_SECONDS`. Configure all before starting the
+server; without them the tool surface stays empty, and configuring image and
+output without every maximum refuses startup loudly. A package that requests
+more than any maximum is refused at grant, dispatch and worker creation.
+Changing a package grant needs no restart.
+
+Review the source, digest, declared resources and version before enabling
+an account tool. Every chat and background turn on the account may send
+the tool a string. The worker has no permission to call other tools.
+The provider sees the package ID and version. Choose an ID that describes
+the operation. The tool name starts with `ext_` followed by the lower-case
+unpadded base32 digest. Call it with a single string field named `value`.
+The reply is wrapped as `untrusted_extension_output`.
+
+In an authenticated session, read `GET /api/extensions/packages`. Use
+the generation from the response and the exact reviewed digest in a
+JSON request to `POST /api/extensions/grant`. For example, with a session
+object, the digest from staging and the server URL in `base`:
+
+```python
+catalog = session.get(base + "/api/extensions/packages").json()
+response = session.post(base + "/api/extensions/grant", json={
+    "digest": digest, "enabled": True, "generation": catalog["generation"],
+})
+response.raise_for_status()
+```
+
+To revoke the grant, reload the catalog and submit the same digest with
+`enabled` set to false. A new version requires a separate grant and replaces
+the previous version of that ID. After a conflict, inspect the current
+catalog before deciding again. Safe Mode keeps the selection but removes
+the tools from the next model request. A change invalidates outstanding
+account leases. A call from a stale request receives a failure result.
+A running model request can still see the schemas it already received.
+
 ## Isolated test worker
 
 Trusted server code can provide one Runtime per server, a fresh DockerWorker
-factory and an approval callback. No chat tool invokes this path yet. For
+factory and an approval callback. The broker shares one runtime per server. For
 an account-scoped package requesting the tool capability, the entrypoint
 defines a synchronous `main(value)` and returns a JSON value. The worker
 runs just this source file with Python isolated mode. It cannot import
@@ -78,8 +119,10 @@ other files from the package. Do not write diagnostics to standard output.
 Only an exact account and package digest with an approved tool capability
 can run. A lease captures the generation before requesting approval.
 The caller must check all declared resource requests before granting
-the digest. Do not accept a package's own approval. The worker requires
-a trusted local image ID and an explicit response byte allowance. It uses
+the digest. The broker additionally enforces the positive operator maxima;
+a digest above any maximum is denied rather than clamped. Do not accept a
+package's own approval. The worker requires a trusted local image ID, an
+explicit response byte allowance and the same operator maxima. It uses
 the approved CPU, memory, process and duration values. A failure, timeout
 or oversized reply discards the output.
 
@@ -115,6 +158,10 @@ Use a disposable host with Linux cgroup v2 and a trusted local image
 containing Python 3 and GNU timeout in /usr/bin. Pass its full sha256
 image ID as IMAGE_ID. Run `python3 tests/_extension_docker.py "$IMAGE_ID"`
 from the checkout. The normal test runner deliberately simulates Docker.
+
+Run `python3 tests/test_extension_live.py --live-image "$IMAGE_ID"` to
+exercise activation and revocation during a scripted conversation with
+real workers. The default test uses an in-process echo fixture.
 
 The probe uses a 1,024-byte result allowance for a small JSON echo and
 a 2,000-character rejection case. It reads the actual cgroup controls
