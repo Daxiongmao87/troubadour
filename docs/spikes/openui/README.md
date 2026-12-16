@@ -170,8 +170,9 @@ boundaries against the real SQLite `Store`, `ChatStreams`, `StreamRound`,
   closed and interrupted blocks while preserving legacy v1 `card` events.
 - **Reconnect reconciliation:** `reconcileReconnect()` and live
   `WS /ws/chat/{id}?after=...` checks verify mid-stream `stream_snapshot`
-  recovery, revision deduplication, 65,536-character live-preview truncation
-  reconciled by the full persisted `assistant_message` row, and empty snapshots
+  recovery, revision deduplication, long live snapshots matching the full
+  persisted `assistant_message` row (a flagged truncated snapshot refuses to
+  finalize its partial preview and reconciles on settle), and empty snapshots
   after settle.
 - **Legacy card isolation:** legacy v1 `card` events emitted by `card.emit`
   continue to persist and settle once via `/api/chats/{id}/card_action`
@@ -179,4 +180,6 @@ boundaries against the real SQLite `Store`, `ChatStreams`, `StreamRound`,
   sequence is refused (404).
 
 Run `OPENUI_TELEMETRY_DISABLED=1 npm test` from this directory and
-`python3 tests/test_openui_persistence.py` from the repository root.
+`python3 tests/test_openui_persistence.py` from the repository root. The
+OpenUI CI workflow runs `npm ci --ignore-scripts --no-audit --no-fund` and
+`npm test` (which includes `persistence.test.mjs`) for changes here.

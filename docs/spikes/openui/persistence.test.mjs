@@ -127,6 +127,16 @@ assert.equal(savedMixed, MIXED_VALID);
 const described1 = describePersisted(savedMixed, { completed: true });
 const described2 = replayPersisted({ raw: savedMixed, meta: described1.meta });
 assert.equal(described2.metaMatch, true);
+const reorderedMeta = {
+  blocks: described1.meta.blocks,
+  completed: described1.meta.completed,
+  protocol: described1.meta.protocol,
+};
+assert.equal(replayPersisted({ raw: savedMixed, meta: reorderedMeta }).metaMatch, true);
+assert.equal(replayPersisted({
+  raw: savedMixed,
+  meta: { ...described1.meta, completed: false },
+}).metaMatch, false);
 assert.equal(described2.meta.protocol, PROTOCOL_VERSION);
 assert.equal(described2.finalTrees.filter(Boolean).length, 2);
 assert.deepEqual(described2.finalTrees, described1.finalTrees);
@@ -152,6 +162,14 @@ assert.ok(md.includes(MIXED_VALID), "Markdown export must keep closed OpenUI sou
 assert.ok(md.includes(INTERRUPTED_UNCLOSED), "Markdown export must keep interrupted source verbatim");
 assert.ok(!md.includes('Cut off mid-stream")'), "Markdown export must not append synthetic closers");
 assert.ok(md.includes("## Card: Legacy summary"), "Markdown export preserves legacy card fallback");
+const unknownMd = exportMarkdown([
+  { type: "assistant_progress", payload: { text: "Intermediate prose" } },
+  { type: "tool_call", payload: { name: "shell", args: { cmd: "echo hi" } } },
+]);
+assert.ok(unknownMd.includes("## assistant_progress") && unknownMd.includes("Intermediate prose"),
+  "Markdown export must not silently drop unknown event types");
+assert.ok(unknownMd.includes("## tool_call") && unknownMd.includes('"cmd": "echo hi"'),
+  "Markdown export includes structured text for unknown event payloads");
 
 const exportedJson = JSON.parse(exportJson(fixture.events));
 assert.equal(exportedJson.protocol, PROTOCOL_VERSION);
@@ -180,16 +198,28 @@ assert.equal(settled.activePreviews.length, 0);
 assert.equal(settled.settled.finalTrees.filter(Boolean).length, 2);
 assert.equal(fixture.after_settle_snapshot.blocks.length, 0);
 
-// 5. Truncated 65536-char live snapshot refuses to finalize truncated preview, then reconciles on settle
-const truncMid = reconcileReconnect({
+// 5. Full long live snapshot (no arbitrary truncation) reconciles with its persisted row;
+// a flagged truncated snapshot must not finalize partial preview before settle.
+const fullMid = reconcileReconnect({
   persistedEvents: [],
   snapshot: fixture.trunc_snapshot,
 });
-assert.equal(truncMid.activePreviews[0].truncated, true);
-assert.deepEqual(truncMid.activePreviews[0].trees, []);
+assert.equal(fixture.trunc_snapshot.blocks[0].text, fixture.long_prose);
+assert.equal(fullMid.activePreviews[0].truncated, false);
+assert.ok(fullMid.activePreviews[0].trees.filter(Boolean).length >= 2);
+const flaggedMid = reconcileReconnect({
+  persistedEvents: [],
+  snapshot: { revision: 1, blocks: [{
+    block_id: "cut", kind: "text", text: fixture.long_prose.slice(0, 65536), truncated: true,
+  }] },
+});
+assert.equal(flaggedMid.activePreviews[0].truncated, true);
+assert.deepEqual(flaggedMid.activePreviews[0].trees, []);
 const truncSettled = reconcileReconnect({
   persistedEvents: [],
-  snapshot: fixture.trunc_snapshot,
+  snapshot: { revision: 1, blocks: [{
+    block_id: "cut", kind: "text", text: fixture.long_prose.slice(0, 65536), truncated: true,
+  }] },
   settledEvent: assistantEvents[2],
 });
 assert.equal(truncSettled.settled.raw, fixture.long_prose);

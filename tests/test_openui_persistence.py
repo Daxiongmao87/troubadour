@@ -173,9 +173,9 @@ def test_store_reconnect_and_legacy_isolation() -> None:
             reopened.events_append(chat_id, "assistant_message", {"text": huge})
             deps.engine.streams.settled(chat_id, {"block_id": "big1"}, terminal=True)
             saved_huge = reopened.events_after(chat_id, 0)[-1]["payload"]["text"]
-            check("truncated 65536-char live stream snapshot reconciles to full persisted OpenUI text",
-                  big_snap["blocks"][0].get("truncated") is True
-                  and len(big_snap["blocks"][0]["text"]) == 65536
+            check("long live stream snapshot preserves full OpenUI text and matches persisted row",
+                  big_snap["blocks"][0].get("truncated") is not True
+                  and big_snap["blocks"][0]["text"] == huge
                   and saved_huge == huge,
                   f"snap_len={len(big_snap['blocks'][0]['text'])} saved_len={len(saved_huge)}")
             reopened._conn.close()
@@ -185,8 +185,14 @@ def test_store_reconnect_and_legacy_isolation() -> None:
 
 def test_openui_node_persistence_suite() -> None:
     spike = ROOT / "docs" / "spikes" / "openui"
+    package = json.loads((spike / "package.json").read_text(encoding="utf-8"))
+    workflow = (ROOT / ".github" / "workflows" / "openui.yml").read_text(encoding="utf-8")
+    wired = ("persistence.test.mjs" in package["scripts"]["test"]
+             and "npm ci" in workflow and "npm test" in workflow)
+    check("OpenUI Node persistence suite is wired into the OpenUI CI workflow", wired)
     if not (shutil.which("node") and (spike / "node_modules").is_dir()):
-        print("SKIP OpenUI Node persistence suite requires node and docs/spikes/openui/node_modules")
+        print("OpenUI workflow installs npm deps and runs the suite in CI; "
+              "local node_modules absent, skipping local node run")
         return
     env = dict(os.environ, OPENUI_TELEMETRY_DISABLED="1")
     proc = subprocess.run(

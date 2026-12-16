@@ -7,6 +7,15 @@ import { validate } from "./registry.mjs";
 
 export const PROTOCOL_VERSION = "openui-inline/1";
 
+function stableStringify(value) {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort()
+      .map(k => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
 function collectIds(node, out = []) {
   if (!node || typeof node !== "object") return out;
   if (node.componentId) out.push(node.componentId);
@@ -68,7 +77,7 @@ export function replayPersisted(record) {
   const completed = record.meta?.completed ?? true;
   const fresh = describePersisted(record.raw, { completed });
   const metaMatch = record.meta
-    ? JSON.stringify(fresh.meta) === JSON.stringify(record.meta)
+    ? stableStringify(fresh.meta) === stableStringify(record.meta)
     : true;
   return { ...fresh, metaMatch };
 }
@@ -93,6 +102,9 @@ export function exportMarkdown(events) {
       parts.push(`_Card action settled: ${p.label || "submitted"}_`);
     } else if (ev.type === "interrupted") {
       parts.push(`_Turn interrupted_`);
+    } else {
+      const body = typeof p.text === "string" ? p.text : JSON.stringify(p, null, 2);
+      parts.push(`## ${ev.type}\n\n${body}`);
     }
   }
   return parts.join("\n\n");
