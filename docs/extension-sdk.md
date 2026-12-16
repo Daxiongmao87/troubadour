@@ -89,17 +89,14 @@ until the active count reaches zero. A changed generation rejects late
 responses and approvals. Resumption is explicit and does not replay a
 request. A server started with `TROUBADOUR_EXTENSIONS_DISABLED=1` refuses
 resumption. Removing this override requires a restart. Account suspension
-survives that restart. Extension-contributed tools are named `ext_` followed
-by the lowercase unpadded base32 of the package SHA-256 digest (52
-characters); the chat activity labels a matching saved tool result.
+survives that restart.
 
 ## Account recovery
 
 Overlapping pause or resume requests for the same account are rejected
 while cancellation is in progress. After an unconfirmed cancellation,
 choose **Retry** to read the status and **Check progress** while a worker
-is active. A prior extension result in the activity details is labelled
-**Saved extension output**. Expanding it never runs the tool again.
+is active.
 
 Use **Pause extensions** below the chat box or in **Settings → Extensions**.
 The switch belongs to the application. It works without a model response.

@@ -1,21 +1,6 @@
 /* Core account control. Never supplied by an extension or a chat message. */
 'use strict';
 
-// Match within one activity group. An output string cannot claim its own origin.
-function markExtensionHistory(group, event, node) {
-  const p = event.payload || {};
-  if (!p.call_id) return;
-  if (event.type === 'tool_call') {
-    if (!group.extensionCalls) group.extensionCalls = new Set();
-    // ext_ + lowercase unpadded base32 of the package SHA-256 (52 chars);
-    // the contract is in docs/extension-sdk.md (Account recovery).
-    if (/^ext_[a-z2-7]{52}$/.test(p.name)) group.extensionCalls.add(p.call_id);
-    else group.extensionCalls.delete(p.call_id);
-  } else if (event.type === 'tool_result' && group.extensionCalls?.delete(p.call_id)) {
-    node.prepend(el('div', 'extension-history', 'Saved extension output'));
-  }
-}
-
 function extensionControl(settings) {
   const root = el('div', settings ? 'settings-group' : 'extension-quick');
   if (settings) {

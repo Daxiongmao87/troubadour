@@ -457,7 +457,6 @@ function actAddStep(ev) {
   }
   const node = renderEvent(ev);
   if (node) {
-    markExtensionHistory(g, ev, node);
     node.dataset.eventSeq = ev.seq;
     const liveSibling = g.list.querySelector('.think--stream, .tool--stream');
     if (liveSibling && liveSibling.parentNode === g.list) {
