@@ -1,5 +1,6 @@
 {
  "kind": "fast",
+ "sha": "ad99fbfdf30744a9c46ade758bd389ef2ec73fee",
  "suites": {
   "chat_mgmt.py": {
    "fail": 0,
@@ -64,6 +65,13 @@
    "rc": 0,
    "skip": 0
   },
+  "test_android_handoff_target.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 15,
+   "rc": 0,
+   "skip": 0
+  },
   "test_android_server.py": {
    "fail": 0,
    "failed": [],
@@ -74,7 +82,7 @@
   "test_android_version.py": {
    "fail": 0,
    "failed": [],
-   "pass": 19,
+   "pass": 23,
    "rc": 0,
    "skip": 0
   },
@@ -102,6 +110,20 @@
    "rc": 1,
    "skip": 0
   },
+  "test_attended_native.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 3,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_audio_api.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 12,
+   "rc": 0,
+   "skip": 0
+  },
   "test_audio_context.py": {
    "fail": 0,
    "failed": [],
@@ -112,7 +134,7 @@
   "test_audio_inspect.py": {
    "fail": 0,
    "failed": [],
-   "pass": 9,
+   "pass": 18,
    "rc": 0,
    "skip": 2
   },
@@ -161,7 +183,7 @@
   "test_browser_watch.py": {
    "fail": 0,
    "failed": [],
-   "pass": 0,
+   "pass": 2,
    "rc": 0,
    "skip": 0
   },
@@ -172,6 +194,13 @@
    "rc": 0,
    "skip": 0
   },
+  "test_chat_images.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 23,
+   "rc": 0,
+   "skip": 0
+  },
   "test_chat_reads.py": {
    "fail": 0,
    "failed": [],
@@ -179,10 +208,17 @@
    "rc": 0,
    "skip": 0
   },
+  "test_ci_baseline.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 0,
+   "rc": 1,
+   "skip": 0
+  },
   "test_ci_gate.py": {
    "fail": 0,
    "failed": [],
-   "pass": 14,
+   "pass": 59,
    "rc": 0,
    "skip": 0
   },
@@ -197,6 +233,13 @@
    "fail": 0,
    "failed": [],
    "pass": 21,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_commit_subject.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 4,
    "rc": 0,
    "skip": 0
   },
@@ -256,6 +299,13 @@
    "rc": 0,
    "skip": 0
   },
+  "test_css_tokens.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 15,
+   "rc": 0,
+   "skip": 0
+  },
   "test_db_poison.py": {
    "fail": 0,
    "failed": [],
@@ -266,7 +316,7 @@
   "test_db_threads.py": {
    "fail": 0,
    "failed": [],
-   "pass": 3,
+   "pass": 9,
    "rc": 0,
    "skip": 0
   },
@@ -301,7 +351,7 @@
   "test_docs_gate.py": {
    "fail": 0,
    "failed": [],
-   "pass": 102,
+   "pass": 104,
    "rc": 0,
    "skip": 0
   },
@@ -333,17 +383,45 @@
    "rc": 0,
    "skip": 0
   },
+  "test_event_hooks.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 2,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_extension_lifecycle.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 7,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_extension_live.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 11,
+   "rc": 0,
+   "skip": 0
+  },
   "test_extension_packages.py": {
    "fail": 0,
    "failed": [],
-   "pass": 31,
+   "pass": 37,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_extension_runtime.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 18,
    "rc": 0,
    "skip": 0
   },
   "test_extension_worker.py": {
    "fail": 0,
    "failed": [],
-   "pass": 73,
+   "pass": 83,
    "rc": 0,
    "skip": 0
   },
@@ -413,10 +491,17 @@
    "rc": 0,
    "skip": 0
   },
+  "test_firewall_status.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 17,
+   "rc": 0,
+   "skip": 0
+  },
   "test_fs_image_read.py": {
    "fail": 0,
    "failed": [],
-   "pass": 13,
+   "pass": 16,
    "rc": 0,
    "skip": 0
   },
@@ -462,6 +547,13 @@
    "rc": 0,
    "skip": 0
   },
+  "test_issue_drafting.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 18,
+   "rc": 0,
+   "skip": 0
+  },
   "test_lifecycle.py": {
    "fail": 7,
    "failed": [
@@ -482,6 +574,13 @@
    "rc": 0,
    "skip": 0
   },
+  "test_listener_sources.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 7,
+   "rc": 0,
+   "skip": 0
+  },
   "test_live_chat_preempt.py": {
    "fail": 0,
    "failed": [],
@@ -492,7 +591,7 @@
   "test_live_chat_preempt_review119_r1.py": {
    "fail": 0,
    "failed": [],
-   "pass": 17,
+   "pass": 21,
    "rc": 0,
    "skip": 0
   },
@@ -510,6 +609,13 @@
    "rc": 0,
    "skip": 0
   },
+  "test_media_validation.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 6,
+   "rc": 0,
+   "skip": 1
+  },
   "test_memory_tidy.py": {
    "fail": 0,
    "failed": [],
@@ -524,6 +630,41 @@
    "rc": 0,
    "skip": 0
   },
+  "test_node_coordinates.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 2,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_node_frame.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 28,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_node_policy.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 2,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_node_release.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 15,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_node_service_recovery.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 5,
+   "rc": 0,
+   "skip": 0
+  },
   "test_node_timeout.py": {
    "fail": 0,
    "failed": [],
@@ -535,6 +676,27 @@
    "fail": 0,
    "failed": [],
    "pass": 6,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_openui_persistence.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 8,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_openui_stream.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 3,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_owner_setup.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 21,
    "rc": 0,
    "skip": 0
   },
@@ -554,10 +716,17 @@
    "rc": 0,
    "skip": 0
   },
+  "test_pr_evidence.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 30,
+   "rc": 0,
+   "skip": 0
+  },
   "test_pr_title.py": {
    "fail": 0,
    "failed": [],
-   "pass": 51,
+   "pass": 62,
    "rc": 0,
    "skip": 0
   },
@@ -628,10 +797,38 @@
    "rc": 0,
    "skip": 0
   },
+  "test_project_periodic_review.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 6,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_project_rounds.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 1,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_project_routing.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 28,
+   "rc": 0,
+   "skip": 0
+  },
   "test_project_scope.py": {
    "fail": 0,
    "failed": [],
    "pass": 23,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_project_specialists.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 22,
    "rc": 0,
    "skip": 0
   },
@@ -680,49 +877,64 @@
   "test_release_ci_gate.py": {
    "fail": 0,
    "failed": [],
-   "pass": 202,
+   "pass": 204,
    "rc": 0,
    "skip": 0
   },
   "test_release_ci_gate_review76.py": {
    "fail": 0,
    "failed": [],
-   "pass": 86,
+   "pass": 89,
    "rc": 0,
    "skip": 0
   },
   "test_release_ci_gate_round13.py": {
    "fail": 0,
    "failed": [],
-   "pass": 5,
+   "pass": 7,
    "rc": 0,
    "skip": 0
   },
   "test_release_ci_gate_round5.py": {
    "fail": 0,
    "failed": [],
-   "pass": 26,
+   "pass": 27,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_release_desktop.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 13,
    "rc": 0,
    "skip": 0
   },
   "test_release_workflow.py": {
-   "fail": 0,
-   "failed": [],
-   "pass": 51,
-   "rc": 0,
+   "fail": 7,
+   "failed": [
+    "changed release proof blocks publication /dev/shm/tbrun/tmpfy_8eq9t/gh",
+    "commit verifies downloads before publishing the gated commit /dev/shm/tbrun/tmpluyiisox/gh",
+    "missing release proof blocks publication /dev/shm/tbrun/tmpuime2f4o/gh",
+    "moved commit refuses before any release operation /dev/shm/tbrun/tmprw6jsyod/gh",
+    "moved tag refuses before any release operation /dev/shm/tbrun/tmpe3b1a3ou/gh",
+    "tag verifies downloads before publishing the gated commit /dev/shm/tbrun/tmp8zkzp85p/gh",
+    "untrusted release proof blocks publication /dev/shm/tbrun/tmp0mzl6xc0/gh"
+   ],
+   "pass": 63,
+   "rc": 1,
    "skip": 0
   },
   "test_reply_notice_android_rule.py": {
    "fail": 0,
    "failed": [],
-   "pass": 7,
+   "pass": 9,
    "rc": 0,
-   "skip": 0
+   "skip": 1
   },
   "test_reply_notifications.py": {
    "fail": 0,
    "failed": [],
-   "pass": 60,
+   "pass": 66,
    "rc": 0,
    "skip": 1
   },
@@ -733,10 +945,24 @@
    "rc": 0,
    "skip": 0
   },
+  "test_round_prose.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 15,
+   "rc": 0,
+   "skip": 0
+  },
   "test_routing_rule.py": {
    "fail": 0,
    "failed": [],
    "pass": 9,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_ruleset_approval.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 6,
    "rc": 0,
    "skip": 0
   },
@@ -761,6 +987,13 @@
    "rc": 0,
    "skip": 0
   },
+  "test_service_cli.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 12,
+   "rc": 0,
+   "skip": 0
+  },
   "test_settings_window.py": {
    "fail": 0,
    "failed": [],
@@ -768,11 +1001,18 @@
    "rc": 0,
    "skip": 0
   },
+  "test_setup_retry.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 5,
+   "rc": 0,
+   "skip": 0
+  },
   "test_signed_tag_verification.py": {
    "fail": 0,
    "failed": [],
-   "pass": 11,
-   "rc": 0,
+   "pass": 0,
+   "rc": 1,
    "skip": 0
   },
   "test_skill_tools.py": {
@@ -799,7 +1039,7 @@
   "test_subagent_endpoint.py": {
    "fail": 0,
    "failed": [],
-   "pass": 18,
+   "pass": 20,
    "rc": 0,
    "skip": 0
   },
@@ -819,6 +1059,34 @@
    "fail": 0,
    "failed": [],
    "pass": 51,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_trigger_cli.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 5,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_trigger_events.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 8,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_trigger_shutdown.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 5,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_trigger_stream.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 2,
    "rc": 0,
    "skip": 0
   },
@@ -844,12 +1112,11 @@
    "skip": 0
   },
   "test_uploads_server.py": {
-   "fail": 2,
+   "fail": 1,
    "failed": [
-    "bogus attachment id -> stored error [errs=[{'id'",
-    "queued event carries attachment ids [qe=[]]"
+    "suite ran ['id']"
    ],
-   "pass": 14,
+   "pass": 9,
    "rc": 1,
    "skip": 0
   },
@@ -875,14 +1142,13 @@
    "skip": 0
   },
   "test_vision_payload_server.py": {
-   "fail": 10,
+   "fail": 9,
    "failed": [
-    "audio reference reaches provider with original instructions",
-    "audio-only message reaches provider with nonempty content",
     "auto+always-400",
     "auto+reject",
     "big image downscaled",
     "pdf never becomes an image part [calls=0]",
+    "suite ran without crash [AssertionError('{\"detail\"",
     "vision off",
     "vision on"
    ],
@@ -897,6 +1163,13 @@
    "rc": 0,
    "skip": 0
   },
+  "test_waiver_review.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 11,
+   "rc": 0,
+   "skip": 0
+  },
   "test_web_tools.py": {
    "fail": 0,
    "failed": [],
@@ -904,10 +1177,24 @@
    "rc": 0,
    "skip": 0
   },
+  "test_work_cycle_graph.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 32,
+   "rc": 0,
+   "skip": 0
+  },
   "test_work_cycles.py": {
    "fail": 0,
    "failed": [],
-   "pass": 57,
+   "pass": 68,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_worker_questions.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 23,
    "rc": 0,
    "skip": 0
   },

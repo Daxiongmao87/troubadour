@@ -1,0 +1,5 @@
+feat(extensions): confirm the container limits before an account tool runs (#170)
+
+scripts/pr_title.py --issue 170 --base main returned the issue-title fallback
+because the local main ref is 107 commits behind origin/main; the branch commit that
+sets the SemVer class is the feat commit above.

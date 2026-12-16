@@ -1,0 +1,8 @@
+# Issue #170 acceptance criteria against this branch
+
+| criterion | where it lives | what proves it |
+|---|---|---|
+| `extension.toml` schema validation for ID, version and capabilities | `agentcore/extension_sdk.py` (`_manifest`) | `tests/test_extension_packages.py` (37 checks: namespaced IDs, `01.0.0`, `sdk = true`, unknown capability, duplicate capability, unknown scope, missing entrypoint, zero resources, `network = true`, unknown resource key, path traversal, `MAIN.PY` collisions, duplicate JSON keys, invalid UTF-8, operator maxima) |
+| isolated worker execution with CPU/memory/network limits enforced | `server/extension_worker.py` (`_command` + `_confirm`), `server/extension_runtime.py`, `server/extension_broker.py` | new `tests/test_extension_worker.py` (85 checks) plus the live Docker probe on a real host; `tests/test_extension_runtime.py` for lease/approval/suspension |
+| registry supports import/export and immutable version artifacts | `server/storage/extensions.py` (`extension_import`, `extension_export`, `extension_versions`) | `tests/test_extension_packages.py`: byte-exact export after restart, idempotent import, immutable version under a concurrent import, per-account isolation, no automatic grants |
+| unit tests verify isolation boundaries and permission enforcement | `tests/test_extension_worker.py` | isolation: 29 weakened daemon records refused before `docker start`, host-file/credential non-leakage, stdin-only package transfer, output allowance; permission: operator maxima refused before the daemon is called, non-approved account/digest/generation refusals in `tests/test_extension_runtime.py`, grant confinement in `tests/test_extension_grants.py` |

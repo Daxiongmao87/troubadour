@@ -1,42 +1,6 @@
-# static analysis on the final HEAD f30534e, in the CI job's own order
-
-$ /tmp/venv/bin/ruff check --select E9,F --output-format concise server agentcore sandboxctl scripts tests
+$ ruff check --select E9,F server agentcore sandboxctl scripts tests   (ruff 0.17.6, the CI selection)
 All checks passed!
-rc=0
+exit=0
 
-$ /tmp/venv/bin/python -m compileall -q server agentcore sandboxctl scripts tests
-rc=0
-
-$ /tmp/venv/bin/python scripts/check_docs.py
-PASS docs/links: relative links and #anchors in docs resolve
-PASS docs/paths: repository paths named in docs exist
-PASS docs/canonical: every file the built-in docs skill serves exists
-PASS docs/config: .env.example matches the settings the runtime reads
-PASS docs/limits: every limit-like setting has a ledger row with its evidence
-PASS docs/journeys: journey maps are well-formed graphs
-TOTAL 6 FAIL 0
-
-$ /tmp/venv/bin/python tests/test_docs_gate.py | tail -1
-TOTAL 102 FAIL 0
-
-$ /tmp/venv/bin/python tests/test_file_sizes.py
-PASS no tracked file exceeds 1000 lines [451 checked; over: []]
-TOTAL 1 FAIL 0
-
-$ /tmp/venv/bin/bandit -c pyproject.toml -r server agentcore sandboxctl scripts -ll -q -f json -o bandit-head.json
-rc=0
-findings at medium and above: 0
-errors: 0
-stderr: 67 pre-existing warnings only (nosec markers on lines that
-pass, and `# ... in ... inside ...` prose in comments bandit tries to parse as
-test ids); none names a file this branch touched.
-
-$ /tmp/venv/bin/bandit -c pyproject.toml -r server agentcore sandboxctl scripts -ll -q -f json -o bandit-main.json   # pristine main, /tmp/base
-rc=0
-findings at medium and above on main: 0  -> the branch adds 0
-
-$ /tmp/venv/bin/python tests/test_extension_worker.py | tail -1
-73 of 73 checks passed
-$ /tmp/venv/bin/python tests/test_extension_packages.py | tail -2
-PASS concurrent imports choose one version
-PASS no automatic grants
+$ python3 -m compileall -q server agentcore sandboxctl scripts tests
+exit=0
