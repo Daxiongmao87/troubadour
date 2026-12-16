@@ -85,16 +85,30 @@ else:
 ```
 
 The package is written to a private directory that is removed when the call
-returns. The worker imports the entrypoint from there; only the extension's own
-directory is on its import path after the standard library, and the extension's
-top-level code runs after the limits below are already in place. `payload` is
-any JSON value and the return must be JSON data. The result carries `ok`,
-`result`, `error`, `exit_code`, `enforced`, `cpu_millis`, `processes`,
-`elapsed_millis`, `leftover` -- the ids of its processes still running when the
-call returned, which is none once the parent has waited the killed tree out --
-and `log`, the whole of what the worker printed. Pass the
-digest an approval covered as `expect_digest` and a package that differs by one
-byte is refused before anything starts.
+returns: `package/` with the manifest and the entrypoint, `instruction.json`
+holding the payload, and `worker.log`. That directory is the worker's home and
+its working directory; the only variables the worker is given are `PATH` (the
+standard system path), `HOME` and `TMPDIR`, plus `LC_CTYPE`, which the
+interpreter writes into its own environment. The worker imports the entrypoint
+from `package/`; only the extension's own directory is on its import path after
+the standard library -- appended, so a file named `json.py` in a package cannot
+shadow the standard library -- and the extension's top-level code runs after
+the limits below are already in place. `payload` is any JSON value and the
+return must be JSON data. The result carries `ok`, `result`, `error`,
+`exit_code`, `enforced`, `cpu_millis`, `processes`, `elapsed_millis`,
+`leftover` -- the ids of its processes still running when the call returned,
+which is none once the parent has waited the killed tree out -- and `log`, the
+whole of what the worker printed. Pass the digest an approval covered as
+`expect_digest` and a package that differs by one byte is refused before
+anything starts.
+
+All four are required, as positive whole numbers, next to `network = false`; a
+manifest without them does not import. Nothing caps how large an account may
+declare one yet -- the operator's ceiling belongs to #169's approval store and
+cgroup -- and a declaration the host cannot honour stops the call rather than
+running the package without it. `cpu_millis` reaches the kernel as whole seconds
+of `RLIMIT_CPU`, rounded up with a one second floor, which is why a declaration
+under 1000 ms is bounded finely by the parent and coarsely by the child.
 
 What the declarations mean, and how each is enforced:
 
@@ -109,22 +123,29 @@ What the declarations mean, and how each is enforced:
 A limit the extension ran into is a result, not an exception: `ok` is false and
 `error["kind"]` is `cpu-limit`, `memory`, `time-limit`, `process-limit`,
 `extension-error`, `entry`, `result`, `crash` or `isolation`. The `enforced`
-report says how each limit was applied, so a caller can see that the kernel,
-not a promise, drew the boundary. A stopped tree is waited for rather than
-walked away from: the parent kills every process it has seen and holds the call
-open until none of them runs, so an extension cannot survive its own call as a
-background process.
+report says how each limit was applied -- `memory_bytes`, `cpu_seconds`,
+`processes`, `network`, `namespace`, `wall_clock`, `cpu_accounting`,
+`process_accounting` -- so a caller can see that the kernel, not a promise, drew
+the boundary. A stopped tree is waited for rather than walked away from: the
+parent kills every process it has seen and holds the call open until none of
+them runs, so an extension cannot survive its own call as a background process.
 
 A host that cannot enforce the limits -- no Linux seccomp, no syscall table for
-its architecture -- reports it through `extension_worker.status()` and `run`
-refuses to start a package there at all rather than running it unbounded.
+its architecture -- reports it through `extension_worker.status()`, which
+answers `linux`, `arch`, `limits`, `network`, `namespace` and `reasons`: what
+can be enforced here, and in the same words the refusal uses, what cannot.
+`run` refuses to start a package on such a host at all rather than running it
+unbounded.
 
 The same filter also denies the calls a process uses to reach past its own
 boundary, so an extension cannot use its worker as a foothold: `ptrace`,
 `process_vm_readv` and `process_vm_writev` (read or write another process's
 memory), `kcmp`, `userfaultfd`, `perf_event_open` and `bpf`, and the privileged
 machinery -- kernel modules, the keyring, mounts, namespaces, reboot, kexec,
-swap, process accounting and the syslog ring. They are refused with `EPERM`
+swap, process accounting and the syslog ring. Forty-seven names in all,
+numbered from each supported architecture's own syscall table, and the filter
+also refuses any number at or past the x32 alias bit, so a call cannot arrive
+under an ABI the filter was not written for. They are refused with `EPERM`
 whatever the target, so an extension that tries one sees a plain permission
 error in its own result rather than a mystery. Reading its own memory is
 unaffected: an ordinary dereference is not a syscall. None of this changes what
@@ -154,12 +175,12 @@ the product records a grant yet. #169 owns approval and the emergency stop,
 ## What a worker does not isolate
 
 The worker has no network, no inherited environment, no credentials, no handle
-on the store or a session, and no privileges the caller did not hand it. It does
-not have a filesystem or user boundary: it runs as the server's own user and can
-read what that user can read -- the database file among it -- and its own HOME
-is a fresh directory rather than the account's. It runs the same interpreter as
-the server, so the packages the server installed are importable, and so is the
-server's own code wherever those paths expose it. Treat a worker as containment for a package
-whose bytes an account staged and an operator trusts, not as a jail for
-arbitrary code: namespaced filesystem isolation, per-package cgroups, approval,
-audit and the emergency stop are #169.
+on the store or a session, and no privileges the caller did not hand it. It
+does not have a filesystem or user boundary: it runs as the server's own user
+and can read what that user can read -- the database file among it -- and its
+own HOME is a fresh directory rather than the account's. It runs the same
+interpreter as the server, so the packages the server installed are importable,
+and so is the server's own code wherever those paths expose it. Treat a worker
+as containment for a package whose bytes an account staged and an operator
+trusts, not as a jail for arbitrary code: namespaced filesystem isolation,
+cgroups per package, approval, audit and the emergency stop are #169.

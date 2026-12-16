@@ -151,8 +151,11 @@ another ABI's alias bit -- and every call that reaches past the process:
 `ptrace`, `process_vm_readv` and `process_vm_writev` (another process's
 memory), `kcmp`, `userfaultfd`, `perf_event_open`, `bpf`, and the privileged
 machinery a container escape begins with (modules, keyring, mounts, namespaces,
-reboot, kexec, swap, accounting, syslog). The worker gets an environment the
-server composes -- `PATH`, `HOME`, `TMPDIR` and nothing else -- no store,
+reboot, kexec, swap, accounting, syslog) -- forty-seven names, numbered from each
+supported architecture's own syscall table, with any number at or past the x32
+alias bit refused whatever it names. The worker gets an environment the
+server composes -- `PATH`, `HOME`, `TMPDIR`, and the `LC_CTYPE` the interpreter
+writes for itself -- no store,
 session or credential handle, its declared cpu, address space, process count
 and wall clock, and a private run directory that is removed when the call
 returns. It runs on a host that cannot enforce those declarations not at all.
