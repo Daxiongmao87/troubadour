@@ -27,7 +27,6 @@ from server.storage.base import StoreError
 
 log = logging.getLogger("troubadour.agent")
 
-
 #: gh #77: a capture tool's entire output IS the path it saved --
 #: tools._screenshot_to_file returns ``(ok, path)``. Anchor on that shape
 #: instead of searching arbitrary text: a traceback quoting an old frame
