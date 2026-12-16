@@ -69,7 +69,11 @@ class SessionPanel:
         self._remember_bounds()
         self._poll_id = root.after(10, self._poll_notices)
         daemon.screen_notice = self.notice
-        if sys.platform == "win32":
+        if sys.platform == "darwin":
+            from . import macos
+            from .attended import Attended
+            daemon.attended = Attended(self.confirm, macos)
+        elif sys.platform == "win32":
             from . import windows
             from .attended import Attended
             daemon.attended = Attended(self.confirm, windows)

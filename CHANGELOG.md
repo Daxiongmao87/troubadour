@@ -519,6 +519,11 @@ fix bumps the patch.
   through PipeWire/GStreamer, and allow one locally confirmed stream-local
   click on an unchanged portal observation. Experimental; no persistent
   restore token and no keyboard input. Minor.
+- **Attended macOS Quartz sessions (#132).** In the foreground panel on
+  macOS 14+, use ScreenCaptureKit for attended capture and Quartz CGEvent
+  for one locally confirmed click, with separate Screen Recording and
+  Accessibility checks. Experimental and not physically verified on device.
+  Minor.
 - **`.env.example` digest waits matched the source again:** it set
   `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
   `server/config.py` defaults both to 7200, so a server started from a copied
