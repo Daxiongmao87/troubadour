@@ -804,3 +804,26 @@ may not have received: approvals, the feed badge, the chat list and the agent's
 name and avatar all ride `APPROVAL_POLL_MS` in `startShellPollers`
 (`web/sandbox.js`), each comparing before it paints (`refreshAgentIdentity` in
 `web/core.js`, `#65`).
+
+### Visual tool actions
+
+A desktop capture or sandbox image read can replace the single tool image
+slot. After the next model call succeeds with that slot still present,
+the loop records an activity status with a `visual_action` identifier
+(round plus call index) and a short label. The activity group counts
+distinct identifiers. Tool counts remain independent. Reusing the image
+on a later request emits nothing. Slots replaced before sending, removed
+during compaction or stripped on text fallback contribute nothing.
+Failures retain their visible explanation. Older success notices have
+no action identifier, so replay hides those notices without guessing
+a count. User attachments and published screenshots keep their own rows.
+Only the allowlisted tools (`fs.read_image`, `desktop.screenshot`,
+`desktop.zoom`, `chat.show_attachment`, and an approved `node.exec`
+`desktop.screenshot` frame labelled Node screenshot) emit a visual action; a
+capture path from any other tool is not counted. A node frame replaces the
+slot and its standalone success notice is gone, so a mixed round marks the
+surviving node frame only. A model call preempted mid-flight or lost
+to a process restart emits no action: the requeued turn rebuilds from events
+and counts only a later successful call that actually carries an image. That
+is an accepted undercount for the aborted request, pinned by the image-read
+suite.

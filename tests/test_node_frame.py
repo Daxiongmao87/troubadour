@@ -33,9 +33,21 @@ valid = {"image_b64": png, "size": len(raw), "mime": "image/png"}
 requests, prompts, calls = [], [], []
 
 
+_local_png = io.BytesIO()
+Image.new("RGB", (24, 24), (255, 0, 0)).save(_local_png, "PNG")
+LOCAL_B64 = base64.b64encode(_local_png.getvalue()).decode()
+
+
 class Sandbox:
     def get_takeover(self, uid):
         return False
+
+    def run(self, uid, cmd, **kw):
+        if cmd.startswith("test -f "):
+            return {"rc": 0, "out": ""}
+        if cmd.startswith("base64 -w0 "):
+            return {"rc": 0, "out": LOCAL_B64}
+        return {"rc": 0, "out": ""}
 
 
 def fake(cfg, messages, tools=None, **kw):
@@ -259,3 +271,53 @@ for scenario in ("ok", "deny", "stale", "wrong display"):
     assert ("b"*32 in json.dumps(requests[-1])) == (scenario == "ok")
     assert broker.node_status(db.node_get(uid, nid))["desktop_lease"] is None
     print("PASS approval, action and verification", scenario)
+
+
+# A mixed round: image read then node screenshot. The node frame replaces the
+# image slot; only the surviving node frame counts, with no standalone notice.
+mixed_requests, mixed_events = [], []
+
+
+def mixed_fake(cfg, messages, tools=None, **kw):
+    mixed_requests.append(json.loads(json.dumps(messages, default=str)))
+    if len(mixed_requests) == 1:
+        return {"content": None, "reasoning": None, "usage": {},
+                "tool_calls": [
+                    {"id": "img", "name": "fs.read_image",
+                     "arguments": json.dumps({"path": "/home/guest/workspace/local.png"})},
+                    {"id": "frame", "name": "node.exec",
+                     "arguments": json.dumps({"node_id": nid, "op": "desktop.screenshot"})},
+                ]}
+    return {"content": "done", "reasoning": None, "tool_calls": [], "usage": {}}
+
+
+db.node_update(uid, nid, {"permissions": {"desktop": True}})
+orig_chat = client.chat
+client.chat = mixed_fake
+try:
+    def mixed_respond(ws, message):
+        if message["type"] == "rpc_call":
+            calls.append(message["method"])
+            broker.on_frame(nid, {"type": "rpc_result", "ok": True, "id": message["id"],
+                                  "result": valid})
+
+    broker._send_ws_async = mixed_respond
+    chat = db.chat_create(uid, "mixed frame", "side")["id"]
+    db.events_append(chat, "user_message", {"text": "Look at both"})
+    cfg = dict(db.settings_get(uid), _node_broker=broker, vision="on", _priority="user")
+    loop.run_turn(uid, chat, "Look at both", store=db, sandbox=Sandbox(), cfg=cfg,
+                  emit=lambda kind, payload: db.events_append(chat, kind, payload),
+                  gate=lambda *args: "allow_once")
+    mixed_events = db.events_after(chat, 0)
+finally:
+    client.chat = orig_chat
+
+final_parts = [m["content"] for m in mixed_requests[-1] if isinstance(m["content"], list)]
+assert len(final_parts) == 1 and "Node 1 desktop" in final_parts[0][0]["text"], (
+    len(mixed_requests), final_parts,
+    [(e["type"], str(e["payload"])[:120]) for e in mixed_events if e["type"] in ("error", "status", "tool_result")])
+actions = [e["payload"] for e in mixed_events
+           if e["type"] == "status" and e["payload"].get("visual_action")]
+assert [(a["text"], a["call_id"]) for a in actions] == [("Node screenshot", "frame")], actions
+assert not any("Attached a screen from node" in str(e["payload"]) for e in mixed_events)
+print("PASS mixed round counts only the surviving node screenshot")

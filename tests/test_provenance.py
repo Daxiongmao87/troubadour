@@ -185,16 +185,8 @@ def _attach_events():
     return idx, ev
 
 
-safe("frame_attach_says_so", lambda: (
-    # gh #77: the owner could not settle "was the frame delivered?" from
-    # the transcript, because a frame existed only in the outgoing
-    # request and was never a stored event. Attaching one leaves a row
-    # that says so, which is the record both sides were arguing over.
-    (lambda idx, ev: (idx is not None
-                      and any(t == "status"
-                              and "attach" in str(p).lower()
-                              for t, p in ev), str(ev)[:140]))(
-        *_attach_events())))
+safe("preparing_a_frame_does_not_claim_delivery", lambda: (
+    (lambda idx, ev: (idx is not None and not ev, str(ev)[:140]))(*_attach_events())))
 
 safe("frame_uses_the_downscale_contract", lambda: (
     (lambda m, i: (m[i]["content"][1]["image_url"]["url"]

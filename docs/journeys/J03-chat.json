@@ -447,6 +447,20 @@
    "personas": [
     "P1"
    ]
+  },
+  {
+   "id": "J03-E27",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "Capture a desktop screenshot, expand activity with Enter, reload and try an unreadable capture",
+   "expected_before_capture": "One visual action survives replay with its accessible label. Failed captures explain the failure without adding to the eye count. No standalone success notices.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1"
+   ]
   }
  ]
 }

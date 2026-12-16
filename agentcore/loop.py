@@ -5,13 +5,9 @@ emit, gate, depth=0). The caller persists user_message before calling.
 Messages are rebuilt from stored events every turn; the loop is
 unbounded — a turn ends only when the model stops calling tools.
 """
-import base64
 import json
 import logging
-import os
 import re
-import shlex
-import tempfile
 import uuid
 import time
 
@@ -21,6 +17,7 @@ from .context import (_budget, _looks_like_context_error, _observe_ratio,
                       _window)
 from . import chat_images
 from .fit import _fit, _FIT_STATUS
+from .loop_images import _attach_image
 from .fold import _is_image, _maybe_compact, _replay
 from .loop_subagent import _fallback_eligible, subagent_cfg  # noqa: F401 - re-exported: server code imports subagent_cfg from agentcore.loop
 from .streaming import StreamRound
@@ -54,62 +51,26 @@ def _capture_path(out) -> str | None:
 class _StopStream(Exception):
     """Raised from the delta callback when Stop fires mid-stream."""
 
-def _attach_image(messages, sandbox, user_id, path, label, idx=None,
-                  emit=None, user_sees: bool = False, kind="desktop frame",
-                  caption=None, status_text=None):
-    """Append the image at ``path`` as a vision part, text first;
-    replace the previously attached image so only the newest survives.
-    The text part carries harness provenance (gh #19): the image is
-    auto-attached by the harness, never user input; ``user_sees``
-    (gh #5) says whether the user sees this exact frame in their UI.
 
-    gh #77: the bytes go through :func:`agentcore.vision.data_url`
-    (gh #45 <=1024px JPEG q85). gh #64: one slot for every
-    harness-attached image -- a desktop frame and a sandbox file read
-    share ``idx``, so three reads leave a single ``image_url`` part.
-    ``kind`` is the noun the status lines use; ``caption`` and
-    ``status_text`` override the frame wordings, which stay the defaults.
+#: Tools whose successful image attachment is a counted visual action.
+#: A tool that merely emits a capture path is not counted until it is
+#: added here explicitly.
+_VISUAL_TOOL_LABELS = {
+    "fs.read_image": "Image read",
+    "desktop.screenshot": "Desktop screenshot",
+    "desktop.zoom": "Desktop zoom",
+    "chat.show_attachment": "Chat image reopened",
+}
 
-    A file that is gone degrades LOUDLY through ``emit``: a silent
-    ``return idx`` read to the agent as an unchanged screen."""
-    name = path.rsplit("/", 1)[-1]
-    lost = kind.rsplit(" ", 1)[-1]
-    res = sandbox.run(user_id, f"base64 -w0 {shlex.quote(path)}")
-    b64 = (res.get("out") or "").strip()
-    if res.get("rc") != 0 or not b64:
-        if emit is not None:
-            emit("status", {"text": f"{kind} {name} could not be read — "
-                                    f"the model got no {lost} this round"})
-        return idx
-    tmp = None
-    try:
-        tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-        tmp.write(base64.b64decode(b64))
-        tmp.close()
-        url = vision.data_url(tmp.name)
-    except Exception:                               # noqa: BLE001
-        if emit is not None:
-            emit("status", {"text": f"{kind} {name} could not be "
-                                    "encoded — sent without it"})
-        return idx
-    finally:
-        if tmp is not None:
-            os.unlink(tmp.name)
-    if idx is not None:
-        messages[idx] = {"role": "user",
-                         "content": f"[prior harness-attached {lost}]"}
-    if caption is None:
-        seen = ("the user sees this same frame in their UI" if user_sees else
-                "the user does not see this frame in their UI; it is "
-                "attached for the model only")
-        caption = (f"[harness auto-attached sandbox desktop frame: {label}]"
-                   f" — not user input; {seen}")
-    messages.append({"role": "user", "content": [{"type": "text", "text": caption},
-        {"type": "image_url", "image_url": {"url": url}}]})
-    if emit is not None:
-        emit("status", {"text": status_text or f"desktop frame attached to "
-                        f"this request ({label}: {name})"})
-    return len(messages) - 1
+
+def _visual_action(round_id, index, call, label=None):
+    if label is None:
+        label = _VISUAL_TOOL_LABELS.get(call["name"])
+    if label is None:
+        return None
+    return {"kind": "activity", "text": label,
+            "visual_action": f"{round_id}:{index}", "call_id": call["id"]}
+
 
 def _vision_setting(cfg) -> str:
     """gh #45: the tri-state vision setting. Maps the legacy boolean
@@ -345,6 +306,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     # with no desktop call sends no frame -- which is the invariant:
     # a turn that never called a desktop tool never carries a frame.
     shot_idx = None
+    pending_visual = None
     takeover_notified = False
     observed_node = None
     img_stripped = False
@@ -454,6 +416,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             else:
                 resp = client.chat(cfg, messages, schemas,
                                    on_delta=blocks)
+            if pending_visual is not None:
+                # Count only the slot that actually survived compaction,
+                # replacement and text-only fallback. Replays owe no event.
+                if shot_idx is not None and _has_img_parts([messages[shot_idx]]):
+                    emit("status", pending_visual)
+                pending_visual = None
             check_stream_stop()
         except client.LLMError as exc:
             blocks.end(discard=True)
@@ -878,7 +846,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     ok, out = tools.execute(user_id, name, args, store, sandbox, local, chat_id)
                     if name == "chat.show_attachment":
                         if ok:
-                            recovered = (local.pop("_recovered"), shot_idx)
+                            recovered = (local.pop("_recovered"), shot_idx,
+                                         _visual_action(round_id, index, c))
                         else:
                             emit("status", {"text": out})
                 else:
@@ -928,7 +897,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             if ok and isinstance(out, node_frame.Frame):
                 observed_node = out if len(calls) == 1 else None
                 shot_idx = out.attach(messages, shot_idx)
-                emit("status", {"text": f"Attached a screen from node {out.node_id} to the model request."})
+                pending_visual = _visual_action(round_id, index, c, label="Node screenshot")
                 continue
             if ok and name == "message.attach":
                 try:
@@ -943,6 +912,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     emit("attachment", {
                         "attachments": [row],
                         "caption": str(args.get("caption") or "")[:200]})
+            prior_slot = shot_idx
             shot = _capture_path(out) if ok else None
             shown = False
             if shot and name == "desktop.screenshot":
@@ -960,6 +930,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 shot_idx = _attach_image(messages, sandbox, user_id, shot,
                                          name, shot_idx, emit,
                                          user_sees=shown)
+                if prior_slot != shot_idx:
+                    pending_visual = _visual_action(round_id, index, c) or pending_visual
             if ok and name == "fs.read_image":
                 # gh #64: the image rides this tool round, in the single slot
                 # the desktop frame maintains; the tool output IS the path.
@@ -974,10 +946,11 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                         messages, sandbox, user_id, path, iname,
                         shot_idx, emit, kind="image",
                         caption=f"[harness auto-attached sandbox image file: {iname}] "
-                                "— not user input; model only, the user does not see it.",
-                        status_text=f"image attached to this request ({iname})")
+                                "— not user input; model only, the user does not see it.")
                     if len(messages) == before:
                         reason = "the file could not be read or decoded"
+                    else:
+                        pending_visual = _visual_action(round_id, index, c) or pending_visual
                 if reason is not None:
                     # The failure is already a status row; the model needs
                     # the same news in-array, or it proceeds as if it saw
@@ -986,9 +959,10 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                         "[harness note] fs.read_image attached no image: "
                         f"{reason}. Do not claim to see it.")})
                     emit("status", {"text": f"image not attached — {reason}"})
-        # A later successful desktop capture or file read wins the same slot.
         if recovered is not None and recovered[1] == shot_idx:
             shot_idx = chat_images.attach(messages, recovered[0], shot_idx)
+            if shot_idx is not None and _has_img_parts([messages[shot_idx]]):
+                pending_visual = recovered[2]
         if diag.finish_reason == "length" and diag.incomplete_tool_count > 0:
             if req_max_tokens is not None and not budget_lifted:
                 lift = budgets.plan_empty_length_recovery(

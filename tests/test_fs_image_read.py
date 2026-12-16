@@ -38,7 +38,7 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from agentcore import client, loop, tools  # noqa: E402
+from agentcore import client, llm_gate, loop, tools  # noqa: E402
 from server.db import Store  # noqa: E402
 
 RESULTS: list[tuple[str, bool]] = []
@@ -122,8 +122,7 @@ def _image_call(msgs, path, idx=None, emit=None):
         msgs, FakeSandbox(), 1, path, name, idx, emit, kind="image",
         caption=f"[harness auto-attached sandbox image file: {name}] "
                 "— not user input; the user does not see this image in "
-                "their UI; it is attached for the model only",
-        status_text=f"image attached to this request ({name})")
+                "their UI; it is attached for the model only")
 
 
 # --- the tool surface ------------------------------------------------------
@@ -232,7 +231,7 @@ class FakeClient:
                 "tool_calls": [], "usage": {}}
 
 
-def _run_turn(path, *, vision="on"):
+def _run_turn(path, *, vision="on", rounds=None):
     tmp = Path(tempfile.mkdtemp(prefix="tb64-",
                                 dir=os.environ.get("TMPDIR")))
     store = Store(str(tmp / "t.db"))
@@ -245,7 +244,7 @@ def _run_turn(path, *, vision="on"):
         store.events_append(cid, t, p)
 
     store.events_append(cid, "user_message", {"text": "look at this"})
-    fake = FakeClient([[
+    fake = FakeClient(rounds or [[
         {"id": "c1", "name": "fs.read_image",
          "arguments": json.dumps({"path": path})}]])
     orig = client.chat
@@ -283,14 +282,15 @@ safe("turn_tool_result_names_the_file", lambda: (
         any(t == "tool_result" and p.get("ok") is True
             and "red.png" in str(p.get("output", ""))
             for t, p in evs)
-        and any(t == "status" and "image attached to this request"
-                in str(p) for t, p in evs),
+        and any(t == "status" and p.get("kind") == "activity" and p.get("visual_action")
+                and p.get("text") == "Image read" for t, p in evs),
         str([p for t, p in evs if t == "tool_result"])[:140]))(
         *_run_turn("/home/guest/workspace/red.png"))))
 
 safe("turn_lost_image_tells_the_model_in_array", lambda: (
     (lambda fake, evs: (
         len(fake.turn_calls) >= 2
+        and not any(p.get("visual_action") for t, p in evs)
         and not _img_parts(fake.turn_calls[1])
         and any(isinstance(m.get("content"), str)
                 and "could not be read or decoded" in m["content"]
@@ -303,12 +303,97 @@ safe("turn_lost_image_tells_the_model_in_array", lambda: (
 safe("vision_off_attaches_nothing_and_says_so", lambda: (
     (lambda fake, evs: (
         len(fake.turn_calls) >= 2
+        and not any(p.get("visual_action") for t, p in evs)
         and not _img_parts(fake.turn_calls[1])
         and any(isinstance(m.get("content"), str)
                 and "vision is off" in m["content"]
                 for m in fake.turn_calls[1]),
         f"calls={len(fake.turn_calls)}"))(
         *_run_turn("/home/guest/workspace/red.png", vision="off"))))
+
+def visual_rounds():
+    path = "/home/guest/workspace/red.png"
+    call = {"name": "fs.read_image", "id": "same", "arguments": json.dumps({"path": path})}
+    fake, events = _run_turn(path, rounds=[[call, dict(call, id="winner")], [call]])
+    actions = [p for t, p in events if t == "status" and p.get("visual_action")]
+    return ([p["call_id"] for p in actions] == ["winner", "same"]
+            and len({p["visual_action"] for p in actions}) == 2
+            and [len(_img_parts(msgs)) for msgs in fake.turn_calls] == [0, 1, 1], str(actions))
+
+
+safe("only_slots_sent_count_once_across_rounds_with_reused_call_ids", visual_rounds)
+
+def desktop_rounds():
+    from unittest.mock import patch
+
+    path = "/home/guest/workspace/screenshots/desktop-1.png"
+    call = {"name": "desktop.screenshot", "id": "cap1", "arguments": "{}"}
+    rounds = [[call], [dict(call, id="cap2")], [dict(call, id="missing")]]
+    with patch.object(tools, "execute", return_value=(True, path)), \
+            patch.object(tools, "publish_file", return_value=(False, None)), \
+            patch.object(FakeSandbox, "run", side_effect=[
+                {"rc": 0, "out": RED_B64}, {"rc": 0, "out": GREEN_B64}, {"rc": 1}]):
+        fake, events = _run_turn(path, rounds=rounds)
+    actions = [p for t, p in events if t == "status" and p.get("visual_action")]
+    colors = [_centre(_img_parts(msgs)[0]["image_url"]["url"]) for msgs in fake.turn_calls[1:]]
+    ids = [p["call_id"] for p in actions]
+    return (ids == ["cap1", "cap2"] and len(colors) == 3 and colors[0][0] > 200
+            and colors[1][1] > colors[1][0] and colors[1] == colors[2], f"{ids} {colors}")
+
+
+safe("two_sent_desktop_frames_count_but_a_failed_replacement_does_not", desktop_rounds)
+
+def _preempted_visual_events():
+    tmp = Path(tempfile.mkdtemp(prefix="tb56-",
+                                dir=os.environ.get("TMPDIR")))
+    store = Store(str(tmp / "t.db"))
+    uid = store.create_user("img56@x.io", "pass-1234")
+    cid = store.chat_create(uid, "look")["id"]
+    evs: list = []
+
+    def emit(kind, payload):
+        evs.append((kind, payload))
+        store.events_append(cid, kind, payload)
+
+    store.events_append(cid, "user_message", {"text": "look at this"})
+    path = "/home/guest/workspace/red.png"
+    calls = []
+
+    class PreemptClient:
+        def chat(self, cfg, messages, tools=None, on_delta=None, **kw):
+            if tools is None:
+                return {"content": "SUMMARY", "reasoning": None,
+                        "tool_calls": [], "usage": {}}
+            calls.append(len(_img_parts(messages)))
+            if len(calls) == 1:
+                return {"content": None, "reasoning": None, "usage": {},
+                        "tool_calls": [{"id": "c1", "name": "fs.read_image",
+                                        "arguments": json.dumps({"path": path})}]}
+            raise llm_gate.Preempted("live user request")
+
+    orig = client.chat
+    try:
+        client.chat = PreemptClient().chat
+        try:
+            loop.run_turn(uid, cid, "look at this", store=store,
+                          sandbox=FakeSandbox(),
+                          cfg={"base_url": "http://f/v1", "api_key": "k",
+                               "model": "m", "policy": "standard",
+                               "vision": "on", "compact_enabled": False,
+                               "timeout": 5},
+                          emit=emit, gate=lambda *a: "deny")
+        except llm_gate.Preempted:
+            pass
+    finally:
+        client.chat = orig
+    return calls, evs
+
+
+safe("preempted_call_carries_image_but_emits_no_action", lambda: (
+    (lambda calls, evs: (
+        calls == [0, 1]
+        and not any(p.get("visual_action") for t, p in evs),
+        f"calls={calls}"))(*_preempted_visual_events())))
 
 # --- fs.read is unchanged --------------------------------------------------
 safe("fs_read_still_fails_on_png", lambda: (

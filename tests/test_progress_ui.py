@@ -33,6 +33,7 @@ def run(browser, width, dark):
             """rows => rows.map(n => n.matches('details') ? 'tools' : n.querySelector('.b__body').innerText)""")
         assert result == ["First", "tools", "Second", "tools", "Complete."], result
         assert page.locator(".actgroup[open]").count() == 0
+        assert page.locator('[data-metric="vision"]').count() == 0
         page.evaluate("window.copyBlock = text => window.copied = text")
         page.locator(".bubble--agent .b__meta .copybtn").last.click()
         assert page.evaluate("window.copied") == "**First**\n\nSecond\n\nComplete."
