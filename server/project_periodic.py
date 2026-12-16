@@ -57,31 +57,42 @@ def _review_messages(store, target, cfg, prompt):
 
     token_budget, chars_per_token = _budget(cfg)
     char_budget = token_budget * chars_per_token if token_budget is not None else None
+    evidence = {"events": [], "omitted_at_or_before_seq": None, "omitted_count": 0}
+    prompt["evidence"] = evidence
     if char_budget is not None:
         marker = " [truncated to fit review context]"
+        note = "Context budget trimmed metadata fields."
         fields = ("title", "goal", "scope", "todo_context", "prior_verdict")
         trimmed = False
-        while _request_chars(cfg, messages()) + len("null") > char_budget:
-            field = max(fields, key=lambda key: len(str(prompt.get(key) or "")))
-            value = str(prompt.get(field) or "")
-            if not value:
+        while True:
+            if trimmed:
+                prompt["metadata_note"] = note
+            if _request_chars(cfg, messages()) <= char_budget:
                 break
-            keep = max(0, len(value) // 2)
-            prompt[field] = value[:keep] + marker
+            candidates = []
+            for key in fields:
+                value = str(prompt.get(key) or "")
+                if not value:
+                    continue
+                keep = max(0, len(value) // 2)
+                shorter = value[:keep] + marker
+                if len(shorter) < len(value):
+                    candidates.append((len(value), key, shorter))
+            if not candidates:
+                break
+            _, field, shorter = max(candidates)
+            prompt[field] = shorter
             trimmed = True
-        if trimmed:
-            prompt["metadata_note"] = "Context budget trimmed metadata fields."
-    prompt["evidence"] = {}
     if not cfg.get("cross_chat_reads", True):
         prompt["evidence"] = {"access": "Worker transcript disabled in Settings. Do not infer its contents."}
         cursor = target["pending_after_seq"]
         return messages(), cursor
-    used = _request_chars(cfg, messages()) + len("null")
+    used = _request_chars(cfg, messages())
+    baseline = used
     if char_budget is not None and used > char_budget:
         raise ValueError("project review metadata does not fit the configured context window")
-    evidence = {"events": [], "omitted_at_or_before_seq": None, "omitted_count": 0}
-    prompt["evidence"] = evidence
     omitted: list[int] = []
+    deferred: list[int] = []
     with closing(store.project_supervision_evidence(
             target["user_id"], target["project_id"], target["pending_after_seq"],
             target["reviewed_after_seq"] or 0)) as rows:
@@ -102,6 +113,8 @@ def _review_messages(store, target, cfg, prompt):
             chars = len(json.dumps(item, ensure_ascii=False)) + 2
             if char_budget is not None and used + chars > char_budget:
                 omitted.append(row["seq"])
+                if baseline + chars <= char_budget:
+                    deferred.append(row["seq"])
                 continue
             evidence["events"].append(item)
             used += chars
@@ -109,9 +122,13 @@ def _review_messages(store, target, cfg, prompt):
     if omitted:
         evidence["omitted_at_or_before_seq"] = min(omitted)
         evidence["omitted_count"] = len(omitted)
-        # Keep the cursor before the earliest omitted event so the next
-        # review re-presents it; older included rows stay reviewed.
-        cursor = max(0, min(target["pending_after_seq"], min(omitted) - 1))
+        # Keep the cursor before the earliest omitted event that could fit on
+        # its own so the next review can re-present it. An event too large to
+        # fit even alone is counted as seen instead of freezing the cursor.
+        if deferred:
+            cursor = max(0, min(target["pending_after_seq"], min(deferred) - 1))
+        else:
+            cursor = target["pending_after_seq"]
     else:
         cursor = target["pending_after_seq"]
     return messages(), cursor

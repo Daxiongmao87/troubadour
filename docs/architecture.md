@@ -450,6 +450,9 @@ alone does not start a sandbox or keep one alive.
   A hidden background reviewer reads redacted worker evidence when cross-chat
   reads are enabled. It uses the model’s existing context window and identifies
   any earlier event omitted from the request; the stored evidence stays whole.
+  An omitted event that could fit on its own is re-presented next review; an
+  event too large to fit even alone is counted as seen so it cannot freeze
+  the cursor, and metadata is trimmed with an explicit note when needed.
   Its verdict and reviewed
   cursor persist; it can adjust the next interval or leave ordered guidance in
   the same worker transcript at the next inference boundary. Periodic review

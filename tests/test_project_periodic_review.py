@@ -14,7 +14,7 @@ from agentcore import client, fold  # noqa: E402
 from server import config  # noqa: E402
 from server.db import Store  # noqa: E402
 from server.engine import Engine  # noqa: E402
-from server.project_periodic import PeriodicReviewer  # noqa: E402
+from server.project_periodic import PeriodicReviewer, _review_messages  # noqa: E402
 
 
 def main():
@@ -125,8 +125,8 @@ def main():
         assert calls2 and "older-marker" in json.dumps(calls2[0])
         assert calls2[0]["evidence"]["omitted_count"] >= 1
         state2 = Store(path, migrate_only=True).project_supervision_state(uid, pid2)
-        assert state2["reviewed_after_seq"] < target2["pending_after_seq"], state2
-        print("PASS oversized newest evidence keeps older evidence and defers cursor")
+        assert state2["reviewed_after_seq"] == target2["pending_after_seq"], state2
+        print("PASS oversized newest evidence keeps older evidence and counts an unfittable event as seen")
 
         # Oversized metadata is trimmed to budget instead of deferring forever.
         row3 = store.project_add(uid, "metadata", "x" * 60000, 1, ask="goal " + "g" * 60000)
@@ -149,6 +149,53 @@ def main():
         meta_prompt = json.loads(calls3[0][-1]["content"])
         assert meta_prompt.get("metadata_note") and "marker done" in json.dumps(meta_prompt)
         print("PASS oversized review metadata is trimmed to the context budget")
+
+        # A budget too small for the system prompt must fail instead of
+        # spinning in the metadata trim loop.
+        moderate = {"title": "t" * 200, "goal": "g" * 5000, "scope": "s" * 5000,
+                    "todo_context": "c" * 2000, "prior_verdict": "v" * 500}
+        for window in (4096, 5632):
+            cfg = {"context_window": window, "max_output_tokens": 4096,
+                   "compact_margin_tokens": 1024}
+            try:
+                _review_messages(store, target, cfg, dict(moderate))
+            except ValueError as exc:
+                assert "does not fit" in str(exc), exc
+            else:
+                raise AssertionError(f"window {window} must refuse instead of hanging")
+        print("PASS tiny review budgets terminate and report metadata does not fit")
+
+        # Reserving room for metadata_note and evidence keys lets trimmed
+        # metadata fit the window instead of being refused every time.
+        cfg = {"context_window": 8192, "max_output_tokens": 4096,
+               "compact_margin_tokens": 1024}
+        messages, cursor = _review_messages(store, target, cfg, dict(moderate))
+        prompt = json.loads(messages[-1]["content"])
+        assert prompt.get("metadata_note"), prompt
+        assert cursor == target["pending_after_seq"]
+        used = sum(len(m["content"]) for m in messages)
+        assert used <= (8192 - 4096 - 1024) * 2, used
+        print("PASS trimmed metadata reserves note and evidence keys and fits")
+
+        # An event larger than the whole evidence allowance is counted as
+        # seen rather than freezing the cursor forever.
+        row4 = store.project_add(uid, "unfittable", "scoped goal", 1)
+        pid4, worker4 = row4["id"], row4["chat_id"]
+        store.project_begin_turn(pid4, 1, 1)
+        store.events_append(worker4, "tool_result", {"output": "y" * 7000})
+        store.events_append(worker4, "assistant_message", {"text": "later"})
+        for _ in range(3):
+            store.project_supervision_finish_round(uid, pid4, worker4)
+        target4, = [e for e in store.project_supervision_due(100) if e["project_id"] == pid4]
+        cfg4 = {"context_window": 8192, "max_output_tokens": 4096,
+                "compact_margin_tokens": 1024}
+        messages, cursor = _review_messages(store, target4, cfg4,
+                                            {"title": "t", "goal": "g", "scope": "s",
+                                             "todo_context": "", "prior_verdict": None})
+        prompt = json.loads(messages[-1]["content"])
+        assert cursor == target4["pending_after_seq"], (cursor, target4)
+        assert prompt["evidence"]["omitted_count"] >= 1, prompt["evidence"]
+        print("PASS unfittable event counted as seen advances the review cursor")
     print("TOTAL 1 FAIL 0")
 
 
