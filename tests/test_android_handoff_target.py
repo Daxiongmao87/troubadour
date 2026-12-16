@@ -70,5 +70,22 @@ except AssertionError as exc:
     aborted = str(exc)
 check("reset abort names foreground and launch",
       "foreground=com.android.launcher3/.Launcher" in aborted and "launch=started" in aborted)
-check("no adb call after failed launch", len(calls) == 4
-      and calls[-1][1:3] == ("am", "start"))
+check("one relaunch, then no adb call after the failed launch", len(calls) == 5
+      and calls[-1] == calls[-2] == ("shell", "am", "start", "-n", pkg + "/.MainActivity"))
+
+# gh #484: the launched process is killed with the old task, so nothing is in
+# front for the whole first wait. One more launch recovers.
+calls.clear()
+foreground = iter([""] * 11 + [pkg + "/.MainActivity"])
+reset_setup(fake_adb, polling_wait, lambda: next(foreground), lambda: True, pkg)
+check("relaunch once after an empty foreground", [c[1:3] for c in calls].count(("am", "start")) == 2)
+
+# Our app in front but off setup: a relaunch cannot help, so fail closed.
+calls.clear()
+try:
+    reset_setup(fake_adb, polling_wait, lambda: pkg + "/.MainActivity", lambda: False, pkg)
+    aborted = ""
+except AssertionError as exc:
+    aborted = str(exc)
+check("no relaunch when the app is already in front",
+      aborted.startswith("setup unavailable") and len(calls) == 4)
