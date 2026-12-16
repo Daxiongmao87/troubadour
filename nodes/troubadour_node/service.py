@@ -47,9 +47,16 @@ def launchd_plist(workdir: Path, python_exe: str | None = None) -> str:
     }).decode("utf-8")
 
 
+POWERSHELL_QUOTES = "'‘’‚‛"
+
+
+def _powershell_quote(value: str) -> str:
+    return "".join(ch * 2 if ch in POWERSHELL_QUOTES else ch for ch in value)
+
+
 def windows_task_script(workdir: Path, python_exe: str | None = None) -> str:
-    py = (python_exe or sys.executable).replace("'", "''")
-    directory = str(workdir).replace("'", "''")
+    py = _powershell_quote(python_exe or sys.executable)
+    directory = _powershell_quote(str(workdir))
     return (
         f"$action = New-ScheduledTaskAction -Execute '{py}' "
         f"-Argument '-m troubadour_node' -WorkingDirectory '{directory}'\n"

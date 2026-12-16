@@ -26,6 +26,12 @@ task = service.windows_task_script(work, exe)
 assert "-Execute '" + exe.replace("'", "''") + "'" in task
 assert "-WorkingDirectory '" + str(work).replace("'", "''") + "'" in task
 assert '-TaskName "TroubadourNode"' in task
+curly_work = PurePosixPath("/Users/O’Brien/‘Test’/‚x‛")
+curly_exe = str(curly_work / "Python 3")
+curly_task = service.windows_task_script(curly_work, curly_exe)
+for ch in "‘’‚‛":
+    assert ch * 2 in curly_task, (ch, curly_task)
+assert "O’’Brien" in curly_task and "‘" * 2 + "Test" + "’" * 2 in curly_task
 print("PASS logon task uses literal paths and stable name")
 
 with tempfile.TemporaryDirectory() as td:
@@ -34,9 +40,10 @@ with tempfile.TemporaryDirectory() as td:
     original_platform = service.platform.system
     try:
         service.platform.system = lambda: "Windows"
-        script_path = service.install_service(Path("C:/Users/Élodie/Dépôt"), target)
+        script_path = service.install_service(Path("C:/Users/O’Brien/Élodie/Dépôt"), target)
         raw = script_path.read_bytes()
         assert raw.startswith(b"\xef\xbb\xbf"), raw[:8]
+        assert "O’’Brien" in raw.decode("utf-8-sig")
         assert "Élodie" in raw.decode("utf-8-sig")
         assert "Dépôt" in raw.decode("utf-8-sig")
     finally:

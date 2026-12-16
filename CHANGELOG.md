@@ -33,6 +33,10 @@ fix bumps the patch.
   English speech locally with Moonshine Tiny in the updated sandbox image.
   The configured model receives the transcript. Minor.
 ### Fixed
+- **Node service migration paths (#140).** Preserve interpreter and
+  installation paths when generating systemd, LaunchAgent and Windows logon
+  task entries across migrations; write Windows task scripts with a UTF-8
+  BOM and escape PowerShell single-quote variants for non-ASCII paths. Patch.
 - **Desktop readiness probe (#149).** `SandboxManager._vncd_ready` now waits
   for the RFB greeting over a bounded one-second socket instead of parsing
   `ss`/`netstat`, which the slim sandbox image does not install. Patch.
