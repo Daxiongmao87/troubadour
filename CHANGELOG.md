@@ -4,6 +4,9 @@ All notable changes to Troubadour. The project follows [Semantic Versioning](htt
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
+
+## [1.1.0] - 2026-12-17
+
 ### Desktop and transcription fixes (patch)
 - On KDE Wayland, pointer control now requires `kscreen-doctor` to detect
   display changes. Without it, sharing is view-only.
@@ -762,6 +765,7 @@ fix bumps the patch.
 - **Signed event webhooks (#165).** Register an external sender without
   a running sandbox listener. A signed delivery receives a durable run ID
   and retries keep that ID. Minor.
+
 ## [1.0.0] - 2026-12-02
 
 [Read the 1.0.0 release notes](docs/changelog/1.0.0.md).
