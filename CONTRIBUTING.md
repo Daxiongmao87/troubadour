@@ -158,8 +158,9 @@ Every pull request runs these checks (see `.github/workflows/`). A dated invento
 | `tests (no browser)` | every suite that needs no Chromium | `python3 tests/run_all.py --fast` |
 | `tests (browser)` | the pixel and journey suites in headless Chromium | `python3 tests/run_all.py --browser` |
 | `tests (desktop X11)` | attended X11 and Wayland portal suites and Tk panel checks under Xvfb | `python3 tests/desktop/test_attended_x11.py`, `python3 tests/desktop/test_wayland.py` and `xvfb-run -a python3 tests/desktop/test_node_panel.py` (needs Xvfb, xauth, Tk, GI/GStreamer bindings and `requirements-dev.txt`) |
-| `CI ok` | one status that is green only when the five above are | |
-| `CI no new failures` | fails on any failure main does not already have (below) | `python3 scripts/ci_gate.py .github/ci-baseline.json --fast OUT/results.json` |
+| `Sandbox image build` | builds the real sandbox image when CI, dependency manifests or its script context change; also builds if no comparison base is available | `docker build -t sandbox-ci -f scripts/Dockerfile.sandbox scripts/` |
+| `CI ok` | one status that is green only when all six jobs above are | |
+| `CI no new failures` | fails if the sandbox image check fails or if tests have new failures relative to main (below) | `python3 scripts/ci_gate.py .github/ci-baseline.json --fast OUT/results.json` |
 | `secrets` | gitleaks over the whole history (allowlist: `.gitleaks.toml`) | `gitleaks git .` |
 | `dependencies` | `pip-audit` on the pinned `requirements.txt`; also runs weekly | `pip-audit -r requirements.txt --no-deps` |
 | `static analysis` | bandit at medium and above | `bandit -r server agentcore sandboxctl scripts -ll` |
