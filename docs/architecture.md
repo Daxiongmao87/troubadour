@@ -771,6 +771,13 @@ locally by owner-scoped master and per-category preferences at
 `GET`/`PUT /api/notifications/preferences` across 7 Android
 `NotificationChannel`s, plus an origin-checked `TroubadourNotify` JS bridge to
 Android notification settings), file picking, downloads and opening at a tab.
+When the Android WebView reloads to use a different server UI, `web/android.js`
+carries unsent composer text through that one reload in origin-scoped
+`sessionStorage`. The next boot consumes the record. Only the same account
+and an existing chat can receive the text, and explicit links take precedence.
+This handoff does not send a message or save attachments. The shell shows
+a loading indicator while the initial chat list is pending.
+
 Each server builds and signs its own APK (`scripts/build_android.sh`) and serves
 it at `/android/troubadour.apk`; `server/webbuild.py` gives `web/` one build id,
 which the app and the server compare so the app never runs an older interface

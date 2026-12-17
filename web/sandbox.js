@@ -354,6 +354,7 @@ function startShellPollers() {
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   registerOffline();
   const address = parseDeepLink(location.hash);
+  const draft = takeReloadDraft();
   try {
     state.user = await api('/api/me');
     if (state.user.setup_step) return renderOwnerSetup(state.user.setup_step);
@@ -371,7 +372,7 @@ function startShellPollers() {
       if (linked.enrollCode) state.pendingEnrollCode = linked.enrollCode;
     }
     clearHash();
-    renderShell();
+    renderShell(!linked && draft?.who === state.user.email ? draft : null);
     startShellPollers();
   } catch (e) {
     /* No answer at all (and no saved copy): that is a connection problem,

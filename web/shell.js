@@ -103,7 +103,7 @@ function closeChatDrawer() {
 }
 drawerLayout.addEventListener('change', closeChatDrawer);
 
-async function renderShell() {
+async function renderShell(draft = null) {
   const app = $('#app');
   app.textContent = '';
   const shell = el('div', 'app-shell' + (state.paneOpen ? ' has-pane' : ''));
@@ -405,6 +405,12 @@ async function renderShell() {
     mountShellBanner(connEl, 'conn--floating');
   }
   draw._list = list; draw._inner = inner;
+  if (state.view === 'chat' && inAndroidApp()) {
+    const loading = drawSkeleton();
+    loading.setAttribute('role', 'status');
+    loading.setAttribute('aria-label', 'Loading chats');
+    inner.appendChild(loading);
+  }
   /* gh #4: first-run gate — is a model endpoint configured at all? */
   try {
     const set = await api('/api/settings');
@@ -418,6 +424,9 @@ async function renderShell() {
       ? set.image_turns : null;
   } catch (e) { state.llmSet = false; }
   await loadChats();
+  if (draft && state.view === 'chat' && !state.chatId && !state.pendingChatId) {
+    state.pendingChatId = draft.chatId;
+  }
   if (state.pendingChatId) {
     const wanted = state.chats.find((c) => c.id === state.pendingChatId);
     state.pendingChatId = null;
@@ -437,6 +446,13 @@ async function renderShell() {
   maybeGreet(); /* gh #48: chatId exists only from here */
   connectWs();
   draw();
+  if (draft && draft.who === state.user?.email && state.chatId === draft.chatId) {
+    const box = inner.querySelector('.composer__ta');
+    if (box && !box.value) {
+      box.value = draft.text;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
   refreshSandbox();
 }
 

@@ -49,7 +49,36 @@ function registerOffline() {
   });
 }
 
+/* A newer server UI can replace the bundled page while someone is typing.
+   Carry only unsent text, in this origin and WebView, for one reload. */
+const RELOAD_DRAFT = 'tb-reload-draft';
+if (inAndroidApp()) window.addEventListener('pagehide', () => {
+  const text = document.querySelector('.composer__ta')?.value;
+  try {
+    sessionStorage.removeItem(RELOAD_DRAFT);
+    if (text && state.view === 'chat' && state.chatId && state.user?.email) {
+      sessionStorage.setItem(RELOAD_DRAFT, JSON.stringify({
+        who: state.user.email, chatId: state.chatId, text,
+      }));
+    }
+  } catch (e) { /* storage unavailable */ }
+});
+
+function takeReloadDraft() {
+  if (!inAndroidApp()) return null;
+  try {
+    const raw = sessionStorage.getItem(RELOAD_DRAFT);
+    sessionStorage.removeItem(RELOAD_DRAFT);
+    if (raw && performance.getEntriesByType('navigation')[0]?.type === 'reload') {
+      const draft = JSON.parse(raw);
+      if (typeof draft?.text === 'string' && Number.isSafeInteger(draft.chatId)) return draft;
+    }
+  } catch (e) { /* unavailable or invalid */ }
+  return null;
+}
+
 async function forgetLocal() {
+  try { sessionStorage.removeItem(RELOAD_DRAFT); } catch (e) { /* private mode */ }
   try { localStorage.removeItem(OUTBOX_KEY); } catch (e) { /* private mode */ }
   try {
     const sw = navigator.serviceWorker && navigator.serviceWorker.controller;

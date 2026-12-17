@@ -12,6 +12,8 @@ fix bumps the patch.
 
 ### Android (patch)
 
+- Keep unsent chat text when the Android app reloads a newer server interface.
+  Show a loading indicator while the initial chat list opens.
 - Require a project-signed Android APK and verify its certificate and version
   for every GitHub release. Server builds keep their independent signing keys.
 
