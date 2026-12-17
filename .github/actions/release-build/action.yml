@@ -10,6 +10,9 @@ inputs:
   commit:
     description: The full commit id to build from.
     required: true
+  mode:
+    description: "all (dry run), archive (prepare source), or desktop (augment downloaded dist)."
+    default: all
 runs:
   using: composite
   steps:
@@ -17,6 +20,7 @@ runs:
       with:
         python-version: "3.12"
     - name: Build the archive, SBOM, provenance and checksums
+      if: inputs.mode != 'desktop'
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
@@ -27,6 +31,7 @@ runs:
         "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements.txt
         "$RUNNER_TEMP/venv/bin/python" scripts/release_artifacts.py dist "$VERSION" "$COMMIT"
     - name: Build and check the desktop image and inventory its packages
+      if: inputs.mode != 'archive'
       shell: bash
       env:
         VERSION: ${{ inputs.version }}

@@ -187,10 +187,53 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --sha "$COMMIT" \
             --workflows "$REQUIRED_WORKFLOWS" --known-failures "$KNOWN_FAILURES"
 
-  github-release:
-    name: GitHub release
+  archive-boot:
+    name: Boot the tag's archive without publication credentials
     needs: gate
     if: github.event_name == 'push' && needs.gate.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.archive.outputs.artifact-id }}
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      COMMIT: ${{ needs.gate.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/release-build
+        with:
+          version: ${{ env.VERSION }}
+          commit: ${{ env.COMMIT }}
+          mode: archive
+      - name: Boot and restart the exact release archive
+        run: |
+          set -euo pipefail
+          archive="troubadour-$VERSION.tar.gz"
+          sum="$(cd dist && sha256sum -- "$archive")"
+          "$RUNNER_TEMP/venv/bin/python" -I scripts/release_smoke.py "dist/$archive" \
+            | tee "$RUNNER_TEMP/release-boot.log"
+          test "$sum" = "$(cd dist && sha256sum -- "$archive")"
+          {
+            printf 'Commit: %s\nArchive SHA256: %s\n' "$COMMIT" "$sum"
+            cat "$RUNNER_TEMP/release-boot.log"
+          } > dist/release-boot.txt
+          (cd dist && sha256sum release-boot.txt >> SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: archive
+        with:
+          name: booted-release-archive
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  github-release:
+    name: GitHub release
+    needs: [gate, archive-boot]
+    if: github.event_name == 'push' && needs.gate.result == 'success' && needs.archive-boot.result == 'success'
     runs-on: ubuntu-24.04
     # Only this gated tag job can sign the checksum file and publish assets.
     permissions:
@@ -217,10 +260,28 @@ jobs:
           # re-read: what is published is the changelog section the gate saw.
           test -n "$NOTES" || { echo "the gate verified no changelog section"; exit 1; }
           printf '%s\n' "$NOTES" > notes.md
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.archive-boot.outputs.artifact-id }}
+          path: dist
+          digest-mismatch: error
+      - name: Require the tested archive and its boot evidence
+        run: |
+          set -euo pipefail
+          cd dist
+          test -s release-boot.txt
+          sum="$(sha256sum -- "troubadour-$VERSION.tar.gz")"
+          grep -Fx "Commit: $COMMIT" release-boot.txt
+          grep -Fx "Archive SHA256: $sum" release-boot.txt
+          grep -Fx "$sum" SHA256SUMS
+          report_sum="$(sha256sum release-boot.txt)"
+          grep -Fx "$report_sum" SHA256SUMS
+          sha256sum -c SHA256SUMS
       - uses: ./.github/actions/release-build
         with:
           version: ${{ env.VERSION }}
           commit: ${{ env.COMMIT }}
+          mode: desktop
       - name: Recheck the tag and publish the tested desktop by digest
         env:
           GH_TOKEN: ${{ github.token }}

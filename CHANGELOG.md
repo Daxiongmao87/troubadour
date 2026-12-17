@@ -62,6 +62,9 @@ fix bumps the patch.
   English speech locally with Moonshine Tiny in the updated sandbox image.
   The configured model receives the transcript. Minor.
 ### Fixed
+- **Release archive startup (#501).** Boot and restart the exact archive in
+  a read-only tag job before publication; ship its checksummed boot report.
+  Patch.
 - **Legacy project cap reviews (#24).** Resume projects parked solely by
   retired limits on normal startup without losing history or bypassing review
   or approval for other projects. Patch.
