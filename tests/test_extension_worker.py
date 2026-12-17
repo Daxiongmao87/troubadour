@@ -61,13 +61,22 @@ rules = json.loads(os.environ.get("FAKE_TAMPER", "{}"))
 CARRY = {"--pids-limit": ("pids", int), "--memory": ("memory", int),
          "--memory-swap": ("swap", int), "--cpus": ("cpus", float),
          "--workdir": ("workdir", str), "--entrypoint": ("entrypoint", str)}
+# Reach the worker never asks for, recorded the way a daemon records it when a
+# client or a wrapper did ask: a namespace mode, a device, a tmpfs, a group.
+SHARE = {"--pid=": ("pid", str), "--uts=": ("uts", str), "--userns=": ("userns", str),
+         "--ipc=": ("ipc", str), "--cgroup=": ("cgroup", str),
+         "--device=": ("devices", list), "--tmpfs=": ("tmpfs", dict),
+         "--group-add=": ("groups", list)}
 
 
 def describe(args):
     """The container a daemon would build from the arguments it received."""
     values = {"readonly": False, "network": None, "capDrop": [], "securityOpt": [],
               "user": None, "log": None, "pids": 0, "memory": 0, "swap": 0,
-              "cpus": None, "workdir": "", "entrypoint": None}
+              "cpus": None, "workdir": "", "entrypoint": None,
+              "pid": "", "ipc": "", "uts": "", "userns": "", "cgroup": "",
+              "cgroupns": "private", "restart": "no",
+              "devices": [], "tmpfs": {}, "groups": []}
     image, cmd, i = "", [], 0
     while i < len(args):
         item = args[i]
@@ -92,6 +101,17 @@ def describe(args):
             key, cast = CARRY[item]
             i += 1
             values[key] = cast(args[i])
+        else:
+            for prefix, (key, cast) in SHARE.items():
+                if item.startswith(prefix):
+                    tail = item[len(prefix):]
+                    found = values[key]
+                    if cast is list:
+                        found.append(tail)
+                    elif cast is dict:
+                        found[tail] = ""
+                    else:
+                        values[key] = tail
         i += 1
     return image, cmd, values
 
@@ -103,6 +123,16 @@ def document(image, cmd, values):
                        "Entrypoint": [values["entrypoint"]] if values["entrypoint"] else None},
             "HostConfig": {"ReadonlyRootfs": values["readonly"],
                            "NetworkMode": values["network"] or "default",
+                           "PidMode": values["pid"], "IpcMode": values["ipc"] or "private",
+                           "UTSMode": values["uts"], "UsernsMode": values["userns"],
+                           "CgroupnsMode": values["cgroupns"],
+                           "RestartPolicy": {"Name": values["restart"],
+                                             "MaximumRetryCount": 0},
+                           "Cgroup": values["cgroup"], "AutoRemove": False,
+                           "Devices": values["devices"] or None,
+                           "DeviceRequests": None, "DeviceCgroupRules": None,
+                           "Tmpfs": values["tmpfs"] or None,
+                           "GroupAdd": values["groups"] or None,
                            "Privileged": False, "CapDrop": values["capDrop"],
                            "CapAdd": None, "SecurityOpt": values["securityOpt"] or None,
                            "Memory": values["memory"],
@@ -127,6 +157,8 @@ def weaken(doc, every):
 
 command = argv[0] if argv else ""
 if command == "create":
+    if os.environ.get("FAKE_CREATE_EMPTY") == "1":
+        sys.exit(0)
     image, cmd, values = describe(argv[1:])
     with open(os.path.join(STATE, "count"), "a+", encoding="utf-8") as handle:
         handle.seek(0)
@@ -149,6 +181,8 @@ elif command == "inspect":
         json.dump([json.load(open(base + ".json", encoding="utf-8"))], sys.stdout)
     else:
         sys.exit(1)
+elif command == "rm":
+    sys.exit(int(os.environ.get("FAKE_RM", "0")))
 elif command == "start":
     with open(os.path.join(STATE, "stdin.txt"), "wb") as handle:
         handle.write(sys.stdin.buffer.read())
@@ -198,12 +232,14 @@ def staged(source=f"def main(value): return {CANARY!r}", **resources):
 
 
 @contextmanager
-def daemon(tamper=None, payload=b"null", exit_code=0):
+def daemon(tamper=None, payload=b"null", exit_code=0, rm_code=0, create_empty=False):
     """A fresh call log, an optionally weakened daemon record, and container output."""
     (ROOT / "calls.log").write_text("")
     (ROOT / "payload.bin").write_bytes(payload)
     os.environ["FAKE_TAMPER"] = json.dumps(tamper or {})
     os.environ["FAKE_EXIT"] = str(exit_code)
+    os.environ["FAKE_RM"] = str(rm_code)
+    os.environ["FAKE_CREATE_EMPTY"] = "1" if create_empty else "0"
     yield
 
 
@@ -271,6 +307,7 @@ with daemon():
     for unwanted in ("--mount", "-v", "--volume", "--privileged", "--env", "-e",
                      "--env-file", "--network=host", "--network=bridge", "--cap-add",
                      "--pid=host", "--ipc=host", "--uts=host", "--device", "--tmpfs",
+                     "--gpus", "--device-cgroup-rule", "--cgroupns", "--restart",
                      "--security-opt=unconfined", "--label", "--dns"):
         check(f"the container is not created with {unwanted}", unwanted not in create, joined)
     check("no host path is handed to the container",
@@ -368,6 +405,54 @@ WEAKER = {
         "duration limit"),
     "an interpreter that writes bytecode": (
         {"Config.Cmd": ["--signal=KILL", "5", "/usr/bin/python3", "-B", "-"]}, "no bytecode"),
+    "the host process namespace": ({"HostConfig.PidMode": "host"}, "process namespace"),
+    "another container's process namespace": (
+        {"HostConfig.PidMode": "container:other"}, "process namespace"),
+    "no process namespace recorded": ({"HostConfig.PidMode": "@drop"}, "process namespace"),
+    "a malformed process namespace": ({"HostConfig.PidMode": 7}, "process namespace"),
+    "the host IPC namespace": ({"HostConfig.IpcMode": "host"}, "IPC namespace"),
+    "another container's IPC namespace": (
+        {"HostConfig.IpcMode": "container:other"}, "IPC namespace"),
+    "a shareable IPC namespace": ({"HostConfig.IpcMode": "shareable"}, "IPC namespace"),
+    "an absent IPC namespace": ({"HostConfig.IpcMode": "none"}, "IPC namespace"),
+    "an IPC namespace recorded as a number": ({"HostConfig.IpcMode": 7}, "IPC namespace"),
+    "the host hostname namespace": ({"HostConfig.UTSMode": "host"}, "hostname namespace"),
+    "no hostname namespace recorded": ({"HostConfig.UTSMode": "@drop"}, "hostname namespace"),
+    "the host user namespace": ({"HostConfig.UsernsMode": "host"}, "user namespace"),
+    "a user namespace that already exists": (
+        {"HostConfig.UsernsMode": "ns:/proc/1/ns/user"}, "user namespace"),
+    "the host cgroup namespace": ({"HostConfig.CgroupnsMode": "host"}, "cgroup namespace"),
+    "no cgroup namespace recorded": ({"HostConfig.CgroupnsMode": "@drop"}, "cgroup namespace"),
+    "a malformed cgroup namespace": ({"HostConfig.CgroupnsMode": 7}, "cgroup namespace"),
+    "a restart policy that restarts": (
+        {"HostConfig.RestartPolicy": {"Name": "always", "MaximumRetryCount": 0}}, "restart"),
+    "an on-failure restart policy": (
+        {"HostConfig.RestartPolicy": {"Name": "on-failure", "MaximumRetryCount": 3}},
+        "restart"),
+    "a malformed restart policy": ({"HostConfig.RestartPolicy": "always"}, "restart"),
+    "no restart policy recorded": ({"HostConfig.RestartPolicy": "@drop"}, "restart"),
+    "a host device handed to the package": (
+        {"HostConfig.Devices": [{"PathOnHost": "/dev/sda",
+                                 "PathInContainer": "/dev/sda",
+                                 "CgroupPermissions": "rwm"}]}, "host device"),
+    "a device recorded as a path": ({"HostConfig.Devices": "/dev/sda"}, "host device"),
+    "a GPU device request": (
+        {"HostConfig.DeviceRequests": [{"Driver": "", "Count": -1, "DeviceIDs": None,
+                                        "Capabilities": [["gpu"]], "Options": {}}]},
+        "device request"),
+    "a device request recorded as a string": (
+        {"HostConfig.DeviceRequests": "gpu"}, "device request"),
+    "a device cgroup rule": (
+        {"HostConfig.DeviceCgroupRules": ["a *:* rwm"]}, "device cgroup"),
+    "device cgroup rules recorded as a string": (
+        {"HostConfig.DeviceCgroupRules": "a *:* rwm"}, "device cgroup"),
+    "a writable path handed to the package": ({"HostConfig.Tmpfs": {"/tmp": "rw"}},
+                                              "writable path"),
+    "a tmpfs recorded as a path": ({"HostConfig.Tmpfs": "/tmp"}, "writable path"),
+    "extra groups granted to the package": ({"HostConfig.GroupAdd": ["0", "docker"]},
+                                            "extra groups"),
+    "another container's cgroup": ({"HostConfig.Cgroup": "container:other"}, "cgroup"),
+    "a container that removes itself": ({"HostConfig.AutoRemove": True}, "remove itself"),
     "another image than the verified one": ({"Image": "sha256:" + "b" * 64}, "image"),
     "no inspect record at all": ({"__raw__": "[]"}, "Cannot confirm"),
     "an unreadable inspect reply": ({"__raw__": "not json at all"}, "Cannot confirm"),
@@ -389,7 +474,19 @@ for tamper, label in (
          "privilege escalation blocked in its equality form"),
         ({"HostConfig.CapDrop": ["all", "SYS_ADMIN"]}, "capabilities dropped case-insensitively"),
         ({"HostConfig.MemorySwap": 134217728, "HostConfig.PidsLimit": 4},
-         "the declared memory and process bounds recorded again")):
+         "the declared memory and process bounds recorded again"),
+        ({"HostConfig.PidMode": "private", "HostConfig.IpcMode": "",
+          "HostConfig.UTSMode": "", "HostConfig.UsernsMode": "",
+          "HostConfig.CgroupnsMode": "private"},
+         "private namespaces recorded in either spelling"),
+        ({"HostConfig.CgroupnsMode": ""},
+         "empty cgroup namespace mode uses the daemon default"),
+        ({"HostConfig.RestartPolicy": {"Name": "", "MaximumRetryCount": 0}},
+         "an empty restart policy name"),
+        ({"HostConfig.Devices": [], "HostConfig.Tmpfs": {}, "HostConfig.GroupAdd": [],
+          "HostConfig.Cgroup": "", "HostConfig.DeviceRequests": [],
+          "HostConfig.DeviceCgroupRules": []},
+         "no device, device request, writable path, group or foreign cgroup recorded")):
     with daemon(tamper=tamper, payload=b'"echo"'):
         check(label + " is accepted", run(data, meta)[1] == "echo" and verbs()[:1] == ["create"])
 
@@ -420,6 +517,35 @@ with daemon(payload=b'"echo"'):
     rejects(Suspended, lambda: worker.run(json.loads(data), meta, "hello"), "a cancelled worker")
     check("a cancelled worker never starts another container", verbs() == before, verbs())
 
+# --- the worker only reports a result once the container is gone ---------------------
+with daemon(rm_code=1, payload=b'"echo"'):
+    stalled = DockerWorker(IMAGE, 4096)
+    error = rejects(WorkerError, lambda: stalled.run(json.loads(data), meta, "hello"),
+                    "a container the daemon will not delete")
+    check("an unconfirmed removal is refused instead of returned as a result",
+          "removal" in str(error).lower() and stalled._cid is not None, str(error))
+    check("the reply of a container that was not deleted is not a tool result",
+          verbs() == ["create", "inspect", "start", "rm"], verbs())
+with daemon():
+    stalled.cancel()
+    check("cancellation deletes the container a failed removal left behind",
+          stalled._cid is None and verbs() == ["rm"], verbs())
+
+# --- a removal error is a worker error, never a raw client error ---------------------
+with tempfile.TemporaryDirectory() as nowhere:
+    missing = DockerWorker(IMAGE, 4096)
+    missing._cid = "fakecontainer-missing-docker"
+    saved_path = os.environ.get("PATH", "")
+    os.environ["PATH"] = nowhere
+    try:
+        error = rejects(WorkerError, missing._remove,
+                        "a missing docker client during removal")
+    finally:
+        os.environ["PATH"] = saved_path
+    check("a missing docker client during removal is reported as a removal failure",
+          "removal" in str(error).lower() and missing._cid == "fakecontainer-missing-docker",
+          str(error))
+
 # --- a refusal reaches the caller as a tool failure, not as a package result ---------
 with tempfile.TemporaryDirectory() as folder:
     store = Store(str(Path(folder) / "state.db"))
@@ -435,5 +561,51 @@ with tempfile.TemporaryDirectory() as folder:
           not ok and "network mode" in output, output)
     check("a refusal leaves the grant and the account usable",
           meta["digest"] in store.extension_grants(uid) and not broker.status(uid)["safe"])
+    with daemon(create_empty=True):
+        ok, output = broker.dispatch(uid, lease, {"value": "hello"})
+    check("an empty container id is refused as a failed tool call",
+          not ok and "container id" in output.lower() and verbs() == ["create"], (output, verbs()))
+    check("an empty container id does not leave a worker active",
+          broker.status(uid)["active"] == 0 and not broker.status(uid)["safe"],
+          broker.status(uid))
+    with daemon():
+        paused = broker.set_safe(uid, True)
+    check("the account can pause after an empty container id",
+          paused["active"] == 0 and paused["safe"], paused)
+    check("the account can resume after an empty container id",
+          not broker.set_safe(uid, False)["safe"])
+    lease = broker.lease(uid, meta["digest"])
+    with daemon(rm_code=1, payload=b'"echo"'):
+        ok, output = broker.dispatch(uid, lease, {"value": "hello"})
+    check("an unconfirmed removal is reported as a tool failure naming the removal",
+          not ok and "removal" in output, output)
+    check("an account keeps its tool after a container could not be deleted",
+          meta["digest"] in store.extension_grants(uid) and not broker.status(uid)["safe"])
+    check("a container whose removal failed stays registered as active",
+          broker.status(uid)["active"] == 1, broker.status(uid))
+    with daemon(rm_code=1, payload=b'"echo"'):
+        rejects(Suspended, lambda: broker.set_safe(uid, True),
+                "a retry that still cannot confirm removal")
+    check("a failed retry keeps the worker active and the account safe",
+          broker.status(uid)["active"] == 1 and broker.status(uid)["safe"],
+          broker.status(uid))
+    with daemon(payload=b'"echo"'):
+        state = broker.set_safe(uid, True)
+    check("suspension retries and confirms the deletion a failed removal left behind",
+          state["active"] == 0 and state["safe"] and verbs() == ["rm"],
+          (state, verbs()))
+    check("the account resumes after the removal is confirmed",
+          not broker.set_safe(uid, False)["safe"])
+    lease = broker.lease(uid, meta["digest"])
+    with daemon(rm_code=1, payload=b'"echo"'):
+        ok, output = broker.dispatch(uid, lease, {"value": "hello"})
+    check("a failed removal is registered before grant removal",
+          not ok and broker.status(uid)["active"] == 1, broker.status(uid))
+    generation = broker.status(uid)["generation"]
+    with daemon():
+        state = broker.grant(uid, meta["digest"], False, generation)
+    check("grant removal retries deletion of a retained failed-removal worker",
+          state["active"] == 0 and meta["digest"] not in store.extension_grants(uid)
+          and verbs() == ["rm"], (state, verbs()))
 
 shutil.rmtree(ROOT, ignore_errors=True)

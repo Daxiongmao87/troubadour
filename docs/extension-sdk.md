@@ -192,10 +192,23 @@ the package only when every control it asked for is recorded: no host files, a
 read-only root filesystem, no network, every capability dropped and none
 added, privilege escalation prevented, the unprivileged user, the declared
 CPU, memory, swap and process values, and the declared duration on an isolated
-interpreter that writes no bytecode. A control the host did not apply is a
-refusal that names it; the container is removed, nothing of the package runs,
-and the account keeps its active version. A refusal reaches the model as a
-failed tool call, never as a package result.
+interpreter that writes no bytecode. The same record must also hold nothing the
+worker never asked for: private/empty process, IPC, hostname, user and cgroup
+namespace modes (empty accepts the daemon default), no host device, device
+request or device cgroup rule, no writable path, no extra group, no restart
+policy, and no cgroup taken from another container. Checking only the controls
+one asked for would let a wrapper hand over whatever else it likes. A control
+the host did not apply, and any reach the record adds, is a refusal that names
+it; the container is removed, nothing of the package runs, and the account
+keeps its active version. A refusal reaches the model as a failed tool call,
+never as a package result.
+
+The container is deleted before the reply is handed back. A daemon that will
+not confirm the deletion (or a missing Docker client) has not stopped the
+package, so the worker refuses instead of returning the value, names the
+removal, and keeps the failed container registered as active so a later
+cancellation asks for it again. Status reports that active worker until the
+removal is confirmed; suspension cannot be resumed before then.
 
 Calling `set_safe(user_id, True)` on the shared runtime persists a new
 generation, prevents staging and cancels registered workers. Read status
@@ -239,6 +252,7 @@ The probe uses a 1,024-byte result allowance for a small JSON echo and
 a 2,000-character rejection case. It refuses a declaration above an operator
 maximum before any container exists, reads the actual cgroup controls
 for the example manifest, checks loopback-only networking, read-only root,
-non-root execution and absence of the Docker socket. It tests failure,
-timeout and interruption with a running child process. These values are
-test inputs and supply no production defaults.
+non-root execution, a private PID namespace (its PID 1 is the worker's
+own entrypoint), a hostname of its own and absence of the Docker socket.
+It tests failure, timeout and interruption with a running child process.
+These values are test inputs and supply no production defaults.

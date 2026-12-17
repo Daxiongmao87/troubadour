@@ -13,6 +13,18 @@ fix bumps the patch.
   recordings with one and two workers. Documentation only. No version bump.
 ### Extension development
 
+- **Worker boundary completion (#170).** The worker now refuses a container
+  the daemon recorded with reach it never asked for - a host or container
+  namespace mode outside the private/empty spelling (process, IPC, hostname,
+  user or cgroup), a host device, device request or device cgroup rule, a
+  writable path, an added group, a restart policy, or a cgroup taken from
+  another container - and reports a container it could not delete (including a
+  missing Docker client) as a failed tool call naming the removal, keeping the
+  worker registered as active so suspension or grant removal retries the
+  deletion; an empty container ID from create is refused rather than wedging
+  the account. Checking only the limits one asked for would let a wrapper hand
+  over anything else. Patch.
+
 - **Worker limit confirmation (#170).** A package runs only after the Docker
   worker has read its created container back from the daemon and confirmed
   every boundary it asked for: no host files, a read-only root filesystem, no

@@ -2,8 +2,10 @@
 
 Beyond the limits themselves, the first run is also the proof that the worker's
 read-back confirmation accepts a real daemon's record of a container it created,
-and that the kernel applied what the daemon recorded: a control the worker would
-refuse on a host that dropped it cannot pass this probe.
+that the kernel applied what the daemon recorded, and that the container's own
+namespaces are its own: its PID 1 is the worker's entrypoint and its hostname is
+not this host's. A control the worker would refuse on a host that dropped it
+cannot pass this probe.
 """
 
 import json
@@ -32,6 +34,10 @@ def factory():
     return w
 
 
+# What the container must not share with this host: the hostname inside it
+# says plainly whose UTS namespace it is in, and PID 1 says whose PID namespace.
+HOST_NAME = subprocess.check_output(["uname", "-n"], text=True).strip()
+
 with tempfile.TemporaryDirectory() as tmp:
     store = Store(Path(tmp) / "db")
     uid = store.create_user("test@example.test", "fixture")
@@ -56,12 +62,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert os.getuid()==65534 and os.listdir('/sys/class/net')==['lo']
     assert not os.path.exists('/var/run/docker.sock')
     assert os.statvfs('/').f_flag & os.ST_RDONLY
+    assert Path('/proc/1/cmdline').read_bytes().startswith(b'/usr/bin/timeout')
+    assert os.uname().nodename != %r
     assert Path('/sys/fs/cgroup/cpu.max').read_text().split()==['50000','100000']
     assert int(Path('/sys/fs/cgroup/memory.max').read_text())==134217728
     assert int(Path('/sys/fs/cgroup/pids.max').read_text())==4
-    return value""",
+    return value""" % HOST_NAME,
     )() == {"n": 42}
-    print("PASS real worker restrictions and JSON response")
+    print("PASS real worker restrictions, private namespaces and JSON response")
     rejects(
         WorkerError, load(2, 'def main(value): return "a"*2000'), "output allowance"
     )
