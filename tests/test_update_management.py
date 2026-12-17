@@ -525,7 +525,7 @@ def test_live_api_and_ui() -> None:
     srv = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "server.app:app",
          "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
-        cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=str(ROOT), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
     )
     try:
         from scripts.release_smoke import STARTUP_POLL_S, STARTUP_WINDOW_S

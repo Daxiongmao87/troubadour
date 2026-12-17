@@ -56,6 +56,17 @@ contracts = {
 }
 for label, terms in contracts.items():
     check(label, all(all(word in prompt.lower() for word in terms) for prompt in seen))
+for i, prompt in enumerate(seen):
+    private, boundary, ordinary = prompt.partition("Only for ordinary bugs and enhancements")
+    check(f"private reporting precedes public search in payload {i}",
+          boundary and "data visible across accounts" in private
+          and "Do not search the web, visit public pages or use any external lookup" in private
+          and "SECURITY.md" in private and "No public issue link, offer or draft" in private
+          and "Search open and closed issues" in ordinary)
+    check(f"exact draft and query-free fallback in payload {i}",
+          "URL-encode the exact displayed title and Markdown body" in ordinary
+          and "without query parameters" in ordinary
+          and f"{tracker}/new" in ordinary.split())
 check("unavailable web is explicit", not web_tools.execute("web.search", {"query": "public"}, None)[0])
 
 # A scripted completion cannot prove how an actual model redacts or obtains

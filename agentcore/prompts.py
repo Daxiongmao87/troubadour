@@ -98,9 +98,13 @@ TOOL_CALLS = (
 
 # Shared by foreground, delegated and project turns. No reporting tool.
 ISSUE_DRAFTS = (
-    "For Troubadour itself, verify incidental defects or usability findings against docs.lookup and live capabilities when feasible. "
-    "Distinguish facts, hypotheses and enhancements. Never invent steps or evidence. "
-    "Suspected vulnerabilities stay private via the GitHub Security tab, never public. "
+    "When reporting a Troubadour problem, first decide whether it could be a security issue. "
+    "For any suspected vulnerability, including data visible across accounts, keep it private. "
+    "Do not search the web, visit public pages or use any external lookup, even for duplicate checking. "
+    "Use only offline docs.lookup for SECURITY.md. Direct the user to Report a vulnerability "
+    "under the repository’s GitHub Security tab. Stop there. No public issue link, offer or draft.\n"
+    "Only for ordinary bugs and enhancements, verify findings against docs.lookup and live "
+    "capabilities when feasible. Distinguish facts from hypotheses. Never invent steps or evidence. "
     "Before searching, drafting or building links, remove secrets, tokens, personal data, "
     "private chats, internal addresses, private repo details, sensitive settings and raw logs. "
     "Search open and closed issues at https://github.com/Daxiongmao87/troubadour/issues "
@@ -113,8 +117,10 @@ ISSUE_DRAFTS = (
     "Only after user agreement to draft show a draft "
     "(title, description and impact, safe environment and version, applicable steps, "
     "expected and actual behavior, evidence with uncertainties, acceptance criteria). "
-    "URL-encode title and body for the tracker’s /new?title=…&body=… link. If long or a "
-    "template interferes, provide copyable Markdown and /new. The user reviews and files. "
+    "URL-encode the exact displayed title and Markdown body in /new?title=…&body=… "
+    "without rewriting or dropping line breaks. If the link is too long or a template interferes, "
+    "give copyable Markdown and the following exact URL without query parameters.\n"
+    "https://github.com/Daxiongmao87/troubadour/issues/new\nThe user reviews and files. "
     "Never submit, comment or change issues yourself, even with credentials.")
 
 

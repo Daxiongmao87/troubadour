@@ -374,11 +374,15 @@ def j06_e08(ctx):
 @edge("J06-E10", vps=("d",))
 def j06_e10(ctx):
     pg = ctx.page(); go(ctx, pg, "goals")
-    cb = pg.locator(".goal-row:has-text('Ship it') input")
-    cb.focus(); pg.keyboard.press("Space"); pg.wait_for_timeout(800)
-    on = pg.locator(".goal-row:has-text('Ship it').is-done").count()
+    cb = pg.locator(".goal-row:has-text('Ship it') input:not(:checked)")
+    done = pg.locator(".goal-row:has-text('Ship it').is-done input:checked")
+    with pg.expect_response(lambda r: "/api/goals/" in r.url and r.request.method == "POST") as saved:
+        cb.press("Space")
+    assert saved.value.ok, f"goal save returned HTTP {saved.value.status}"
+    expect(done).to_have_count(1)
     pg.reload(); go(ctx, pg, "goals")
-    return on == 1 and pg.locator(".goal-row:has-text('Ship it').is-done").count() == 1, "ticked by keyboard, persisted"
+    expect(done).to_have_count(1)
+    return True, "Space checked the goal and it stayed checked after reload"
 
 
 not_run({"J06-E09": "owned by tests/test_journeys_goals_events.py"})

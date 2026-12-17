@@ -24,15 +24,24 @@ MAX_ATTEMPTS = 2  # ci.yml sets RETRIES: "1", so run_all appends at most one ret
 
 
 def _attempt(name, item, index):
-    """One attempt, accepted only in a shape `run_all.attempt_result` can write."""
+    """One attempt, accepted only in a shape `run_all.attempt_result` can write.
+
+    `status` is read with `.get` on purpose: an attempt carrying every counter but no status
+    is as foreign to the runner as one missing a counter, and the gate has to say so in the
+    suite's own name. Indexing it here raised KeyError, which the gate reports as a defect of
+    its own inputs (exit 2, "no re-run fixes this") instead of a refusal naming the suite -
+    sending the operator to the gate while the artifact stayed unexplained (#61, both
+    reviewers).
+    """
     if not isinstance(item, dict) or any(type(item.get(k)) is not int or item[k] < 0
                                          for k in ("pass", "fail", "skip", "rc")):
         raise ValueError(f"{name}: invalid or timed-out attempt {index}")
     if item["rc"] not in (0, 1):
         raise ValueError(f"{name}: abnormal exit on attempt {index}")
-    if item.get("status") == "fail" and item["fail"]:
+    status = item.get("status")
+    if status == "fail" and item["fail"]:
         return
-    if item.get("status") == "pass" and not item["fail"] and item["pass"] and item["rc"] == 0:
+    if status == "pass" and not item["fail"] and item["pass"] and item["rc"] == 0:
         return
     raise ValueError(f"{name}: incomplete or inconsistent attempt {index}")
 
@@ -135,12 +144,21 @@ def _green_row(name, row):
     a skip explains no failure, while here it is one named suite's problem so the
     known-failures file can carry it.
 
+    Two ways a row can be wrong, and they are not alike. A history that does not end in a
+    pass raises: `run_all.py` exits nonzero on any failed check or any nonzero suite exit, so
+    a job that concluded success cannot have contained a suite that ended in failure, and an
+    entry cannot promise to fix a failure its own job reports never happened (bd4154, #61).
+    What is left is what a green job really can hold - a skipped check, or a suite that needed
+    the one retry - named per suite so the file can carry it, which is the one way this
+    differs from `failed_suites`. A skip stays a problem here and a refusal there, because a
+    skip explains no failure.
+
     Returns the suite's problem, or None when its single attempt passed first time.
     """
     attempts = _history(name, row)
-    skipped = sum(item["skip"] for item in attempts)
     if attempts[-1]["status"] != "pass":
-        raise ValueError(f"{name}: green job ended in failure")
+        raise ValueError(f"{name}: ended in failure inside a job that concluded success")
+    skipped = sum(item["skip"] for item in attempts)
     if skipped:
         return f"skipped {skipped} check(s)"
     return "passed only on a retry" if len(attempts) > 1 else None
@@ -149,12 +167,13 @@ def _green_row(name, row):
 def green_problems(fetch, repo, sha, run, check):
     """Ask a job that concluded success what its suites actually did (#61).
 
-    Returns `{suite: reason}` for what a green job can hide - a check skipped, a suite
-    that needed the retry `RETRIES: "1"` allows, a suite that did not pass, a suite that
-    ran no checks - and raises when the evidence cannot answer at all: another commit,
-    another kind, an inventory that is not the one this checkout runs, or a job whose own
-    attempt published nothing. A raise rather than a problem, because there is then no
-    suite name for a known-failures entry to speak to.
+    Returns `{suite: reason}` for the two things a green job can genuinely hold - a check the
+    runner skipped, and a suite that needed the retry `RETRIES: "1"` allows - and raises on
+    everything else: a history that does not end in a pass, another commit, another kind, an
+    inventory that is not the one this checkout runs, or a job whose own attempt published
+    nothing. A raise rather than a problem for all of those, because a known-failures entry
+    excuses a suite's behaviour, and none of it is behaviour the runner can produce inside a
+    job that reported success.
 
     A problem, on the other hand, names one suite, and the file can carry it the way it
     carries any other - which is the one way in which this differs from `failed_suites`.

@@ -414,7 +414,9 @@ The `release waiver review` check compares the pull request author with the
 GitHub author of the last base-branch commit that touched
 `.github/release-known-failures.json`. Any edit to the file, including only its
 explanation, fails when those authors match or when the previous commit cannot
-be attributed. The workflow checks out the pull request head through
+be attributed. Duplicate events for the same pull request and head commit
+queue without cancelling the running check. GitHub allows up to 100 pending
+runs per group. The workflow checks out the pull request head through
 `refs/pull/<number>/head` with full history so fork pull requests and deleted
 head branches still have the commits the check needs, and it runs the policy
 script from the base revision once that revision contains it. If the last

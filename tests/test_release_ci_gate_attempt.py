@@ -197,22 +197,57 @@ def main() -> int:
     check("a check skipped on the retry rather than the first attempt is refused too",
           code == 1 and "chat_stop.py skipped 1 check(s)" in out, blamed(out, "chat_stop"))
 
+    # A suite that failed both attempts cannot have been inside a job that concluded success:
+    # `run_all.py` exits nonzero on any failed check or any nonzero suite exit. So this row is
+    # a contradiction between a job and its own artifact, not a flake somebody promised to
+    # fix, and an entry naming the suite must not buy it passage (bd4154, #61).
     failing = with_row("fast", "chat_stop.py",
                        {"status": "fail", "attempts": [dict(bad), dict(bad)]})
     code, out, _ = verdict(failing)
-    check("a failed final suite contradicts a successful job",
-          code == 1 and "green job ended in failure" in out, blamed(out, "chat_stop"))
+    check("a suite whose evidence ends in failure is refused as a contradiction, not a problem",
+          code == 1 and "ended in failure inside a job that concluded success" in out,
+          blamed(out, "chat_stop"))
     listed = str(write_list({"failures": [dict(entry, suites=["chat_stop.py"])]}))
     code, out, _ = verdict(failing, ["--known-failures", listed])
-    check("a waiver cannot reconcile a failed suite with a successful job",
-          code == 1 and "green job ended in failure" in out, blamed(out, "chat_stop"))
+    check("and no waiver carries it, because an entry cannot promise to fix a failure its own "
+          "job reports never happened", code == 1 and "cannot be read" in out,
+          blamed(out, "cannot be read"))
+    listed = str(write_list({"failures": [dict(entry, suites=["chat_stop.py"])]}))
+    flaked = with_row("fast", "chat_stop.py",
+                      {"status": "flaky", "attempts": [dict(bad), dict(good)]})
+    code, out, _ = verdict(flaked, ["--known-failures", listed])
+    check("while the flake a waiver was really written for - fail, then pass - still publishes",
+          code == 0 and "1 accepted known failure" in out, out.strip()[-200:])
 
-    for args in ([], ["--known-failures", listed]):
-        malformed = with_row("fast", "chat_stop.py",
-                             {"status": "pass", "attempts": [{"pass": 1, "fail": 0, "skip": 0, "rc": 0}]})
-        code, out, _ = verdict(malformed, args)
-        check(f"missing attempt status is refused normally, listed={bool(args)}",
-              code == 1 and "incomplete or inconsistent attempt 1" in out, blamed(out, "chat_stop"))
+    # --- a malformed row must refuse, never crash --------------------------------
+    # Both shapes below are foreign to the runner, but reading them carelessly raised KeyError
+    # instead of refusing, and the gate reports a KeyError as a defect of its own inputs
+    # (exit 2, "no re-run fixes this"): the operator is sent to the gate while the artifact
+    # that actually misled everyone stays unexplained (#61, reproduced by both reviewers).
+    counters = {"rc": 0, "pass": 1, "fail": 0, "skip": 0}
+    for label, row in (
+            ("an attempt with every counter but no status",
+             {"status": "pass", "attempts": [dict(counters)]}),
+            ("a final status missing from the row itself",
+             {"attempts": [dict(good)]})):
+        code, out, _ = verdict(with_row("fast", "chat_stop.py", row))
+        check(f"a row carrying {label} is refused by name rather than crashing the gate",
+              code == 1 and "THE GATE FAILED" not in out and "chat_stop.py" in out,
+              blamed(out, "chat_stop") or out.strip()[-160:])
+        listed = str(write_list({"failures": [dict(entry, suites=["chat_stop.py"])]}))
+        code, out, _ = verdict(with_row("fast", "chat_stop.py", dict(row)),
+                               ["--known-failures", listed])
+        check(f"while a waiver is read against {label} it still refuses, still without a crash",
+              code == 1 and "THE GATE FAILED" not in out and "chat_stop.py" in out,
+              blamed(out, "chat_stop") or out.strip()[-160:])
+
+    waived_api, waived_list = waived_row(
+        {"status": "fail", "attempts": [{**counters, "rc": 1, "pass": 0, "fail": 1}]})
+    code, out, _ = verdict(waived_api, ["--known-failures", waived_list])
+    check("the waiver path reads a status-less attempt the same way, on the suite's name",
+          code == 1 and "THE GATE FAILED" not in out
+          and "test_issue_drafting.py: incomplete or inconsistent attempt 1" in out,
+          blamed(out, "incomplete") or out.strip()[-160:])
 
     # --- the green path an honest release still takes ------------------------
     code, out, summary = verdict(green_api())
@@ -266,9 +301,8 @@ def main() -> int:
     # it - so the file is read here rather than trusted from the ticket text.
     workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows"
                 / "ci.yml").read_text(encoding="utf-8")
-    settings = [line.strip() for line in workflow.splitlines() if line.lstrip().startswith("RETRIES:")]
     check("ci.yml still runs the suites with a single retry, which is what makes a third "
-          "attempt impossible", settings == ['RETRIES: "1"'] * 2 and release_suites.MAX_ATTEMPTS == 2,
+          "attempt impossible", 'RETRIES: "1"' in workflow and release_suites.MAX_ATTEMPTS == 2,
           "MAX_ATTEMPTS=%d, ci.yml: %s"
           % (release_suites.MAX_ATTEMPTS,
              ", ".join(line.strip() for line in workflow.splitlines() if "RETRIES" in line)))

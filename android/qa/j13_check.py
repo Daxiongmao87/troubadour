@@ -577,7 +577,7 @@ def main() -> int:
                 page = cdp()
                 served = wait(lambda: re.search(r'"GET /shell\.js HTTP/\S+" 200\b', server_log(env)[mark:]), 60)
                 def rendered():
-                    return page.visible_document(https_setup.ADDRESS, "#auth-email, .composer__ta")
+                    return page.visible_document(https_setup.ADDRESS, ".composer__ta")  # signed in: a sign-in page is a fault
                 doc = wait(rendered) if served else None
                 shot("E24_server_ui")
                 stable = bool(doc and rendered() == doc)

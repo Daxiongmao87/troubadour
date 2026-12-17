@@ -721,6 +721,8 @@ fix bumps the patch.
 - **Desktop journey check.** Wait for the session label to reflect the
   selected project before reading it. Test only, no version bump.
 ### Contributor checks
+- Duplicate waiver reviews for the same pull request and head commit now
+  queue without cancelling the running check (#574). CI only. No version change.
 - **Pull request evidence (#182).** CI checks the issue links and evidence
   block on edits and pushes. The hook installer adds conventional subject
   checks for local commits. Minor.
