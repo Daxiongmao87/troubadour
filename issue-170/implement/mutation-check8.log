@@ -1,0 +1,16 @@
+== A: _confirm does not check the unasked controls: exit=1
+   caught: AssertionError: a mount recorded on the host config: expected WorkerError
+   detail: AssertionError: a mount recorded on the host config: expected WorkerError
+== B: removal is confirmed by the exit code alone (the old behaviour): exit=1
+   caught: AssertionError: the reply of a container that was not deleted is not a tool result, and the daemon is asked whether it holds the container ['create', 'inspect', 'start', 'rm']
+   detail: AssertionError: the reply of a container that was not deleted is not a tool result, and the daemon is asked whether it holds the container ['create', 'inspect', 'start', 'rm']
+== C: every removal is treated as confirmed: exit=1
+   caught: AssertionError: a container the daemon will not delete: expected WorkerError
+   detail: AssertionError: a container the daemon will not delete: expected WorkerError
+== D: a daemon that cannot answer counts as gone: exit=1
+   caught: AssertionError: a daemon that cannot say what it holds: expected WorkerError
+   detail: AssertionError: a daemon that cannot say what it holds: expected WorkerError
+== E: a container the daemon still lists counts as gone: exit=1
+   caught: AssertionError: a container the daemon will not delete: expected WorkerError
+   detail: AssertionError: a container the daemon will not delete: expected WorkerError
+== F: pristine file restored: exit=0 checks=196

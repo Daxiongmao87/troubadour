@@ -1,0 +1,14 @@
+branch: work-o-tron/issue-170
+HEAD:   3ad8afe
+parent: b6dd906 (= origin/main)
+ahead/behind origin/main: 0	1
+worktree clean: yes
+
+3ad8afe fix(extensions): hold the record and the removal to what the worker asked
+ CHANGELOG.md                   |  15 ++++
+ SECURITY.md                    |  45 ++++++-----
+ docs/extension-sdk.md          |  59 +++++++++------
+ docs/generation-caps.md        |   2 +-
+ server/extension_worker.py     |  80 ++++++++++++++++++--
+ tests/test_extension_worker.py | 164 +++++++++++++++++++++++++++++++++++++++--
+ 6 files changed, 313 insertions(+), 52 deletions(-)

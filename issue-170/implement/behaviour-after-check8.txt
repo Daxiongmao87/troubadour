@@ -1,0 +1,42 @@
+checkout: /mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-170
+worker module: /mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-170/server/extension_worker.py
+--- the daemon will not delete a container it still holds
+    tool call        : FAILED -> Worker container removal is not confirmed
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm', 'ps', 'rm', 'ps']
+    active afterwards: 1
+    pause / resume   : refused: Worker cancellation unconfirmed / refused: Cannot resume during suspension or administrative recovery
+--- the delete failed but the daemon no longer holds the container
+    tool call        : ok -> {"untrusted_extension_output": "echo"}
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm', 'ps']
+    active afterwards: 0
+    pause / resume   : ok / ok
+--- the delete failed and the daemon cannot say what it holds
+    tool call        : FAILED -> Worker container removal is not confirmed
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm', 'ps', 'rm', 'ps']
+    active afterwards: 1
+    pause / resume   : refused: Worker cancellation unconfirmed / refused: Cannot resume during suspension or administrative recovery
+--- the record carries a block IO read throttle on /dev/sda
+    tool call        : FAILED -> Worker configuration is not enforced: block IO would be throttled on a h
+    package ran      : no   daemon calls: ['create', 'inspect', 'rm']
+    active afterwards: 0
+    pause / resume   : ok / ok
+--- the record carries real-time CPU scheduling
+    tool call        : FAILED -> Worker configuration is not enforced: real-time CPU scheduling would byp
+    package ran      : no   daemon calls: ['create', 'inspect', 'rm']
+    active afterwards: 0
+    pause / resume   : ok / ok
+--- the record carries a host config bind mount
+    tool call        : FAILED -> Worker configuration is not enforced: files would be handed to the packa
+    package ran      : no   daemon calls: ['create', 'inspect', 'rm']
+    active afterwards: 0
+    pause / resume   : ok / ok
+--- the record carries ulimits the worker never set
+    tool call        : FAILED -> Worker configuration is not enforced: process resource limits the worker
+    package ran      : no   daemon calls: ['create', 'inspect', 'rm']
+    active afterwards: 0
+    pause / resume   : ok / ok
+--- the record carries every control empty, as a stock daemon does
+    tool call        : ok -> {"untrusted_extension_output": "echo"}
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm']
+    active afterwards: 0
+    pause / resume   : ok / ok

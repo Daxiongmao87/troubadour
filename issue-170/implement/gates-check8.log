@@ -1,0 +1,22 @@
+## lint: ruff --select E9,F (CI's lint job command)
+All checks passed!
+exit=0
+## lint: compileall
+exit=0
+## lint: node --check web/*.js
+exit=0
+## docs: scripts/check_docs.py (CI's docs job command)
+PASS docs/links: relative links and #anchors in docs resolve
+PASS docs/paths: repository paths named in docs exist
+PASS docs/canonical: every file the built-in docs skill serves exists
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+exit=0
+## suites this change owns
+test_extension_worker exit=0 pass=196 fail=0
+test_extension_packages exit=0 pass=37 fail=0
+test_extension_runtime exit=0 pass=18 fail=0
+test_extension_live exit=0 pass=11 fail=0
+test_extension_lifecycle exit=0 pass=7 fail=0

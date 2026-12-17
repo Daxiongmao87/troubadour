@@ -1,0 +1,38 @@
+== the VM's own privileges (root through sudo)
+CapInh:	0000000000000000
+CapPrm:	0000000000000000
+CapEff:	0000000000000000
+CapBnd:	00000000a80425fb
+Current: =
+Bounding set =cap_chown,cap_dac_override,cap_fowner,cap_fsetid,cap_kill,cap_setgid,cap_setuid,cap_setpcap,cap_net_bind_service,cap_net_raw,cap_sys_chroot,cap_mknod,cap_audit_write,cap_setfcap
+Ambient set =
+Current IAB: !cap_dac_read_search,!cap_linux_immutable,!cap_net_broadcast,!cap_net_admin,!cap_ipc_lock,!cap_ipc_owner,!cap_sys_module,!cap_sys_rawio,!cap_sys_ptrace,!cap_sys_pacct,!cap_sys_admin,!cap_sys_boot,!cap_sys_nice,!cap_sys_resource,!cap_sys_time,!cap_sys_tty_config,!cap_lease,!cap_audit_control,!cap_mac_override,!cap_mac_admin,!cap_syslog,!cap_wake_alarm,!cap_block_suspend,!cap_audit_read,!cap_perfmon,!cap_bpf,!cap_checkpoint_restore
+
+== mount namespaces and mounts are refused
+unshare: unshare failed: Operation not permitted
+unshare -m exit=1
+mount: /tmp/probe-mnt: permission denied.
+       dmesg(1) may have more information after failed mount system call.
+mount exit=32
+
+== user namespaces are allowed, but that is not enough
+unshare -Urm exit=0
+
+== a real Docker Engine does run here (Ubuntu 24.04 docker.io)
+Docker version 29.1.3, build 29.1.3-0ubuntu3~24.04.2
+ii  docker.io      29.1.3-0ubuntu3~24.04.2 amd64        Linux container runtime
+server=29.1.3 storage=vfs cgroup=2
+
+== but no image can be unpacked, so no container can ever be created
+failed to register layer: unshare: operation not permitted
+Error response from daemon: unshare: operation not permitted
+
+== dockerd inside a user namespace also cannot be brought up
+   (chown of the API socket fails, then dockerd panics in Shutdown)
++ PATH=/usr/bin:/bin:/usr/sbin:/sbin
++ exec unshare -Urm --propagation=unchanged /usr/bin/dockerd --host=unix:///tmp/inner/run/docker.sock --data-root=/tmp/inner/var/lib/docker --exec-root=/tmp/inner/run/docker-exec --storage-driver=vfs --iptables=false --ip6tables=false --bridge=none --ip-forward=false --containerd=/run/containerd/containerd.sock
+unable to configure the Docker daemon with file /etc/docker/daemon.json: the following directives are specified both as a flag and in the configuration file: bridge: (from flag: none, from file: none), ip-forward: (from flag: false, from file: false), ip6tables: (from flag: false, from file: false), iptables: (from flag: false, from file: false), storage-driver: (from flag: vfs, from file: vfs)
+
+so: the read-back is proved against a recorded stand-in daemon in
+tests/test_extension_worker.py, and kernel enforcement stays an operator run of
+tests/_extension_docker.py on a host with Linux cgroups v2 and Docker.

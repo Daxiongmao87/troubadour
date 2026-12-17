@@ -1,0 +1,47 @@
+Namespace modes the record must keep private:
+  HostConfig.PidMode       accepted ['', 'private']  (process)
+  HostConfig.IpcMode       accepted ['', 'private']  (IPC)
+  HostConfig.UTSMode       accepted ['', 'private']  (hostname)
+  HostConfig.UsernsMode    accepted ['', 'private']  (user)
+  HostConfig.CgroupnsMode  accepted ['', 'private']  (cgroup)
+
+Reach refused because presence means someone asked:
+  HostConfig.Devices             a host device would be handed to the package
+  HostConfig.DeviceRequests      a host device request would be handed to the package
+  HostConfig.DeviceCgroupRules   device cgroup access would be granted to the package
+  HostConfig.Tmpfs               a writable path would be handed to the package
+  HostConfig.GroupAdd            extra groups would be granted to the package
+  HostConfig.Cgroup             legacy CgroupSpec, refused on any value
+
+Controls the worker never asks for, refused on any recorded value:
+  HostConfig.Mounts              files would be handed to the package
+  HostConfig.ContainerIDFile     the daemon would write to a path on the host
+  HostConfig.VolumeDriver        a volume driver the worker never named would be used
+  HostConfig.Links               the package would be linked to another container
+  HostConfig.PortBindings        container ports would be published on the host
+  HostConfig.PublishAllPorts     container ports would be published on the host
+  HostConfig.ExtraHosts          host names would be handed to the package
+  HostConfig.Dns                 name servers would be handed to the package
+  HostConfig.DnsOptions          DNS options would be handed to the package
+  HostConfig.DnsSearch           DNS search domains would be handed to the package
+  HostConfig.Sysctls             kernel parameters would be set for the package
+  HostConfig.Ulimits             process resource limits the worker never set would apply
+  HostConfig.Annotations         the runtime would be handed metadata the worker never declared
+  HostConfig.Init                an init process the worker never asked for would run as PID 1
+  HostConfig.CpuShares           CPU weight the worker never asked for would be claimed
+  HostConfig.CpusetCpus          a CPU set the worker never asked for would be applied
+  HostConfig.CpusetMems          a memory node set the worker never asked for would be applied
+  HostConfig.CpuRealtimePeriod   real-time CPU scheduling would bypass the declared quota
+  HostConfig.CpuRealtimeRuntime  real-time CPU scheduling would bypass the declared quota
+  HostConfig.MemoryReservation   host memory the account never asked for would be reserved
+  HostConfig.BlkioWeight         block IO weight would be claimed on host devices
+  HostConfig.BlkioWeightDevice   block IO weight would be claimed on a host device
+  HostConfig.BlkioDeviceReadBps  block IO would be throttled on a host device
+  HostConfig.BlkioDeviceWriteBps block IO would be throttled on a host device
+  HostConfig.BlkioDeviceReadIOps block IO would be throttled on a host device
+  HostConfig.BlkioDeviceWriteIOps block IO would be throttled on a host device
+
+37 HostConfig fields in all. Every one is compared against what the worker's own
+`docker create` argv asked for, after `create` and before `start`: no package code
+has run when a refusal is raised, and the container is deleted before the refusal
+reaches the caller.
