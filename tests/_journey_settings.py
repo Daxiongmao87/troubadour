@@ -1,0 +1,264 @@
+"""Browser steps for the J08 stop and J09 settings journeys."""
+import json
+import re
+import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from playwright.sync_api import expect
+
+
+def _settings(ctx):
+    page = ctx.page()
+    page.wait_for_selector(".composer__ta")
+    page.evaluate("nav('settings')")
+    page.wait_for_selector(".settings-priority")
+    return page
+
+
+def _call(ctx, path, body=None):
+    """The stored state, read and set through the account's own API."""
+    with ctx.env.session() as session:
+        url = f"{ctx.env.base}/api/{path}"
+        reply = session.get(url, timeout=10) if body is None else session.put(url, json=body, timeout=10)
+        reply.raise_for_status()
+        return reply.json()
+
+
+class _Viewer(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<!doctype html><title>Viewer</title>")
+
+    def log_message(self, *args):
+        pass
+
+
+@contextmanager
+def _viewer():
+    """A desktop viewer that answers, so the pane is live as it is in use."""
+    http = ThreadingHTTPServer(("127.0.0.1", 0), _Viewer)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    try:
+        yield http.server_port
+    finally:
+        http.shutdown()
+        http.server_close()
+
+
+def sandbox_stops(ctx):
+    with _viewer() as port:
+        return _sandbox_stops(ctx, port)
+
+
+def _sandbox_stops(ctx, port):
+    """Stop through the real route while the pane is open, in both modes."""
+    folder = ctx.env.tmp / f"stop-{ctx.vp}"
+    folder.mkdir()
+    stopped, calls = folder / "stopped", folder / "calls"
+    docker = ctx.env.tmp / "bin" / "docker"
+    original = docker.read_text()
+
+    def install(text):
+        new = folder / "docker"
+        new.write_text(text)
+        new.chmod(0o755)
+        new.replace(docker)
+
+    install(f"""#!/usr/bin/env bash
+case "$1" in
+  inspect) if [ -e '{stopped}' ]; then echo exited; else echo running; fi;;
+  stop) echo stop >> '{calls}'; touch '{stopped}';;
+  start) echo start >> '{calls}'; rm '{stopped}';;
+  port) echo "6080/tcp -> 127.0.0.1:{port}";;
+esac
+""")
+    try:
+        page = ctx.page()
+        page.locator(".header__toggle").click()
+        control, reason = page.locator(".pane__takeover"), page.locator(".pane__hint")
+        start = page.locator(".pane__status").get_by_role("button", name="Start", exact=True)
+
+        def live():
+            expect(control).to_be_enabled(timeout=20000)
+            expect(reason).to_be_hidden()
+            expect(page.locator(".pane__chip")).to_have_text("live")
+
+        def stop():
+            with ctx.env.session() as session:
+                session.post(ctx.env.base + "/api/sandbox/stop", timeout=10).raise_for_status()
+
+        live()
+        expect(page.locator(".pane__frame")).to_have_attribute("src", re.compile("vnc.html"))
+        stop()
+        expect(control).to_be_disabled(timeout=20000)
+        expect(reason).to_have_text("The desktop stopped. Press Start to open it again.")
+        expect(reason).to_be_in_viewport()
+        expect(control).to_have_attribute("title", reason.inner_text())
+        expect(page.locator(".pane__chip")).to_have_text("stopped")
+        message = reason.inner_text()
+        ctx.shot(page)
+        # An elastic desktop stops to save resources: watching must not restart it.
+        page.wait_for_timeout(9000)
+        assert calls.read_text().split() == ["stop"], calls.read_text()
+        start.click()
+        live()
+
+        def always_on(route):
+            reply = route.fetch()
+            route.fulfill(response=reply, json={**reply.json(), "mode": "always-on"})
+
+        page.route("**/api/sandbox", always_on)
+        stop()
+        # Always-on starts it again by itself.
+        for _ in range(100):
+            if calls.read_text().split() == ["stop", "start"] * 2:
+                break
+            page.wait_for_timeout(200)
+        live()
+        seen = calls.read_text().split()
+        return seen == ["stop", "start"] * 2 and not page.errors, message
+    finally:
+        install(original)
+
+
+def memory_save(ctx):
+    _call(ctx, "memory/MEMORY", {"text": "Before\n"})
+    _call(ctx, "memory/SOUL", {"text": "Other file\n"})
+    page = _settings(ctx)
+    text = page.locator(".memory__ta")
+    marker, stamp = page.locator(".memory-dirty"), page.locator(".mem-stamp")
+    expect(text).to_have_value("Before\n")
+    saved = f"Saved on {ctx.vp}\n"
+    text.fill(saved)
+    expect(marker).to_have_text("Unsaved changes")
+    # An old stamp makes the update visible: the seeded file is seconds old.
+    stamp.evaluate("e => { e.textContent = 'edited 3d ago'; }")
+    page.get_by_role("button", name="Save MEMORY", exact=True).click()
+    expect(marker).to_have_text("")
+    expect(stamp).to_have_text("edited just now")
+    assert _call(ctx, "memory/MEMORY")["text"] == saved
+
+    page.route("**/api/memory/SOUL", lambda route: route.fulfill(
+        status=500, json={"detail": "disk unavailable"}))
+    tabs = page.locator(".memory-tabs")
+    tabs.get_by_role("button", name="SOUL", exact=True).click()
+    alert = page.locator(".toast").filter(has_text="Could not open SOUL")
+    expect(alert).to_be_visible()
+    expect(alert).to_contain_text("disk unavailable")
+    expect(tabs.locator("[aria-pressed=true]")).to_have_text("MEMORY")
+    expect(text).to_have_value(saved)
+    expect(text).to_be_editable()
+    ctx.shot(page)
+    # The kept selection is also the save destination.
+    text.fill(saved + "again\n")
+    page.get_by_role("button", name="Save MEMORY", exact=True).click()
+    expect(marker).to_have_text("")
+    kept = (_call(ctx, "memory/MEMORY")["text"] == saved + "again\n"
+            and _call(ctx, "memory/SOUL")["text"] == "Other file\n")
+    return kept and not page.errors, alert.inner_text()
+
+
+def quiet_hours(ctx):
+    before = {"on": True, "start": "22:15", "end": "06:45"}
+    _call(ctx, "settings", {"quiet_hours": before})
+    page = _settings(ctx)
+    section = page.locator(".settings-proactive")
+    messages = []
+    for field, kept in (("#set-qh-start", "22:15"), ("#set-qh-end", "06:45")):
+        box = page.locator(field)
+        expect(box).to_have_value(kept)
+        with page.expect_response(lambda r: r.url.endswith("/api/settings")
+                                  and r.request.method == "PUT") as sent:
+            box.fill("")   # fires change, which saves
+        error = section.get_by_text("quiet_hours.start/end must be HH:MM", exact=False)
+        expect(error).to_be_visible()
+        expect(box).to_have_value(kept)
+        assert sent.value.status == 400, sent.value.status
+        messages.append(error.inner_text())
+        error.scroll_into_view_if_needed()
+        ctx.shot(page, field[1:])
+        page.reload()
+    return _call(ctx, "settings")["quiet_hours"] == before and not page.errors, messages[0]
+
+
+def project_route(ctx):
+    defaults = {"project_routing": "", "user_first": "pause",
+                "llm_concurrency": 0, "subagent_concurrency": 0}
+    _call(ctx, "settings", defaults)
+    page = _settings(ctx)
+
+    def section():
+        return page.locator(".settings-priority")
+
+    def save():
+        with page.expect_response(lambda r: r.url.endswith("/api/settings")
+                                  and r.request.method == "PUT") as sent:
+            section().get_by_role("button", name="Save", exact=True).click()
+        assert sent.value.ok, sent.value.status
+
+    def reopen():
+        page.reload()
+        page.wait_for_selector(".settings-priority")
+
+    modes = section().locator("option").evaluate_all("rows => rows.map(r => r.value)")
+    assert modes == ["", "main", "subagent", "overflow", "fallback"], modes
+    for mode in modes[1:]:
+        section().locator(".project-routing").select_option(mode)
+        save()
+        reopen()
+        expect(section().locator(".project-routing")).to_have_value(mode)
+    # The neighbouring controls still work and keep the route.
+    limits = section().get_by_role("spinbutton")
+    limits.nth(0).fill("3")
+    limits.nth(1).fill("2")
+    section().get_by_text("Your chat comes first", exact=True).click()
+    save()
+    reopen()
+    limits = section().get_by_role("spinbutton")
+    expect(limits.nth(0)).to_have_value("3")
+    expect(limits.nth(1)).to_have_value("2")
+    expect(section().get_by_role("checkbox")).not_to_be_checked()
+    expect(section().locator(".project-routing")).to_have_value("fallback")
+    section().scroll_into_view_if_needed()
+    ctx.shot(page)
+    stored = _call(ctx, "settings")
+    got = [stored[key] for key in defaults]
+    _call(ctx, "settings", defaults)
+    return got == ["fallback", "off", 3, 2] and not page.errors, json.dumps(got)
+
+
+def node_release(ctx):
+    pg = ctx.page()
+    node = dict(id=42, name='Test laptop', os='linux', arch='x86_64', version='1.0.0',
+                status='online', online=True, permissions={}, capabilities={},
+                release=dict(state='available', version='1.1.0', notes='Improve reconnects.',
+                             target='a' * 64))
+    pg.context.route('**/api/nodes', lambda route: route.fulfill(json={'nodes': [node]}))
+    pg.context.route('**/api/nodes/42/release', lambda route: route.fulfill(json={
+        **node, 'update': dict(phase='installing', version='1.1.0')}))
+    pg.wait_for_selector(".sidebar", state="attached", timeout=10000)
+    pg.evaluate("nav('settings')")
+    pg.wait_for_timeout(700)
+    panel = pg.locator(".node-release")
+    panel.locator("summary").click()
+    offered = panel.inner_text()
+    assert "automatically when idle" in pg.locator(".settings-nodes").inner_text()
+    assert panel.get_by_role("checkbox").is_enabled()
+    panel.locator("button").click()
+    panel.locator("progress").wait_for()
+    ctx.shot(pg)
+    ok = all(word in offered for word in ("1.0.0", "1.1.0", "Improve reconnects."))
+    for fields, label, retry in (
+        (dict(online=False, update_policy=dict(automatic=True, queued=True)), "queued", False),
+        (dict(online=False, status="offline"), "Offline", False),
+        (dict(release=dict(state="incompatible")), "incompatible", False),
+        (dict(update=dict(phase="failed", version="1.1.0")), "failed", True),
+        (dict(version="1.1.0", release=dict(state="current"),
+              update=dict(phase="installed", version="1.1.0")), "Verified", False),
+    ):
+        panel.evaluate("(p,n) => p.paint(n)", {**node, **fields})
+        ok = ok and label in panel.inner_text() and panel.locator("button").is_visible() == retry
+    return ok, "offer, progress, offline, incompatible, failed, verified"

@@ -21,9 +21,9 @@ function paintTakeover(on) {
 }
 
 /* The flag is server-side, so a control taken in another tab or from
-   the phone has to reach this view. Read-only: unlike refreshSandbox
-   this never asks the server to ensure a desktop and never rebuilds the
-   pane, so it is safe on the shared poll. */
+   the phone has to reach this view. So does a desktop that stopped or
+   started: the pane then repaints once. An elastic desktop stopped to
+   save resources, so watching it never starts it again. */
 async function syncTakeover() {
   let s;
   try {
@@ -33,6 +33,7 @@ async function syncTakeover() {
   }
   state.takeover = !!s.takeover;
   paintTakeover(state.takeover);
+  if (s.status !== state.sandboxStatus && !state.sbEnsuring) refreshSandbox(true);
 }
 
 async function refreshDesktopSessions() {
@@ -134,26 +135,28 @@ function loadDesktopSessionFrame(forceReload) {
     .catch(() => setTimeout(refreshSandbox, 5000));
 }
 
-async function refreshSandbox() {
+async function refreshSandbox(watching = false) {
   try {
     const s = await api('/api/sandbox');
     state.sandboxStatus = s.status; state.takeover = !!s.takeover;
     state.sbPaused = !!s.paused;
     if (s.status === 'running') state.sbFailed = null;
+    state.sbStopped = watching && s.mode !== 'always-on' && s.status !== 'running';
     const chip = sandboxChip(s);
     paintTakeover(state.takeover);
     const tkEl = $('.pane__takeover');
     if (tkEl) {
       const live = chip === 'live';
       tkEl.disabled = !live;
-      tkEl.title = !live ? TK_NOT_LIVE
+      tkEl.title = chip === 'stopped' ? SB_STOPPED
+        : !live ? TK_NOT_LIVE
         : state.takeover ? 'Hand the desktop back to the agent'
           : 'Hold the desktop; the agent pauses while you do';
     }
     const statusEl = $('.pane__status');
     if (statusEl) {
       /* gh #39 chip vocabulary: connecting | live | paused by you |
-         failed (+Retry). Raw docker states never render here. */
+         failed (+Retry) | stopped (+Start). Raw docker states never render here. */
       statusEl.textContent = '';
       const label = chip === 'paused-by-you' ? 'paused by you' : chip;
       const c = el('span', 'pane__chip', label);
@@ -174,6 +177,11 @@ async function refreshSandbox() {
           refreshSandbox();
         };
         statusEl.append(retry);
+      }
+      if (chip === 'stopped') {
+        const start = el('button', 'btn btn--sm btn--ghost pane__retry', 'Start');
+        start.onclick = () => { start.disabled = true; refreshSandbox(); };
+        statusEl.append(start);
       }
     }
     /* Connecting: ask the server to ensure the desktop (always-on, or
@@ -197,7 +205,7 @@ async function refreshSandbox() {
       hint.style.display = s.status === 'running' ? 'none' : '';
       hint.textContent = state.sbPaused
         ? 'Agent paused — turn Paused off in Settings › Agent to resume.'
-        : 'The desktop appears here once it is live.';
+        : state.sbStopped ? SB_STOPPED : 'The desktop appears here once it is live.';
     }
   } catch (e) { /* auth races */ }
 }
@@ -206,12 +214,14 @@ async function refreshSandbox() {
    (gh #27 pins the word "start" in this tooltip). */
 const TK_NOT_LIVE = 'the desktop is not live yet — it starts automatically';
 
+const SB_STOPPED = 'The desktop stopped. Press Start to open it again.';
+
 /* gh #39: map server state to the chip vocabulary. */
 function sandboxChip(s) {
   if (s.paused) return 'paused-by-you';
   if (s.status === 'running') return 'live';
   if (state.sbFailed) return 'failed';
-  return 'connecting';
+  return state.sbStopped ? 'stopped' : 'connecting';
 }
 
 function dot(ok) {

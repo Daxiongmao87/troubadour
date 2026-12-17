@@ -50,6 +50,8 @@ fix bumps the patch.
   make its controls easier to tap. When deleting the active chat, switch the
   connection too and keep the row hidden during Undo.
 - Keep the offline notice in place when a background check reads a saved copy.
+- Say when the desktop stopped while its pane is open, disable Take control and
+  offer Start. An always-on desktop starts again by itself.
 - Connect dialog labels to their fields.
 - Save completed goals and moves to Tracking. Keep goal menus in view, offer
   a starting point in empty Projects and Library views, and show a retry

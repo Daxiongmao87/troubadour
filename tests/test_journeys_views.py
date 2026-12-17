@@ -9,6 +9,7 @@ import json
 import time
 
 import _journey_crons as crons
+import _journey_settings as settings
 from journey_kit import Env, edge, not_run, run
 
 TAB_VIEWS = ["chat", "feed", "ideas", "goals", "library", "approvals", "projects"]
@@ -514,7 +515,10 @@ def j08_e07(ctx):
     return off == 1 and pg.locator("text=Paste access: on").count() == 1, "off by default, toggles"
 
 
-not_run({"J08-E05": "a stopped sandbox needs a controllable container; pinned by tests/test_takeover.py and test_lifecycle_pixel.py"})
+@edge("J08-E05")
+@g("empty")   # a running project would start its own desktop
+def j08_e05(ctx):
+    return settings.sandbox_stops(ctx)
 
 
 # --------------------------------------------------------------------- J09
@@ -658,35 +662,7 @@ def j09_e12(ctx):
 
 @edge("J09-E18", vps=("d", "m"))
 def j09_e18(ctx):
-    pg = ctx.page()
-    node = dict(id=42, name='Test laptop', os='linux', arch='x86_64', version='1.0.0',
-                status='online', online=True, permissions={}, capabilities={},
-                release=dict(state='available', version='1.1.0', notes='Improve reconnects.',
-                             target='a' * 64))
-    pg.context.route('**/api/nodes', lambda route: route.fulfill(json={'nodes': [node]}))
-    pg.context.route('**/api/nodes/42/release', lambda route: route.fulfill(json={
-        **node, 'update': dict(phase='installing', version='1.1.0')}))
-    go(ctx, pg, "settings")
-    panel = pg.locator(".node-release")
-    panel.locator("summary").click()
-    offered = panel.inner_text()
-    assert "automatically when idle" in pg.locator(".settings-nodes").inner_text()
-    assert panel.get_by_role("checkbox").is_enabled()
-    panel.locator("button").click()
-    panel.locator("progress").wait_for()
-    ctx.shot(pg)
-    ok = all(word in offered for word in ("1.0.0", "1.1.0", "Improve reconnects."))
-    for fields, label, retry in (
-        (dict(online=False, update_policy=dict(automatic=True, queued=True)), "queued", False),
-        (dict(online=False, status="offline"), "Offline", False),
-        (dict(release=dict(state="incompatible")), "incompatible", False),
-        (dict(update=dict(phase="failed", version="1.1.0")), "failed", True),
-        (dict(version="1.1.0", release=dict(state="current"),
-              update=dict(phase="installed", version="1.1.0")), "Verified", False),
-    ):
-        panel.evaluate("(p,n) => p.paint(n)", {**node, **fields})
-        ok = ok and label in panel.inner_text() and panel.locator("button").is_visible() == retry
-    return ok, "offer, progress, offline, incompatible, failed, verified"
+    return settings.node_release(ctx)
 
 
 @edge("J09-E13", vps=("d", "m"))
@@ -726,11 +702,24 @@ def j09_e13(ctx):
                 f"all={all_rows}, left={left}, server-gone={gone}")
 
 
-not_run({"J09-E19": "owned by tests/test_extension_management.py"})
-not_run({"J09-E17": "owned by tests/test_extension_safe_ui.py"})
-not_run({"J09-E04": "memory save + mtime stamp pinned by tests/test_memory_dirty.py, test_persona_files.py",
-         "J09-E05": "quiet-hours validation pinned by tests/test_proactive_ui.py (45 checks)",
-         "J09-E21": "X11 attended desktop journey pinned by tests/desktop/test_attended_x11.py (J09-E21 PASS line; requires Xvfb + Tk outside Chromium)",
+@edge("J09-E04")
+def j09_e04(ctx):
+    return settings.memory_save(ctx)
+
+
+@edge("J09-E05")
+def j09_e05(ctx):
+    return settings.quiet_hours(ctx)
+
+
+@edge("J09-E16")
+def j09_e16(ctx):
+    return settings.project_route(ctx)
+
+
+not_run({"J09-E19": "owned by tests/test_extension_management.py",
+         "J09-E17": "owned by tests/test_extension_safe_ui.py",
+         "J09-E21": "owned by tests/test_journey_attended.py (needs Xvfb and Tk)",
          **{eid: "owned by tests/test_journeys_backlog.py" for eid in (
              "J05-E13", "J07-E09", "J07-E10", "J08-E08",
              "J09-E14", "J09-E15", "J10-E11",

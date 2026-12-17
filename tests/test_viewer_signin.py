@@ -39,7 +39,7 @@ def run(browser, width):
     }""")
     # Load only the viewer code. The rest of sandbox.js boots the app.
     source = SCRIPT.read_text()
-    page.add_script_tag(content=source[source.index('function paintTakeover'):source.index('async function refreshSandbox()')])
+    page.add_script_tag(content=source[source.index('function paintTakeover'):source.index('async function refreshSandbox(')])
     page.evaluate('loadDesktopSessionFrame(false)')
     frame = page.frame_locator('iframe')
     dialog = frame.locator('#noVNC_credentials_dlg')
