@@ -238,7 +238,8 @@ SECURITY_JOBS = gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.y
 # `check_expectations_pinned()` - which the suites call from their fast path -
 # fails in `tests (no browser)` when either list drifts, in either direction.
 EXPECTED_CI_PUSH_JOBS = ["lint", "docs", "tests (no browser)", "tests (browser)",
-                         "tests (desktop X11)", "CI ok", "CI no new failures"]
+                         "tests (desktop X11)", "Sandbox image build", "CI ok",
+                         "CI no new failures"]
 EXPECTED_SECURITY_PUSH_JOBS = ["secrets", "dependencies", "static analysis"]
 
 
@@ -246,7 +247,7 @@ def check_expectations_pinned() -> None:
     """Both required workflows' push-job expectations, against the literals above.
     Call once per suite; the results land in this kit's RESULTS, which every
     suite reports in its own TOTAL."""
-    check("the jobs ci.yml runs on a push are the seven every tag is held to, pinned "
+    check("the jobs ci.yml runs on a push are the eight every tag is held to, pinned "
           "as a literal beside the parser that derives them",
           CI_JOBS == EXPECTED_CI_PUSH_JOBS, CI_JOBS)
     check("and security.yml's three likewise, so neither fixture expectation can "
