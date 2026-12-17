@@ -169,6 +169,24 @@ def reported_attempt(attempts):
     return 0
 
 
+def wait_for_base(srv, port, log_path, timeout=120):
+    """A fresh database on busy storage can take over 30s to initialize."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if srv.poll() is not None:
+            sys.exit(f"base server exited before readiness (rc={srv.returncode}); see {log_path}")
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1):
+                if srv.poll() is None:
+                    return
+        except OSError:
+            pass
+        time.sleep(0.25)
+    srv.kill()
+    srv.wait()
+    sys.exit(f"base server did not boot within {timeout}s; see {log_path}")
+
+
 def main() -> int:
     sha = checkout_sha()
     args = sys.argv[1:]
@@ -202,18 +220,11 @@ def main() -> int:
                    TROUBADOUR_SANDBOX_ROOT=base_dir + "/sand", TROUBADOUR_CRON_ENABLED="false",
                    TROUBADOUR_NIGHTLY_ENABLED="false", TROUBADOUR_SANDBOX_MODE="elastic",
                    TMPDIR=tmp)
-    srv = subprocess.Popen([sys.executable, "-m", "server.main"], cwd=ROOT, env=srv_env,
-                           stdout=open(base_dir + "/server.log", "w"), stderr=subprocess.STDOUT)
-    for _ in range(120):
-        time.sleep(0.25)
-        try:
-            urllib.request.urlopen(f"http://127.0.0.1:{base_port}/", timeout=1)
-            break
-        except OSError:
-            pass
-    else:
-        srv.kill()
-        sys.exit("base server did not boot; see " + base_dir + "/server.log")
+    server_log = base_dir + "/server.log"
+    with open(server_log, "w") as log:
+        srv = subprocess.Popen([sys.executable, "-m", "server.main"], cwd=ROOT,
+                               env=srv_env, stdout=log, stderr=subprocess.STDOUT)
+    wait_for_base(srv, base_port, server_log)
     print("base server on", base_port, "logs in", out, flush=True)
 
     def log_path(name, attempt):
