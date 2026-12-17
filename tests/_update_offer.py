@@ -1,6 +1,14 @@
 """Browser regression for a stale server offer after a rejected install."""
 
 
+def revisit_system(page, base):
+    """Leave the previous panel before checking a newly fetched offer."""
+    page.goto(f"{base}/#chat", wait_until="domcontentloaded")
+    page.wait_for_selector(".composer__ta")
+    page.goto(f"{base}/#settings/system", wait_until="domcontentloaded")
+    page.wait_for_selector(".sys-update__versions", timeout=8000)
+
+
 def check_withdrawal(context, page, base, latest, check):
     from playwright.sync_api import TimeoutError
 
@@ -26,8 +34,7 @@ def check_withdrawal(context, page, base, latest, check):
     context.route("**/api/system/updates", status)
     context.route("**/api/system/updates/apply", reject)
     context.route("**/api/system/updates/check", recover)
-    page.goto(f"{base}/#chat", wait_until="networkidle")
-    page.goto(f"{base}/#settings/system", wait_until="networkidle")
+    revisit_system(page, base)
     install = page.get_by_role("button", name="Update server", exact=True)
     install.click(timeout=8000)
     page.get_by_role("button", name=f"Update to v{latest}").click()
