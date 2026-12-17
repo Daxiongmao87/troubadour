@@ -1,0 +1,197 @@
+PASS only a verified local image ID is accepted, never a re-pointable tag
+PASS the output allowance must be a positive whole number
+PASS all four operator maxima are required and positive
+PASS a package above an operator maximum never reaches the daemon
+PASS a package exactly at the operator maxima is allowed
+PASS the container is created with --pull=never
+PASS the container is created with --read-only
+PASS the container is created with --network=none
+PASS the container is created with --cap-drop=ALL
+PASS the container is created with --security-opt=no-new-privileges
+PASS the container is created with --user=65534:65534
+PASS the container is created with --log-driver=none
+PASS the container is created with --workdir=/
+PASS the interpreter reads stdin in isolated mode and writes no bytecode
+PASS the container is not created with --mount
+PASS the container is not created with -v
+PASS the container is not created with --volume
+PASS the container is not created with --privileged
+PASS the container is not created with --env
+PASS the container is not created with -e
+PASS the container is not created with --env-file
+PASS the container is not created with --network=host
+PASS the container is not created with --network=bridge
+PASS the container is not created with --cap-add
+PASS the container is not created with --pid=host
+PASS the container is not created with --ipc=host
+PASS the container is not created with --uts=host
+PASS the container is not created with --device
+PASS the container is not created with --tmpfs
+PASS the container is not created with --gpus
+PASS the container is not created with --device-cgroup-rule
+PASS the container is not created with --cgroupns
+PASS the container is not created with --restart
+PASS the container is not created with --security-opt=unconfined
+PASS the container is not created with --label
+PASS the container is not created with --dns
+PASS no host path is handed to the container
+PASS the CPU share the package declared is the container quota
+PASS memory and swap are both capped at the declared bytes
+PASS the process count is the declared one
+PASS the container is killed at the declared duration
+PASS each package draws its own lines rather than inheriting another's
+PASS the package source crosses the boundary over stdin and nowhere else
+PASS the call value reaches the entrypoint as a JSON argument
+PASS the rest of the package stays behind: only the entrypoint is handed over
+PASS the value is not passed as a command-line argument
+PASS host credentials stay out of the container
+PASS the recorded configuration is confirmed after create and before start
+PASS a bind mount is refused before the container starts
+PASS a volume taken from another container is refused before the container starts
+PASS a bind recorded on the host config is refused before the container starts
+PASS a writable root filesystem is refused before the container starts
+PASS a bridge network is refused before the container starts
+PASS the daemon default network is refused before the container starts
+PASS a privileged container is refused before the container starts
+PASS one added capability is refused before the container starts
+PASS capabilities left in place is refused before the container starts
+PASS no privilege-escalation block is refused before the container starts
+PASS the privileged user is refused before the container starts
+PASS worker output recorded on the host is refused before the container starts
+PASS a string boolean rootfs is refused before the container starts
+PASS privilege escalation disabled explicitly is refused before the container starts
+PASS a malformed privilege option is refused before the container starts
+PASS malformed host config is refused before the container starts
+PASS malformed config is refused before the container starts
+PASS malformed log config is refused before the container starts
+PASS malformed cap drop is refused before the container starts
+PASS malformed security options is refused before the container starts
+PASS a boolean memory limit is refused before the container starts
+PASS a string memory limit is refused before the container starts
+PASS a boolean swap limit is refused before the container starts
+PASS a boolean process limit is refused before the container starts
+PASS a string process limit is refused before the container starts
+PASS a disabled oom flag stored as a string is refused before the container starts
+PASS a malformed duration wrapper is refused before the container starts
+PASS a malformed duration command is refused before the container starts
+PASS another working directory is refused before the container starts
+PASS no memory limit is refused before the container starts
+PASS a memory limit smaller than declared is refused before the container starts
+PASS unlimited swap is refused before the container starts
+PASS a memory limit that cannot kill is refused before the container starts
+PASS no process limit is refused before the container starts
+PASS a process limit larger than declared is refused before the container starts
+PASS no CPU quota is refused before the container starts
+PASS CPU weight instead of a quota is refused before the container starts
+PASS a CPU quota larger than declared is refused before the container starts
+PASS no duration limit is refused before the container starts
+PASS a duration limit longer than declared is refused before the container starts
+PASS an interpreter that writes bytecode is refused before the container starts
+PASS the host process namespace is refused before the container starts
+PASS another container's process namespace is refused before the container starts
+PASS no process namespace recorded is refused before the container starts
+PASS a malformed process namespace is refused before the container starts
+PASS the host IPC namespace is refused before the container starts
+PASS another container's IPC namespace is refused before the container starts
+PASS a shareable IPC namespace is refused before the container starts
+PASS an absent IPC namespace is refused before the container starts
+PASS an IPC namespace recorded as a number is refused before the container starts
+PASS the host hostname namespace is refused before the container starts
+PASS no hostname namespace recorded is refused before the container starts
+PASS the host user namespace is refused before the container starts
+PASS a user namespace that already exists is refused before the container starts
+PASS the host cgroup namespace is refused before the container starts
+PASS no cgroup namespace recorded is refused before the container starts
+PASS a malformed cgroup namespace is refused before the container starts
+PASS a restart policy that restarts is refused before the container starts
+PASS an on-failure restart policy is refused before the container starts
+PASS a malformed restart policy is refused before the container starts
+PASS no restart policy recorded is refused before the container starts
+PASS a host device handed to the package is refused before the container starts
+PASS a device recorded as a path is refused before the container starts
+PASS a GPU device request is refused before the container starts
+PASS a device request recorded as a string is refused before the container starts
+PASS a device cgroup rule is refused before the container starts
+PASS device cgroup rules recorded as a string is refused before the container starts
+PASS a writable path handed to the package is refused before the container starts
+PASS a tmpfs recorded as a path is refused before the container starts
+PASS extra groups granted to the package is refused before the container starts
+PASS another container's cgroup is refused before the container starts
+PASS a container that removes itself is refused before the container starts
+PASS a mount recorded on the host config is refused before the container starts
+PASS a mount recorded as a path is refused before the container starts
+PASS the container id written to a host file is refused before the container starts
+PASS a named volume driver is refused before the container starts
+PASS a link to another container is refused before the container starts
+PASS a published container port is refused before the container starts
+PASS every exposed port published is refused before the container starts
+PASS a host name handed to the package is refused before the container starts
+PASS a name server handed to the package is refused before the container starts
+PASS a DNS option handed to the package is refused before the container starts
+PASS a DNS search domain is refused before the container starts
+PASS a kernel parameter set for the package is refused before the container starts
+PASS a sysctl recorded as a string is refused before the container starts
+PASS a process resource limit the worker never set is refused before the container starts
+PASS runtime annotations the worker never declared is refused before the container starts
+PASS an injected init process is refused before the container starts
+PASS CPU weight beside the declared quota is refused before the container starts
+PASS a CPU set the worker never asked for is refused before the container starts
+PASS a memory node set the worker never asked for is refused before the container starts
+PASS real-time CPU scheduling is refused before the container starts
+PASS host memory the account never asked for is refused before the container starts
+PASS block IO weight on host devices is refused before the container starts
+PASS a block IO weight device is refused before the container starts
+PASS a block IO read throttle on a host device is refused before the container starts
+PASS a block IO write throttle on a host device is refused before the container starts
+PASS a block IO read iops throttle is refused before the container starts
+PASS a block IO write iops throttle is refused before the container starts
+PASS another image than the verified one is refused before the container starts
+PASS no inspect record at all is refused before the container starts
+PASS an unreadable inspect reply is refused before the container starts
+PASS an empty inspect reply is refused before the container starts
+PASS a malformed inspect reply is refused before the container starts
+PASS a CPU quota recorded as quota and period is accepted
+PASS privilege escalation blocked in its equality form is accepted
+PASS capabilities dropped case-insensitively is accepted
+PASS the declared memory and process bounds recorded again is accepted
+PASS private namespaces recorded in either spelling is accepted
+PASS empty cgroup namespace mode uses the daemon default is accepted
+PASS an empty restart policy name is accepted
+PASS no device, device request, writable path, group or foreign cgroup recorded is accepted
+PASS every control the worker never asked for recorded empty or zero is accepted
+PASS a reply exactly filling the allowance is returned whole
+PASS a reply over the allowance is refused for its size, not truncated into garbage
+PASS a half-written reply is not reported as a tool result
+PASS a failed or timed-out container produces no tool result
+PASS cancellation removes the container
+PASS a cancelled worker never starts another container
+PASS an unconfirmed removal is refused instead of returned as a result
+PASS the reply of a container that was not deleted is not a tool result, and the daemon is asked whether it holds the container
+PASS cancellation deletes the container a failed removal left behind
+PASS a failed delete over a container the daemon no longer holds is a confirmed removal
+PASS the worker asked the daemon whether it still holds the container
+PASS no removal stays pending for a container the daemon does not hold
+PASS a worker with nothing left to delete cancels without asking the daemon again
+PASS a daemon that cannot answer whether the container is gone is no confirmation
+PASS an unreachable daemon keeps the removal unconfirmed
+PASS a missing docker client during removal is reported as a removal failure
+PASS an unenforced limit is reported as a tool failure naming the boundary
+PASS a refusal leaves the grant and the account usable
+PASS an empty container id is refused as a failed tool call
+PASS an empty container id does not leave a worker active
+PASS the account can pause after an empty container id
+PASS the account can resume after an empty container id
+PASS an unconfirmed removal is reported as a tool failure naming the removal
+PASS an account keeps its tool after a container could not be deleted
+PASS a container whose removal failed stays registered as active
+PASS a failed retry keeps the worker active and the account safe
+PASS suspension retries and confirms the deletion a failed removal left behind
+PASS the account resumes after the removal is confirmed
+PASS a failed removal is registered before grant removal
+PASS grant removal retries deletion of a retained failed-removal worker
+PASS a package whose container was deleted elsewhere still reports its result
+PASS no worker stays active for a container the daemon no longer holds
+PASS a worker the daemon could not confirm as deleted stays active
+PASS suspension confirms the removal once the daemon says the container is gone
+PASS the account resumes instead of staying suspended over a container that is not there
+exit=0

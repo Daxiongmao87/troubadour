@@ -1,0 +1,20 @@
+base server on 21000 logs in /tmp/main-fast
+e2e.py                                     rc=1 pass=7 fail=6 skip=0 167s
+test_attach_tool_server.py                 rc=1 pass=4 fail=10 skip=0 6s
+test_blank_completion.py                   rc=1 pass=5 fail=20 skip=0 67s
+test_ci_baseline.py                        rc=1 pass=0 fail=0 skip=0 0s
+test_event_hooks.py                        rc=1 pass=2 fail=0 skip=0 5s
+test_feed_signal.py                        rc=1 pass=31 fail=2 skip=0 41s
+test_lifecycle.py                          rc=1 pass=40 fail=7 skip=0 80s
+test_persona.py                            rc=1 pass=35 fail=1 skip=0 36s
+test_persona_files.py                      rc=0 pass=22 fail=0 skip=0 5s
+test_proactive.py                          rc=1 pass=38 fail=3 skip=0 57s
+test_proactive_files.py                    rc=0 pass=26 fail=0 skip=0 2s
+test_release_workflow.py                   rc=1 pass=62 fail=7 skip=0 1s
+test_signed_tag_verification.py            rc=1 pass=0 fail=0 skip=0 1s
+test_thinking.py                           rc=1 pass=5 fail=11 skip=0 135s
+test_uploads_server.py                     rc=1 pass=9 fail=1 skip=0 6s
+test_vault.py                              rc=1 pass=30 fail=6 skip=0 91s
+test_vault_scope.py                        rc=0 pass=26 fail=0 skip=0 3s
+test_vision_payload_server.py              rc=1 pass=5 fail=9 skip=0 5s
+DONE suites=18 pass=347 fail=83 skip=0 nonzero_rc=15

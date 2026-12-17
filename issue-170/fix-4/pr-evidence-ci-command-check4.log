@@ -1,0 +1,25 @@
+PR evidence gate - CI's own command, run in this VM on 2026-12-17T10:33:23Z against PR #564 (Daxiongmao87/troubadour)
+workflow: .github/workflows/pr-title.yml, job 'PR evidence', step 'Check title, issue references and evidence':
+    run: python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+checker used: scripts/check_pr_evidence.py at HEAD 3ad8afe (identical to origin/main: 2323e75; md5 92b370a55a540afceb6ac1f7227c086f vs origin/main 92b370a55a540afceb6ac1f7227c086f)
+
+--- 1. the event GitHub delivered at PR creation (run 50006739812, job 154145989422, the job named in the point)
+    body = evidence/published-body-check9.md, saved 08:59 UTC on 2026-12-17: 18205 chars, fenced pr-evidence blocks: 0
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+    exit=1  <-- the one-line refusal and exit 1 recorded in checks/154145989422.log
+
+--- 2. the body published on PR #564 right now (fetched from the API, title and body as GitHub holds them)
+    title: fix(extensions): hold the record and the removal to what the worker asked (#170)
+    body: 31204 chars, fenced pr-evidence blocks: 1, head sha 3ad8afe, updated_at 2026-12-17T10:13:26Z
+PR evidence structure verified. Reviewers still need to check the evidence.
+    exit=0  <-- green: this is the input the four later runs of the same job saw
+
+--- 3. the file Work-O-Tron publishes, checked the way CONTRIBUTING.md documents
+PR evidence structure verified. Reviewers still need to check the evidence.
+    exit=0
+
+--- 4. the published body is byte-identical to pr-description.md
+    identical: True
+
+--- 5. commit-subject mode over the head subject
+    exit=0  (subject: fix(extensions): hold the record and the removal to what the worker asked)

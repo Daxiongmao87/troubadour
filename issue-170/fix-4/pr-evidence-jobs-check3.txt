@@ -1,0 +1,29 @@
+GitHub Actions job detail (GET /actions/jobs/<id>), fetched unauthenticated. Log bodies need repo
+admin (403, recorded below), so GitHub's own per-step conclusion is quoted instead.
+  $ curl -o /dev/null -w '%{http_code}' https://api.github.com/repos/Daxiongmao87/troubadour/actions/jobs/154203674786/logs
+  403 Must have admin rights to Repository.
+
+== RED - the job the review point names: job 154145989422
+   workflow : PR evidence in run 50006739812 | html https://github.com/Daxiongmao87/troubadour/actions/runs/50006739812/job/154145989422
+   conclusion: failure | started 2026-12-17T08:06:21Z | completed 2026-12-17T08:06:25Z
+   note     : read the body Work-O-Tron had published minutes before, which held no fenced pr-evidence manifest
+     step Set up job                                                 success
+     step Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 success
+     step Check title, issue references and evidence                 failure
+     step Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 success
+     step Complete job                                               success
+
+== GREEN - latest run of that check on head 3ad8afe: job 154203674786
+   workflow : PR evidence in run 50023789272 | html https://github.com/Daxiongmao87/troubadour/actions/runs/50023789272/job/154203674786
+   conclusion: success | started 2026-12-17T09:45:11Z | completed 2026-12-17T09:45:22Z
+   note     : read the body published at 09:45:04Z, byte-identical to jobs/.../pr-description.md
+     step Set up job                                                 success
+     step Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 success
+     step Check title, issue references and evidence                 success
+     step Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 success
+     step Complete job                                               success
+
+run 50006739812  PR title    event=pull_request created=2026-12-17T08:06:17Z conclusion=failure  head=3ad8afeb5 'fix(extensions): hold the record and the removal to wha'
+run 50014002666  PR title    event=pull_request created=2026-12-17T08:49:52Z conclusion=success  head=3ad8afeb5 'fix(extensions): hold the record and the removal to wha'
+run 50018721251  PR title    event=pull_request created=2026-12-17T09:16:42Z conclusion=success  head=3ad8afeb5 'fix(extensions): hold the record and the removal to wha'
+run 50023789272  PR title    event=pull_request created=2026-12-17T09:45:07Z conclusion=success  head=3ad8afeb5 'fix(extensions): hold the record and the removal to wha'

@@ -1,0 +1,57 @@
+# branch state at the start of this round (2026-12-17 09:10 UTC)
+
+$ git rev-parse --abbrev-ref HEAD
+work-o-tron/issue-170
+$ git rev-parse HEAD
+3ad8afeb5635073e0cd87e6f4c678a458050b949
+$ git rev-parse origin/main
+2323e7576779e3e0357e011886caecce802fc894
+$ git rev-list --left-right --count origin/main...HEAD   (behind ahead)
+1	1
+$ git status --porcelain
+(empty: the tree is clean - this round changes no code)
+
+$ git show --stat --format='%h %s' HEAD
+3ad8afe fix(extensions): hold the record and the removal to what the worker asked
+
+ CHANGELOG.md                   |  15 ++++
+ SECURITY.md                    |  45 ++++++-----
+ docs/extension-sdk.md          |  59 +++++++++------
+ docs/generation-caps.md        |   2 +-
+ server/extension_worker.py     |  80 ++++++++++++++++++--
+ tests/test_extension_worker.py | 164 +++++++++++++++++++++++++++++++++++++++--
+ 6 files changed, 313 insertions(+), 52 deletions(-)
+
+$ git log --oneline -3
+3ad8afe fix(extensions): hold the record and the removal to what the worker asked
+b6dd906 fix(extensions): refuse host reach the worker never asked for (#170) (#562)
+fa430c5 fix(projects): honor model routing for supervisor requests (#561)
+
+$ python3 scripts/pr_title.py --issue 170 --base origin/main
+fix(extensions): hold the record and the removal to what the worker asked (#170)
+$ cat jobs/Daxiongmao87__troubadour/170/pr-title.txt      (what the publisher titles with)
+fix(extensions): hold the record and the removal to what the worker asked
+
+# checks reported for 3ad8afe (GitHub API /commits/<sha>/check-runs, this VM)
+  success   Analyze (javascript-typescript)    2026-12-17T08:07:17Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739817/job/154145989848
+  success   Analyze (python)                   2026-12-17T08:07:56Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739817/job/154145990230
+  success   Android emulator journey (J13)     2026-12-17T08:06:27Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739785/job/154145990025
+  success   CI no new failures                 2026-12-17T08:13:29Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739883/job/154149684130
+  success   CI ok                              2026-12-17T08:13:13Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739883/job/154149683990
+  success   CodeQL                             2026-12-17T08:07:11Z  https://github.com/Daxiongmao87/troubadour/runs/154146441065
+  success   GitGuardian Security Checks        2026-12-17T08:06:21Z  https://github.com/Daxiongmao87/troubadour/runs/154146010794
+  failure   PR evidence                        2026-12-17T08:06:25Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739812/job/154145989422
+  success   PR evidence                        2026-12-17T08:50:03Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50014002666/job/154170469988
+  success   conventional title                 2026-12-17T08:06:24Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739812/job/154145989886
+  success   conventional title                 2026-12-17T08:49:59Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50014002666/job/154170455684
+  success   dependencies                       2026-12-17T08:06:32Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739854/job/154145990486
+  success   dependency review                  2026-12-17T08:06:28Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739854/job/154145989878
+  success   docs                               2026-12-17T08:06:32Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739883/job/154145990332
+  success   lint                               2026-12-17T08:06:40Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739883/job/154145990980
+  success   release waiver review              2026-12-17T08:06:35Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739868/job/154145990154
+  success   release waiver review              2026-12-17T08:50:01Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50014002704/job/154170456151
+  success   secrets                            2026-12-17T08:06:36Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739854/job/154145990365
+  success   static analysis                    2026-12-17T08:06:32Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739854/job/154145990457
+  success   tests (browser)                    2026-12-17T08:12:53Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739883/job/154145990861
+  success   tests (desktop X11)                2026-12-17T08:07:09Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739883/job/154145990724
+  success   tests (no browser)                 2026-12-17T08:13:07Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739883/job/154145990924

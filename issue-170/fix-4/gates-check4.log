@@ -1,0 +1,40 @@
+Gates at 2026-12-17T10:44:00Z on 7141bec (tree identical to 3ad8afe, the SHA CI ran green on)
+
+python3 tests/test_pr_evidence.py -> exit=0  PASS=30  FAIL=0
+    last line: PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+python3 tests/test_extension_worker.py -> exit=0  PASS=196  FAIL=0
+    last line: PASS the account resumes instead of staying suspended over a container that is not there
+python3 tests/test_extension_packages.py -> exit=0  PASS=37  FAIL=0
+    last line: PASS no automatic grants
+python3 tests/test_extension_runtime.py -> exit=0  PASS=18  FAIL=0
+    last line: PASS explicit recovery after the worker exits
+python3 tests/test_extension_live.py -> exit=0  PASS=11  FAIL=0
+    last line: PASS extension card replay keeps provenance and untrusted framing
+python3 tests/test_extension_lifecycle.py -> exit=0  PASS=7  FAIL=0
+    last line: PASS suspension during approval blocks installation
+
+CI's lint command: ruff check --select E9,F server agentcore sandboxctl scripts tests
+All checks passed!
+  exit=0
+
+python3 scripts/check_docs.py
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+  exit=0
+
+python3 -m compileall -q server agentcore sandboxctl scripts tests
+  exit=0
+
+PR evidence checker, the three modes, on this commit:
+PR evidence structure verified. Reviewers still need to check the evidence.
+  --event (title and body exactly as GitHub holds them now) exit=0
+PR evidence structure verified. Reviewers still need to check the evidence.
+  --body (the file Work-O-Tron publishes) with the PR title, as CONTRIBUTING.md documents exit=0
+  --commit-message ("chore(ci): re-trigger the pull request checks with an empty commit") exit=0
+git state
+  HEAD          7141bec7069c6bac1a39cb02fafed4941d637b6c
+  HEAD^         3ad8afeb5635073e0cd87e6f4c678a458050b949
+  origin/branch 3ad8afeb5635073e0cd87e6f4c678a458050b949
+  parents       7141bec chore(ci): re-trigger the pull request checks with an empty commit;3ad8afe fix(extensions): hold the record and the removal to what the worker asked;b6dd906 fix(extensions): refuse host reach the worker never asked for (#170) (#562);
+  changed files between HEAD^ and HEAD: 0 (empty commit)

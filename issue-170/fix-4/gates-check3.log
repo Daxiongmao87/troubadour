@@ -1,0 +1,22 @@
+== python3 tests/test_pr_evidence.py ==
+   exit=0 PASS=30 FAIL=0
+
+== extension suites (no daemon; stdlib + requirements.txt) ==
+   test_extension_worker: exit=0 PASS=196 FAIL=0
+   test_extension_packages: exit=0 PASS=37 FAIL=0
+   test_extension_runtime: exit=0 PASS=18 FAIL=0
+   test_extension_live: exit=0 PASS=11 FAIL=0
+   test_extension_lifecycle: exit=0 PASS=7 FAIL=0
+
+== ruff (CI's lint command) ==
+All checks passed!
+   exit=0
+
+== scripts/check_docs.py ==
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+   exit=0
+
+== git state ==
+   (empty above = clean)
+3ad8afe fix(extensions): hold the record and the removal to what the worker asked

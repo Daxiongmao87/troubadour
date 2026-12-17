@@ -1,0 +1,22 @@
+# gates re-run this round at HEAD 3ad8afe (no code change; the head CI run 50006739883 was already green)
+# generated 2026-12-17T09:38:13Z
+test_extension_worker.py         exit=0 PASS=196 FAIL=0
+test_extension_packages.py       exit=0 PASS=37 FAIL=0
+test_extension_runtime.py        exit=0 PASS=18 FAIL=0
+test_extension_live.py           exit=0 PASS=11 FAIL=0
+test_extension_lifecycle.py      exit=0 PASS=7 FAIL=0
+
+$ /tmp/venv/bin/ruff check --select E9,F server agentcore sandboxctl scripts tests   (CI's lint command)
+All checks passed!
+   ruff exit=0
+
+$ python3 scripts/check_docs.py
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+   exit=0
+
+$ python3 tests/test_pr_evidence.py
+   exit=0 PASS=30 FAIL=0
+
+$ git status --porcelain (the worktree)
+   (empty = clean)

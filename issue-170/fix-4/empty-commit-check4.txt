@@ -1,0 +1,42 @@
+git log -1 --format='%H%n%an <%ae>%n%ad' (this worktree, 2026-12-17T10:53:47Z)
+7141bec7069c6bac1a39cb02fafed4941d637b6c
+work-o-tron[bot] <366514555+work-o-tron[bot]@users.noreply.github.com>
+Thu Dec 17 10:42:30 2026 +0000
+parents: 3ad8afeb5635073e0cd87e6f4c678a458050b949
+tree: dc2dd93349b9ea57a60c4b4f971340d3c1f8dd62 (= HEAD^ tree dc2dd93349b9ea57a60c4b4f971340d3c1f8dd62)
+files changed vs HEAD^: 0
+
+--- git show -s --format=%B HEAD ---
+chore(ci): re-trigger the pull request checks with an empty commit
+
+Required check `PR evidence` (.github/rulesets/main.json, job of
+.github/workflows/pr-title.yml) reports one failed job on this branch:
+job 154145989422 of run 50006739812, at 08:06 UTC on 2026-12-17, the
+`pull_request: opened` event four seconds after the pull request was
+created. That step ran `python3 -I scripts/check_pr_evidence.py --event
+"$GITHUB_EVENT_PATH"` against the body the pull request carried when it
+opened, which held no fenced `pr-evidence` block, so `sections()` raised
+`ValueError: expected a single fenced manifest` and the step exited 1
+with the one-line refusal in the log. The title was not implicated: the
+sibling `conventional title` job passed on the same run, and
+`scripts/check_pr_evidence.py` here is byte-identical to `main`'s copy.
+
+The body has carried the manifest since 08:49 UTC and the same check has
+passed on this head four times since - 08:49, 09:16, 09:45 and 10:13 UTC
+- so the latest run of every required check name on this head is green
+and the merge box is satisfied. What remains is GitHub's stored
+conclusion for the superseded job, which no commit and no edit can
+rewrite, and which anything that scans every job of a check name still
+reads as a failure.
+
+A re-run is not the way out. A re-run replays the original event, so
+`$GITHUB_EVENT_PATH` would still hold the manifest-less body of the
+opening event and the step would fail again (github.com/orgs/community
+discussions/48251). What clears it is a new event on a new head, and a
+push is the only event this side of the pull request can produce.
+
+This commit therefore has no content: it moves the head so that the
+check-run list of this branch holds only the runs made against the new
+head, and the evidence for it is in the pull-request body. No file
+changes, nothing to review, no behaviour changes.
+

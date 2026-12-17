@@ -1,0 +1,21 @@
+PR #564: fix(extensions): hold the record and the removal to what the worker asked (#170)
+head: 3ad8afeb5635073e0cd87e6f4c678a458050b949 base: main state: open merged: False updated_at: 2026-12-17T09:16:39Z
+
+`PR evidence` / `conventional title` check runs recorded against this head SHA
+(GET /repos/Daxiongmao87/troubadour/commits/3ad8afeb/check-runs)
+completed_at          check                conclusion workflow run  job
+2026-12-17T08:06:24Z  conventional title   success    50006739812/job/154145989886 https://github.com/Daxiongmao87/troubadour/actions/runs/50006739812/job/154145989886
+2026-12-17T08:06:25Z  PR evidence          failure    50006739812/job/154145989422 https://github.com/Daxiongmao87/troubadour/actions/runs/50006739812/job/154145989422
+2026-12-17T08:49:59Z  conventional title   success    50014002666/job/154170455684 https://github.com/Daxiongmao87/troubadour/actions/runs/50014002666/job/154170455684
+2026-12-17T08:50:03Z  PR evidence          success    50014002666/job/154170469988 https://github.com/Daxiongmao87/troubadour/actions/runs/50014002666/job/154170469988
+2026-12-17T09:16:52Z  PR evidence          success    50018721251/job/154186376686 https://github.com/Daxiongmao87/troubadour/actions/runs/50018721251/job/154186376686
+2026-12-17T09:16:54Z  conventional title   success    50018721251/job/154186377209 https://github.com/Daxiongmao87/troubadour/actions/runs/50018721251/job/154186377209
+
+The latest run of every check name on this head is what GitHub reports as the
+status of the head; the 08:06 UTC failure of job 154145989422 stays in the run
+history of workflow run 50006739812 and is never re-run by an edit to the body.
+
+`PR title` workflow runs on this head (GET /repos/.../actions/runs?head_sha=...)
+  2026-12-17T08:06:17Z  run 50006739812  event=pull_request  completed failure  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739812
+  2026-12-17T08:49:52Z  run 50014002666  event=pull_request  completed success  https://github.com/Daxiongmao87/troubadour/actions/runs/50014002666
+  2026-12-17T09:16:42Z  run 50018721251  event=pull_request  completed success  https://github.com/Daxiongmao87/troubadour/actions/runs/50018721251

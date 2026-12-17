@@ -1,0 +1,37 @@
+# The `PR evidence` check of run 50006739812 / job 154145989422, reproduced and fixed.
+# What CI runs: python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+
+## 1. The body the failing job read
+   published-body-check9.md is that body exactly as published (GitHub API for PR #564,
+   fetched in this VM); it is byte-identical to the pr-description.md the last round wrote
+   and it carried no fenced pr-evidence block.
+   title: fix(extensions): hold the record and the removal to what the worker asked
+   sections(body) -> ValueError: expected a single fenced manifest
+       the rule that fired: CONTRIBUTING.md requires exactly one fenced
+       pr-evidence manifest and the body held none.
+       conventional(title) is True, so the title was not the problem;
+       validate() returns False on the ValueError and main() prints the one-line
+       refusal the job shows, then exits 1.
+
+   $ python3 -I scripts/check_pr_evidence.py --event /tmp/event-before.json
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+   exit=1
+
+## 2. The same check against this round's pr-description.md
+   The block now in the body is the one CONTRIBUTING.md asks for: the two criteria this
+   pull request covers under #170 (items 2 and 4 of the unnumbered checklist), the real
+   commands, the real output, red-before-green, journey edges, documentation, security
+   impact, dependencies, migration, limitations and limits.
+   $ python3 -I scripts/check_pr_evidence.py --event /tmp/event-after.json
+PR evidence structure verified. Reviewers still need to check the evidence.
+   exit=0
+   $ python3 -I scripts/check_pr_evidence.py --body pr-description.md
+         --title 'fix(extensions): hold the record and the removal to what the worker asked (#170)'
+PR evidence structure verified. Reviewers still need to check the evidence.
+   exit=0
+   (both the published title and the title scripts/pr_title.py composes, per AGENTS.md,
+   pass: the title is conventional either way, and '(#170)' is what main's titles carry.)
+
+## 3. The checker's own contract suite still passes
+   $ python3 tests/test_pr_evidence.py
+   exit=0  PASS=30 FAIL=0

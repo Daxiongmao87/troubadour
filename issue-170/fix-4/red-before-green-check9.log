@@ -1,0 +1,127 @@
+PASS only a verified local image ID is accepted, never a re-pointable tag
+PASS the output allowance must be a positive whole number
+PASS all four operator maxima are required and positive
+PASS a package above an operator maximum never reaches the daemon
+PASS a package exactly at the operator maxima is allowed
+PASS the container is created with --pull=never
+PASS the container is created with --read-only
+PASS the container is created with --network=none
+PASS the container is created with --cap-drop=ALL
+PASS the container is created with --security-opt=no-new-privileges
+PASS the container is created with --user=65534:65534
+PASS the container is created with --log-driver=none
+PASS the container is created with --workdir=/
+PASS the interpreter reads stdin in isolated mode and writes no bytecode
+PASS the container is not created with --mount
+PASS the container is not created with -v
+PASS the container is not created with --volume
+PASS the container is not created with --privileged
+PASS the container is not created with --env
+PASS the container is not created with -e
+PASS the container is not created with --env-file
+PASS the container is not created with --network=host
+PASS the container is not created with --network=bridge
+PASS the container is not created with --cap-add
+PASS the container is not created with --pid=host
+PASS the container is not created with --ipc=host
+PASS the container is not created with --uts=host
+PASS the container is not created with --device
+PASS the container is not created with --tmpfs
+PASS the container is not created with --gpus
+PASS the container is not created with --device-cgroup-rule
+PASS the container is not created with --cgroupns
+PASS the container is not created with --restart
+PASS the container is not created with --security-opt=unconfined
+PASS the container is not created with --label
+PASS the container is not created with --dns
+PASS no host path is handed to the container
+PASS the CPU share the package declared is the container quota
+PASS memory and swap are both capped at the declared bytes
+PASS the process count is the declared one
+PASS the container is killed at the declared duration
+PASS each package draws its own lines rather than inheriting another's
+PASS the package source crosses the boundary over stdin and nowhere else
+PASS the call value reaches the entrypoint as a JSON argument
+PASS the rest of the package stays behind: only the entrypoint is handed over
+PASS the value is not passed as a command-line argument
+PASS host credentials stay out of the container
+PASS the recorded configuration is confirmed after create and before start
+PASS a bind mount is refused before the container starts
+PASS a volume taken from another container is refused before the container starts
+PASS a bind recorded on the host config is refused before the container starts
+PASS a writable root filesystem is refused before the container starts
+PASS a bridge network is refused before the container starts
+PASS the daemon default network is refused before the container starts
+PASS a privileged container is refused before the container starts
+PASS one added capability is refused before the container starts
+PASS capabilities left in place is refused before the container starts
+PASS no privilege-escalation block is refused before the container starts
+PASS the privileged user is refused before the container starts
+PASS worker output recorded on the host is refused before the container starts
+PASS a string boolean rootfs is refused before the container starts
+PASS privilege escalation disabled explicitly is refused before the container starts
+PASS a malformed privilege option is refused before the container starts
+PASS malformed host config is refused before the container starts
+PASS malformed config is refused before the container starts
+PASS malformed log config is refused before the container starts
+PASS malformed cap drop is refused before the container starts
+PASS malformed security options is refused before the container starts
+PASS a boolean memory limit is refused before the container starts
+PASS a string memory limit is refused before the container starts
+PASS a boolean swap limit is refused before the container starts
+PASS a boolean process limit is refused before the container starts
+PASS a string process limit is refused before the container starts
+PASS a disabled oom flag stored as a string is refused before the container starts
+PASS a malformed duration wrapper is refused before the container starts
+PASS a malformed duration command is refused before the container starts
+PASS another working directory is refused before the container starts
+PASS no memory limit is refused before the container starts
+PASS a memory limit smaller than declared is refused before the container starts
+PASS unlimited swap is refused before the container starts
+PASS a memory limit that cannot kill is refused before the container starts
+PASS no process limit is refused before the container starts
+PASS a process limit larger than declared is refused before the container starts
+PASS no CPU quota is refused before the container starts
+PASS CPU weight instead of a quota is refused before the container starts
+PASS a CPU quota larger than declared is refused before the container starts
+PASS no duration limit is refused before the container starts
+PASS a duration limit longer than declared is refused before the container starts
+PASS an interpreter that writes bytecode is refused before the container starts
+PASS the host process namespace is refused before the container starts
+PASS another container's process namespace is refused before the container starts
+PASS no process namespace recorded is refused before the container starts
+PASS a malformed process namespace is refused before the container starts
+PASS the host IPC namespace is refused before the container starts
+PASS another container's IPC namespace is refused before the container starts
+PASS a shareable IPC namespace is refused before the container starts
+PASS an absent IPC namespace is refused before the container starts
+PASS an IPC namespace recorded as a number is refused before the container starts
+PASS the host hostname namespace is refused before the container starts
+PASS no hostname namespace recorded is refused before the container starts
+PASS the host user namespace is refused before the container starts
+PASS a user namespace that already exists is refused before the container starts
+PASS the host cgroup namespace is refused before the container starts
+PASS no cgroup namespace recorded is refused before the container starts
+PASS a malformed cgroup namespace is refused before the container starts
+PASS a restart policy that restarts is refused before the container starts
+PASS an on-failure restart policy is refused before the container starts
+PASS a malformed restart policy is refused before the container starts
+PASS no restart policy recorded is refused before the container starts
+PASS a host device handed to the package is refused before the container starts
+PASS a device recorded as a path is refused before the container starts
+PASS a GPU device request is refused before the container starts
+PASS a device request recorded as a string is refused before the container starts
+PASS a device cgroup rule is refused before the container starts
+PASS device cgroup rules recorded as a string is refused before the container starts
+PASS a writable path handed to the package is refused before the container starts
+PASS a tmpfs recorded as a path is refused before the container starts
+PASS extra groups granted to the package is refused before the container starts
+PASS another container's cgroup is refused before the container starts
+PASS a container that removes itself is refused before the container starts
+Traceback (most recent call last):
+  File "/tmp/rbg2/tests/test_extension_worker.py", line 545, in <module>
+    error = rejects(WorkerError, lambda: run(data, meta), label)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/rbg2/tests/test_extension_worker.py", line 236, in rejects
+    raise AssertionError(f"{label}: expected {kind.__name__}")
+AssertionError: a mount recorded on the host config: expected WorkerError

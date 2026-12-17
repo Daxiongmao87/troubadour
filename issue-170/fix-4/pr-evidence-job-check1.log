@@ -1,0 +1,56 @@
+# [check-1] the `PR evidence` job of run 50006739812 / job 154145989422 - reproduced,
+# diagnosed and confirmed green. What CI runs is:
+#   python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+# (.github/workflows/pr-title.yml, job `evidence`, on pull_request opened/edited/
+#  synchronize/reopened). Generated 2026-12-17T09:41:13Z.
+
+== 1. the body that job read (PR #564 as published 08:06 UTC), kept as evidence/published-body-check9.md
+   it holds no fenced pr-evidence manifest at all:
+   fence lines: 0
+   sections(body) -> ValueError: expected a single fenced manifest
+   conventional(title) -> matched fix (so the title was never the cause)
+   validate(title, body) lets ValueError out; main() catches it, prints the one-line refusal and exits 1
+   $ python3 -I scripts/check_pr_evidence.py --event /tmp/w/event-red.json
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+   exit=1
+
+== 2. the body published now (PR #564 through the GitHub API)
+   fetched at 2026-12-17T09:41:13Z
+   the body published at 09:16 UTC is byte-identical to the description file
+   Work-O-Tron published it from (pr-description.pre-publish-check1.bak):
+     identical
+     70844c1d57081164cba43d49e9a41d64  /tmp/published-body.md
+     70844c1d57081164cba43d49e9a41d64  /mnt/hdd/projects/active/work-o-tron/jobs/Daxiongmao87__troubadour/170/pr-description.pre-publish-check1.bak
+   (pr-description.md differs from it only by the two lines this round added
+    to the body, and passes the same check - see step 4)
+   fenced pr-evidence manifests in it: 1
+   title: fix(extensions): hold the record and the removal to what the worker asked (#170)
+   head: 3ad8afe state: open updated_at: 2026-12-17T09:16:39Z
+   $ python3 -I scripts/check_pr_evidence.py --event /tmp/w/event-green.json
+PR evidence structure verified. Reviewers still need to check the evidence.
+   exit=0
+
+== 3. the same checker as origin/main runs it (the PR merge commit carries main's copy)
+   92b370a55a540afceb6ac1f7227c086f  scripts/check_pr_evidence.py
+   92b370a55a540afceb6ac1f7227c086f  /tmp/w/check-from-main.py
+   $ python3 -I /tmp/w/check-from-main.py --event /tmp/w/event-green.json
+PR evidence structure verified. Reviewers still need to check the evidence.
+   exit=0
+
+== 4. this round's description file, with both title forms
+   $ python3 -I scripts/check_pr_evidence.py --body <pr-description.md> --title "fix(extensions): hold the record and the removal to what the worker asked (#170)"
+PR evidence structure verified. Reviewers still need to check the evidence.
+   exit=0
+   $ ... --title 'fix(extensions): hold the record and the removal to what the worker asked'
+PR evidence structure verified. Reviewers still need to check the evidence.
+   exit=0
+
+== 5. the checker's own contract suite (CONTRIBUTING.md, 'PR evidence')
+   $ python3 tests/test_pr_evidence.py -> exit=0  PASS=30  FAIL=0
+
+== 6. the commit subjects on origin/main..HEAD, through the same script's --commit-message mode
+   fix(extensions): hold the record and the removal to what the worker as exit=0 
+
+== 7. the worktree is untouched by this round
+   (empty above = clean)
+   HEAD 3ad8afe fix(extensions): hold the record and the removal to what the worker asked

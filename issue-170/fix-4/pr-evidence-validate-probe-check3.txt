@@ -1,0 +1,11 @@
+### body Work-O-Tron published before job 154145989422 (evidence/published-body-check9.md) (18307 bytes)
+   conventional(title) -> True | type fix
+   sections() raised ValueError: expected a single fenced manifest
+   -> main() prints "Check the conventional title, issue links and pr-evidence block" and exits 1: the log the review point quotes
+### another manifest-less body from the same period (pr-description.pre-check1.bak) (26065 bytes)
+   conventional(title) -> True | type fix
+   sections() raised ValueError: expected a single fenced manifest
+   -> main() prints "Check the conventional title, issue links and pr-evidence block" and exits 1: the log the review point quotes
+### body published on PR #564 now, byte-identical to pr-description.md as of this round (31306 bytes)
+   conventional(title) -> True | type fix
+   sections() -> one fenced manifest, 14 keys, issues {'170': ['170:2', '170:4']}, maintenance None

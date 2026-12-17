@@ -1,0 +1,32 @@
+PR #564 title: fix(extensions): hold the record and the removal to what the worker asked (#170)
+head sha     : 3ad8afeb5635073e0cd87e6f4c678a458050b949  (remote work-o-tron/issue-170: 3ad8afeb5635073e0cd87e6f4c678a458050b949)
+tree state   : 0 modified/untracked paths
+
+== 1. CI's command on the body Work-O-Tron published before the red job (job 154145989422, 08:06 UTC) ==
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+   exit=1
+
+== 2. CI's command on the body published on PR #564 right now (byte-identical to pr-description.md) ==
+PR evidence structure verified. Reviewers still need to check the evidence.
+   exit=0
+
+== 3. same, with origin/main's copy of the checker (the copy CI checks out on the merge commit) ==
+   md5 HEAD        : 92b370a55a540afceb6ac1f7227c086f
+   md5 origin/main : 92b370a55a540afceb6ac1f7227c086f
+PR evidence structure verified. Reviewers still need to check the evidence.
+   exit=0
+
+== 4. --body mode on the file Work-O-Tron publishes, with both title forms ==
+PR evidence structure verified. Reviewers still need to check the evidence.
+   exit=0  (title as published, with '(#170)')
+PR evidence structure verified. Reviewers still need to check the evidence.
+   exit=0  (title as scripts/pr_title.py composes it)
+
+== 5. tests/test_pr_evidence.py (the suite for this checker) ==
+PASS missing test_output
+PASS missing deviations
+PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+   exit=0
+
+== 6. commit-subject mode for the subject on this head ==
+   exit=0

@@ -1,0 +1,26 @@
+Which predicate of scripts/check_pr_evidence.py rejects which body.
+title used everywhere: fix(extensions): hold the record and the removal to what the worker asked (#170)
+conventional(title) matches: True type: fix
+  -> the sibling job 'conventional title' (amannn/action-semantic-pull-request) passed on the
+     same run 50006739812, so the title was never the cause of the reported failure.
+
+body Work-O-Tron handed the PR at 08:06:13 (evidence/published-body-check9.md)
+  chars: 18205  fenced ```pr-evidence blocks: 0
+  sections() raised ValueError: expected a single fenced manifest  -> validate() returns False -> exit 1
+  validate(title, body): raised ValueError inside sections(), main() turns it into exit 1
+
+empty body
+  chars: 0  fenced ```pr-evidence blocks: 0
+  sections() raised ValueError: expected a single fenced manifest  -> validate() returns False -> exit 1
+  validate(title, body): raised ValueError inside sections(), main() turns it into exit 1
+
+body published on PR #564 now (= jobs/.../pr-description.md)
+  chars: 31204  fenced ```pr-evidence blocks: 1
+  sections(): ok; keys complete: True  all fields answered: True
+  validate(title, body): True
+
+So the reported failure is a body with no single fenced pr-evidence manifest - not the title,
+not a field inside the manifest, and not anything under server/, tests/, docs/ or scripts/.
+scripts/check_pr_evidence.py on this branch is byte-identical to origin/main's copy
+(md5 92b370a55a540afceb6ac1f7227c086f both), so the branch did not change the rules it is
+judged by; CONTRIBUTING.md makes such a change a review item.

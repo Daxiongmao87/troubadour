@@ -1,0 +1,64 @@
+Check runs recorded against head 3ad8afeb5635073e0cd87e6f4c678a458050b949 (PR #564, Daxiongmao87/troubadour)
+fetched 2026-12-17T10:34:16Z; 31 runs total
+
+history of the check named in the review point - 'PR evidence':
+  2026-12-17T08:06:21Z failure  job 154145989422  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739812/job/154145989422
+  2026-12-17T08:49:57Z success  job 154170469988  https://github.com/Daxiongmao87/troubadour/actions/runs/50014002666/job/154170469988
+  2026-12-17T09:16:46Z success  job 154186376686  https://github.com/Daxiongmao87/troubadour/actions/runs/50018721251/job/154186376686
+  2026-12-17T09:45:11Z success  job 154203674786  https://github.com/Daxiongmao87/troubadour/actions/runs/50023789272/job/154203674786
+  2026-12-17T10:13:31Z success  job 154221467887  https://github.com/Daxiongmao87/troubadour/actions/runs/50028974904/job/154221467887
+  -> latest run: success at 2026-12-17T10:13:31Z (job 154221467887)
+
+latest run per check name (what the Checks tab and the merge box read):
+  Analyze (javascript-typescript)   success  2026-12-17T08:06:21Z
+  Analyze (python)                  success  2026-12-17T08:06:21Z
+  Android emulator journey (J13)    success  2026-12-17T08:06:21Z
+  CI no new failures                success  2026-12-17T08:13:10Z
+  CI ok                             success  2026-12-17T08:13:10Z
+  CodeQL                            success  2026-12-17T08:07:08Z
+  GitGuardian Security Checks       success  2026-12-17T08:06:20Z
+  PR evidence                       success  2026-12-17T10:13:31Z
+  conventional title                success  2026-12-17T10:13:31Z
+  dependencies                      success  2026-12-17T08:06:21Z
+  dependency review                 success  2026-12-17T08:06:21Z
+  docs                              success  2026-12-17T08:06:21Z
+  lint                              success  2026-12-17T08:06:22Z
+  release waiver review             success  2026-12-17T10:13:31Z
+  secrets                           success  2026-12-17T08:06:21Z
+  static analysis                   success  2026-12-17T08:06:21Z
+  tests (browser)                   success  2026-12-17T08:06:21Z
+  tests (desktop X11)               success  2026-12-17T08:06:20Z
+  tests (no browser)                success  2026-12-17T08:06:21Z
+
+check names whose latest run is not success/skipped: 0 (none)
+failed jobs on this head (any check name, any run):
+  2026-12-17T08:06:21Z PR evidence  failure job 154145989422 https://github.com/Daxiongmao87/troubadour/actions/runs/50006739812/job/154145989422
+  -> 1 failed job(s), all from the 2026-12-17T08:06:21Z run (the pull_request 'opened' event)
+
+per-step conclusions GitHub stores for the two runs of check 'PR evidence'
+  reported red: job 154145989422, run 50006739812 (pull_request opened at 08:06:17Z, PR created_at 08:06:13Z)
+    PR evidence completed failure | started 2026-12-17T08:06:21Z | completed 2026-12-17T08:06:25Z
+     step 1 Set up job                                    completed success
+     step 2 Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 completed success
+     step 3 Check title, issue references and evidence    completed failure
+     step 6 Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 completed success
+     step 7 Complete job                                  completed success
+  latest run of the same check: job 154221467887, run 50028974904 (the run the body published at 10:13Z caused)
+    PR evidence completed success | started 2026-12-17T10:13:31Z | completed 2026-12-17T10:13:37Z
+     step 1 Set up job                                    completed success
+     step 2 Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 completed success
+     step 3 Check title, issue references and evidence    completed success
+     step 6 Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 completed success
+     step 7 Complete job                                  completed success
+
+workflow runs of '.github/workflows/pr-title.yml' (job 'conventional title' + job 'PR evidence') on this head:
+  run 50006739812  PR title  failure  created 2026-12-17T08:06:17Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739812
+  run 50014002666  PR title  success  created 2026-12-17T08:49:52Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50014002666
+  run 50018721251  PR title  success  created 2026-12-17T09:16:42Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50018721251
+  run 50023789272  PR title  success  created 2026-12-17T09:45:07Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50023789272
+  run 50028974904  PR title  success  created 2026-12-17T10:13:28Z  https://github.com/Daxiongmao87/troubadour/actions/runs/50028974904
+  total 5 - one failure, the first, the opening event
+
+required checks per .github/rulesets/main.json (checked into this branch):
+  dismiss_stale_reviews_on_push: True | required_approving_review_count: 1
+  CI no new failures, release waiver review, lint, docs, secrets, dependencies, dependency review, conventional title, PR evidence, Analyze (python), Analyze (javascript-typescript), Android emulator journey (J13)

@@ -1,0 +1,38 @@
+# CI's gates at 3ad8afe, run in this VM on 2026-12-17 09:00 UTC
+
+$ /tmp/venv/bin/ruff check --select E9,F server agentcore sandboxctl scripts tests
+All checks passed!
+exit=0
+
+$ /tmp/venv/bin/python -m compileall -q server agentcore tests
+exit=0
+
+$ for f in web/*.js; do node --check "$f"; done        (no JS changed)
+exit=0  (26 files, none reported)
+
+$ /tmp/venv/bin/python scripts/check_docs.py
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+exit=0
+
+$ /tmp/venv/bin/python tests/test_extension_worker.py
+exit=0 PASS=196 FAIL=0
+
+$ /tmp/venv/bin/python tests/test_extension_packages.py
+exit=0 PASS=37 FAIL=0
+
+$ /tmp/venv/bin/python tests/test_extension_runtime.py
+exit=0 PASS=18 FAIL=0
+
+$ /tmp/venv/bin/python tests/test_extension_live.py
+exit=0 PASS=11 FAIL=0
+
+$ /tmp/venv/bin/python tests/test_extension_lifecycle.py
+exit=0 PASS=7 FAIL=0
+
+$ /tmp/venv/bin/python tests/test_pr_evidence.py
+exit=0 PASS=30 FAIL=0
+
+$ /tmp/venv/bin/python scripts/pr_title.py --issue 170 --base origin/main
+fix(extensions): hold the record and the removal to what the worker asked (#170)
+exit=0

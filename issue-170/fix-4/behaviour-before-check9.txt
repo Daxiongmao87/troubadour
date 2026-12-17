@@ -1,0 +1,42 @@
+checkout: /tmp/mainbase
+worker module: /tmp/mainbase/server/extension_worker.py
+--- the daemon will not delete a container it still holds
+    tool call        : FAILED -> Worker container removal is not confirmed
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm', 'rm']
+    active afterwards: 1
+    pause / resume   : refused: Worker cancellation unconfirmed / refused: Cannot resume during suspension or administrative recovery
+--- the delete failed but the daemon no longer holds the container
+    tool call        : FAILED -> Worker container removal is not confirmed
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm', 'rm']
+    active afterwards: 1
+    pause / resume   : refused: Worker cancellation unconfirmed / refused: Cannot resume during suspension or administrative recovery
+--- the delete failed and the daemon cannot say what it holds
+    tool call        : FAILED -> Worker container removal is not confirmed
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm', 'rm']
+    active afterwards: 1
+    pause / resume   : refused: Worker cancellation unconfirmed / refused: Cannot resume during suspension or administrative recovery
+--- the record carries a block IO read throttle on /dev/sda
+    tool call        : ok -> {"untrusted_extension_output": "echo"}
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm']
+    active afterwards: 0
+    pause / resume   : ok / ok
+--- the record carries real-time CPU scheduling
+    tool call        : ok -> {"untrusted_extension_output": "echo"}
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm']
+    active afterwards: 0
+    pause / resume   : ok / ok
+--- the record carries a host config bind mount
+    tool call        : ok -> {"untrusted_extension_output": "echo"}
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm']
+    active afterwards: 0
+    pause / resume   : ok / ok
+--- the record carries ulimits the worker never set
+    tool call        : ok -> {"untrusted_extension_output": "echo"}
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm']
+    active afterwards: 0
+    pause / resume   : ok / ok
+--- the record carries every control empty, as a stock daemon does
+    tool call        : ok -> {"untrusted_extension_output": "echo"}
+    package ran      : yes   daemon calls: ['create', 'inspect', 'start', 'rm']
+    active afterwards: 0
+    pause / resume   : ok / ok

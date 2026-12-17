@@ -1,0 +1,31 @@
+Check runs recorded against head 3ad8afeb5635073e0cd87e6f4c678a458050b949 (PR #564, Daxiongmao87/troubadour)
+fetched 2026-12-17 09:59 UTC; 28 runs total
+
+history of the check named in the review point - 'PR evidence' (job of workflow 'PR title', job id in the URL):
+  2026-12-17T08:06:21Z failure   job 154145989422  run 50006739812  https://github.com/Daxiongmao87/troubadour/actions/runs/50006739812/job/154145989422
+  2026-12-17T08:49:57Z success   job 154170469988  run 50014002666  https://github.com/Daxiongmao87/troubadour/actions/runs/50014002666/job/154170469988
+  2026-12-17T09:16:46Z success   job 154186376686  run 50018721251  https://github.com/Daxiongmao87/troubadour/actions/runs/50018721251/job/154186376686
+  2026-12-17T09:45:11Z success   job 154203674786  run 50023789272  https://github.com/Daxiongmao87/troubadour/actions/runs/50023789272/job/154203674786
+
+latest run per check name (this is what the Checks tab and merge box show):
+  Analyze (javascript-typescript)   success  2026-12-17T08:06:21Z
+  Analyze (python)                  success  2026-12-17T08:06:21Z
+  Android emulator journey (J13)    success  2026-12-17T08:06:21Z
+  CI no new failures                success  2026-12-17T08:13:10Z
+  CI ok                             success  2026-12-17T08:13:10Z
+  CodeQL                            success  2026-12-17T08:07:08Z
+  GitGuardian Security Checks       success  2026-12-17T08:06:20Z
+  PR evidence                       success  2026-12-17T09:45:11Z
+  conventional title                success  2026-12-17T09:45:14Z
+  dependencies                      success  2026-12-17T08:06:21Z
+  dependency review                 success  2026-12-17T08:06:21Z
+  docs                              success  2026-12-17T08:06:21Z
+  lint                              success  2026-12-17T08:06:22Z
+  release waiver review             success  2026-12-17T09:45:10Z
+  secrets                           success  2026-12-17T08:06:21Z
+  static analysis                   success  2026-12-17T08:06:21Z
+  tests (browser)                   success  2026-12-17T08:06:21Z
+  tests (desktop X11)               success  2026-12-17T08:06:20Z
+  tests (no browser)                success  2026-12-17T08:06:21Z
+
+check names whose latest run is not success/skipped: 0 (none)
