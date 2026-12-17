@@ -1,0 +1,119 @@
+fetched: 2026-12-17T00:51:08Z   head under review: 8b7c17f
+PR #562 title      : fix(extensions): refuse host reach the worker never asked for (#170)
+PR #562 head       : 8b7c17f515735d8ab64fb943e37548a1f253de0e
+PR #562 updated_at : 2026-12-16T23:51:15Z
+live body length   : 36177 pr-evidence fences: 1
+22:43Z body length : 26013 pr-evidence fences: 0
+
+== 1. the body the linked job read (run 49923778341 / job 153869080164, 22:43Z) - the CI failure
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+exit=1
+
+== 2. the body GitHub serves for #562 now, same title, same command
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+
+== 3. negative controls on the live body (so the exit 0 above is not accidental)
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  fence renamed to json -> exit=1
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  one evidence field removed -> exit=1
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  title with a malformed prefix -> exit=1
+
+== 4. which rule the 22:43Z body broke (sections() raises; main() catches ValueError -> exit 1)
+title: fix(extensions): refuse host reach the worker never asked for (#170) | conventional(title): True
+validate(title, live body): validate(): True
+validate(title, 22:43Z body): validate(): ValueError: expected a single fenced manifest (main() catches it -> exit 1)
+  body at 22:43Z: pr-evidence fences=0 -> sections(): ValueError: expected a single fenced manifest
+  live body: pr-evidence fences=1 -> sections(): ok, 14 keys
+
+== 5. the body Work-O-Tron publishes after this round (jobs/.../170/pr-description.md)
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+
+== 6. this round's edit: what changed against the body GitHub serves, and does it still pass?
+live == local pr-description.md: False | live chars: 36177 | local chars: 40300
+changed lines: 74 - every one of them outside the fenced manifest:
+the fenced manifest itself is unchanged: True
+    -Closes #170
+    +Refs #170
+    -All four acceptance criteria of #170 are met on this branch. Three of them were
+    -already carried by `main` when this slice was cut (PRs #261, #263 and #560):
+    -the `extension.toml` schema validator (`agentcore/extension_sdk.py`), the
+    -account registry with byte-exact import/export and immutable digest-addressed
+    -versions (`server/storage/extensions.py`), and permission enforcement around the
+    +Items 2 and 4 of the unnumbered acceptance-criteria checklist in #170 are what
+    +this change covers; the other two were already carried by `main` when this slice
+    +was cut (PRs #261, #263 and #560): the `extension.toml` schema validator
+    +(`agentcore/extension_sdk.py`), the account registry with byte-exact
+    +import/export and immutable digest-addressed versions
+    +(`server/storage/extensions.py`), and permission enforcement around the
+    +`Refs`, not `Closes`: criterion 2 has a half this VM cannot reach. Containers
+    +cannot start here (`/sys/fs/cgroup` is read-only, so `runc` fails before any
+    +kernel limit is applied), so `tests/_extension_docker.py` - which reads the
+    +cgroup limits, the container's own PID 1 and its hostname from **inside** a
+    +running container - still has to be run by the operator on the host that will
+    +run workers. What this change does prove is the daemon side of criterion 2: the
+    +record the daemon keeps of the container the worker's own argv creates is read
+    +back and compared with what the worker asked for, and the controls this slice
+    +added - a shared PID, IPC, hostname or user namespace, a host device, a writable
+    +tmpfs path, an extra group, another container's cgroup, a container set to delete
+    +itself - are refused before `docker start`. Until that live run lands on a real
+    +worker host #170 stays open, as the reviewer's 23:23Z and 23:45Z notes ask.
+    -| Isolated worker execution with CPU/memory/network limits enforced | `server/extension_worker.py`: the conta
+    +| Isolated worker execution with CPU/memory/network limits enforced | `server/extension_worker.py`: the conta
+    -| `ruff check --select E9,F server agentcore sandboxctl scripts tests` (ruff 0.17.7, CI's selection) | `All c
+    +| `ruff check --select E9,F server agentcore sandboxctl scripts tests docs/spikes/html` (ruff 0.17.6, the ver
+    -| the `PR evidence` job itself, after the body above was published (`.github/workflows/pr-title.yml` also run
+    +| the `PR evidence` job itself on head `8b7c17f` (`.github/workflows/pr-title.yml` also runs on `edited`) | f
+    +| `python3 -I scripts/check_pr_evidence.py --event <a payload rebuilt from the live PR>` - round 3 | `exit=0`
+    +* `pr-evidence-recheck-check3.log` (written by `pr-evidence-recheck-check3.sh`),
+    +  `pr-body-live-check3.md`, `pr-event-live-check3.json`, `pr-event-failing-check3.json`,
+    +  `ci-checks-on-head-check3.txt` (written by `ci-checks-on-head-check3.py`),
+    +  `failing-job-excerpt-check3.txt`, `pr-timeline-check3.txt`, `gates-check3.log` (written by
+    +  `gates-check3.sh`) — this
+    +  round's answer to the same `PR evidence` point, taken from the live pull request rather than
+    +  from a local file: the CI command `exit=1` on the body the linked job read and `exit=0` on the
+    +  body GitHub serves now, three negative controls still `exit=1`, all 28 check runs on the head
+    +  with the latest conclusion per name and the 12 required contexts beside it, and the suites and
+    +  gates re-run on `8b7c17f` (127 worker checks, 5 extension suites 200/0, `test_pr_evidence` 30/0,
+    +  `test_pr_title` 62/0, `test_commit_subject` green, `check_docs` 6/0, `test_docs_gate` 104/0,
+    +  `test_ci_gate` 59/0, `test_file_sizes` 587 files, ruff 0.17.6, compileall and `node --check`
+    +  clean).
+    -`*-check2` files from the round that confirmed that check green.)
+    +`*-check2` and `*-check3` files from the two rounds that confirmed that check green.)
+    -4. **Issue bookkeeping.** #170 is still open on GitHub even though its four
+    -   criteria are now met on `main` plus this branch; Work-O-Tron does not close
+    -   issues or open pull requests. Criterion coverage for the PR evidence block:
+    -   `"issues": {"170": ["170:2", "170:4"]}` for this commit, with 1 and 3 carried
+    -   by `main` unchanged.
+    +4. **Issue bookkeeping.** #170 stays open by design: this commit covers criteria
+    +   2 and 4 on the daemon side (1 and 3 are carried by `main` unchanged), and the
+    +   kernel-level half of criterion 2 still needs the operator run of
+    +   `tests/_extension_docker.py` on the host that will run workers. That is why the
+    +   body links with `Refs #170` rather than `Closes`, as the reviewer's 23:23Z and
+    +   23:45Z notes ask. Criterion coverage for the PR evidence block:
+    +   `"issues": {"170": ["170:2", "170:4"]}`.
+    +5. **Four findings from the 23:51Z review are open, and none of them is this round's
+    +   point (`check-1`), so no code changed for them.** They were reproduced at `8b7c17f`
+    +   and recorded in `evidence/review-findings-probe-check3.txt`:
+    +   * `_confirm()` accepts `HostConfig.DeviceRequests` (`--gpus all`),
+    +     `HostConfig.DeviceCgroupRules`, `CgroupnsMode: host` and `RestartPolicy: always`,
+    +     because `_NAMESPACES` and `_REACH` (`server/extension_worker.py:41-47`) do not name
+    +     them;
+    +   * `_remove()` (`server/extension_worker.py:88-104`) turns a non-zero `docker rm -f`
+    +     into a `WorkerError` but not an `OSError`, so a missing client escapes as
+    +     `FileNotFoundError` past `Broker.dispatch`;
+    +   * the "cancellation retries the deletion" promise is unreachable, because
+    +     `Runtime._run_worker`'s `finally` (`server/extension_runtime.py:125-129`) drops the
+    +     worker from `_active` even when `run()` raised, while `set_safe`/`_cancel` only walk
+    +     `_active` (`server/extension_runtime.py:69` and `:76`).
+    +   Each needs code plus tests. The body above no longer claims more than the code does.
+PR evidence structure verified. Reviewers still need to check the evidence.
+  the body Work-O-Tron publishes next -> exit=0
+
+== 7. the exact CI command shape for the body Work-O-Tron publishes after this round
+pr-evidence fences in that body: 1
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0

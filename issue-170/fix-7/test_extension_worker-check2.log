@@ -1,0 +1,4 @@
+== python3 tests/test_extension_worker.py on 8b7c17f (this round, /tmp/tbv venv)
+exit=0; PASS lines: 127;  FAIL lines: 0
+PASS an unconfirmed removal is reported as a tool failure naming the removal
+PASS an account keeps its tool after a container could not be deleted

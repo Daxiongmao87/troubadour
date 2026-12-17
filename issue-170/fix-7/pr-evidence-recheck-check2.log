@@ -1,0 +1,28 @@
+PR #562 title      : fix(extensions): refuse host reach the worker never asked for (#170)
+PR #562 head       : 8b7c17f515735d8ab64fb943e37548a1f253de0e
+PR #562 updated_at : 2026-12-16T23:45:56Z
+live body length   : 34770 pr-evidence fences: 1
+22:43 body length  : 26013 pr-evidence fences: 0
+
+== 1. the body the failing job read (run 49923778341 / job 153869080164, 2026-12-16T22:43Z)
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+exit=1
+
+== 2. the body GitHub serves for #562 now, same title, same command
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+
+== 3. negative controls on the live body (so exit 0 above is not accidental)
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  fence renamed to json -> exit=1
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  one evidence field removed -> exit=1
+
+== 4. why the 22:43 body failed (sections() raises; main() catches ValueError -> exit 1)
+title: fix(extensions): refuse host reach the worker never asked for (#170) | conventional(title): True
+  body at 22:43Z: pr-evidence fences=0 -> sections(): ValueError: expected a single fenced manifest
+  live body: pr-evidence fences=1 -> sections(): ok, 14 keys
+
+== 5. the body Work-O-Tron publishes after this round (jobs/.../170/pr-description.md)
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0

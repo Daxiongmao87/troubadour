@@ -1,0 +1,12 @@
+Excerpt of the job log the review links (run 49923778341 / job 153869080164,
+name 'PR evidence', of .github/workflows/pr-title.yml on head 8b7c17f of PR #562.
+Timestamps stripped. Whole log: checks/153869080164.log (16 KB).
+
+Complete job name: PR evidence
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  repository: Daxiongmao87/troubadour
+Syncing repository: Daxiongmao87/troubadour
+##[group]Run python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+[36;1mpython3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"[0m
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+##[error]Process completed with exit code 1.

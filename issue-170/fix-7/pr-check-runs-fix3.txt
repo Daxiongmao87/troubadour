@@ -1,0 +1,38 @@
+# Check runs on PR #560 head 62496329510c54549cb7a90f67c7bdb05b1f0ae0
+# fetched GET /repos/Daxiongmao87/troubadour/commits/6249632.../check-runs at round-3 verification time
+# latest attempt per name; 'PR evidence' has 5 attempts, only the 16:52:41Z one failed
+
+Analyze (javascript-typescript)  latest 2026-12-16T16:52:41Z -> 2026-12-16T16:53:35Z success
+Analyze (python)                 latest 2026-12-16T16:52:42Z -> 2026-12-16T16:54:11Z success
+Android emulator journey (J13)   latest 2026-12-16T16:52:41Z -> 2026-12-16T16:52:48Z success
+CI no new failures               latest 2026-12-16T16:59:30Z -> 2026-12-16T16:59:45Z success
+CI ok                            latest 2026-12-16T16:59:30Z -> 2026-12-16T16:59:32Z success
+CodeQL                           latest 2026-12-16T16:53:26Z -> 2026-12-16T16:53:32Z success
+GitGuardian Security Checks      latest 2026-12-16T16:52:37Z -> 2026-12-16T16:52:38Z success
+PR evidence                      latest 2026-12-16T18:37:27Z -> 2026-12-16T18:37:38Z success
+                                   attempt 2026-12-16T16:52:41Z -> 2026-12-16T16:52:52Z failure
+                                   attempt 2026-12-16T17:26:39Z -> 2026-12-16T17:26:43Z success
+                                   attempt 2026-12-16T17:41:19Z -> 2026-12-16T17:41:31Z success
+                                   attempt 2026-12-16T17:50:10Z -> 2026-12-16T17:50:21Z success
+conventional title               latest 2026-12-16T18:37:27Z -> 2026-12-16T18:37:35Z success
+                                   attempt 2026-12-16T16:52:41Z -> 2026-12-16T16:52:49Z success
+                                   attempt 2026-12-16T17:26:39Z -> 2026-12-16T17:26:43Z success
+                                   attempt 2026-12-16T17:41:18Z -> 2026-12-16T17:41:28Z success
+                                   attempt 2026-12-16T17:50:09Z -> 2026-12-16T17:50:12Z success
+dependencies                     latest 2026-12-16T16:52:41Z -> 2026-12-16T16:53:05Z success
+dependency review                latest 2026-12-16T16:52:42Z -> 2026-12-16T16:52:48Z success
+docs                             latest 2026-12-16T16:52:42Z -> 2026-12-16T16:52:58Z success
+lint                             latest 2026-12-16T16:52:43Z -> 2026-12-16T16:53:01Z success
+release waiver review            latest 2026-12-16T18:37:27Z -> 2026-12-16T18:37:33Z success
+                                   attempt 2026-12-16T16:52:42Z -> 2026-12-16T16:52:54Z success
+                                   attempt 2026-12-16T17:26:39Z -> 2026-12-16T17:26:45Z success
+                                   attempt 2026-12-16T17:41:19Z -> 2026-12-16T17:41:30Z success
+                                   attempt 2026-12-16T17:50:10Z -> 2026-12-16T17:50:22Z success
+secrets                          latest 2026-12-16T16:52:42Z -> 2026-12-16T16:52:56Z success
+static analysis                  latest 2026-12-16T16:52:42Z -> 2026-12-16T16:53:02Z success
+tests (browser)                  latest 2026-12-16T16:52:42Z -> 2026-12-16T16:59:27Z success
+tests (desktop X11)              latest 2026-12-16T16:52:41Z -> 2026-12-16T16:53:36Z success
+tests (no browser)               latest 2026-12-16T16:52:41Z -> 2026-12-16T16:59:25Z success
+
+names whose LATEST attempt is not success: none
+names with any failing attempt: ['PR evidence']

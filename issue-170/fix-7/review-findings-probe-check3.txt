@@ -1,0 +1,40 @@
+# Review findings 2, 3 and 5 (owner review at 2026-12-16T23:51Z) probed at head 8b7c17f
+# Command: /tmp/tbv/bin/python /tmp/probe_findings.py   (script: evidence/review-findings-probe-check3.py)
+# Run: 2026-12-17T00:32:07Z. Not part of this round's point (check-1); recorded so they can be routed.
+
+suite imported quietly: 127 PASS lines
+
+field (weakened in the daemon record)            -> result of a normal run()
+  HostConfig.Devices (already refused)           -> refused: Worker configuration is not enforced: a host device would be handed to the package
+  HostConfig.DeviceRequests --gpus all           -> ACCEPTED - the package would have run
+  HostConfig.DeviceCgroupRules a *:* rwm         -> ACCEPTED - the package would have run
+  HostConfig.CgroupnsMode host                   -> ACCEPTED - the package would have run
+  HostConfig.RestartPolicy always                -> ACCEPTED - the package would have run
+  HostConfig.PidMode host (already refused)      -> refused: Worker configuration is not enforced: the process namespace is 'host' instead of the container's own
+
+_remove() when the docker client itself cannot be exec'd (finding 5):
+  raises FileNotFoundError: [Errno 2] No such file or directory: 'docker'
+  is a WorkerError (what Broker.dispatch catches): False
+
+
+finding 4 (the retry after an unconfirmed removal never happens in production),
+read from the code rather than probed - server/extension_runtime.py:123-130 (the
+`finally` is 125-129):
+
+    try:
+        result = worker.run(json.loads(data), meta, value)
+    finally:
+        with self._lock:
+            del self._active[uid][worker]          # gone, even when run() raised
+            if not self._active[uid]:
+                del self._active[uid]
+
+DockerWorker._remove() keeps self._cid so a later cancel() can retry
+(server/extension_worker.py:88-104), but Runtime.set_safe(False) and Runtime._cancel only
+walk self._active (server/extension_runtime.py:69 and :76), from which the finally above
+just removed the worker - so the retained id is unreachable and nothing retries the
+deletion, whatever SECURITY.md and docs/extension-sdk.md say.
+
+Fields the read-back does not consult (first two ACCEPTED above, and the same two the
+23:51Z review names): _NAMESPACES is PidMode/IpcMode/UTSMode/UsernsMode and _REACH is
+Devices/Tmpfs/GroupAdd - server/extension_worker.py:41-47.

@@ -1,0 +1,27 @@
+THE JOB THE REVIEW NAMES -- run 49877441173, job 153703711785
+  GET /repos/Daxiongmao87/troubadour/actions/runs/49877441173/jobs
+{
+  "name": "release waiver review",
+  "status": "completed",
+  "conclusion": "cancelled",
+  "started_at": "2026-12-16T18:53:35Z",
+  "completed_at": "2026-12-16T18:53:36Z",
+  "steps": []
+}
+  -> the job was cancelled one second after it was created and never executed a step:
+     no 'Set up job', no checkout, no 'Check authorship and current owner approval'.
+     The policy script therefore never ran, so nothing about this pull request's
+     waiver evidence was evaluated, let alone refused.
+
+THE RUN OF THE SAME WORKFLOW ON THE SAME COMMIT THAT DID RUN IT -- 49877443343
+  job 153703725536  conclusion success  2026-12-16T18:53:39Z .. 2026-12-16T18:53:47Z
+     success  Set up job
+     success  Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+     success  Check authorship and current owner approval
+     success  Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+     success  Complete job
+  (the same workflow file also passed again at 20:06:53Z on this head, check-run 153757852913)
+
+For contrast, a genuine refusal from this check exits with the policy text, e.g.
+scripts/waiver_review.py __main__: sys.exit(reason) -> the step above shows 'failure' and
+the job prints the reason. tests/test_waiver_review.py pins those messages.

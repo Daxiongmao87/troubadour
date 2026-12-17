@@ -1,0 +1,25 @@
+staged digest         93ab7d820c822b81...
+tool offered to model ext_sovx3aqmqivycklpwz5mtlvwtevifpgjpjd36hn67nxns7hzcsca
+
+[healthy host] tool ok = True result = {"untrusted_extension_output": {"baskets": 12}}
+daemon verbs         ['create', 'inspect', 'start', 'rm']
+create argv          docker create --pull=never --interactive --read-only --network=none --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 --log-driver=none --workdir=/ --pids-limit 4 --memory 134217728 --memory-swap 134217728 --cpus 0.500 --entrypoint /usr/bin/timeout sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --signal=KILL 5 /usr/bin/python3 -I -B -
+
+A record the worker never asked for, or a control it did not get:
+  the host process namespace           tool ok = False package ran = False -> Worker configuration is not enforced: the process namespace is 'host' instead of the container's own
+  another container's IPC namespace    tool ok = False package ran = False -> Worker configuration is not enforced: the IPC namespace is 'container:sandbox' instead of the container's own
+  the host hostname namespace          tool ok = False package ran = False -> Worker configuration is not enforced: the hostname namespace is 'host' instead of the container's own
+  the host user namespace              tool ok = False package ran = False -> Worker configuration is not enforced: the user namespace is 'host' instead of the container's own
+  the Docker socket as a device        tool ok = False package ran = False -> Worker configuration is not enforced: a host device would be handed to the package
+  a raw disk as a device               tool ok = False package ran = False -> Worker configuration is not enforced: a host device would be handed to the package
+  a writable path                      tool ok = False package ran = False -> Worker configuration is not enforced: a writable path would be handed to the package
+  the host docker group                tool ok = False package ran = False -> Worker configuration is not enforced: extra groups would be granted to the package
+  another container's cgroup           tool ok = False package ran = False -> Worker configuration is not enforced: the container would run in a cgroup the worker did not create
+  a container that removes itself      tool ok = False package ran = False -> Worker configuration is not enforced: the container would remove itself before its removal could be confirmed
+  a bridge network                     tool ok = False package ran = False -> Worker configuration is not enforced: the network mode is bridge instead of none
+
+The daemon will not delete the container:
+  tool ok = False -> Worker container removal is not confirmed
+  daemon verbs = ['create', 'inspect', 'start', 'rm']
+  grant still in place = True
+  account safe mode = False

@@ -1,0 +1,12 @@
+Excerpt of the failing job the review point links (job 153869080164, run 49923778341,
+PR #562, head 8b7c17f, started 2026-12-16T22:43:17Z) from
+jobs/Daxiongmao87__troubadour/170/checks/153869080164.log — the whole run of the step:
+
+2026-12-16T22:43:19.0515454Z Complete job name: PR evidence
+2026-12-16T22:43:19.5333732Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +85cc038b9293b7ae4f381c7eedc1b55c84491036:refs/remotes/pull/562/merge
+2026-12-16T22:43:20.4015658Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/562/merge
+2026-12-16T22:43:20.4505044Z Note: switching to 'refs/remotes/pull/562/merge'.
+2026-12-16T22:43:20.4530680Z HEAD is now at 85cc038 Merge 8b7c17f515735d8ab64fb943e37548a1f253de0e into fe37ed2c46c8fd3ac6d127ad22cefbe35cb0c04f
+2026-12-16T22:43:20.5863412Z ##[group]Run python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+2026-12-16T22:43:20.6277877Z Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+2026-12-16T22:43:20.6337087Z ##[error]Process completed with exit code 1.

@@ -1,0 +1,19 @@
+# date: 2026-12-16T20:24:52Z  HEAD=b098978faf49cafb1cbf17767e57a681e8eb0666  ruff ruff 0.17.7
+
+$ /tmp/venv/bin/ruff check --select E9,F server agentcore sandboxctl scripts tests
+All checks passed!
+exit=0
+
+$ /tmp/venv/bin/python -m compileall -q server agentcore sandboxctl scripts tests
+exit=0
+
+$ /tmp/venv/bin/python scripts/check_docs.py
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+exit=0
+
+$ /tmp/venv/bin/python tests/test_docs_gate.py
+PASS this repository passes its own documentation gate  docs/links: relative links and #anchors in docs resolve | PASS docs/paths: repository paths named in docs exist | PASS docs/canonical: every file the built-in docs skill serves exists | PASS docs/con
+TOTAL 104 FAIL 0
+exit=0

@@ -1,0 +1,37 @@
+=== /tmp/tbv5/bin/python tests/test_pr_evidence.py
+PASS missing test_evidence
+PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+--- exit=0
+=== /tmp/tbv5/bin/python tests/test_pr_title.py
+PASS clean_summary keeps a non-type leading word 
+TOTAL 62 FAIL 0
+--- exit=0
+=== /tmp/tbv5/bin/python tests/test_commit_subject.py
+PASS foreign commit-msg hook preserved
+PASS unusable core.hooksPath (/dev/null) refuses clearly
+--- exit=0
+=== /tmp/tbv5/bin/python scripts/check_docs.py
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+--- exit=0
+=== /tmp/tbv5/bin/python tests/test_file_sizes.py
+PASS no tracked file exceeds 1000 lines [587 checked; over: []]
+TOTAL 1 FAIL 0
+--- exit=0
+=== /tmp/tbv5/bin/python tests/run_all.py --fast /tmp/evid5c extension
+test_extension_worker.py                   rc=0 pass=127 fail=0 skip=0 23s
+DONE suites=5 pass=200 fail=0 skip=0 nonzero_rc=0
+--- exit=0
+=== /tmp/tbv5/bin/ruff check --select E9,F server agentcore sandboxctl scripts tests docs/spikes/html
+All checks passed!
+--- exit=0
+=== /tmp/tbv5/bin/python -m compileall -q server agentcore tests sandboxctl scripts
+--- exit=0
+=== git show -s --format=%s HEAD | /tmp/tbv5/bin/python scripts/check_pr_evidence.py --commit-message -
+--- exit=0
+=== python3 -I scripts/check_pr_evidence.py --body $JOBS/pr-description.md --title "$TITLE"
+PR evidence structure verified. Reviewers still need to check the evidence.
+--- exit=0
+=== git status --short --branch && git rev-parse HEAD
+## work-o-tron/issue-170...origin/work-o-tron/issue-170
+8b7c17f515735d8ab64fb943e37548a1f253de0e

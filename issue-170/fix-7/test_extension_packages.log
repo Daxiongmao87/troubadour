@@ -1,0 +1,31 @@
+PASS stable digest input
+PASS demo.echo to ../echo
+PASS 1.0.0 to 01.0.0
+PASS sdk = 1 to sdk = true
+PASS "tool" to "secret"
+PASS "tool" to "tool", "tool"
+PASS "chat" to "server"
+PASS main.py to absent.py
+PASS 500 to 0
+PASS false to true
+PASS false to 0
+PASS seconds to unknown
+PASS ../entry
+PASS /root
+PASS x/../y
+PASS x//y
+PASS a\b
+PASS main.py/child
+PASS MAIN.PY
+PASS duplicate keys
+PASS invalid UTF-8
+PASS staged only
+PASS repeat import
+PASS no package code ran
+PASS account isolation
+PASS immutable version
+PASS independent ownership
+PASS byte-exact export after restart
+PASS inventory after restart
+PASS concurrent imports choose one version
+PASS no automatic grants

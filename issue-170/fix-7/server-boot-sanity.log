@@ -1,0 +1,23 @@
+# boot sanity on the committed branch f30534e (server on a throwaway DB, port 21988)
+$ curl -s http://127.0.0.1:21988/healthz
+{"ok":true,"store":"ok"}
+$ curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:21988/
+200
+$ curl -s http://127.0.0.1:21988/api/settings (unauthenticated)
+{"detail":"not signed in"}
+$ curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:21988/api/extensions
+(no such route: #170 adds no HTTP surface)
+404
+
+the server imports with the worker present; protocol 1
+host report: {'linux': True, 'arch': 'x86_64', 'network': True, 'limits': True, 'namespace': True, 'reasons': []}
+
+--- first lines of the server log
+INFO:     Started server process [46511]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:21988 (Press CTRL+C to quit)
+--- server stopped
+
+No screenshot applies: this change adds no route, page or script, so there
+is nothing new in the UI to look at. The visible surface is the Python API.

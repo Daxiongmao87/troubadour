@@ -1,0 +1,62 @@
+== environment
+Python 3.12.3
+Python 3.12.3
+ruff 0.17.6
+2026-12-17T01:12:10Z
+
+== tests/test_extension_worker.py
+PASS lines: 127
+FAIL lines: 0
+PASS an unconfirmed removal is reported as a tool failure naming the removal
+PASS an account keeps its tool after a container could not be deleted
+exit=0
+
+== tests/test_pr_evidence.py
+PASS lines: 30
+FAIL lines: 0
+PASS missing dependencies
+PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+exit=0
+
+== tests/test_pr_title.py
+PASS lines: 62
+FAIL lines: 0
+PASS clean_summary keeps a non-type leading word 
+TOTAL 62 FAIL 0
+exit=0
+
+== tests/test_commit_subject.py
+PASS lines: 4
+FAIL lines: 0
+PASS foreign commit-msg hook preserved
+PASS unusable core.hooksPath (/dev/null) refuses clearly
+exit=0
+
+== tests/run_all.py --fast extension
+base server on 21000 logs in /tmp/c4/run-fast
+test_extension_lifecycle.py                rc=0 pass=7 fail=0 skip=0 1s
+test_extension_live.py                     rc=0 pass=11 fail=0 skip=0 1s
+test_extension_packages.py                 rc=0 pass=37 fail=0 skip=0 1s
+test_extension_runtime.py                  rc=0 pass=18 fail=0 skip=0 1s
+test_extension_worker.py                   rc=0 pass=127 fail=0 skip=0 24s
+DONE suites=5 pass=200 fail=0 skip=0 nonzero_rc=0
+exit=0
+
+== scripts/check_docs.py
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+exit=0
+
+== ruff check --select E9,F (CI's selection)
+All checks passed!
+exit=0
+
+== python -m compileall -q
+exit=0
+
+== the PR evidence checker on this head's commit subject
+exit=0
+
+== git status (nothing to commit this round unless the report says so)
+## work-o-tron/issue-170...origin/work-o-tron/issue-170
+8b7c17f fix(extensions): refuse host reach the worker never asked for (#170)

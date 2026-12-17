@@ -1,0 +1,7 @@
+base server on 21000 logs in /tmp/c2/runall2-check2
+test_extension_lifecycle.py                rc=0 pass=7 fail=0 skip=0 1s
+test_extension_live.py                     rc=0 pass=11 fail=0 skip=0 1s
+test_extension_packages.py                 rc=0 pass=37 fail=0 skip=0 1s
+test_extension_runtime.py                  rc=0 pass=18 fail=0 skip=0 1s
+test_extension_worker.py                   rc=0 pass=127 fail=0 skip=0 23s
+DONE suites=5 pass=200 fail=0 skip=0 nonzero_rc=0

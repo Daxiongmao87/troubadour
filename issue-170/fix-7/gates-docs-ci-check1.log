@@ -1,0 +1,9 @@
+PASS this repository passes its own documentation gate  docs/links: relative links and #anchors in docs resolve | PASS docs/paths: repository paths named in docs exist | PASS docs/canonical: every file the built-in docs skill serves exists | PASS docs/con
+TOTAL 104 FAIL 0
+docs_gate exit=0
+PASS the committed .github/ci-baseline.json is well-formed ['_about', 'bandit', 'suites']
+TOTAL 59 FAIL 0
+ci_gate exit=0
+PASS clean_summary keeps a non-type leading word 
+TOTAL 62 FAIL 0
+pr_title exit=0

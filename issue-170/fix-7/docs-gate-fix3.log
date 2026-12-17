@@ -1,0 +1,22 @@
+# docs gate and policy tests on merged head 6a90409 2026-12-16T19:12:09Z
+
+$ python3 scripts/check_docs.py
+PASS docs/links: relative links and #anchors in docs resolve
+PASS docs/paths: repository paths named in docs exist
+PASS docs/canonical: every file the built-in docs skill serves exists
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+docs exit=0
+
+$ python3 tests/test_docs_gate.py
+PASS main: exits 1 and prints a FAIL line naming the check env.example matches the settings the runtime reads | PASS docs/limits: every limit-like setting has a ledger row with its evidence | PASS docs/journeys: journey maps are well-formed graphs | TOTAL 6 F
+PASS this repository passes its own documentation gate  docs/links: relative links and #anchors in docs resolve | PASS docs/paths: repository paths named in docs exist | PASS docs/canonical: every file the built-in docs skill serves exists | PASS docs/con
+TOTAL 104 FAIL 0
+docs gate exit=0
+
+$ python3 tests/test_file_sizes.py
+PASS no tracked file exceeds 1000 lines [585 checked; over: []]
+TOTAL 1 FAIL 0
+file sizes exit=0

@@ -1,0 +1,76 @@
+Re-check of the `PR evidence` required status check - round 4, point check-1
+repository : /mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-170  head under review: 8b7c17f515735d8ab64fb943e37548a1f253de0e
+command    : python3 -I scripts/check_pr_evidence.py --event $GITHUB_EVENT_PATH   (.github/workflows/pr-title.yml, job `PR evidence`)
+
+== 1. the live pull request, read anonymously from the REST API ==
+  PR #562 'fix(extensions): refuse host reach the worker never asked for (#170)'
+  state=open merged=False head=8b7c17f515735d8ab64fb943e37548a1f253de0e updated_at=2026-12-17T00:52:18Z
+  body length=40300 bytes
+  jobs/.../pr-description.pre-check4.bak (what the last round wrote) length=40300 bytes -> byte-identical to the body GitHub serves, so job 153943743104 read it
+  jobs/.../pr-description.md (this round's edit, published after this run) length=43418 bytes -> differs in prose only; fenced pr-evidence manifest byte-identical
+  saved: evidence/pr-body-live-check4.md
+
+== 2. the exact CI command, replayed on payloads built from that live PR ==
+  [ok ] exit=0 (expected 0)  the body GitHub serves now, with the live title
+        stdout: PR evidence structure verified. Reviewers still need to check the evidence.
+        payload: pr-event-live-check4.json
+  [ok ] exit=1 (expected 1)  the body the PR was opened with (22:43:10Z), no pr-evidence fence
+        stdout: Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+        payload: pr-event-opened-check4.json
+  [ok ] exit=1 (expected 1)  negative control: the fence renamed to plain json
+        stdout: Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+        payload: pr-event-negfence-check4.json
+  [ok ] exit=1 (expected 1)  negative control: evidence field `limitations` removed
+        stdout: Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+        payload: pr-event-negfield-check4.json
+  [ok ] exit=1 (expected 1)  negative control: title without a conventional prefix
+        stdout: Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+        payload: pr-event-negtitle-check4.json
+  [ok ] exit=0 (expected 0)  the description Work-O-Tron publishes, through --body/--title
+        stdout: PR evidence structure verified. Reviewers still need to check the evidence.
+
+  (the description file Work-O-Tron publishes after this round, in the same shape)
+  [ok ] exit=0 (expected 0)  this round's edited description, as a pull_request event
+        stdout: PR evidence structure verified. Reviewers still need to check the evidence.
+        payload: pr-event-nextpublish-check4.json
+  replay result: all as expected
+
+== 3. the same replay compared with the failing job log the review links ==
+  job 153869080164 printed exactly: Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  the opened-body replay above prints the same line: True
+  and exited 1 there: True
+  saved: evidence/failing-job-excerpt-check4.txt (the checkout, the step, the line and the exit code)
+
+== 4. every check run on the head commit (Checks API, latest per name wins) ==
+  31 check runs on 8b7c17f
+  required context                     latest conclusion  job            started
+  CI no new failures                 success          153873618477   2026-12-16T22:50:24Z
+  release waiver review              success          153943743245   2026-12-17T00:52:24Z
+  lint                               success          153869080764   2026-12-16T22:43:17Z
+  docs                               success          153869081184   2026-12-16T22:43:17Z
+  secrets                            success          153869083723   2026-12-16T22:43:17Z
+  dependencies                       success          153869083583   2026-12-16T22:43:18Z
+  dependency review                  success          153869083802   2026-12-16T22:43:17Z
+  conventional title                 success          153943743706   2026-12-17T00:52:24Z
+  PR evidence                        success          153943743104   2026-12-17T00:52:24Z
+  Analyze (python)                   success          153869080589   2026-12-16T22:43:17Z
+  Analyze (javascript-typescript)    success          153869081067   2026-12-16T22:43:17Z
+  Android emulator journey (J13)     success          153869081139   2026-12-16T22:43:17Z
+
+  every `PR evidence` run on this head, oldest first:
+    2026-12-16T22:43:17Z -> failure  job=153869080164 https://github.com/Daxiongmao87/troubadour/actions/runs/49923778341/job/153869080164
+    2026-12-16T23:23:23Z -> success  job=153894088161 https://github.com/Daxiongmao87/troubadour/actions/runs/49930966518/job/153894088161
+    2026-12-16T23:25:58Z -> success  job=153895640197 https://github.com/Daxiongmao87/troubadour/actions/runs/49931411809/job/153895640197
+    2026-12-16T23:48:39Z -> success  job=153908745220 https://github.com/Daxiongmao87/troubadour/actions/runs/49935193644/job/153908745220
+    2026-12-17T00:52:24Z -> success  job=153943743104 https://github.com/Daxiongmao87/troubadour/actions/runs/49945404189/job/153943743104
+
+== 5. the repo's own contract test for that checker ==
+  python3 tests/test_pr_evidence.py -> exit 0 (30 checks, 30 PASS)
+  PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+
+== 6. can the failed run be turned green from inside the worktree? ==
+  scripts/check_pr_evidence.py reads pr['title'] and pr['body'] from the event payload
+  and never reads the tree, so no commit changes that job's outcome; only a new
+  pull_request event re-runs it (a new check run, as in section 4), and re-running the
+  finished run 49923778341 needs repository write access on the Actions UI.
+  working tree at HEAD: clean

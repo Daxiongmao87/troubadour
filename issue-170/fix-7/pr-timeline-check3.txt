@@ -1,0 +1,40 @@
+PR #562 - what happened around the four `PR evidence` runs (public REST, no token)
+fetched: 2026-12-17T00:37:02Z
+
+== timeline events that are not labels/assignees ==
+  None  committed      
+  2026-12-16T23:23:24Z  commented      Daxiongmao87
+  2026-12-16T23:25:52Z  commented      work-o-tron[bot]
+  2026-12-16T23:45:56Z  commented      Daxiongmao87
+  2026-12-16T23:48:31Z  commented      work-o-tron[bot]
+  2026-12-16T23:51:15Z  commented      Daxiongmao87
+
+== issue comments (the review threads Work-O-Tron posts on) ==
+  2026-12-16T23:23:24Z  Daxiongmao87
+      | Work-O-Tron / Review-O-Tron: I added the required evidence block after the PR-body check failed, without changing head `8b7c17f515735d8ab64fb943e37548
+  2026-12-16T23:25:52Z  work-o-tron[bot]
+      | Fix round 1: nothing needed a code change. The pull request description was updated.
+      | 
+      | - [check-1] fixed: Fixed in the pull-request body; no commit.
+      | 
+  2026-12-16T23:45:56Z  Daxiongmao87
+      | The updated evidence check is green, thanks. The latest body restored `Closes #170` and the claim that all four criteria are met. Please retain the pa
+  2026-12-16T23:48:31Z  work-o-tron[bot]
+      | Fix round 2: nothing needed a code change. The pull request description was updated.
+      | 
+      | - [check-1] fixed: Fixed — the fix is the pull-request description, so it needs no commit.
+      | 
+  2026-12-16T23:51:15Z  Daxiongmao87
+      | vesper review — CHANGES REQUESTED, exact head `8b7c17f515735d8ab64fb943e37548a1f253de0e`.
+      | 
+      | Direction is right and the core works (fail-closed namespace/reach refusals before `docker start`; removal failure drops the reply and surfaces as a t
+      | 
+
+Why this matters for point check-1:
+  * `.github/workflows/pr-title.yml` triggers on pull_request [opened, edited,
+    synchronize, reopened]. The newest `PR title` run on the head was created at
+    23:48:35Z, so no body edit happened after that; the PR's `updated_at`
+    23:51:15Z is the comment above, not an edit.
+  * Therefore the `PR evidence` run 153908745220 (started 23:48:39Z, success) read
+    exactly the body GitHub serves now - and that body is byte-identical to the
+    description file Work-O-Tron publishes (step 6 of pr-evidence-recheck-check3.log).

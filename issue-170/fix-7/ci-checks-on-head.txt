@@ -1,0 +1,24 @@
+# Check runs on head 62496329510c54549cb7a90f67c7bdb05b1f0ae0 of Daxiongmao87/troubadour PR #560
+# GET /repos/Daxiongmao87/troubadour/commits/<sha>/check-runs, read over the public API
+# Every check is green except PR evidence, which reads the pull-request body (#170 round 2 point check-1).
+
+check                                  status     conclusion
+Analyze (javascript-typescript)        completed  success
+Analyze (python)                       completed  success
+Android emulator journey (J13)         completed  success
+CI no new failures                     completed  success
+CI ok                                  completed  success
+CodeQL                                 completed  success
+GitGuardian Security Checks            completed  success
+PR evidence                            completed  failure
+conventional title                     completed  success
+dependencies                           completed  success
+dependency review                      completed  success
+docs                                   completed  success
+lint                                   completed  success
+release waiver review                  completed  success
+secrets                                completed  success
+static analysis                        completed  success
+tests (browser)                        completed  success
+tests (desktop X11)                    completed  success
+tests (no browser)                     completed  success

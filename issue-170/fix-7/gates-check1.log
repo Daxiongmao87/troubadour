@@ -1,0 +1,45 @@
+PASS multi-issue
+PASS metadata edit removed link
+PASS comment cannot supply a link
+PASS invalid title
+PASS breaking syntax
+PASS absent
+PASS multiple
+PASS unfilled
+PASS duplicate JSON key
+PASS no criterion
+PASS maintenance
+PASS missing reason
+PASS feature cannot bypass
+PASS no workflow commands in errors
+PASS punctuated placeholders rejected
+PASS TBD punctuation rejected
+PASS todo punctuation rejected
+PASS missing journey_edges
+PASS missing scope
+PASS missing test_output
+PASS missing test_evidence
+PASS missing security_impact
+PASS missing red_before_green
+PASS missing migration
+PASS missing limits
+PASS missing limitations
+PASS missing documentation
+PASS missing deviations
+PASS missing dependencies
+PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+test_pr_evidence exit=0
+PASS docs/links: relative links and #anchors in docs resolve
+PASS docs/paths: repository paths named in docs exist
+PASS docs/canonical: every file the built-in docs skill serves exists
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+check_docs exit=0
+PASS no tracked file exceeds 1000 lines [587 checked; over: []]
+TOTAL 1 FAIL 0
+file_sizes exit=0
+All checks passed!
+ruff exit=0
+compileall exit=0

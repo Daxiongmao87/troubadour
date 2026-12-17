@@ -1,0 +1,39 @@
+Every Actions run of any workflow on PR #560 head b098978 (GET /repos/.../actions/workflows/<file>/runs)
+Two pull_request events landed in the same second at 18:53:35Z; the second one reached only the two
+workflows whose pull_request types include `edited`, and cancelled the first waiver run.
+
+created                run           workflow       event                 conclusion
+2026-12-16T18:53:35Z   49877441050   codeql         pull_request          success
+2026-12-16T18:53:35Z   49877441089   security       pull_request          success
+2026-12-16T18:53:35Z   49877441173   waiver-review  pull_request          cancelled
+2026-12-16T18:53:35Z   49877441237   ci             pull_request          success
+2026-12-16T18:53:35Z   49877441368   pr-title       pull_request          success
+2026-12-16T18:53:35Z   49877441929   android        pull_request          success
+2026-12-16T18:53:35Z   49877443343   waiver-review  pull_request          success
+2026-12-16T18:53:35Z   49877443422   pr-title       pull_request          success
+2026-12-16T20:06:40Z   49892753940   waiver-review  pull_request_review   cancelled
+2026-12-16T20:06:40Z   49892754450   waiver-review  pull_request_review   success
+
+runs per workflow on this head: {'codeql': 1, 'security': 1, 'waiver-review': 4, 'ci': 1, 'pr-title': 2, 'android': 1}
+
+pull_request activity types each workflow listens for, and its concurrency block:
+android.yml          types: default [opened, synchronize, reopened]
+                     concurrency: android-${{ github.event.pull_request.number || github.ref }}  cancel-in-progress=true
+ci.yml               types: default [opened, synchronize, reopened]
+                     concurrency: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}  cancel-in-progress=true
+codeql.yml           types: default [opened, synchronize, reopened]
+                     concurrency: codeql-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}  cancel-in-progress=true
+native-panel.yml     types: default [opened, synchronize, reopened]
+                     concurrency: none
+node-recovery.yml    types: default [opened, synchronize, reopened]
+                     concurrency: none
+openui.yml           types: default [opened, synchronize, reopened]
+                     concurrency: none
+pr-title.yml         types: opened, edited, synchronize, reopened
+                     concurrency: none
+release.yml          types: default [opened, synchronize, reopened]
+                     concurrency: none
+security.yml         types: default [opened, synchronize, reopened]
+                     concurrency: security-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}  cancel-in-progress=true
+waiver-review.yml    types: opened, synchronize, reopened, edited, ready_for_review
+                     concurrency: waiver-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}  cancel-in-progress=true

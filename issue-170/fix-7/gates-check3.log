@@ -1,0 +1,66 @@
+== environment
+Python 3.12.3
+ruff 0.17.6
+2026-12-17T00:43:18Z
+
+== tests/test_extension_worker.py
+PASS lines: 127
+FAIL lines: 0
+PASS an unconfirmed removal is reported as a tool failure naming the removal
+PASS an account keeps its tool after a container could not be deleted
+exit=0
+
+== tests/test_pr_evidence.py
+PASS lines: 30
+FAIL lines: 0
+PASS missing limits
+PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+exit=0
+
+== tests/test_pr_title.py
+PASS lines: 62
+FAIL lines: 0
+PASS clean_summary keeps a non-type leading word 
+TOTAL 62 FAIL 0
+exit=0
+
+== tests/test_commit_subject.py
+PASS lines: 4
+FAIL lines: 0
+PASS foreign commit-msg hook preserved
+PASS unusable core.hooksPath (/dev/null) refuses clearly
+exit=0
+
+== tests/run_all.py --fast extension
+base server on 21000 logs in /tmp/c3/run-fast
+test_extension_lifecycle.py                rc=0 pass=7 fail=0 skip=0 1s
+test_extension_live.py                     rc=0 pass=11 fail=0 skip=0 1s
+test_extension_packages.py                 rc=0 pass=37 fail=0 skip=0 1s
+test_extension_runtime.py                  rc=0 pass=18 fail=0 skip=0 1s
+test_extension_worker.py                   rc=0 pass=127 fail=0 skip=0 26s
+DONE suites=5 pass=200 fail=0 skip=0 nonzero_rc=0
+exit=0
+
+== scripts/check_docs.py
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+exit=0
+
+== tests/test_docs_gate.py / test_ci_gate.py / test_file_sizes.py
+TOTAL 104 FAIL 0
+TOTAL 59 FAIL 0
+TOTAL 1 FAIL 0
+
+== ruff check --select E9,F (CI's selection)
+All checks passed!
+exit=0
+
+== python -m compileall -q
+exit=0
+
+== node --check web/*.js (CI's lint job)
+checked 26 files
+
+== git status (nothing to commit this round unless noted in the report)
+## work-o-tron/issue-170...origin/work-o-tron/issue-170
+8b7c17f fix(extensions): refuse host reach the worker never asked for (#170)

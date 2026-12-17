@@ -1,0 +1,15 @@
+{
+  "title": "fix(extensions): refuse host reach the worker never asked for (#170)",
+  "type": "fix",
+  "scope": "extensions",
+  "breaking": false,
+  "summary": "refuse host reach the worker never asked for",
+  "issue": 170,
+  "source": "commit subject 'refuse host reach the worker never asked for (#170)'",
+  "parses": true,
+  "reasons": [
+    "1 commit(s) and 8 file(s) on origin/main..HEAD",
+    "1 fix commit(s) decide the release type",
+    "type and scope from the commit 'refuse host reach the worker never asked for (#170)'"
+  ]
+}

@@ -1,0 +1,29 @@
+# PR evidence check on the merged head 6a904096472c48d05e69bb907e416a2380fdbb45 (2026-12-16T19:10:35Z)
+
+checker and workflow versus origin/main (must be empty):
+git diff exit=0
+
+$ curl GET /repos/Daxiongmao87/troubadour/pulls/560  ->  /tmp/published_event.json {title, body}
+
+$ python3 -I scripts/check_pr_evidence.py --event /tmp/published_event.json   (CI's form, body as published now)
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+
+$ python3 -I scripts/check_pr_evidence.py --body <published body> --title "$TITLE"
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+
+$ python3 -I scripts/check_pr_evidence.py --body /mnt/hdd/projects/active/work-o-tron/jobs/Daxiongmao87__troubadour/170/evidence/pr-body-without-block.md --title "$TITLE"   (the body the cited 16:52:41Z job read)
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+exit=1
+
+$ python3 -I scripts/check_pr_evidence.py --commit-message <each commit subject on the branch>
+  6a90409 Merge origin/main into work-o-tron/issue-170 -> exit=0 
+  6249632 test(extensions): pin that only the entrypoint crosses the boundary (#170) -> exit=0 
+  949c450 feat(extensions): confirm the container limits before a package runs (#170) -> exit=0 
+
+$ python3 tests/test_pr_evidence.py
+PASS missing test_evidence
+PASS missing journey_edges
+PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+exit=0

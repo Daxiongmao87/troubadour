@@ -1,0 +1,45 @@
+Point check-1: the required 'PR evidence' check (run 49923778341, job 153869080164) on PR #562, head 8b7c17f.
+Job step: python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+Head:   8b7c17f fix(extensions): refuse host reach the worker never asked for (#170)
+Title:  fix(extensions): refuse host reach the worker never asked for (#170)
+Why:    the published body has no pr-evidence manifest (its only fence is the sh operator
+        block), so sections() raised 'expected a single fenced manifest'.
+
+== 0. The body GitHub actually served for PR #562 (GET /repos/Daxiongmao87/troubadour/pulls/562 -> .body),
+      wrapped in an event payload and read by the checker exactly as the workflow runs it
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+exit=1  <- the failing check, reproduced
+      fence lines in that body: 2  (the sh block: open + close; no pr-evidence manifest)
+      fence lines in the body to publish: 4  (pr-evidence open + close, sh open + close)
+
+== 1. The description file before this round's edit (--body/--title form)
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+exit=1
+
+== 2. After restoring the ## PR evidence section: --body/--title
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+
+== 3. The same body through --event, i.e. the workflow's own invocation (pr-event-check1.json)
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+
+== 4. Negative control: the same body with the fence renamed to a json info string
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+exit=1
+
+== 5. Negative control: one evidence field removed from the block
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+exit=1
+
+== 6. The composed title (the 'conventional title' check reads only the title)
+fix(extensions): refuse host reach the worker never asked for (#170) | parses: True
+
+== 7. The checker's own contract suite and the neighbouring static gates
+PASS missing dependencies
+PASS stale approval dismissal and PR evidence/conventional title in checked-in policy
+test_pr_evidence exit=0
+test_commit_subject exit=0
+
+== 8. Repository state: this round changed no tracked file (the fix is the pull-request body)
+## work-o-tron/issue-170...origin/work-o-tron/issue-170

@@ -1,0 +1,23 @@
+Check runs on head 8b7c17f (PR #562), GET /repos/Daxiongmao87/troubadour/commits/8b7c17f.../check-runs?filter=all
+
+Analyze (javascript-typescript)  completed  success   2026-12-16T22:43:17Z
+Analyze (python)                 completed  success   2026-12-16T22:43:17Z
+Android emulator journey (J13)   completed  success   2026-12-16T22:43:17Z
+CI no new failures               completed  success   2026-12-16T22:50:24Z
+CI ok                            completed  success   2026-12-16T22:50:24Z
+CodeQL                           completed  success   2026-12-16T22:44:03Z
+GitGuardian Security Checks      completed  success   2026-12-16T22:43:13Z
+PR evidence                      completed  failure   2026-12-16T22:43:17Z
+conventional title               completed  success   2026-12-16T22:43:17Z
+dependencies                     completed  success   2026-12-16T22:43:18Z
+dependency review                completed  success   2026-12-16T22:43:17Z
+docs                             completed  success   2026-12-16T22:43:17Z
+lint                             completed  success   2026-12-16T22:43:17Z
+release waiver review            completed  success   2026-12-16T22:43:17Z
+secrets                          completed  success   2026-12-16T22:43:17Z
+static analysis                  completed  success   2026-12-16T22:43:17Z
+tests (browser)                  completed  success   2026-12-16T22:43:17Z
+tests (desktop X11)              completed  success   2026-12-16T22:43:17Z
+tests (no browser)               completed  success   2026-12-16T22:43:17Z
+
+names: 19   names whose conclusion is not success/skipped: ['PR evidence']

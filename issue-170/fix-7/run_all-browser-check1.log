@@ -1,0 +1,5 @@
+base server on 21000 logs in /mnt/hdd/projects/active/work-o-tron/jobs/Daxiongmao87__troubadour/170/evidence/run_all-browser-check1
+test_extension_grants.py                   rc=0 pass=3 fail=0 skip=0 5s
+test_extension_management.py               rc=0 pass=2 fail=0 skip=0 19s
+test_extension_safe_ui.py                  rc=0 pass=7 fail=0 skip=0 24s
+DONE suites=3 pass=12 fail=0 skip=0 nonzero_rc=0

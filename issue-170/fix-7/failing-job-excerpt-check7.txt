@@ -1,0 +1,8 @@
+Excerpt of the linked job's own log: checks/153869080164.log
+(job 'PR evidence' of .github/workflows/pr-title.yml, run 49923778341, head 8b7c17f).
+Timestamps are the runner's. Nothing else in that 22:43:20Z log is relevant:
+
+2026-12-16T22:43:20.5863412Z ##[group]Run python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+2026-12-16T22:43:20.5866229Z [36;1mpython3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"[0m
+2026-12-16T22:43:20.6277877Z Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+2026-12-16T22:43:20.6337087Z ##[error]Process completed with exit code 1.

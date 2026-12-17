@@ -1,0 +1,118 @@
+{
+ "kind": "fast",
+ "suites": {
+  "e2e.py": {
+   "fail": 6,
+   "failed": [
+    "approval_request raised ['user_message', 'error']",
+    "assistant finished after approval ['user_message', 'error']",
+    "assistant_message ['user_message', 'error']",
+    "goal persisted []",
+    "tool_call shell ['user_message', 'error']",
+    "tool_result ok w/ hi []"
+   ],
+   "pass": 7,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_blank_completion.py": {
+   "fail": 20,
+   "failed": [
+    "always_error_names_finish_reason The sandbox could not start",
+    "always_named_error The sandbox could not start",
+    "always_retry_capped hits=None",
+    "control_plain_no_error_status ['user_message', 'error']",
+    "control_plain_one_message ['user_message', 'error']",
+    "once_message_not_empty None",
+    "once_one_message 0",
+    "once_two_upstream_calls hits=None",
+    "pseudo_always_model_text_stored {'text'",
+    "pseudo_always_named_error The sandbox could not start",
+    "pseudo_always_retry_capped hits=None",
+    "pseudo_note_reaches_next_turn calls=0",
+    "pseudo_once_agent_answers ['user_message', 'error']",
+    "pseudo_once_model_text_stored none",
+    "pseudo_once_named_kept_row ['user_message', 'error']",
+    "pseudo_once_not_an_error ['user_message', 'error']",
+    "pseudo_once_resend_differs first=0 second=0",
+    "pseudo_once_two_upstream_calls hits=None",
+    "stream_error_names_length The sandbox could not start",
+    "stream_two_upstream_calls hits=None"
+   ],
+   "pass": 5,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_extension_worker.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 73,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_lifecycle.py": {
+   "fail": 7,
+   "failed": [
+    "B control",
+    "C reset confirm=true -> 200 500 {\"detail\"",
+    "C restart -> 200 with status 500 {\"detail\"",
+    "C restart = stop then ensure (stub log order) ['inspect -f {{.State.Status}} troubadour-1', 'stop troubadour-1']",
+    "E warm start"
+   ],
+   "pass": 40,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_proactive.py": {
+   "fail": 3,
+   "failed": [
+    "cron run finished in the internal Scheduled tasks channel (#38) cron=1 runs=[{'id'",
+    "cron-completion stays quiet in internal channel (#38) fired=False feed 0->0",
+    "nightly fires (digest row appears) before=0 after=0"
+   ],
+   "pass": 38,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_proactive_files.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 26,
+   "rc": 0,
+   "skip": 0
+  },
+  "test_thinking.py": {
+   "fail": 11,
+   "failed": [
+    "control",
+    "non-stream",
+    "reload",
+    "stream"
+   ],
+   "pass": 5,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_vault.py": {
+   "fail": 6,
+   "failed": [
+    "assistant completed the turn ['user_message', 'error']",
+    "revoked secret exec refused none",
+    "secret never on the exec argv (stdin only)",
+    "secret.exec reached the sandbox once 0->0",
+    "tool result masked, value absent",
+    "tool_call secret.exec fired ['user_message', 'error']"
+   ],
+   "pass": 30,
+   "rc": 1,
+   "skip": 0
+  },
+  "test_vault_scope.py": {
+   "fail": 0,
+   "failed": [],
+   "pass": 26,
+   "rc": 0,
+   "skip": 0
+  }
+ }
+}

@@ -1,0 +1,88 @@
+fetched      : 2026-12-17T00:34:00Z
+PR #562 head : 8b7c17f515735d8ab64fb943e37548a1f253de0e
+check runs   : 28 on this head, 19 distinct names
+
+== every check run on the head, oldest first ==
+  2026-12-16T22:43:13Z  GitGuardian Security Checks      success   run=153869… job=153869064788
+  2026-12-16T22:43:17Z  dependency review                success   run=153869… job=153869083802
+  2026-12-16T22:43:17Z  secrets                          success   run=153869… job=153869083723
+  2026-12-16T22:43:17Z  static analysis                  success   run=153869… job=153869083289
+  2026-12-16T22:43:17Z  tests (desktop X11)              success   run=153869… job=153869081296
+  2026-12-16T22:43:17Z  tests (no browser)               success   run=153869… job=153869081221
+  2026-12-16T22:43:17Z  tests (browser)                  success   run=153869… job=153869081194
+  2026-12-16T22:43:17Z  docs                             success   run=153869… job=153869081184
+  2026-12-16T22:43:17Z  Android emulator journey (J13)   success   run=153869… job=153869081139
+  2026-12-16T22:43:17Z  Analyze (javascript-typescript)  success   run=153869… job=153869081067
+  2026-12-16T22:43:17Z  conventional title               success   run=153869… job=153869080853
+  2026-12-16T22:43:17Z  lint                             success   run=153869… job=153869080764
+  2026-12-16T22:43:17Z  Analyze (python)                 success   run=153869… job=153869080589
+  2026-12-16T22:43:17Z  release waiver review            success   run=153869… job=153869080350
+  2026-12-16T22:43:17Z  PR evidence                      failure   run=153869… job=153869080164
+  2026-12-16T22:43:18Z  dependencies                     success   run=153869… job=153869083583
+  2026-12-16T22:44:03Z  CodeQL                           success   run=153869… job=153869604478
+  2026-12-16T22:50:24Z  CI no new failures               success   run=153873… job=153873618477
+  2026-12-16T22:50:24Z  CI ok                            success   run=153873… job=153873618410
+  2026-12-16T23:23:23Z  conventional title               success   run=153894… job=153894088761
+  2026-12-16T23:23:23Z  release waiver review            success   run=153894… job=153894088735
+  2026-12-16T23:23:23Z  PR evidence                      success   run=153894… job=153894088161
+  2026-12-16T23:25:58Z  conventional title               success   run=153895… job=153895640378
+  2026-12-16T23:25:58Z  PR evidence                      success   run=153895… job=153895640197
+  2026-12-16T23:25:58Z  release waiver review            success   run=153895… job=153895638912
+  2026-12-16T23:48:38Z  release waiver review            success   run=153908… job=153908744422
+  2026-12-16T23:48:39Z  PR evidence                      success   run=153908… job=153908745220
+  2026-12-16T23:48:39Z  conventional title               success   run=153908… job=153908744740
+
+== latest run per check name (what the merge box and the ruleset read) ==
+  Analyze (javascript-typescript)  success   job=153869081067 started=2026-12-16T22:43:17Z
+  Analyze (python)                 success   job=153869080589 started=2026-12-16T22:43:17Z
+  Android emulator journey (J13)   success   job=153869081139 started=2026-12-16T22:43:17Z
+  CI no new failures               success   job=153873618477 started=2026-12-16T22:50:24Z
+  CI ok                            success   job=153873618410 started=2026-12-16T22:50:24Z
+  CodeQL                           success   job=153869604478 started=2026-12-16T22:44:03Z
+  GitGuardian Security Checks      success   job=153869064788 started=2026-12-16T22:43:13Z
+  PR evidence                      success   job=153908745220 started=2026-12-16T23:48:39Z   (earlier runs of this name: failure, success, success)
+  conventional title               success   job=153908744740 started=2026-12-16T23:48:39Z   (earlier runs of this name: success, success, success)
+  dependencies                     success   job=153869083583 started=2026-12-16T22:43:18Z
+  dependency review                success   job=153869083802 started=2026-12-16T22:43:17Z
+  docs                             success   job=153869081184 started=2026-12-16T22:43:17Z
+  lint                             success   job=153869080764 started=2026-12-16T22:43:17Z
+  release waiver review            success   job=153908744422 started=2026-12-16T23:48:38Z   (earlier runs of this name: success, success, success)
+  secrets                          success   job=153869083723 started=2026-12-16T22:43:17Z
+  static analysis                  success   job=153869083289 started=2026-12-16T22:43:17Z
+  tests (browser)                  success   job=153869081194 started=2026-12-16T22:43:17Z
+  tests (desktop X11)              success   job=153869081296 started=2026-12-16T22:43:17Z
+  tests (no browser)               success   job=153869081221 started=2026-12-16T22:43:17Z
+
+== required contexts in .github/rulesets/main.json vs that latest run ==
+  CI no new failures               success (job 153873618477, 2026-12-16T22:50:24Z)
+  release waiver review            success (job 153908744422, 2026-12-16T23:48:38Z)
+  lint                             success (job 153869080764, 2026-12-16T22:43:17Z)
+  docs                             success (job 153869081184, 2026-12-16T22:43:17Z)
+  secrets                          success (job 153869083723, 2026-12-16T22:43:17Z)
+  dependencies                     success (job 153869083583, 2026-12-16T22:43:18Z)
+  dependency review                success (job 153869083802, 2026-12-16T22:43:17Z)
+  conventional title               success (job 153908744740, 2026-12-16T23:48:39Z)
+  PR evidence                      success (job 153908745220, 2026-12-16T23:48:39Z)
+  Analyze (python)                 success (job 153869080589, 2026-12-16T22:43:17Z)
+  Analyze (javascript-typescript)  success (job 153869081067, 2026-12-16T22:43:17Z)
+  Android emulator journey (J13)   success (job 153869081139, 2026-12-16T22:43:17Z)
+
+== the PR evidence runs on this head, in order ==
+  job=153869080164 run=153869… 2026-12-16T22:43:17Z -> failure  https://github.com/Daxiongmao87/troubadour/actions/runs/49923778341/job/153869080164
+  job=153894088161 run=153894… 2026-12-16T23:23:23Z -> success  https://github.com/Daxiongmao87/troubadour/actions/runs/49930966518/job/153894088161
+  job=153895640197 run=153895… 2026-12-16T23:25:58Z -> success  https://github.com/Daxiongmao87/troubadour/actions/runs/49931411809/job/153895640197
+  job=153908745220 run=153908… 2026-12-16T23:48:39Z -> success  https://github.com/Daxiongmao87/troubadour/actions/runs/49935193644/job/153908745220
+
+== workflow runs on this head ==
+  2026-12-16T23:48:35Z  PR title                 pull_request  success   run=49935193644 attempt=1
+  2026-12-16T23:48:35Z  Release waiver policy    pull_request  success   run=49935193630 attempt=1
+  2026-12-16T23:25:55Z  PR title                 pull_request  success   run=49931411809 attempt=1
+  2026-12-16T23:25:55Z  Release waiver policy    pull_request  success   run=49931411420 attempt=1
+  2026-12-16T23:23:19Z  PR title                 pull_request  success   run=49930966518 attempt=1
+  2026-12-16T23:23:19Z  Release waiver policy    pull_request  success   run=49930966339 attempt=1
+  2026-12-16T22:43:13Z  CodeQL                   pull_request  success   run=49923778506 attempt=1
+  2026-12-16T22:43:13Z  Security                 pull_request  success   run=49923778420 attempt=1
+  2026-12-16T22:43:13Z  CI                       pull_request  success   run=49923778409 attempt=1
+  2026-12-16T22:43:13Z  PR title                 pull_request  failure   run=49923778341 attempt=1
+  2026-12-16T22:43:13Z  Android                  pull_request  success   run=49923778313 attempt=1
+  2026-12-16T22:43:13Z  Release waiver policy    pull_request  success   run=49923778299 attempt=1

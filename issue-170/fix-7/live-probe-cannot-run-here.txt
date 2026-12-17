@@ -1,0 +1,20 @@
+Live kernel enforcement could not be measured in this VM. The evidence below is the exact attempt and the exact failure,
+so the operator knows what still has to be run on a real host (SECURITY.md, docs/extension-sdk.md).
+
+$ docker run --rm --network=none ubuntu:24.04 /bin/echo hello
+docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: unable to apply cgroup configuration: mkdir /sys/fs/cgroup/docker: read-only file system
+
+Run 'docker run --help' for more information
+
+$ findmnt -no TARGET,OPTIONS /sys/fs/cgroup
+/sys/fs/cgroup ro,nosuid,nodev,noexec,relatime,nsdelegate,memory_recursiveprot
+
+$ mkdir /sys/fs/cgroup/probe
+mkdir: cannot create directory ‘/sys/fs/cgroup/probe’: Read-only file system
+
+$ mount -t cgroup2 none /tmp/cg2   (inside a nested user namespace)
+mount: /tmp/cg2: must be superuser to use mount.
+       dmesg(1) may have more information after failed mount system call.
+
+Docker engine used for the record checks:
+server=29.1.3

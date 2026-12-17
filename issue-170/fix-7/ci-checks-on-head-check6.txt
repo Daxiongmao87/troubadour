@@ -1,0 +1,65 @@
+GET https://api.github.com/repos/Daxiongmao87/troubadour/pulls/562
+  state=open merged=False title=fix(extensions): refuse host reach the worker never asked for (#170)
+  head=8b7c17f515735d8ab64fb943e37548a1f253de0e base=fe37ed2c46c8fd3ac6d127ad22cefbe35cb0c04f created=2026-12-16T22:43:10Z
+  updated=2026-12-17T01:55:20Z  body_chars=47516
+  mergeable=True mergeable_state=clean
+
+GET https://api.github.com/repos/Daxiongmao87/troubadour/commits/8b7c17f515735d8ab64fb943e37548a1f253de0e/check-runs?per_page=100
+  total_count=37  distinct names=19
+
+  latest run per check name (required context marked *):
+    Analyze (javascript-typescript)          success   2026-12-16T22:43:17Z job 153869081067 *
+    Analyze (python)                         success   2026-12-16T22:43:17Z job 153869080589 *
+    Android emulator journey (J13)           success   2026-12-16T22:43:17Z job 153869081139 *
+    CI no new failures                       success   2026-12-16T22:50:24Z job 153873618477 *
+    CI ok                                    success   2026-12-16T22:50:24Z job 153873618410
+    CodeQL                                   success   2026-12-16T22:44:03Z job 153869604478
+    GitGuardian Security Checks              success   2026-12-16T22:43:13Z job 153869064788
+    PR evidence                              success   2026-12-17T01:55:26Z job 153975310709 *
+    conventional title                       success   2026-12-17T01:55:26Z job 153975310921 *
+    dependencies                             success   2026-12-16T22:43:18Z job 153869083583 *
+    dependency review                        success   2026-12-16T22:43:17Z job 153869083802 *
+    docs                                     success   2026-12-16T22:43:17Z job 153869081184 *
+    lint                                     success   2026-12-16T22:43:17Z job 153869080764 *
+    release waiver review                    success   2026-12-17T01:55:26Z job 153975310857 *
+    secrets                                  success   2026-12-16T22:43:17Z job 153869083723 *
+    static analysis                          success   2026-12-16T22:43:17Z job 153869083289
+    tests (browser)                          success   2026-12-16T22:43:17Z job 153869081194
+    tests (desktop X11)                      success   2026-12-16T22:43:17Z job 153869081296
+    tests (no browser)                       success   2026-12-16T22:43:17Z job 153869081221
+
+  every run of the name `PR evidence`, oldest first:
+    2026-12-16T22:43:17Z -> 2026-12-16T22:43:23Z failure  job 153869080164  run 49923778341/job/153869080164
+    2026-12-16T23:23:23Z -> 2026-12-16T23:23:34Z success  job 153894088161  run 49930966518/job/153894088161
+    2026-12-16T23:25:58Z -> 2026-12-16T23:26:03Z success  job 153895640197  run 49931411809/job/153895640197
+    2026-12-16T23:48:39Z -> 2026-12-16T23:48:47Z success  job 153908745220  run 49935193644/job/153908745220
+    2026-12-17T00:52:24Z -> 2026-12-17T00:52:29Z success  job 153943743104  run 49945404189/job/153943743104
+    2026-12-17T01:19:07Z -> 2026-12-17T01:19:13Z success  job 153957542186  run 49949506684/job/153957542186
+    2026-12-17T01:55:26Z -> 2026-12-17T01:55:30Z success  job 153975310709  run 49954826242/job/153975310709
+
+  runs on this head that are not `success`: 1
+    PR evidence job 153869080164 failure started 2026-12-16T22:43:17Z
+
+GET https://api.github.com/repos/Daxiongmao87/troubadour/pulls/562/reviews?per_page=100
+  submitted reviews: 0
+
+GET https://api.github.com/repos/Daxiongmao87/troubadour/actions/runs?per_page=100 (filtered: pr-title.yml on this head)
+  7 runs of the `PR title` workflow on 8b7c17f5, oldest first:
+    run 49923778341 event=pull_request attempt=1 2026-12-16T22:43:13Z failure
+    run 49930966518 event=pull_request attempt=1 2026-12-16T23:23:19Z success
+    run 49931411809 event=pull_request attempt=1 2026-12-16T23:25:55Z success
+    run 49935193644 event=pull_request attempt=1 2026-12-16T23:48:35Z success
+    run 49945404189 event=pull_request attempt=1 2026-12-17T00:52:21Z success
+    run 49949506684 event=pull_request attempt=1 2026-12-17T01:19:04Z success
+    run 49954826242 event=pull_request attempt=1 2026-12-17T01:55:22Z success
+
+expectations:
+  OK   head sha: 8b7c17f515735d8ab64fb943e37548a1f253de0e
+  OK   mergeable: True
+  OK   mergeable_state: clean
+  OK   runs of `PR evidence`: 7
+  OK   latest PR evidence run: (153975310709, 'success', '2026-12-17T01:55:26Z')
+  OK   non-success runs on head: [153869080164]
+  OK   submitted reviews: 0
+  OK   latest run of every required context: {'CI no new failures': 'success', 'release waiver review': 'success', 'lint': 'success', 'docs': 'success', 'secrets': 'success', 'dependencies': 'success', 'dependency review': 'success', 'conventional title': 'success', 'PR evidence': 'success', 'Analyze (python)': 'success', 'Analyze (javascript-typescript)': 'success', 'Android emulator journey (J13)': 'success'}
+  OK   latest run of every check name: {}

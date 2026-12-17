@@ -1,0 +1,39 @@
+GET https://api.github.com/repos/Daxiongmao87/troubadour/pulls/562
+  state=open merged=False title=fix(extensions): refuse host reach the worker never asked for (#170)
+  head=8b7c17f515735d8ab64fb943e37548a1f253de0e base=fe37ed2c46c8fd3ac6d127ad22cefbe35cb0c04f created=2026-12-16T22:43:10Z updated=2026-12-17T01:19:01Z
+  mergeable=True mergeable_state=clean
+
+GET https://api.github.com/repos/Daxiongmao87/troubadour/commits/8b7c17f515735d8ab64fb943e37548a1f253de0e/check-runs?per_page=100
+  total_count=34
+
+  latest run per check name:
+    Analyze (javascript-typescript)    1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869081067
+    Analyze (python)                   1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869080589
+    Android emulator journey (J13)     1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869081139
+    CI no new failures                 1 run(s)  latest 2026-12-16T22:50:24Z success  job 153873618477
+    CI ok                              1 run(s)  latest 2026-12-16T22:50:24Z success  job 153873618410
+    CodeQL                             1 run(s)  latest 2026-12-16T22:44:03Z success  job 153869604478
+    GitGuardian Security Checks        1 run(s)  latest 2026-12-16T22:43:13Z success  job 153869064788
+    PR evidence                        6 run(s)  latest 2026-12-17T01:19:07Z success  job 153957542186
+    conventional title                 6 run(s)  latest 2026-12-17T01:19:07Z success  job 153957542594
+    dependencies                       1 run(s)  latest 2026-12-16T22:43:18Z success  job 153869083583
+    dependency review                  1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869083802
+    docs                               1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869081184
+    lint                               1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869080764
+    release waiver review              6 run(s)  latest 2026-12-17T01:19:08Z success  job 153957542261
+    secrets                            1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869083723
+    static analysis                    1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869083289
+    tests (browser)                    1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869081194
+    tests (desktop X11)                1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869081296
+    tests (no browser)                 1 run(s)  latest 2026-12-16T22:43:17Z success  job 153869081221
+
+  all 'PR evidence' runs, oldest first:
+    2026-12-16T22:43:17Z failure  job 153869080164 https://github.com/Daxiongmao87/troubadour/actions/runs/49923778341/job/153869080164
+    2026-12-16T23:23:23Z success  job 153894088161 https://github.com/Daxiongmao87/troubadour/actions/runs/49930966518/job/153894088161
+    2026-12-16T23:25:58Z success  job 153895640197 https://github.com/Daxiongmao87/troubadour/actions/runs/49931411809/job/153895640197
+    2026-12-16T23:48:39Z success  job 153908745220 https://github.com/Daxiongmao87/troubadour/actions/runs/49935193644/job/153908745220
+    2026-12-17T00:52:24Z success  job 153943743104 https://github.com/Daxiongmao87/troubadour/actions/runs/49945404189/job/153943743104
+    2026-12-17T01:19:07Z success  job 153957542186 https://github.com/Daxiongmao87/troubadour/actions/runs/49949506684/job/153957542186
+
+  non-success runs on this head:
+    PR evidence job 153869080164 2026-12-16T22:43:17Z failure https://github.com/Daxiongmao87/troubadour/actions/runs/49923778341/job/153869080164

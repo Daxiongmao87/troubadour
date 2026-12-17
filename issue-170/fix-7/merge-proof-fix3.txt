@@ -1,0 +1,59 @@
+# Merge proof on 2026-12-16T19:58:45Z
+
+Head: 69f61b04fa17f78c86a0f54bcbd999af494324d4  (tree 39482d0c7e7eb54eea5b62c27d99284dd253a2bb)
+The merge was re-authored once for wording only - 6a904096472c48d05e69bb907e416a2380fdbb45 ->
+69f61b04fa17f78c86a0f54bcbd999af494324d4 - same tree, same two parents, message only. Logs taken while the head was
+6a904096... therefore describe this same commit; the tested tree hash is
+39482d0c7e7eb54eea5b62c27d99284dd253a2bb, which is also what 'git merge-tree --write-tree' predicted.
+
+$ git log --graph --oneline -4
+  *   69f61b0 Merge origin/main into work-o-tron/issue-170
+  |\  
+  | * 2c601eb fix(projects): resume preempted supervision without error backoff (#24)
+  | * 9bc900d feat(nodes): pair macOS screen access with attended Quartz clicks (#287)
+  * | 6249632 test(extensions): pin that only the entrypoint crosses the boundary (#170)
+
+$ git rev-parse HEAD HEAD^1 HEAD^2
+  HEAD   69f61b04fa17f78c86a0f54bcbd999af494324d4  Merge origin/main into work-o-tron/issue-170
+  HEAD^1 62496329510c54549cb7a90f67c7bdb05b1f0ae0  test(extensions): pin that only the entrypoint crosses the boundary (#170)
+  HEAD^2 2c601ebdde2e874a84b315659ddbe8c4278629c3  fix(projects): resume preempted supervision without error backoff (#24)
+
+$ git merge-tree --write-tree HEAD^1 origin/main   (before the merge: no conflict)
+  39482d0c7e7eb54eea5b62c27d99284dd253a2bb   (exit 0 - the merged tree, exactly what the merge wrote)
+
+The pull request's own diff (three-dot, what GitHub shows), captured before the merge and now:
+  before: 793 lines;  after: 793 lines
+
+$ diff <before> <after>
+  2c2
+  < index 1208d94..3201f14 100644
+  ---
+  > index 29ac21e..74e2cce 100644
+  55c55
+  < index aa2a081..d02379b 100644
+  ---
+  > index 2cedc86..d63202a 100644
+  ^ two 'index' header lines only: main's own copies of CHANGELOG.md and docs/architecture.md moved,
+    so the blob ids either side moved with them. Not one +/- line differs:
+
+$ grep -E '^[+-]' each file | diff
+  before 610 added/removed lines, after 610
+  identical
+
+Two-dot diff (git diff origin/main..HEAD), which is what a reviewer would have misread while the
+branch was behind main:
+  before the merge it listed main's own newer files (nodes/troubadour_node/macos.py,
+  tests/test_attended_mac.py, docs/remote-nodes.md, .github/workflows/native-panel.yml ...) as
+  deletions, because the branch did not have them yet.
+  after the merge it is exactly this pull request:
+   CHANGELOG.md                   |  10 +
+   README.md                      |   5 +-
+   SECURITY.md                    |   5 +
+   docs/architecture.md           |   4 +-
+   docs/extension-sdk.md          |  14 +-
+   docs/generation-caps.md        |   2 +-
+   server/extension_broker.py     |   6 +-
+   server/extension_worker.py     | 126 ++++++++++---
+   tests/_extension_docker.py     |  22 ++-
+   tests/test_extension_worker.py | 416 +++++++++++++++++++++++++++++++++++++++++
+   10 files changed, 583 insertions(+), 27 deletions(-)

@@ -1,0 +1,12 @@
+Round 5: what job 153869080164 (run 49923778341, `PR evidence` of .github/workflows/pr-title.yml)
+printed. Full log: checks/153869080164.log (180 lines). It ran on the merge commit of
+8b7c17f onto fe37ed2 at 22:43:17Z, seven seconds after the PR was opened at 22:43:10Z,
+so it read the body the PR was created with - the one saved as pr-description.pre-check1.bak,
+which contains no ```pr-evidence fence.
+
+2026-12-16T22:43:19.0515454Z Complete job name: PR evidence
+2026-12-16T22:43:19.1316965Z   persist-credentials: false
+2026-12-16T22:43:20.4530680Z HEAD is now at 85cc038 Merge 8b7c17f515735d8ab64fb943e37548a1f253de0e into fe37ed2c46c8fd3ac6d127ad22cefbe35cb0c04f
+2026-12-16T22:43:20.5863412Z ##[group]Run python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+2026-12-16T22:43:20.6277877Z Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+2026-12-16T22:43:20.6337087Z ##[error]Process completed with exit code 1.

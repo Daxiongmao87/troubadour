@@ -1,0 +1,7 @@
+Extract of the cited CI log (checks/153612516459.log): run 49851726118, job 153612516459, 'PR evidence'
+
+2026-12-16T16:52:44.6426279Z Complete job name: PR evidence
+2026-12-16T16:52:50.3682365Z ##[group]Run python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+2026-12-16T16:52:50.3682909Z [36;1mpython3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"[0m
+2026-12-16T16:52:50.9967812Z Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+2026-12-16T16:52:51.0014153Z ##[error]Process completed with exit code 1.

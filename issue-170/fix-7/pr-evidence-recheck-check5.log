@@ -1,0 +1,106 @@
+title under test: 'fix(extensions): refuse host reach the worker never asked for (#170)'
+
+== 1. the live pull request (api.github.com/repos/Daxiongmao87/troubadour/pulls/562) ==
+  state=open merged=False draft=False title='fix(extensions): refuse host reach the worker never asked for (#170)'
+  head=8b7c17f515735d8ab64fb943e37548a1f253de0e base=fe37ed2c46c8fd3ac6d127ad22cefbe35cb0c04f created=2026-12-16T22:43:10Z updated=2026-12-17T01:19:01Z
+  mergeable=True mergeable_state=clean (a required context red on this head would read mergeable_state=blocked)
+  body 43418 chars; byte-identical to the description published at 01:19:01Z: True; to this round's edited pr-description.md: False
+  ...and the two descriptions differ only outside the manifest, whose text is identical: True
+  [ok ] live title == jobs/.../pr-title.txt: 'fix(extensions): refuse host reach the worker never asked for (#170)' (expected 'fix(extensions): refuse host reach the worker never asked for (#170)')
+
+== 2. every check run recorded on this head (api.github.com/repos/.../commits/<head>/check-runs) ==
+  34 check runs on 8b7c17f
+  Analyze (javascript-typescript): 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869081067)
+  Analyze (python): 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869080589)
+  Android emulator journey (J13): 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869081139)
+  CI no new failures: 1 run(s), latest 2026-12-16T22:50:24Z success (job 153873618477)
+  CI ok: 1 run(s), latest 2026-12-16T22:50:24Z success (job 153873618410)
+  CodeQL: 1 run(s), latest 2026-12-16T22:44:03Z success (job 153869604478)
+  GitGuardian Security Checks: 1 run(s), latest 2026-12-16T22:43:13Z success (job 153869064788)
+  PR evidence: 6 run(s), latest 2026-12-17T01:19:07Z success (job 153957542186)
+  conventional title: 6 run(s), latest 2026-12-17T01:19:07Z success (job 153957542594)
+  dependencies: 1 run(s), latest 2026-12-16T22:43:18Z success (job 153869083583)
+  dependency review: 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869083802)
+  docs: 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869081184)
+  lint: 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869080764)
+  release waiver review: 6 run(s), latest 2026-12-17T01:19:08Z success (job 153957542261)
+  secrets: 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869083723)
+  static analysis: 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869083289)
+  tests (browser): 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869081194)
+  tests (desktop X11): 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869081296)
+  tests (no browser): 1 run(s), latest 2026-12-16T22:43:17Z success (job 153869081221)
+
+  required contexts in .github/rulesets/main.json:
+    CI no new failures: latest run -> success
+    release waiver review: latest run -> success
+    lint: latest run -> success
+    docs: latest run -> success
+    secrets: latest run -> success
+    dependencies: latest run -> success
+    dependency review: latest run -> success
+    conventional title: latest run -> success
+    PR evidence: latest run -> success
+    Analyze (python): latest run -> success
+    Analyze (javascript-typescript): latest run -> success
+    Android emulator journey (J13): latest run -> success
+
+  every run named 'PR evidence', oldest first:
+    2026-12-16T22:43:17Z failure  job 153869080164 run 49923778341
+    2026-12-16T23:23:23Z success  job 153894088161 run 49930966518
+    2026-12-16T23:25:58Z success  job 153895640197 run 49931411809
+    2026-12-16T23:48:39Z success  job 153908745220 run 49935193644
+    2026-12-17T00:52:24Z success  job 153943743104 run 49945404189
+    2026-12-17T01:19:07Z success  job 153957542186 run 49949506684
+
+  non-success runs on this head: 1
+    PR evidence job 153869080164 started 2026-12-16T22:43:17Z failure https://github.com/Daxiongmao87/troubadour/actions/runs/49923778341/job/153869080164
+  [ok ] only the 22:43Z 'PR evidence' run is non-success: [('PR evidence', 153869080164)] (expected [('PR evidence', 153869080164)])
+  [ok ] latest run of every check name is success: [] (expected [])
+
+== 3. the CI command replayed on each body this PR has had ==
+  body GitHub serves now:
+  pr-body-live-check5.md via --event -> exit=0 PR evidence structure verified. Reviewers still need to check the evidence.
+  pr-body-live-check5.md via --body/--title -> exit=0 PR evidence structure verified. Reviewers still need to check the evidence.
+  [ok ] live: --event exit: 0 (expected 0)
+  [ok ] live: --body exit: 0 (expected 0)
+  body Work-O-Tron publishes after this round (jobs/.../pr-description.md):
+  pr-description.md via --event -> exit=0 PR evidence structure verified. Reviewers still need to check the evidence.
+  pr-description.md via --body/--title -> exit=0 PR evidence structure verified. Reviewers still need to check the evidence.
+  [ok ] nextpublish: --event exit: 0 (expected 0)
+  [ok ] nextpublish: --body exit: 0 (expected 0)
+  body the linked job read at 22:43:17Z (pr-description.pre-check1.bak, the body the PR was opened with):
+  pr-description.pre-check1.bak via --event -> exit=1 Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  pr-description.pre-check1.bak via --body/--title -> exit=1 Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  [ok ] opened: --event exit: 1 (expected 1)
+  [ok ] opened: --body exit: 1 (expected 1)
+  ```pr-evidence fences in that body: 0
+
+  negative controls on the live body (the pass must not be a hole):
+  the fence renamed to plain ```json```:
+  pr-body-negfence-check5.md via --event -> exit=1 Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  pr-body-negfence-check5.md via --body/--title -> exit=1 Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  [ok ] negfence: --event exit: 1 (expected 1)
+  [ok ] negfence: --body exit: 1 (expected 1)
+  one evidence field (`limitations`) removed:
+  pr-body-negfield-check5.md via --event -> exit=1 Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  pr-body-negfield-check5.md via --body/--title -> exit=1 Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  [ok ] negfield: --event exit: 1 (expected 1)
+  [ok ] negfield: --body exit: 1 (expected 1)
+  a malformed title prefix:
+  pr-body-live-check5.md via --event -> exit=1 Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  pr-body-live-check5.md via --body/--title -> exit=1 Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  [ok ] negtitle: --event exit: 1 (expected 1)
+  [ok ] negtitle: --body exit: 1 (expected 1)
+
+== 4. the failing job's own log ==
+  the log contains that line: True
+  replay of the 22:43 body prints exactly that line: True
+  the log contains '##[error]Process completed with exit code 1.': True
+  the log's command line: ['2026-12-16T22:43:20.5863412Z ##[group]Run python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"']
+  [ok ] log shows the opened-body line: True (expected True)
+  [ok ] replay matches the log line: True (expected True)
+
+== 5. verdict ==
+  all as expected: the check is green on head 8b7c17f (latest run per name,
+  mergeable_state=clean) and red only in the 22:43:17Z run of the body that
+  had no manifest, which GitHub keeps as that commit's history.

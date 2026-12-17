@@ -1,0 +1,9 @@
+Current runner version: '2.338.2'
+Complete job name: PR evidence
+with:
+repository: Daxiongmao87/troubadour
+Or undo this operation with:
+HEAD is now at 85cc038 Merge 8b7c17f515735d8ab64fb943e37548a1f253de0e into fe37ed2c46c8fd3ac6d127ad22cefbe35cb0c04f
+##[group]Run python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+##[error]Process completed with exit code 1.

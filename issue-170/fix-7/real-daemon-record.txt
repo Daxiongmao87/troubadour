@@ -1,0 +1,57 @@
+docker daemon  : 29.1.3
+create argv    : docker create --pull=never --interactive --read-only --network=none --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 --log-driver=none --workdir=/ --pids-limit 4 --memory 134217728 --memory-swap 134217728 --cpus 0.500 --entrypoint /usr/bin/timeout sha256:6226d003cc97b3276d3822186efd8a17356b0c186e7210dd1fd8fc71d2ec1969 --signal=KILL 5 /usr/bin/python3 -I -B -
+container id   : 0c6d25bae42feb70f326d3cb885b1f64fca1956e541d5cd2d4118cab1abd51b5
+
+The record a real daemon keeps for the container the worker asks for
+  HostConfig.PidMode        
+  HostConfig.IpcMode        private
+  HostConfig.UTSMode        
+  HostConfig.UsernsMode     
+  HostConfig.Cgroup         
+  HostConfig.AutoRemove     False
+  HostConfig.Devices        []
+  HostConfig.Tmpfs          None
+  HostConfig.GroupAdd       None
+  HostConfig.NetworkMode    none
+  HostConfig.ReadonlyRootfs True
+  HostConfig.CapDrop        ['ALL']
+  HostConfig.CapAdd         None
+  HostConfig.SecurityOpt    ['no-new-privileges']
+  HostConfig.Memory         134217728
+  HostConfig.MemorySwap     134217728
+  HostConfig.PidsLimit      4
+  HostConfig.NanoCpus       500000000
+  HostConfig.OomKillDisable False
+  Config.User        65534:65534
+  Config.WorkingDir  '/'
+  Config.Entrypoint  ['/usr/bin/timeout']
+  Config.Cmd         ['--signal=KILL', '5', '/usr/bin/python3', '-I', '-B', '-']
+  Mounts             []
+
+REAL RECORD: accepted, the package may run
+
+The same real record, weakened one control at a time
+  REFUSED  the host PID namespace                 Worker configuration is not enforced: the process namespace is 'host' instead of the container's own
+  REFUSED  another container's PID namespace      Worker configuration is not enforced: the process namespace is 'container:other' instead of the container's own
+  REFUSED  the host IPC namespace                 Worker configuration is not enforced: the IPC namespace is 'host' instead of the container's own
+  REFUSED  another container's IPC namespace      Worker configuration is not enforced: the IPC namespace is 'container:sandbox' instead of the container's own
+  REFUSED  the host hostname namespace            Worker configuration is not enforced: the hostname namespace is 'host' instead of the container's own
+  REFUSED  the host user namespace                Worker configuration is not enforced: the user namespace is 'host' instead of the container's own
+  REFUSED  the Docker socket as a device          Worker configuration is not enforced: a host device would be handed to the package
+  REFUSED  a raw disk as a device                 Worker configuration is not enforced: a host device would be handed to the package
+  REFUSED  a writable path                        Worker configuration is not enforced: a writable path would be handed to the package
+  REFUSED  the host docker group                  Worker configuration is not enforced: extra groups would be granted to the package
+  REFUSED  another container's cgroup             Worker configuration is not enforced: the container would run in a cgroup the worker did not create
+  REFUSED  a container that removes itself        Worker configuration is not enforced: the container would remove itself before its removal could be confirmed
+  REFUSED  a bridge network                       Worker configuration is not enforced: the network mode is bridge instead of none
+  REFUSED  no memory limit                        Worker configuration is not enforced: the Memory limit is not the declared 134217728 bytes
+  REFUSED  no swap cap                            Worker configuration is not enforced: the MemorySwap limit is not the declared 134217728 bytes
+  REFUSED  no process limit                       Worker configuration is not enforced: the process limit is not the declared 4
+  REFUSED  no CPU quota                           Worker configuration is not enforced: the CPU limit is not the declared 500 millis
+  REFUSED  a writable root filesystem             Worker configuration is not enforced: the root filesystem is writable
+  REFUSED  capabilities left in place             Worker configuration is not enforced: capabilities were not dropped
+  REFUSED  an added capability                    Worker configuration is not enforced: the container holds extra privileges
+  REFUSED  no privilege-escalation block          Worker configuration is not enforced: privilege escalation is not prevented
+  REFUSED  worker output recorded on the host     Worker configuration is not enforced: worker output would be recorded on the host
+  REFUSED  the privileged user                    Worker configuration is not enforced: the container does not run as 65534:65534
+  REFUSED  host files mounted in                  Worker configuration is not enforced: the container would receive host files

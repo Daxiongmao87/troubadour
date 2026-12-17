@@ -1,0 +1,24 @@
+# the two repository gates a reviewer reads, HEAD f30534eb92fbf234e6a20530c8815972214b3e27 onto base 197ec52dcb6e551d02efd9e1a1e3eecd70f3d18a
+
+$ python3 scripts/doc_impact.py 197ec52dcb6e551d02efd9e1a1e3eecd70f3d18a f30534eb92fbf234e6a20530c8815972214b3e27 pr.json   # pr.json wraps evidence/pr-body.md
+Documentation impact accounted for.
+rc=0
+
+$ python3 scripts/pr_title.py --issue 170 --base origin/main
+feat(extensions): run a staged package in a bounded worker process (#170)
+
+$ python3 scripts/pr_title.py --issue 170 --base origin/main --json
+{
+  "title": "feat(extensions): run a staged package in a bounded worker process (#170)",
+  "type": "feat",
+  "scope": "extensions",
+  "summary": "run a staged package in a bounded worker process",
+  "issue": 170,
+  "source": "commit subject 'run a staged package in a bounded worker process (#170)'",
+  "parses": true,
+  "reasons": [
+    "3 commit(s) and 11 file(s) on origin/main...HEAD",
+    "2 feat commit(s) decide the release type",
+    "type and scope from the commit 'run a staged package in a bounded worker process (#170)'"
+  ]
+}

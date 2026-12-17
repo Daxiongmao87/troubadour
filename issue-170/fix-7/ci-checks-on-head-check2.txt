@@ -1,0 +1,61 @@
+GitHub check runs on head 8b7c17f515735d8ab64fb943e37548a1f253de0e (PR #562), newest first per name
+GET /repos/Daxiongmao87/troubadour/commits/8b7c17f.../check-runs?filter=all  -> total_count = 25
+====================================================================================================
+Analyze (javascript-typescript)    latest=success  started=2026-12-16T22:43:17Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778506/job/153869081067
+Analyze (python)                   latest=success  started=2026-12-16T22:43:17Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778506/job/153869080589
+Android emulator journey (J13)     latest=success  started=2026-12-16T22:43:17Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778313/job/153869081139
+CI no new failures                 latest=success  started=2026-12-16T22:50:24Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778409/job/153873618477
+CI ok                              latest=success  started=2026-12-16T22:50:24Z
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778409/job/153873618410
+CodeQL                             latest=success  started=2026-12-16T22:44:03Z
+                                     https://github.com/Daxiongmao87/troubadour/runs/153869604478
+GitGuardian Security Checks        latest=success  started=2026-12-16T22:43:13Z
+                                     https://github.com/Daxiongmao87/troubadour/runs/153869064788
+PR evidence                        latest=success  started=2026-12-16T23:25:58Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49931411809/job/153895640197
+                                     older: success  started=2026-12-16T23:23:23Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49930966518/job/153894088161
+                                     older: failure  started=2026-12-16T22:43:17Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49923778341/job/153869080164
+conventional title                 latest=success  started=2026-12-16T23:25:58Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49931411809/job/153895640378
+                                     older: success  started=2026-12-16T23:23:23Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49930966518/job/153894088761
+                                     older: success  started=2026-12-16T22:43:17Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49923778341/job/153869080853
+dependencies                       latest=success  started=2026-12-16T22:43:18Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778420/job/153869083583
+dependency review                  latest=success  started=2026-12-16T22:43:17Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778420/job/153869083802
+docs                               latest=success  started=2026-12-16T22:43:17Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778409/job/153869081184
+lint                               latest=success  started=2026-12-16T22:43:17Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778409/job/153869080764
+release waiver review              latest=success  started=2026-12-16T23:25:58Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49931411420/job/153895638912
+                                     older: success  started=2026-12-16T23:23:23Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49930966339/job/153894088735
+                                     older: success  started=2026-12-16T22:43:17Z  https://github.com/Daxiongmao87/troubadour/actions/runs/49923778299/job/153869080350
+secrets                            latest=success  started=2026-12-16T22:43:17Z  [required by .github/rulesets/main.json]
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778420/job/153869083723
+static analysis                    latest=success  started=2026-12-16T22:43:17Z
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778420/job/153869083289
+tests (browser)                    latest=success  started=2026-12-16T22:43:17Z
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778409/job/153869081194
+tests (desktop X11)                latest=success  started=2026-12-16T22:43:17Z
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778409/job/153869081296
+tests (no browser)                 latest=success  started=2026-12-16T22:43:17Z
+                                     https://github.com/Daxiongmao87/troubadour/actions/runs/49923778409/job/153869081221
+====================================================================================================
+check names whose latest conclusion is not success/skipped: none
+
+workflow runs for this head (GET /repos/.../actions/runs?head_sha=8b7c17f...):
+  run 49923778299  Release waiver policy  pull_request   completed  success   created=2026-12-16T22:43:13Z
+  run 49923778341  PR title               pull_request   completed  failure   created=2026-12-16T22:43:13Z
+  run 49923778420  Security               pull_request   completed  success   created=2026-12-16T22:43:13Z
+  run 49923778313  Android                pull_request   completed  success   created=2026-12-16T22:43:13Z
+  run 49923778506  CodeQL                 pull_request   completed  success   created=2026-12-16T22:43:13Z
+  run 49923778409  CI                     pull_request   completed  success   created=2026-12-16T22:43:13Z
+  run 49930966518  PR title               pull_request   completed  success   created=2026-12-16T23:23:19Z
+  run 49930966339  Release waiver policy  pull_request   completed  success   created=2026-12-16T23:23:19Z
+  run 49931411809  PR title               pull_request   completed  success   created=2026-12-16T23:25:55Z
+  run 49931411420  Release waiver policy  pull_request   completed  success   created=2026-12-16T23:25:55Z

@@ -1,0 +1,298 @@
+Closes #170
+
+# Build versioned Python SDK and extension registry (#170)
+
+## Summary
+
+All four acceptance criteria of #170 are met on this branch. Three of them were
+already carried by `main` when this slice was cut (PRs #261, #263 and #560):
+the `extension.toml` schema validator (`agentcore/extension_sdk.py`), the
+account registry with byte-exact import/export and immutable digest-addressed
+versions (`server/storage/extensions.py`), and permission enforcement around the
+dispatcher with their suites.
+
+The two things that were **not** true were both about the word *enforced* in
+criterion 2, and this change closes them.
+
+1. **The read-back only noticed what the worker asked for.**
+   `DockerWorker._confirm()` compared the recorded CPU, memory, swap, process,
+   duration, network, capability, user and mount controls, and stayed silent
+   about everything else the record contained. A client, a wrapper or a daemon
+   default that handed the container the host's process/IPC/hostname/user
+   namespace, a host device (`--device /var/run/docker.sock`, `/dev/sda`), a
+   writable path (`--tmpfs`), an extra group (`--group-add`) or another
+   container's cgroup produced a record the worker accepted, and the package ran
+   with exactly the host reach SECURITY.md promises it never has ("receives no
+   desktop files or host service credentials"). Checking the limits one asked
+   for does not notice what else was handed over.
+
+2. **Removal was not a boundary.** `docker rm -f` ran with `check=True` in the
+   `finally` of `run()`, so a daemon that would not delete the container raised a
+   raw `CalledProcessError` past `Broker.dispatch` (which catches only
+   `WorkerError`, `Suspended`, `Denied`) and past the reply check — a container
+   that may still have been running could have its reply reported as a tool
+   result. Cancellation of such a worker also raised a daemon error instead of
+   the runtime's "cancellation unconfirmed" refusal.
+
+Verified against a **real Docker Engine 29.1.3 daemon** that I installed and ran
+in this VM: the record it keeps of the container the worker's own argv creates is
+accepted by `_confirm()` (no false refusal on a real record), and every one of
+the reach changes above, produced by asking the real daemon for them, is refused
+by name — including the boundaries the previous slice already checked.
+
+Criterion 4 grew from 102 to 127 unit checks in `tests/test_extension_worker.py`,
+all red-before-green by mutation (9/9 deliberate weakenings caught), and the live
+Docker probe additionally asserts the container's own PID 1 and hostname.
+
+**Composed PR title** (I have no pull-request metadata access, AGENTS.md):
+`fix(extensions): refuse host reach the worker never asked for (#170)` — from
+`python3 scripts/pr_title.py --issue 170 --base origin/main`.
+
+## Changes
+
+Commit `8b7c17f fix(extensions): refuse host reach the worker never asked for (#170)`
+(8 files, +184/−22). No new setting, no new limit, no new daemon call, no schema
+change; rollback is reverting the commit.
+
+* `server/extension_worker.py`
+  * `_confirm()` now refuses reach the record adds. The four namespace modes
+    (`HostConfig.PidMode`, `IpcMode`, `UTSMode`, `UsernsMode`) must be recorded as
+    one of the private spellings (`""`, `private`, `shareable`, `none`); `host`,
+    `container:<id>`, `ns:<path>`, a non-string or an absent value is a refusal,
+    because a real Docker record always carries these strings. Non-empty
+    `Devices`, `Tmpfs` or `GroupAdd`, a non-empty `Cgroup`, and `AutoRemove` are
+    refusals too — presence is what means "someone asked for it", so an absent or
+    empty entry stays the private container the worker created. Each refusal
+    names the control, in the existing wording style.
+  * `_remove()` checks the return code instead of `check=True`: a failed deletion
+    raises `WorkerError("Worker container removal is not confirmed")` and keeps
+    the container id, so `cancel()` retries the deletion; a successful one clears
+    it. `run()`'s `finally` therefore reports an unconfirmed removal as a failed
+    tool call rather than returning the reply, and `Runtime._cancel` keeps its
+    "Worker cancellation unconfirmed" behaviour with a named cause.
+  * Module docstring states the principle: the record must hold nothing the worker
+    never asked for, and the container is gone before a result is handed back.
+* `tests/test_extension_worker.py` — the stand-in daemon now records namespaces,
+  devices, tmpfs, groups and `AutoRemove` the way Docker does (and describes them
+  from argv if a client ever passes them), so the suite speaks the real inspect
+  shape. 25 new checks: 18 new weakenings refused (each also asserts `start` was
+  never called and the container was removed), two "different spelling, same
+  private container" acceptances, and a new "the worker only reports a result once
+  the container is gone" section (refusal names the removal, the reply is dropped,
+  the id is remembered, a later cancellation deletes it, the model sees a tool
+  failure, the grant and the account survive). 102 → 127 checks.
+* `tests/_extension_docker.py` — the live probe additionally asserts, from inside
+  the container, that PID 1 is the worker's own entrypoint (a private PID
+  namespace) and that the hostname is not the host's (a private UTS namespace).
+* `docs/extension-sdk.md`, `SECURITY.md`, `README.md`, `docs/generation-caps.md`
+  (the existing `TROUBADOUR_EXTENSION_MAX_*` row's evidence text), `CHANGELOG.md`
+  (Unreleased → Extension development, **Patch**).
+
+## Acceptance criteria, where each one stands
+
+| criterion | where |
+|---|---|
+| Extension.toml schema validation for ID, version, and capabilities | `agentcore/extension_sdk.py` (`_manifest`: namespaced ID, three-part numeric version, `sdk = 1`, capability list `[]`/`["tool"]`, scope, positive resource declarations, `network = false`, path and encoding rules). `tests/test_extension_packages.py`, 37 checks. |
+| Isolated worker execution with CPU/memory/network limits enforced | `server/extension_worker.py`: the container is created read-only, `--network=none`, `--cap-drop=ALL`, `no-new-privileges`, `--user=65534:65534`, `--log-driver=none`, the declared `--cpus`/`--memory`/`--memory-swap`/`--pids-limit`, and the declared duration wrapping an isolated interpreter; then the record is read back and confirmed — now including that nothing beyond that was granted — before `docker start`. |
+| Registry supports import/export and immutable version artifacts | `server/storage/extensions.py`: `extension_import` / `extension_export` / `extension_versions`, byte-exact canonical SDK encoding, `PRIMARY KEY(user_id,name,version)` + `UNIQUE(user_id,digest)` with no update path (a changed version is a refusal), digest re-verified on every read. |
+| Unit tests verify isolation boundaries and permission enforcement | `test_extension_worker.py` (127), `test_extension_packages.py` (37), `test_extension_runtime.py` (18), `test_extension_live.py` (11), `test_extension_lifecycle.py` (7), plus `test_extension_grants/management/safe_ui` in Chromium (12). |
+
+## Verification
+
+All commands ran in `/mnt/hdd/projects/active/work-o-tron/worktrees/Daxiongmao87__troubadour-170`
+on Python 3.12 with `python3 -m venv /tmp/tbvenv && pip install -r requirements-dev.txt`
+and `playwright install chromium` (Chromium 159). Exit code 0 unless stated.
+
+| command | result |
+|---|---|
+| `python3 tests/test_extension_worker.py` | `exit=0`, **127 PASS**, 0 FAIL (same suite on `main`: 102 PASS) |
+| `python3 tests/run_all.py --fast /tmp/evid_fast extension` | `exit=0` — `suites=5 pass=200 fail=0 skip=0` |
+| `python3 tests/run_all.py --browser <out> extension` | `exit=0` — `suites=3 pass=12 fail=0` (grants, management, safe-mode UI) |
+| `python3 tests/run_all.py --fast /tmp/evid_fullfast` (every browser-free suite, branch) | `exit=1` — `suites=172 pass=3558 fail=83 skip=7 nonzero_rc=14` |
+| same 14 failing suites on a fresh clone of `origin/main` (`fe37ed2`) in this VM | `exit=1` — `suites=14 pass=274 fail=83 skip=0 nonzero_rc=14`. **Identical set and count**; they need a real account sandbox (`docker exec`/`docker cp`) or signing tools, and this VM cannot start a container at all (see below). No extension suite is among them |
+| `python3 tests/run_all.py --fast /tmp/evid_base3 extension` (on `main`) | `exit=0` — `suites=5 pass=175 fail=0` |
+| mutation check (`evidence/mutation_check.py`, weaken each new rule) | **9/9 CAUGHT**: ignore the namespace modes, accept a missing namespace record, accept a device list of any shape, ignore devices/tmpfs/groups, ignore a foreign cgroup, ignore a self-removing container, report a raw daemon error when removal fails, forget a container the daemon would not delete, treat a failed removal as confirmed |
+| `python3 scripts/check_docs.py` | `TOTAL 6 FAIL 0` |
+| `python3 tests/test_docs_gate.py` | `TOTAL 104 FAIL 0` |
+| `python3 tests/test_ci_gate.py` | `TOTAL 59 FAIL 0` |
+| `python3 tests/test_file_sizes.py` | `PASS no tracked file exceeds 1000 lines [587 checked]` |
+| `python3 tests/test_commit_subject.py`; `python3 scripts/check_pr_evidence.py --commit-message <HEAD subject>` | both `exit=0` |
+| `ruff check --select E9,F server agentcore sandboxctl scripts tests` (ruff 0.17.7, CI's selection) | `All checks passed!` |
+| `python3 -m compileall -q server agentcore tests sandboxctl scripts` | `exit=0` |
+| `python3 scripts/pr_title.py --issue 170 --base origin/main --json` | `fix(extensions): refuse host reach the worker never asked for (#170)`, `parses: true` |
+
+### Behaviour, not just tests
+
+* `python3 /tmp/behaviour_demo.py` (in `evidence/behaviour_demo.py`, output in
+  `evidence/behaviour-demo.txt`) drives the **real** `Store`, `Broker` and
+  `DockerWorker` against a stand-in daemon and prints what the model receives: a
+  healthy host returns `{"untrusted_extension_output": {"baskets": 12}}`; each of
+  11 weakenings (host PID/IPC/hostname/user namespace, the Docker socket as a
+  device, a raw disk, a tmpfs, the host docker group, another container's cgroup,
+  a self-removing container, a bridge network) yields `tool ok = False`,
+  `package ran = False`; a daemon that will not delete the container yields
+  `Worker container removal is not confirmed` with the grant and the account
+  intact.
+* **A real Docker Engine 29.1.3 daemon** (installed in this VM: `dockerd`
+  `--storage-driver=vfs --bridge=none --iptables=false` inside a nested
+  user+mount namespace with a full 0–65535 uid/gid map, `ubuntu:24.04` pulled):
+  * `evidence/real_daemon_probe.py` → `evidence/real-daemon-weakened-by-flags.txt`:
+    the worker's own create argv produces a container whose record
+    (`PidMode ""`, `IpcMode "private"`, `UTSMode ""`, `UsernsMode ""`,
+    `Cgroup ""`, `AutoRemove false`, `Devices []`, `Tmpfs null`, `GroupAdd null`,
+    `NetworkMode none`, `ReadonlyRootfs true`, `CapDrop ["ALL"]`,
+    `SecurityOpt ["no-new-privileges"]`, `Memory`/`MemorySwap 134217728`,
+    `PidsLimit 4`, `NanoCpus 500000000`) `_confirm()` **accepts**; 24 further rows
+    ask the real daemon for one change the worker did not choose and **every one
+    is refused by name** ("rows where a package would have run: none"). Two notes:
+    with `--pid=host`/`--ipc=host` Docker 29 records
+    `SecurityOpt ["no-new-privileges","label=disable"]`, so an existing check
+    refuses it before the namespace check is reached; and the daemon itself refused
+    to build some combinations (`--memory` without `--memory-swap`, a bind mount
+    of a missing path).
+  * `evidence/real-daemon-record.txt` does the same on one record, weakened field
+    by field (24 refusals, including the controls the previous slice added).
+  * This is the first time the read-back has been exercised against a real
+    `docker inspect` record: PR #560 could not, and recorded that as an open
+    limitation.
+
+### What could not be measured here, and what an operator must still run
+
+Containers cannot **start** in this VM: `/sys/fs/cgroup` is mounted read-only and
+a cgroup2 instance cannot be mounted from a nested user namespace, so runc fails
+with `unable to apply cgroup configuration: mkdir /sys/fs/cgroup/docker:
+read-only file system`. The exact attempt and its errors are in
+`evidence/live-probe-cannot-run-here.txt`. Kernel-level enforcement therefore
+remains unproven *by this run*, exactly as SECURITY.md already tells the operator
+to check it. On the host that will run workers:
+
+```sh
+python3 tests/_extension_docker.py "$IMAGE_ID"           # cgroup controls, uid, no
+                                                         # network, read-only root,
+                                                         # private PID + hostname
+                                                         # namespaces, no docker.sock
+python3 tests/test_extension_live.py --live-image "$IMAGE_ID"
+```
+
+Both are unchanged in shape; the probe gained the two namespace assertions and
+the generated in-container source was compiled to prove the edit is syntactically
+valid (the assertions themselves need the real host).
+
+## Evidence (in `jobs/Daxiongmao87__troubadour/170/evidence`)
+
+* `behaviour-demo.txt`, `behaviour_demo.py` — dispatcher + worker behaviour on a
+  stand-in daemon, including the exact create argv and every refusal.
+* `real-daemon-record.txt`, `real-daemon-weakened-by-flags.txt`,
+  `real_daemon_probe.py` — the real Docker 29.1.3 record, accepted; 24 + 24
+  real-world weakenings, all refused.
+* `live-probe-cannot-run-here.txt` — why kernel enforcement cannot be measured in
+  this VM (read-only cgroupfs), with the commands an operator must run.
+* `test_extension_worker.txt` — full 127-check output.
+* `mutation-check.txt`, `mutation_check.py` — 9/9 weakenings of the new code turn
+  the suite red.
+* `run_all-fast-branch.log`, `run_all-fast-baseline-extension.log`,
+  `run_all-browser-branch.log`, `baseline-vs-branch.md` — suite results on the
+  branch and on `main`, and the identical 83-check baseline failure set.
+* `pr-title.txt` — the composed conventional PR title from `scripts/pr_title.py`.
+
+(`*-fix3`, `*-fix4`, `*-round3`, `pr-*` files in the same folder are from earlier
+Work-O-Tron runs on this issue and are not part of this change.)
+
+## Open questions
+
+1. **Live kernel verification still needs a real host.** The worker can only
+   prove what the daemon recorded; the cgroup, PID-namespace and hostname
+   assertions in `tests/_extension_docker.py` must be run by the operator on the
+   host that will run workers (`IMAGE_ID` = full verified local image ID with
+   `/usr/bin/python3` and `/usr/bin/timeout`). Nothing in this run can substitute
+   for that.
+2. **`SecurityOpt` strictness is a real fail-closed risk on hosts that add a
+   profile.** The real daemon showed Docker 29 adding `label=disable` when host
+   namespaces are shared, which the existing allow-list refuses. That is the safe
+   direction, but a host whose daemon injects its own `SecurityOpt` entries (an
+   AppArmor or SELinux default) will have every worker refused, by name. If that
+   host is supported, the allow-list should become an operator-configured set —
+   a decision I did not make here.
+3. **Not checked, deliberately:** `Config.Env` (a record always merges the image's
+   own `ENV`, so "no environment" cannot be asserted without a second daemon call
+   to compare against the image), `HostConfig.MaskedPaths`/`ReadonlyPaths` (a real
+   daemon might normalise an unset value to `[]` rather than `null`, which would
+   refuse every container), `HostConfig.Runtime` (choosing a runtime is operator
+   policy, not a boundary the worker owns), and `Sysctls`/`Ulimits`/`ShmSize`
+   (namespaced, and bounded by the confirmed memory limit). Say the word and I can
+   extend the same pattern to any of them.
+4. **Issue bookkeeping.** #170 is still open on GitHub even though its four
+   criteria are now met on `main` plus this branch; Work-O-Tron does not close
+   issues or open pull requests. Criterion coverage for the PR evidence block:
+   `"issues": {"170": ["170:2", "170:4"]}` for this commit, with 1 and 3 carried
+   by `main` unchanged.
+
+### Evidence files
+
+- [baseline-vs-branch.md](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/baseline-vs-branch.md?raw=true)
+- [behaviour-demo-fix3.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/behaviour-demo-fix3.txt?raw=true)
+- [behaviour-demo-round3.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/behaviour-demo-round3.txt?raw=true)
+- [behaviour-demo.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/behaviour-demo.txt?raw=true)
+- [behaviour_demo.py](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/behaviour_demo.py?raw=true)
+- [branch-vs-baseline-fix3.md](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/branch-vs-baseline-fix3.md?raw=true)
+- [ci-checks-on-head.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/ci-checks-on-head.txt?raw=true)
+- [commit-subject-fix3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/commit-subject-fix3.log?raw=true)
+- [docs-gate-fix3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/docs-gate-fix3.log?raw=true)
+- [docs-gate.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/docs-gate.log?raw=true)
+- [live-probe-cannot-run-here.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/live-probe-cannot-run-here.txt?raw=true)
+- [merge-proof-fix3.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/merge-proof-fix3.txt?raw=true)
+- [mutation-check-fix3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/mutation-check-fix3.log?raw=true)
+- [mutation-check-round3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/mutation-check-round3.log?raw=true)
+- [mutation-check.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/mutation-check.log?raw=true)
+- [mutation-check.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/mutation-check.txt?raw=true)
+- [mutation_check.py](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/mutation_check.py?raw=true)
+- [pr-body-published-on-github.md](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-body-published-on-github.md?raw=true)
+- [pr-body-without-block.md](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-body-without-block.md?raw=true)
+- [pr-check-runs-fix3.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-check-runs-fix3.txt?raw=true)
+- [pr-check-runs-round3.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-check-runs-round3.txt?raw=true)
+- [pr-description-fix3.md](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-description-fix3.md?raw=true)
+- [pr-description-fix4.md](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-description-fix4.md?raw=true)
+- [pr-description.md](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-description.md?raw=true)
+- [pr-evidence-check-fix3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-evidence-check-fix3.log?raw=true)
+- [pr-evidence-check-fix4.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-evidence-check-fix4.log?raw=true)
+- [pr-evidence-check-round3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-evidence-check-round3.log?raw=true)
+- [pr-evidence-check.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-evidence-check.log?raw=true)
+- [pr-evidence-failing-job-excerpt.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-evidence-failing-job-excerpt.txt?raw=true)
+- [pr-evidence-fix3.json](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-evidence-fix3.json?raw=true)
+- [pr-evidence-fix4.json](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-evidence-fix4.json?raw=true)
+- [pr-evidence.json](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-evidence.json?raw=true)
+- [pr-review-quotes-fix4.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-review-quotes-fix4.txt?raw=true)
+- [pr-state-fix4.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-state-fix4.txt?raw=true)
+- [pr-title.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/pr-title.txt?raw=true)
+- [real-daemon-record.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/real-daemon-record.txt?raw=true)
+- [real-daemon-weakened-by-flags.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/real-daemon-weakened-by-flags.txt?raw=true)
+- [real_daemon_probe.py](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/real_daemon_probe.py?raw=true)
+- [run_all-browser-branch.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/run_all-browser-branch.log?raw=true)
+- [run_all-browser-extension-fix3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/run_all-browser-extension-fix3.log?raw=true)
+- [run_all-fast-baseline-extension.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/run_all-fast-baseline-extension.log?raw=true)
+- [run_all-fast-baseline-fix3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/run_all-fast-baseline-fix3.log?raw=true)
+- [run_all-fast-branch.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/run_all-fast-branch.log?raw=true)
+- [run_all-fast-extension-fix3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/run_all-fast-extension-fix3.log?raw=true)
+- [run_all-fast-extension-fix4.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/run_all-fast-extension-fix4.log?raw=true)
+- [run_all-fast-extension-round3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/run_all-fast-extension-round3.log?raw=true)
+- [run_all-fast-extension.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/run_all-fast-extension.log?raw=true)
+- [run_all-fast-full-fix3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/run_all-fast-full-fix3.log?raw=true)
+- [static-analysis-fix3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/static-analysis-fix3.log?raw=true)
+- [static-analysis-round3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/static-analysis-round3.log?raw=true)
+- [static-analysis.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/static-analysis.log?raw=true)
+- [static-and-docs-fix4.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/static-and-docs-fix4.log?raw=true)
+- [test_extension_worker-fix3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/test_extension_worker-fix3.log?raw=true)
+- [test_extension_worker-round3.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/test_extension_worker-round3.log?raw=true)
+- [test_extension_worker.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/test_extension_worker.log?raw=true)
+- [test_extension_worker.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/test_extension_worker.txt?raw=true)
+- [unit-local-fix4.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/unit-local-fix4.log?raw=true)
+- [waiver-cancelled-census-fix4.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/waiver-cancelled-census-fix4.txt?raw=true)
+- [waiver-checkruns-head-fix4.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/waiver-checkruns-head-fix4.txt?raw=true)
+- [waiver-jobs-compared-fix4.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/waiver-jobs-compared-fix4.txt?raw=true)
+- [waiver-policy-local-fix4.log](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/waiver-policy-local-fix4.log?raw=true)
+- [waiver-review-analysis-fix4.md](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/waiver-review-analysis-fix4.md?raw=true)
+- [waiver-runs-head-b098978-fix4.txt](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/waiver-runs-head-b098978-fix4.txt?raw=true)
+- [waiver_probe-fix4.py](https://github.com/Daxiongmao87/troubadour/blob/work-o-tron/evidence/issue-170/implement/waiver_probe-fix4.py?raw=true)
+
+---
+_Opened by Work-O-Tron._

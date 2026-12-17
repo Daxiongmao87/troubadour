@@ -1,0 +1,17 @@
+round 7 branch state, 2026-12-17T03:29:13Z
+branch: work-o-tron/issue-170
+HEAD:   1de50e5b55a2f35db320dd984f8c2c7c89a7a2bd
+origin: 1de50e5b55a2f35db320dd984f8c2c7c89a7a2bd
+ahead/behind vs origin: 0	0  (0 0 = level, nothing to push)
+worktree clean: yes
+
+commits on the branch since the PR base fe37ed2:
+1de50e5 fix(extensions): close host-reach gaps and retain failed removals (#170)
+8b7c17f fix(extensions): refuse host reach the worker never asked for (#170)
+
+PR diff (fe37ed2..HEAD):
+ 9 files changed, 323 insertions(+), 34 deletions(-)
+
+this round made no commit: HEAD is the follow-up commit pushed to this branch at
+02:58:30Z (which closed review findings 2-5);
+the only change this round is jobs/.../170/pr-description.md, which is not tracked by git.

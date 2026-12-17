@@ -1,0 +1,31 @@
+job 153869080164 (run 49923778341) - the run the review links, and what this round replays
+========================================================================================
+
+Every line that job printed between its checkout and its cleanup (the raw log is
+../checks/153869080164.log; the surrounding lines are the runner's own checkout noise):
+
+  2026-12-16T22:43:19.0515454Z Complete job name: PR evidence
+  2026-12-16T22:43:20.5863412Z ##[group]Run python3 -I scripts/check_pr_evidence.py --event "$GITHUB_EVENT_PATH"
+  2026-12-16T22:43:20.6277877Z Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  2026-12-16T22:43:20.6337087Z ##[error]Process completed with exit code 1.
+
+Timeline (all timestamps UTC, from ci-checks-on-head-check6.txt):
+
+  22:43:10Z  PR #562 opened, head 8b7c17f, body = pr-description.pre-check1.bak
+             (0 occurrences of a ```pr-evidence fence -> sections() raises
+             ValueError("expected a single fenced manifest") -> main() prints the
+             single generic line above and returns 1)
+  22:43:17Z  the run the review links starts, 7 s after the PR was opened
+  22:43:23Z  ... ends `failure`   <- the only non-success run this head has
+  23:23:19Z  first body publish with the manifest; `PR evidence` success (job 153894088161)
+  23:25:58Z  success (job 153895640197)
+  23:48:39Z  success (job 153908745220)
+  00:52:24Z  success (job 153943743104)
+  01:19:07Z  success (job 153957542186)
+  01:55:26Z  success (job 153975310709)  <- latest run of the name; it read the body
+             published at 01:55:20Z, which pr-evidence-recheck-check6.py proves is
+             byte-identical to the description file Work-O-Tron published
+
+Replay of the same command on both bodies (pr-evidence-recheck-check6.log):
+  opened body   exit=1  "Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md."
+  live body     exit=0  "PR evidence structure verified. Reviewers still need to check the evidence."

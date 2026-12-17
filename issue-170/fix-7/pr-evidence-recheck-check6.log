@@ -1,0 +1,40 @@
+live PR #562: head=8b7c17f5 updated=2026-12-17T01:55:20Z body_chars=47516 title=fix(extensions): refuse host reach the worker never asked for (#170)
+body source: snapshot pr562-check6.json (HTTPError: HTTP Error 403: rate limit exceeded)
+
+1. --event pr-event-live-check6.json (body GitHub serves now) -> exit=0 'PR evidence structure verified. Reviewers still need to check the evidence.'
+
+2. is the body GitHub ran green on the file Work-O-Tron published?
+
+3. --body pr-description.md --title <live title> (this round's edit) -> exit=0 'PR evidence structure verified. Reviewers still need to check the evidence.'
+   changed lines outside the manifest: 161 total, 141 prose; manifest identical: True
+
+3b. --event pr-event-nextpublish-check6.json (this round's edit as the event payload,
+    which is how the next `PR evidence` run will read it) -> exit=0 'PR evidence structure verified. Reviewers still need to check the evidence.'
+
+4. --event pr-event-opened-check6.json (body the linked job read) -> exit=1 'Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.'
+
+5. negative controls on the live body
+   fence renamed to plain json: exit=1 'Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.'
+   `limitations` field removed: exit=1 'Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.'
+   title `wip: no type`: exit=1 'Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.'
+
+6. the check runs GitHub recorded for the head (checkruns-head-check6.json)
+   2026-12-16T22:43:17Z failure job 153869080164; 2026-12-16T23:23:23Z success job 153894088161; 2026-12-16T23:25:58Z success job 153895640197; 2026-12-16T23:48:39Z success job 153908745220; 2026-12-17T00:52:24Z success job 153943743104; 2026-12-17T01:19:07Z success job 153957542186; 2026-12-17T01:55:26Z success job 153975310709
+  OK   the two live reads of the body agree (02:12 snapshot vs 02:25 fetch): True
+  OK   live body exits 0: 0
+  OK   live body == description published at 01:55:20Z: True
+  OK   live body char count: 47516
+  OK   edited description exits 0: 0
+  OK   fenced manifest unchanged by this round: True
+  OK   the next publish would exit 0 through --event too: 0
+  OK   opened body exits 1: 1
+  OK   opened body prints the line the job log holds: Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.
+  OK   that line is in the CI log: True
+  OK   the CI log records the failure: True
+  OK   the opened body has no pr-evidence fence: None
+  OK   negative control exits 1 (fence renamed to plain json): 1
+  OK   negative control exits 1 (`limitations` field removed): 1
+  OK   negative control exits 1 (title `wip: no type`): 1
+  OK   latest `PR evidence` run succeeded: success
+  OK   the failed job is the oldest of them: 153869080164
+  OK   one failed run out of: 7

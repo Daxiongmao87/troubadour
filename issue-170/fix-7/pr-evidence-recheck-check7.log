@@ -1,0 +1,20 @@
+title: live='fix(extensions): refuse host reach the worker never asked for (#170)' local pr-title.txt='fix(extensions): refuse host reach the worker never asked for (#170)' match=True
+live body 44687 chars sha256=4e9c697659557a58
+this job's file at round start 43624 chars; edited this round 47446 chars
+
+1. opened body (what job 153869080164 read) -> exit=1 'Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.'
+
+2. body GitHub serves now (the two green runs on 1de50e5 read it) -> exit=0 'PR evidence structure verified. Reviewers still need to check the evidence.'
+   that older file would still pass the checker: exit=0
+
+3. this round's edited description via --body/--title -> exit=0 'PR evidence structure verified. Reviewers still need to check the evidence.'
+   the same text as the --event payload the next run receives -> exit=0 'PR evidence structure verified. Reviewers still need to check the evidence.'
+   this round's file is the live body plus prose only: manifest unchanged = True
+
+4. negative controls on the live body
+   fence renamed to plain json: exit=1 'Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.'
+   `limitations` field removed: exit=1 'Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.'
+   title `wip: no type`: exit=1 'Check the conventional title, issue links and pr-evidence block against CONTRIBUTING.md.'
+
+5. where the linked job is recorded (API snapshots from ci-checks-on-head-check7.py)
+   head 1de50e5: 22 runs, 0 not success; `PR evidence` runs: 2026-12-17T02:58:33Z success job 154004859582; 2026-12-17T03:15:49Z success job 154012861267

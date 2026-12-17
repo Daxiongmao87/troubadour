@@ -1,0 +1,12 @@
+CAUGHT  ignore the namespace modes :: AssertionError: another container's process namespace: expected WorkerError
+CAUGHT  accept a missing namespace record :: AssertionError: no process namespace recorded: expected WorkerError
+CAUGHT  accept a device list of any shape :: AssertionError: a device recorded as a path: expected WorkerError
+CAUGHT  ignore devices, tmpfs and groups :: AssertionError: a host device handed to the package: expected WorkerError
+CAUGHT  ignore a foreign cgroup :: AssertionError: another container's cgroup: expected WorkerError
+CAUGHT  ignore a self-removing container :: AssertionError: a container that removes itself: expected WorkerError
+CAUGHT  report a raw daemon error when removal fails :: subprocess.CalledProcessError: Command '['docker', 'rm', '-f', 'fakecontainer82']' returned non-zero exit status 1.
+CAUGHT  forget a container the daemon would not delete :: AssertionError: an unconfirmed removal is refused instead of returned as a result Worker container removal is not confirmed
+CAUGHT  treat a failed removal as a confirmed one :: AssertionError: a container the daemon will not delete: expected WorkerError
+
+9/9 mutations caught
+exit=0

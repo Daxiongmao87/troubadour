@@ -1,0 +1,11 @@
+# static analysis on merged head 6a90409 2026-12-16T19:09:49Z
+
+$ ruff check --select E9,F server agentcore sandboxctl scripts tests
+All checks passed!
+exit=0
+
+$ python -m compileall -q server agentcore sandboxctl scripts tests
+exit=0
+
+$ node --check web/*.js
+node checks done

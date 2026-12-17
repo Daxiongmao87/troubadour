@@ -1,0 +1,29 @@
+== scripts/check_docs.py
+PASS docs/links: relative links and #anchors in docs resolve
+PASS docs/paths: repository paths named in docs exist
+PASS docs/canonical: every file the built-in docs skill serves exists
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+exit=0
+
+== ruff check --select E9,F (CI's selection, ruff 0.17.6)
+All checks passed!
+exit=0
+
+== python3 -m compileall -q server agentcore tests sandboxctl scripts
+exit=0
+
+== tests/test_docs_gate.py
+PASS this repository passes its own documentation gate  docs/links: relative links and #anchors in docs resolve | PASS docs/paths: repository paths named in docs exist | PASS docs/canonical: every file the built-in docs skill serves exists | PASS docs/con
+TOTAL 104 FAIL 0
+== tests/test_ci_gate.py
+PASS the committed .github/ci-baseline.json is well-formed ['_about', 'bandit', 'suites']
+TOTAL 59 FAIL 0
+== tests/test_file_sizes.py
+PASS no tracked file exceeds 1000 lines [587 checked; over: []]
+TOTAL 1 FAIL 0
+
+== git status
+## work-o-tron/issue-170...origin/work-o-tron/issue-170

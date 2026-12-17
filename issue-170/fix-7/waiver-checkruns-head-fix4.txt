@@ -1,0 +1,36 @@
+check runs on PR #560 head b098978faf49cafb1cbf17767e57a681e8eb0666 (GET /repos/Daxiongmao87/troubadour/commits/<sha>/check-runs?filter=all)
+fetched 2026-12-16T20:20:49Z
+
+attempts of the check the review names, oldest first:
+  check-run 153703711785  completed cancelled  started 2026-12-16T18:53:35Z  completed 2026-12-16T18:53:36Z  steps=0 
+      https://github.com/Daxiongmao87/troubadour/actions/runs/49877441173/job/153703711785
+  check-run 153703725536  completed success    started 2026-12-16T18:53:39Z  completed 2026-12-16T18:53:47Z  steps=0 
+      https://github.com/Daxiongmao87/troubadour/actions/runs/49877443343/job/153703725536
+  check-run 153757839834  completed cancelled  started 2026-12-16T20:06:41Z  completed 2026-12-16T20:06:41Z  steps=0 
+      https://github.com/Daxiongmao87/troubadour/actions/runs/49892753940/job/153757839834
+  check-run 153757852913  completed success    started 2026-12-16T20:06:45Z  completed 2026-12-16T20:06:53Z  steps=0 
+      https://github.com/Daxiongmao87/troubadour/actions/runs/49892754450/job/153757852913
+
+latest attempt of every check name on this head:
+  Analyze (javascript-typescript)      success   2026-12-16T18:54:34Z
+  Analyze (python)                     success   2026-12-16T18:54:58Z
+  Android emulator journey (J13)       success   2026-12-16T18:53:45Z
+  CI no new failures                   success   2026-12-16T19:02:57Z
+  CI ok                                success   2026-12-16T19:02:47Z
+  CodeQL                               success   2026-12-16T18:54:28Z
+  GitGuardian Security Checks          success   2026-12-16T18:53:36Z
+  PR evidence                          success   2026-12-16T18:53:44Z
+  conventional title                   success   2026-12-16T18:53:42Z
+  dependencies                         success   2026-12-16T18:54:01Z
+  dependency review                    success   2026-12-16T18:53:44Z
+  docs                                 success   2026-12-16T18:54:33Z
+  lint                                 success   2026-12-16T18:54:36Z
+  release waiver review                success   2026-12-16T20:06:53Z
+  secrets                              success   2026-12-16T18:53:57Z
+  static analysis                      success   2026-12-16T18:53:56Z
+  tests (browser)                      success   2026-12-16T19:02:41Z
+  tests (desktop X11)                  success   2026-12-16T18:55:02Z
+  tests (no browser)                   success   2026-12-16T19:00:53Z
+
+check names whose latest attempt is NOT success: none
+check names with any non-success attempt: ['release waiver review']

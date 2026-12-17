@@ -1,0 +1,6 @@
+$ ruff check --select E9,F server agentcore sandboxctl scripts tests
+All checks passed!
+exit=0
+
+$ python3 -m compileall -q server agentcore sandboxctl scripts tests
+exit=0
