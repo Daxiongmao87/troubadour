@@ -195,23 +195,34 @@ mounts, runs without network access beyond loopback and receives no
 desktop files or host service credentials. Treat returned JSON as data.
 The Docker daemon, host kernel, selected image and approval callback
 remain trusted. Resource enforcement depends on working Linux cgroups.
-Before a package runs, the worker reads the created container back from the
-daemon and refuses to run when a control it asked for is missing or weaker, or
-when the record carries reach it never asked for: a process, IPC, hostname, user
-or cgroup namespace mode that is not empty/private (empty accepts the daemon
-default, which can be userns-remap or a host cgroup namespace on cgroup v1
-hosts), a host device, device request or device cgroup rule, a writable path, an
-added group, a restart policy other than none, or a cgroup taken from another
-container. That record is what the daemon promised, so read the real cgroup
-controls with `python3 tests/_extension_docker.py IMAGE_ID` on the host that
-will run workers; the same probe shows the container cannot see host processes
-and does not carry the host hostname. A refusal names the control and leaves the
-active version unchanged. The worker deletes the container before it returns a
-result and reports an unconfirmed deletion (including a missing Docker client)
-as a failed tool call, keeping the failed container registered as active so a
-later suspension or grant removal retries the deletion; suspension cannot be
-resumed while that worker remains active. A server crash loses its in-memory
-worker list. Review remaining containers before resuming after a crash.
+Before a package runs, the worker reads the created container back from the daemon and
+refuses to run when a control it asked for is missing or weaker, or when the record
+carries reach it never asked for: a process, IPC, hostname, user or cgroup namespace
+mode that is not empty/private (empty accepts the daemon default, which can be
+userns-remap or a host cgroup namespace on cgroup v1 hosts), a host device, device
+request or device cgroup rule, a writable path, an added group, a restart policy other
+than none, or a cgroup taken from another container. Nor may it hold a control the
+worker never names: a host config mount, a container-id file, a volume driver, a
+container link, published ports, extra hosts, DNS settings, sysctls, ulimits, runtime
+annotations, an injected init process, CPU shares, a CPU or memory node set, real-time
+CPU scheduling (which is scheduled outside the quota the package declared), a memory
+reservation or block IO controls. A stock daemon records every one of those empty, null
+or zero, so a value means a client, a wrapper or an API default put it there.
+Daemon-owned defaults - shm size, OOM score, storage options and the OCI runtime
+identity - stay with the operator, who owns the daemon, and a daemon set to add controls
+to every container is a host this dispatcher refuses, by name. That record is what the
+daemon promised, so read the real cgroup controls with `python3
+tests/_extension_docker.py IMAGE_ID` on the host that will run workers; the same probe
+shows the container cannot see host processes and does not carry the host hostname. A
+refusal names the control and leaves the active version unchanged. The worker deletes
+the container before it returns a result and confirms the deletion with the daemon's own
+container list, not with the exit code of the delete command: a delete that failed over
+a container the daemon no longer holds has stopped the package, while a container it
+still holds - or a daemon that cannot answer - has not, and is reported as a failed tool
+call that keeps the container registered as active so a later suspension or grant
+removal retries the deletion; suspension cannot be resumed while that worker remains
+active. A server crash loses its in-memory worker list. Review remaining containers
+before resuming after a crash.
 Suspension cannot undo a committed external effect.
 Only a signed-in account can grant one of its staged package digests.
 The grant covers one immutable tool version, including its declared
