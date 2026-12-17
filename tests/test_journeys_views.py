@@ -696,7 +696,9 @@ def j09_e13(ctx):
     pg.click(".interest-list__all"); pg.wait_for_timeout(200)
     all_rows = pg.locator(".settings-interests .interest-row").locator("visible=true").count()
     title = pg.locator(".settings-interests .interest-row__topic").nth(2).text_content()
-    pg.locator(".settings-interests .interest-row").nth(2).locator("text=Remove").click(); pg.wait_for_timeout(800)
+    from playwright.sync_api import expect
+    rows.nth(2).locator("text=Remove").click()
+    expect(rows).to_have_count(total - 1, timeout=10000)
     left = pg.locator(".settings-interests .interest-row").count()
     api = ctx.env.session().get(f"{ctx.env.base}/api/interests", timeout=10).json()
     gone = title not in [r["topic"] for r in api]
@@ -748,10 +750,19 @@ def j10_e01(ctx):
 
 @edge("J10-E02")
 def j10_e02(ctx):
-    pg = ctx.page(); pg.wait_for_selector(".sidebar", state="attached"); drawer(ctx, pg)
+    pg = ctx.page(); pg.wait_for_selector(".sidebar", state="attached")
+    from playwright.sync_api import expect
+    # The sidebar shell renders before the seeded conversations arrive.
+    pg.locator(".thread.is-active").first.wait_for(state="attached", timeout=10000)
+    drawer(ctx, pg)
     n0 = pg.locator(".thread").count()
-    pg.click(".sidebar__new"); pg.wait_for_timeout(1200)
-    return pg.locator(".thread").count() == n0 + 1 and pg.locator(".thread.is-active .thread__title").text_content() == "New chat", "new row, opened"
+    pg.click(".sidebar__new")
+    expect(pg.locator(".thread")).to_have_count(n0 + 1, timeout=10000)
+    title = pg.locator(".thread.is-active .thread__title")
+    expect(title).to_have_text("New chat", timeout=10000)
+    count = pg.locator(".thread").count()
+    active = title.text_content()
+    return count == n0 + 1 and active == "New chat", f"rows {n0} -> {count}, active={active!r}"
 
 
 @edge("J10-E03", vps=("d",))

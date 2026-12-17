@@ -124,9 +124,11 @@ class Env:
 
     def outage(self) -> None:
         """Take the server away (a real outage: connections are refused)."""
-        srv = self.procs.pop()
+        # Keep the process available to stop() if draining connections times out.
+        srv = self.procs[-1]
         srv.terminate()
-        srv.wait(timeout=10)
+        srv.wait(timeout=30)
+        self.procs.pop()
 
     def recover(self) -> None:
         """Bring the server back on the same port, database and settings."""

@@ -460,8 +460,11 @@ try:
     # the context fit ladder. The input still requires trimming.
     s = run_script([("big",)] * 80 + [("ok", "finished. [project: continue]")])
     eng._project_tick(store.project_get(p["id"]))
-    wait_for(lambda: store.project_get(p["id"])["status"] == "running"
-             and not eng.is_busy(p["chat_id"]) and s.tool_n >= 81, 40)
+    # A busy runner can still be processing tool results at 40 seconds.
+    # Require the scripted final reply and idle worker before checking the stint.
+    finished = wait_for(
+        lambda: s.tool_n >= 81 and not eng.is_busy(p["chat_id"])
+        and store.project_get(p["id"])["status"] == "running", timeout=120)
     restore()
     row = store.project_get(p["id"])
     rounds = len([e for e in store.events_after(p["chat_id"], 0)
@@ -470,8 +473,8 @@ try:
     # scripted rounds run: well past the 7 rounds a 30000-char budget
     # used to allow is what matters)
     check("one worker turn runs 60+ tool rounds; no output budget cuts it off",
-          rounds >= 60 and row["stint_chars"] > 100000,
-          f"stint_chars={row['stint_chars']} tool rounds={rounds} tool_n={s.tool_n} n={s.n} status={row['status']}")
+          finished and rounds >= 60 and row["stint_chars"] > 100000,
+          f"finished={finished} stint_chars={row['stint_chars']} tool rounds={rounds} tool_n={s.tool_n} n={s.n} status={row['status']}")
     check("a long turn ending in continue keeps the project running, not handed back",
           row["status"] == "running" and row["review_reason"] is None,
           f"{row['status']} {row['review_reason']}")

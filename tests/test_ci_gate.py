@@ -11,11 +11,13 @@ committed baseline is well-formed.
 """
 from __future__ import annotations
 
+import errno
 import io
 import json
 import socket
 import sys
 import tempfile
+import time
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -206,8 +208,22 @@ time.sleep(10)
         rc = run_all.run_suite(script, None, log, 2)
         log.seek(0)
         port = int(log.readline())
+    # wait() reaps the parent. A child killed by the same signal can
+    # still be closing its copy of the listening socket. Allow a short
+    # cleanup window, well below the child's ten-second lifetime.
+    deadline = time.monotonic() + 1
     with socket.socket() as retry:
-        retry.bind(("127.0.0.1", port))
+        while True:
+            try:
+                retry.bind(("127.0.0.1", port))
+                break
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE:
+                    raise
+                if time.monotonic() >= deadline:
+                    check("timeout releases the fixture port for retry", False, exc)
+                    return
+                time.sleep(0.01)
         check("timeout releases the fixture port for retry", rc == "TIMEOUT")
 
 
