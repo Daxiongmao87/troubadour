@@ -66,18 +66,29 @@ try:
                 cb.evaluate("e => e.click()")
                 nums.nth(0).fill("2")
                 nums.nth(1).fill("1")
-                sec.locator("button:has-text('Save')").click()
-                page.wait_for_timeout(800)
+
+                def save_priority():
+                    with page.expect_response(
+                        lambda r: r.request.method == "PUT" and r.url == env.base + "/api/settings"
+                    ) as response:
+                        sec.locator("button:has-text('Save')").click()
+                    return response.value
+
+                result = save_priority()
                 saved = env.store.settings_get(env.uid)
-                check("account routing saved", saved["project_routing"] == "overflow")
+                check("account routing saved", result.status == 200 and saved["project_routing"] == "overflow")
                 check("2. saving writes the settings",
                       saved["user_first"] == "off" and saved["llm_concurrency"] == 2 and saved["subagent_concurrency"] == 1,
                       str({k: saved[k] for k in ("user_first", "llm_concurrency", "subagent_concurrency")}))
                 nums.nth(0).fill("-3")
-                sec.locator("button:has-text('Save')").click()
-                page.wait_for_timeout(800)
+                rejected = save_priority()
+                detail = rejected.json().get("detail")
+                if detail:
+                    page.locator(".toast--error").filter(has_text=detail).wait_for()
                 saved = env.store.settings_get(env.uid)
-                check("3. a bad value is refused and not saved", saved["llm_concurrency"] == 2, str(saved["llm_concurrency"]))
+                check("3. a bad value is refused and not saved",
+                      rejected.status == 400 and bool(detail) and saved["llm_concurrency"] == 2,
+                      str(saved["llm_concurrency"]))
                 page.screenshot(path=str(Path(env.tmp) / "sharing_1280.png"))
             # 4: the listing says one worker is paused (the server's own field is checked in
             # test_llm_gate_engine); this checks what the tab does with it
