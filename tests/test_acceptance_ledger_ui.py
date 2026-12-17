@@ -152,10 +152,10 @@ def run():
                       const row = document.querySelector(
                         '.acceptance-ledger__row');
                       const active = row.querySelector(
-                        '.acceptance-mark--active');
+                        '.acceptance-mark--active[aria-pressed=true]');
                       const inactive = row.querySelector(
                         '.btn--ghost:not(.acceptance-mark--active)');
-                      if (!active || !inactive) return null;
+                      if (row.querySelectorAll('.acceptance-mark--active').length !== 1 || !active || !inactive) return null;
                       const a = getComputedStyle(active);
                       const b = getComputedStyle(inactive);
                       return { activeBorder: a.borderTopColor,

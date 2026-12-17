@@ -125,8 +125,11 @@ def transcribe_posted(store, sandbox, uid, cid, aid, *, start=False):
 
 
 def _transcribe(store, sandbox, uid, row, aid):
-    command = ("set -o pipefail; base64 -d | /opt/troubadour-speech/venv/bin/python "
-               "-I /opt/troubadour-speech/transcribe.py")
+    # Docker exec can outlive the host CLI. Bound the entire guest process
+    # group, including ffmpeg, inside SandboxManager.run's 120-second limit.
+    command = ("exec /usr/bin/timeout --kill-after=2s 115s bash -o pipefail -c "
+               "'base64 -d | /opt/troubadour-speech/venv/bin/python "
+               "-I /opt/troubadour-speech/transcribe.py'")
     ok, result = _run_attachment(store, sandbox, uid, row, command)
     if not ok:
         return 503, result

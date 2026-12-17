@@ -4,6 +4,12 @@ All notable changes to Troubadour. The project follows [Semantic Versioning](htt
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
+### Desktop and transcription fixes (patch)
+- On KDE Wayland, pointer control now requires `kscreen-doctor` to detect
+  display changes. Without it, sharing is view-only.
+- Stop the transcription worker and decoder inside the sandbox before the
+  host timeout so the next recording can use the transcription lock.
+
 ### Android (patch)
 
 - Require a project-signed Android APK and verify its certificate and version

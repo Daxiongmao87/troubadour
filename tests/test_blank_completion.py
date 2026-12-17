@@ -392,6 +392,8 @@ def main() -> int:
                TROUBADOUR_DB_PATH=str(tmp / "d.db"),
                TROUBADOUR_SANDBOX_ROOT=str(tmp / "sandboxes"),
                TROUBADOUR_CRON_ENABLED="false",
+               # The nightly pass also calls the configured endpoint. Count only this chat.
+               TROUBADOUR_NIGHTLY_ENABLED="false",
                SANDBOX_STATUS_TTL_S="0")
     srv = subprocess.Popen([sys.executable, "-m", "server.main"],
                            env=env, cwd=str(ROOT),
