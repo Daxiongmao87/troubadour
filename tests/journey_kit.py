@@ -106,15 +106,26 @@ class Env:
         env.setdefault("TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS", "127.0.0.1")
         self._srv_env = env
         self.procs.append(self._spawn_server())
-        for _ in range(120):
-            time.sleep(0.25)
+        self._wait_server("boot")
+        return self
+
+    def _wait_server(self, action: str) -> None:
+        from scripts.release_smoke import STARTUP_POLL_S, STARTUP_WINDOW_S
+
+        srv = self.procs[-1]
+        started = time.monotonic()
+        while srv.poll() is None and time.monotonic() - started < STARTUP_WINDOW_S:
+            time.sleep(STARTUP_POLL_S)
             try:
-                if requests.get(self.base + "/", timeout=1).ok:
-                    return self
+                if requests.get(self.base + "/", timeout=1).ok and srv.poll() is None:
+                    return
             except requests.RequestException:
                 pass
+        elapsed = time.monotonic() - started
+        rc = srv.poll()
         self.stop()
-        raise SystemExit("journey server did not boot")
+        raise SystemExit(f"journey server did not {action} after {elapsed:.2f}s "
+                         f"(rc={rc}, log={self.tmp / 'server.log'})")
 
     def _spawn_server(self) -> subprocess.Popen:
         log = open(self.tmp / "server.log", "a")
@@ -133,14 +144,7 @@ class Env:
     def recover(self) -> None:
         """Bring the server back on the same port, database and settings."""
         self.procs.append(self._spawn_server())
-        for _ in range(120):
-            time.sleep(0.25)
-            try:
-                if requests.get(self.base + "/", timeout=1).ok:
-                    return
-            except requests.RequestException:
-                pass
-        raise SystemExit("journey server did not come back")
+        self._wait_server("come back")
 
     def reset_llm(self) -> None:
         requests.post(f"http://127.0.0.1:{self.fake_port}/v1/chat/"
