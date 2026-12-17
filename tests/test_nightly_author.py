@@ -158,12 +158,19 @@ def main():
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
     try:
-        for _ in range(80):
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if srv.poll() is not None:
+                raise RuntimeError(f"test server exited during startup (rc={srv.returncode})")
             try:
-                if requests.get(f"{BASE}/", timeout=1).status_code < 500:
+                if requests.get(f"{BASE}/", timeout=1).ok:
                     break
-            except requests.ConnectionError:
-                time.sleep(0.25)
+            except requests.RequestException:
+                pass
+            time.sleep(0.2)
+        else:
+            raise TimeoutError("test server did not become ready in 60 seconds")
+
         s = requests.Session()
         r = s.post(f"{BASE}/api/register",
                    json={"email": EMAIL, "password": PASSWORD}, timeout=10)
@@ -247,6 +254,11 @@ def main():
             br.close()
     finally:
         srv.terminate()
+        try:
+            srv.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            srv.kill()
+            srv.wait()
         fake.shutdown()
         novnc.shutdown()
 

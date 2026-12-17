@@ -1,7 +1,5 @@
-"""J05-J12 browser journeys, including scheduling, navigation and data extremes.
-
-Each @edge checks a documented transition at 1280x800 (d) or 375x812 (m).
-Screenshots go under shots/journeys/. NOTRUN records checks outside this suite.
+"""J05-J12 browser journeys at 1280x800 (d) or 375x812 (m).
+Screenshots go under shots/journeys/. NOTRUN marks checks outside this suite.
 """
 from __future__ import annotations
 
