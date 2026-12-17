@@ -420,9 +420,11 @@ extension source. A separate Docker worker can exercise approved packages
 in an explicit integration test. Before it runs a package, the worker
 confirms with the Docker daemon that the container carries the isolation and
 resource limits it was asked to enforce and nothing the worker never asked for
-- no shared namespace, host device, writable path or added group - and refuses
-to run without them. It deletes the container before returning a result, and a
-deletion the daemon will not confirm is a failed tool call.
+- no host or container namespace mode, host device, device request, writable
+path, added group or restart policy - and refuses to run without them. It
+deletes the container before returning a result, and a deletion the daemon will
+not confirm is a failed tool call that stays registered so a later cancellation
+retries it.
 To offer reviewed tools to an account,
 follow the SDK guide to provision the worker and grant a specific package
 digest. New grants take effect on the next model request. Set

@@ -197,18 +197,22 @@ The Docker daemon, host kernel, selected image and approval callback
 remain trusted. Resource enforcement depends on working Linux cgroups.
 Before a package runs, the worker reads the created container back from the
 daemon and refuses to run when a control it asked for is missing or weaker, or
-when the record carries reach it never asked for: the host's or another
-container's process, IPC, hostname or user namespace, a host device, a writable
-path, an added group, or a cgroup taken from another container. That record is
-what the daemon promised, so read the real cgroup controls with
-`python3 tests/_extension_docker.py IMAGE_ID` on the host that will run
-workers; the same probe shows the container cannot see host processes and does
-not carry the host hostname. A refusal names the control and leaves the active
-version unchanged. The worker deletes the container before it returns a result
-and reports an unconfirmed deletion as a failed tool call, keeping the
-container so cancellation retries the removal. A server crash loses its
-in-memory worker list. Review remaining containers before resuming after a
-crash. Suspension cannot undo a committed external effect.
+when the record carries reach it never asked for: a process, IPC, hostname, user
+or cgroup namespace mode that is not empty/private (empty accepts the daemon
+default, which can be userns-remap or a host cgroup namespace on cgroup v1
+hosts), a host device, device request or device cgroup rule, a writable path, an
+added group, a restart policy other than none, or a cgroup taken from another
+container. That record is what the daemon promised, so read the real cgroup
+controls with `python3 tests/_extension_docker.py IMAGE_ID` on the host that
+will run workers; the same probe shows the container cannot see host processes
+and does not carry the host hostname. A refusal names the control and leaves the
+active version unchanged. The worker deletes the container before it returns a
+result and reports an unconfirmed deletion (including a missing Docker client)
+as a failed tool call, keeping the failed container registered as active so a
+later suspension or grant removal retries the deletion; suspension cannot be
+resumed while that worker remains active. A server crash loses its in-memory
+worker list. Review remaining containers before resuming after a crash.
+Suspension cannot undo a committed external effect.
 Only a signed-in account can grant one of its staged package digests.
 The grant covers one immutable tool version, including its declared
 resource requests. Only trusted server code stages packages. Operators

@@ -193,19 +193,22 @@ read-only root filesystem, no network, every capability dropped and none
 added, privilege escalation prevented, the unprivileged user, the declared
 CPU, memory, swap and process values, and the declared duration on an isolated
 interpreter that writes no bytecode. The same record must also hold nothing the
-worker never asked for: its own process, IPC, hostname and user namespaces
-rather than the host's or another container's, no host device, no writable
-path, no extra group and no cgroup taken from another container. Checking only
-the controls one asked for would let a wrapper hand over whatever else it
-likes. A control the host did not apply, and any reach the record adds, is a
-refusal that names it; the container is removed, nothing of the package runs,
-and the account keeps its active version. A refusal reaches the model as a
-failed tool call, never as a package result.
+worker never asked for: private/empty process, IPC, hostname, user and cgroup
+namespace modes (empty accepts the daemon default), no host device, device
+request or device cgroup rule, no writable path, no extra group, no restart
+policy, and no cgroup taken from another container. Checking only the controls
+one asked for would let a wrapper hand over whatever else it likes. A control
+the host did not apply, and any reach the record adds, is a refusal that names
+it; the container is removed, nothing of the package runs, and the account
+keeps its active version. A refusal reaches the model as a failed tool call,
+never as a package result.
 
 The container is deleted before the reply is handed back. A daemon that will
-not confirm the deletion has not stopped the package, so the worker refuses
-instead of returning the value, names the removal, and remembers the container
-so a later cancellation asks for it again.
+not confirm the deletion (or a missing Docker client) has not stopped the
+package, so the worker refuses instead of returning the value, names the
+removal, and keeps the failed container registered as active so a later
+cancellation asks for it again. Status reports that active worker until the
+removal is confirmed; suspension cannot be resumed before then.
 
 Calling `set_safe(user_id, True)` on the shared runtime persists a new
 generation, prevents staging and cancels registered workers. Read status

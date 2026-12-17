@@ -33,17 +33,24 @@ _TIMEOUT = "/usr/bin/timeout"
 _PYTHON = "/usr/bin/python3"
 _INTERPRETER = ["-I", "-B", "-"]  # isolated mode, no bytecode, source on stdin
 
-# Namespace settings the worker never asks for. These four strings are in every
+# Namespace settings the worker never asks for. These fields are in every
 # Docker record, so a missing one is a record the worker cannot read. "host"
 # shares the host's namespace and "container:" or "ns:" joins a namespace that
-# already exists; both give the package reach outside its container.
-_OWN_NAMESPACES = ("", "private", "shareable", "none")
-_NAMESPACES = (("PidMode", "process"), ("IpcMode", "IPC"),
-               ("UTSMode", "hostname"), ("UsernsMode", "user"))
+# already exists; "shareable" lets another container join this one, and "none"
+# is not an isolated private namespace. Empty and "private" are the private
+# spellings; an empty mode accepts the daemon default (which can be userns-remap
+# or, on cgroup v1 hosts, a host cgroup namespace).
+_NAMESPACES = (("PidMode", "process", ("", "private")),
+               ("IpcMode", "IPC", ("", "private")),
+               ("UTSMode", "hostname", ("", "private")),
+               ("UsernsMode", "user", ("", "private")),
+               ("CgroupnsMode", "cgroup", ("", "private")))
 # Reach recorded only when someone asked for it, so an absent or empty entry is
 # the private container the worker created. A Go daemon writes an unset list or
 # map as null.
 _REACH = (("Devices", "a host device would be handed to the package"),
+          ("DeviceRequests", "a host device request would be handed to the package"),
+          ("DeviceCgroupRules", "device cgroup access would be granted to the package"),
           ("Tmpfs", "a writable path would be handed to the package"),
           ("GroupAdd", "extra groups would be granted to the package"))
 
@@ -94,14 +101,24 @@ class DockerWorker:
         or a raw daemon error.
         """
         if self._cid:
-            done = subprocess.run(
-                ["docker", "rm", "-f", self._cid],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            try:
+                done = subprocess.run(
+                    ["docker", "rm", "-f", self._cid],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError as exc:
+                raise WorkerError(
+                    "Worker container removal is not confirmed"
+                ) from exc
             if done.returncode != 0:
                 raise WorkerError("Worker container removal is not confirmed")
             self._cid = None
+
+    def has_pending_removal(self):
+        """True while a created container is still recorded and not confirmed deleted."""
+        with self._lock:
+            return self._cid is not None
 
     def cancel(self):
         with self._lock:
@@ -174,9 +191,9 @@ class DockerWorker:
                 or any(not isinstance(option, str) or option not in allowed_security
                        for option in security)):
             refuse("privilege escalation is not prevented")
-        for field, what in _NAMESPACES:
+        for field, what, own in _NAMESPACES:
             shared = host.get(field)
-            if not isinstance(shared, str) or shared not in _OWN_NAMESPACES:
+            if not isinstance(shared, str) or shared not in own:
                 refuse(f"the {what} namespace is {shared!r} instead of the container's own")
         for field, what in _REACH:
             extra = host.get(field)
@@ -187,6 +204,13 @@ class DockerWorker:
             refuse("the container would run in a cgroup the worker did not create")
         if host.get("AutoRemove"):
             refuse("the container would remove itself before its removal could be confirmed")
+        restart = host.get("RestartPolicy")
+        if not isinstance(restart, dict):
+            refuse("the restart policy record is malformed")
+        restart_name, restart_count = restart.get("Name"), restart.get("MaximumRetryCount", 0)
+        if (restart_name not in ("", "no")
+                or type(restart_count) is not int or restart_count != 0):
+            refuse("the container would restart instead of running once")
         if spec.get("WorkingDir") != _WORKDIR:
             refuse(f"the working directory is not {_WORKDIR}")
         if spec.get("User") != _USER:

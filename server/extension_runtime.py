@@ -32,6 +32,7 @@ class Runtime:
         self.resource_caps = resource_caps
         self._lock = threading.RLock()
         self._active = {}
+        self._retained = set()
         self._changing = set()
 
     def status(self, uid):
@@ -73,13 +74,36 @@ class Runtime:
         return self.status(uid)
 
     @staticmethod
-    def _cancel(active):
+    def _pending_removal(worker):
+        check = getattr(worker, "has_pending_removal", None)
+        return bool(check()) if callable(check) else False
+
+    def _drop_active(self, uid, worker):
+        bucket = self._active.get(uid)
+        if bucket is None:
+            return
+        bucket.pop(worker, None)
+        if not bucket:
+            self._active.pop(uid, None)
+
+    def _forget_settled(self, worker):
+        with self._lock:
+            if worker not in self._retained or self._pending_removal(worker):
+                return
+            self._retained.discard(worker)
+            for uid in list(self._active):
+                if worker in self._active[uid]:
+                    self._drop_active(uid, worker)
+
+    def _cancel(self, active):
         failures = []
         for worker in active:
             try:
                 worker.cancel()
             except Exception as exc:  # noqa: BLE001 - still attempt to cancel every worker
                 failures.append(exc)
+            else:
+                self._forget_settled(worker)
         if failures:
             raise Suspended("Worker cancellation unconfirmed") from failures[0]
 
@@ -124,8 +148,13 @@ class Runtime:
             result = worker.run(json.loads(data), meta, value)
         finally:
             with self._lock:
-                del self._active[uid][worker]
-                if not self._active[uid]:
-                    del self._active[uid]
+                if self._pending_removal(worker):
+                    # The run is over but the container is still recorded: keep
+                    # the worker registered so cancellation retries its removal
+                    # and status reports it as active until confirmed.
+                    self._retained.add(worker)
+                else:
+                    self._retained.discard(worker)
+                    self._drop_active(uid, worker)
                 self._check(uid, digest, lease)
         return result
