@@ -14,7 +14,8 @@ def seed(store, uid, manager):
     store.claim_greeting(uid)
     now = time.time()
     waiting = store.project_add(uid, "Pending the agent", "Check the import", now)
-    store.project_set(waiting["id"], {"status": "review", "review_reason": "cap"})
+    # A genuine completion claim still needs the manager after startup.
+    store.project_set(waiting["id"], {"status": "review", "review_reason": "done-claimed"})
     review = store.project_add(uid, "Import audit", "Import all records", now, manager_chat_id=manager)
     store.events_append(manager, "user_message", {"text": "An unrelated private request"})
     store.events_append(manager, "tool_call", {"name": "shell", "args": {"cmd": "import-check"}, "call_id": "check"})
