@@ -528,19 +528,20 @@ def test_live_api_and_ui() -> None:
         cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     try:
-        # Wait for /healthz
-        ready = False
-        for _ in range(60):
+        from scripts.release_smoke import STARTUP_POLL_S, STARTUP_WINDOW_S
+        started = time.monotonic()
+        while srv.poll() is None and time.monotonic() - started < STARTUP_WINDOW_S:
             try:
                 if requests.get(f"{base}/healthz", timeout=2).status_code == 200:
-                    ready = True
                     break
-            except Exception:
+            except requests.RequestException:
                 pass
-            time.sleep(0.25)
-        check("live server boots cleanly", ready)
-        if not ready:
+            time.sleep(STARTUP_POLL_S)
+        else:
+            check("live server boots cleanly", False,
+                  f"elapsed={time.monotonic() - started:.2f}s rc={srv.poll()}")
             return
+        check("live server boots cleanly", True, f"elapsed={time.monotonic() - started:.2f}s")
 
         # Unauthenticated requests rejected
         check("unauthenticated /api/updates/indicators -> 401",
@@ -972,6 +973,7 @@ def test_live_api_and_ui() -> None:
             srv.wait(timeout=10)
         except subprocess.TimeoutExpired:
             srv.kill()
+            srv.wait()
         gh_srv.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
 
