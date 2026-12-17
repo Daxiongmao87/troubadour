@@ -435,9 +435,11 @@ def j07_e06(ctx):
 @edge("J07-E07", vps=("d",))
 def j07_e07(ctx):
     pg = ctx.page(); go(ctx, pg, "projects")
-    pg.locator(".list-item:has-text('Run job') .btn:has-text('Stop')").click(); pg.wait_for_timeout(1500)
+    pg.locator(".list-item:has-text('Run job') .btn:has-text('Stop')").click()
     row = pg.locator(".list-item:has-text('Run job')")
-    return row.locator(".chip[data-status=cancelled]").count() == 1 and row.locator("text=Stop").count() == 0, "cancelled, Stop gone"
+    expect(row.locator(".chip[data-status=cancelled]")).to_have_count(1)
+    expect(row.locator("text=Stop")).to_have_count(0)
+    return True, "cancelled, Stop gone"
 
 
 @edge("J07-E08", vps=("m",))
