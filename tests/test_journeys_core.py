@@ -777,10 +777,23 @@ def j04_e05(ctx):
     pg.wait_for_selector(".sidebar")
     pg.click(".tab[data-tab='approvals']"); pg.wait_for_selector(".list-item")
     first = pg.locator(".list-item").first
-    pending_first = first.locator(".chip--pending").count() == 1
-    first.locator(".btn--primary").click(); pg.wait_for_timeout(700)
+    pending = [a for a in ctx.env.store.approvals_list(ctx.env.uid) if a["status"] == "pending"]
+    if not pending or not first.locator(".chip--pending").is_visible():
+        return False, "first row is not pending"
+    target = max(pending, key=lambda a: a["id"])
+    first.locator(".btn--primary").click()
+    first.locator(".chip--allow").wait_for(state="visible", timeout=10000)
+    ctx.shot(pg, "history")
+    saved = next(a for a in ctx.env.store.approvals_list(ctx.env.uid) if a["id"] == target["id"])
+    history = (saved["status"] == "resolved" and saved["decision"] == "allow_once"
+               and first.locator(".chip--allow").inner_text() == "allowed"
+               and first.locator(".approval__actions").count() == 0)
+    pg.locator(f'.thread[data-chat-id="{target["chat_id"]}"] .thread__title').click(timeout=10000)
+    card = pg.locator(f'.approval--resolved[data-approval-id="{target["id"]}"]')
+    card.locator(".chip--allow").wait_for(state="visible", timeout=10000)
     ctx.shot(pg)
-    return pending_first and first.locator(".chip--allow").count() == 1, f"pending listed first={pending_first}"
+    settled = card.locator(".chip--allow").inner_text() == "allowed" and not card.locator("button").count()
+    return history and settled, f"pending first, history={history}, chat resolved={settled}"
 
 
 @edge("J04-E06", vps=("d",))
