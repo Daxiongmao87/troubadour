@@ -116,13 +116,13 @@ def main() -> int:
     # --- a named suite can still be waived, and only that suite --------------
     listed = write_list({"failures": [dict(entry, suites=["test_issue_drafting.py"])]})
     code, out, _ = verdict(faulted("fast", "test_issue_drafting.py", "retried"),
-                           ["--known-failures", listed])
+                           ["--known-failures", str(listed)])
     check("a retry the known-failures file names by suite is accepted, and the "
           "release publishes", code == 0 and "1 accepted known failure" in out, out.strip()[-220:])
 
     listed = write_list({"failures": [dict(entry, suites=["chat_stop.py"])]})
     code, out, _ = verdict(faulted("fast", "test_issue_drafting.py", "retried"),
-                           ["--known-failures", listed])
+                           ["--known-failures", str(listed)])
     check("an entry naming a different suite does not excuse the one that retried",
           code == 1 and "test_issue_drafting.py passed only on a retry" in out,
           out.strip()[-220:])

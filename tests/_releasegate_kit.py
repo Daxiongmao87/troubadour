@@ -252,7 +252,6 @@ class FakeAPI:
     def withdraw(self, kind, run_id=CI_RUN, attempt=1):
         """Take back one run's published artifact: the job ran and published nothing."""
         self.withdrawn.add((run_id, kind, attempt))
-        self.seeded.add(run_id)
         (self.store / str(run_id) / evidence_name(kind, attempt)).unlink(missing_ok=True)
 
     def __call__(self, path, params):
@@ -282,7 +281,7 @@ class FakeAPI:
                     return [{"name": "Validate reports and check Bandit", "conclusion": "success"},
                             {"name": "No failure that main does not have", "conclusion": c["conclusion"]}]
                 return [{"name": STEPS.get(KINDS.get(c["name"]), "Every job passed"),
-                         "conclusion": c["conclusion"]]}
+                         "conclusion": c["conclusion"]}]
             # GitHub's jobs endpoint answers with the run's own jobs: one row per job
             # name, each at the run's commit. `self.checks` is the world's check-run list,
             # which also carries superseded rows of a re-run and rows another app
