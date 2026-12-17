@@ -69,10 +69,11 @@ def main():
                 # The server saves the grant before the UI updates the chip.
                 try:
                     proj.locator(".chip--always").wait_for(state="visible", timeout=10000)
+                    settled = True
                 except PlaywrightTimeoutError:
-                    pass  # Report the actual row state below and still check the grant.
+                    settled = False
                 check(f"{vp}: Allow always settles the row",
-                      proj.locator(".chip--always").count() == 1,
+                      settled and proj.locator(".chip--always").count() == 1,
                       proj.locator(".chip").all_text_contents())
                 if vp == "d":
                     check("the grant is stored",
