@@ -1,4 +1,5 @@
 """Simulated portal grants with a real GStreamer test pattern. No login bus required."""
+import json
 from pathlib import Path
 import sys
 from unittest.mock import Mock, patch
@@ -83,6 +84,38 @@ with patch.object(w, "unlocked", return_value=True), patch.object(w, "available"
         session.pointer_button.assert_not_called()
         session.close.assert_called_once()
         print("PASS", case)
+
+# KWin keeps a combined stream even if one logical output changes size.
+def kde_outputs(scale):
+    return Mock(stdout=json.dumps({"outputs": [
+        dict(name="Virtual-1", enabled=True, connected=True, rotation=1,
+             currentModeId="0", pos=dict(x=0, y=0),
+             size=dict(width=128, height=72), scale=scale)]}))
+
+
+with patch.dict(w.os.environ, XDG_CURRENT_DESKTOP="KDE"), \
+        patch.object(w, "unlocked", return_value=True), patch.object(w, "available", return_value=3), \
+        patch.object(w, "select") as select, patch.object(w, "snapshot", pattern), \
+        patch.object(w.shutil, "which", return_value="/usr/bin/kscreen-doctor") as doctor, \
+        patch.object(w.subprocess, "run") as query:
+    for changed in (kde_outputs(1.25), Mock(stdout="{}"), OSError("unavailable")):
+        session = select.return_value = grant()
+        query.side_effect = [kde_outputs(1), kde_outputs(1), changed]
+        view = request("screenshot", {})
+        reject(request, "input", dict(action="click", screen=view["screen"], x=8, y=9))
+        session.pointer_position.assert_not_called()
+        session.pointer_button.assert_not_called()
+        session.close.assert_called_once()
+    session = select.return_value = grant()
+    query.side_effect = [kde_outputs(1), kde_outputs(1.25)]
+    reject(request, "screenshot", {})
+    session.close.assert_called_once()
+    doctor.return_value = None
+    assert not backend.capabilities()["desktop_control"]
+    session = select.return_value = grant()
+    assert request("screenshot", {})["width"] == 160
+    session.close.assert_called_once()
+    print("PASS stale or unreadable KDE layout rejects input, missing tool allows view only")
 
 # Fractional scaling rounds pixel dimensions; allow integer rounding but reject
 # real nonuniform transforms.

@@ -164,9 +164,11 @@ def memory_save(ctx):
     text.fill(saved + "again\n")
     page.get_by_role("button", name="Save MEMORY", exact=True).click()
     expect(marker).to_have_text("")
-    kept = (_call(ctx, "memory/MEMORY")["text"] == saved + "again\n"
-            and _call(ctx, "memory/SOUL")["text"] == "Other file\n")
-    return kept and not page.errors, alert.inner_text()
+    memory_saved = _call(ctx, "memory/MEMORY")["text"] == saved + "again\n"
+    soul_unchanged = _call(ctx, "memory/SOUL")["text"] == "Other file\n"
+    detail = (f"memory_saved={memory_saved} soul_unchanged={soul_unchanged} "
+              f"page_errors={len(page.errors)}")
+    return memory_saved and soul_unchanged and not page.errors, detail
 
 
 def quiet_hours(ctx):

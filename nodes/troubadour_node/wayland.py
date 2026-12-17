@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -188,6 +190,29 @@ def stream_info(session):
     return stream, tuple(size)
 
 
+def kde_session():
+    return ("kde" in os.getenv("XDG_CURRENT_DESKTOP", "").lower().split(":")
+            or bool(os.getenv("KDE_FULL_SESSION")))
+
+
+def output_layout():
+    # KWin can keep the portal stream and size unchanged across a scale
+    # change. Compare the local logical outputs too, without sending them.
+    if not kde_session():
+        return None
+    try:
+        result = subprocess.run(["kscreen-doctor", "-j"], capture_output=True,
+                                timeout=LOGINCTL_TIMEOUT_S, check=True)
+        outputs = json.loads(result.stdout)["outputs"]
+        layout = sorted((o["name"], o["scale"], o["rotation"], o["currentModeId"],
+                         o["pos"]["x"], o["pos"]["y"], o["size"]["width"], o["size"]["height"])
+                        for o in outputs if o["enabled"] and o["connected"])
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+        raise HandlerError("Cannot verify KDE output layout. Request a new view.") from None
+    require(layout)
+    return layout
+
+
 def click(session, stream, size, params, check):
     require(params.get("action") == "click" and session.get_devices() & Xdp.DeviceType.POINTER)
     x, y = params.get("x"), params.get("y")
@@ -229,6 +254,9 @@ class AttendedWayland:
             pointer = bool(available("RemoteDesktop", "AvailableDeviceTypes") & int(Xdp.DeviceType.POINTER))
         except Exception:
             pointer = False
+        if pointer and kde_session() and not shutil.which("kscreen-doctor"):
+            return dict(desktop=True, desktop_control=False, displays=["portal"],
+                        desktop_note="Install kscreen-doctor for KDE pointer control.")
         return dict(desktop=True, desktop_control=pointer, displays=["portal"],
                     desktop_note="Choose one monitor locally. Portal consent required. Click only."
                     if pointer else "Only screen sharing is available from this portal.")
@@ -274,8 +302,10 @@ class AttendedWayland:
             live()
             require(unlocked())
             stream, size = stream_info(session)
+            layout = output_layout() if control else None
             if method == "desktop.input":
-                require((stream, size) == previous[2])
+                require((stream, size, layout) == previous[2])
+                require(unlocked())
                 click(session, stream, size, params, live)
             data, width, height = snapshot(session, stream, live)
             live()
@@ -287,7 +317,10 @@ class AttendedWayland:
             screen = dict(display="portal", generation=self.generation, origin=[0, 0],
                           scale=width / size[0], frame_id=uuid.uuid4().hex)
             if control and session.get_devices() & Xdp.DeviceType.POINTER:
-                self.last = (ws, screen, (stream, size))
+                require(layout == output_layout())
+                require(unlocked())
+                live()
+                self.last = (ws, screen, (stream, size, layout))
             else:
                 self.close()
             return dict(mime="image/png", size=len(data), width=width, height=height,
