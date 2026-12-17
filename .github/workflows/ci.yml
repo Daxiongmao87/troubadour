@@ -32,6 +32,9 @@ jobs:
         run: python -m compileall -q server agentcore sandboxctl scripts tests docs/spikes/html
       - name: JavaScript syntax
         run: for f in web/*.js; do node --check "$f"; done
+      # On every run, not only when the file changes: an entry expires by itself (#505).
+      - name: Accepted release failures are well formed and not expired
+        run: python scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json
 
   # Documentation matches the code (CONTRIBUTING.md, definition of done): links,
   # named paths, the docs skill's files, .env.example against the settings the
@@ -246,6 +249,46 @@ jobs:
           test "${{ needs.tests-browser.result }}" = success
           test "${{ needs.desktop.result }}" = success
 
+  # Flaky suites that passed only after a retry get one expiring quarantine
+  # issue (app #528; parent #507). This job is READ-ONLY dry-run pending
+  # owner activation of issue writes: it prints the plan and fails on an expired open
+  # quarantine, but never passes the apply flag and has no issues:write permission.
+  # Runs on main pushes only so PR merge commits are not reported as main
+  # quarantine state.
+  quarantine:
+    name: Quarantine flaky suites
+    needs: [tests-fast, tests-browser]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the suite evidence from both test jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/quarantine/fast" "$RUNNER_TEMP/quarantine/browser"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "evidence-fast-${GITHUB_SHA}-${GITHUB_RUN_ATTEMPT}" \
+            --dir "$RUNNER_TEMP/quarantine/fast"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "evidence-browser-${GITHUB_SHA}-${GITHUB_RUN_ATTEMPT}" \
+            --dir "$RUNNER_TEMP/quarantine/browser"
+      - name: Plan expiring quarantine issues (dry run, read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/quarantine_issues.py \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --evidence "fast=$RUNNER_TEMP/quarantine/fast/evidence.json" \
+            --evidence "browser=$RUNNER_TEMP/quarantine/browser/evidence.json"
+
   # The merge gate while main is red (issue #83): fails on any failure main does
   # not already have. .github/ci-baseline.json is read from the pull request's
   # base, never from the pull request, so a pull request cannot widen it. Once
@@ -281,7 +324,7 @@ jobs:
         run: |
           pip install bandit==1.9.4
           bandit -q -r server agentcore sandboxctl scripts -ll -f json -o "$RUNNER_TEMP/bandit.json" || true
-      - name: No failure that main does not have
+      - name: Validate reports and check Bandit
         env:
           FAST: ${{ needs.tests-fast.outputs.results }}
           BROWSER: ${{ needs.tests-browser.outputs.results }}
@@ -293,6 +336,10 @@ jobs:
           fi
           [ -z "$FAST" ] || printf '%s' "$FAST" > "$RUNNER_TEMP/fast.json"
           [ -z "$BROWSER" ] || printf '%s' "$BROWSER" > "$RUNNER_TEMP/browser.json"
-          python scripts/ci_gate.py "$baseline" --sha "$GITHUB_SHA" \
-            --fast "$RUNNER_TEMP/fast.json" --browser "$RUNNER_TEMP/browser.json" \
-            --bandit "$RUNNER_TEMP/bandit.json"
+          python scripts/ci_gate.py "$baseline" --bandit "$RUNNER_TEMP/bandit.json"
+          python scripts/ci_gate.py --observed --sha "$GITHUB_SHA" \
+            --fast "$RUNNER_TEMP/fast.json" --browser "$RUNNER_TEMP/browser.json" > /dev/null
+      - name: No failure that main does not have
+        run: |
+          python scripts/ci_gate.py base/.github/ci-baseline.json --sha "$GITHUB_SHA" \
+            --fast "$RUNNER_TEMP/fast.json" --browser "$RUNNER_TEMP/browser.json"

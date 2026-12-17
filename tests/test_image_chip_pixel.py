@@ -62,9 +62,9 @@ EXP_NOTE = "sent 2 turns ago · image not in this request"
 EXP_DIM = "0.45"
 EXP_FULL = "1"
 RESULTS: list[tuple[str, bool, str]] = []
-PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00"
-       b"\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc"
-       b"\x00\x01\x00\x01\x05\x18\x0b\x80\x00\x00\x00\x00IEND\xaeB`\x82")
+from _png import PNG_1X1  # noqa: E402
+
+PNG = PNG_1X1
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:

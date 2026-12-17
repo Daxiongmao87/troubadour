@@ -52,7 +52,7 @@ from contextlib import redirect_stdout
 from _releasegate_kit import (  # noqa: F401
     QUIET, REPO, RESULTS, ROOT, SHA, TMP, SUMMARY_IDS, check, cli, fail_job,
     gate_command, green_api, private_summary, serve, verdict, write_list,
-    RudeHandler,
+    RudeHandler, SOON,
 )
 import release_ci_gate as gate_mod  # noqa: E402
 import release_gate_api as api_mod  # noqa: E402
@@ -129,7 +129,7 @@ def main() -> int:
     # A waivable job on purpose (review round 13): the Security jobs that mean a
     # leaked secret or a vulnerable dependency are non-waivable, so the entry
     # whose link is scoped - and lifted - here names a CI job.
-    entry = {"check": "tests (no browser)", "workflow": "CI", "reason": "flake"}
+    entry = {"check": "tests (no browser)", "workflow": "CI", "reason": "flake", "suites": ["test_issue_drafting.py"], "expires": SOON}
     same = {**entry, "issue": f"https://github.com/{REPO}/issues/77"}
     foreign = {**entry, "issue": "https://github.com/someone/else/issues/77"}
     _, problems = list_mod.validate_allowances({"failures": [same]}, "x.json", repo=REPO)

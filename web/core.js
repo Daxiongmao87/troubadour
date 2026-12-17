@@ -131,15 +131,18 @@ async function api(path, opts = {}) {
   /* sw.js marks an answer it served from the device's copy because the
      network failed or was too slow: say so, and clear it once fresh data
      arrives (only this notice; a reconnect notice is the socket's). */
-  if (res.headers.get('X-TB-Offline') && !opts.meta) {
+  if (res.headers.get('X-TB-Offline')) {
     /* A meta caller is a background self-heal (the identity poll), and it has
        no business declaring the whole app's connectivity: it runs every tick
        on every visible tab, so letting it raise SAVED_NOTE would paint a
        notice the user never caused and cannot act on. It still reads the flag
        off its own response. Clearing on a FRESH answer is deliberately left
-       open to every caller -- recovery is a signal worth showing. */
-    state.savedCopy = true;
-    setConn(SAVED_NOTE);
+       open to every caller -- recovery is a signal worth showing. A saved
+       copy is not recovery, so a meta caller leaves the notice alone. */
+    if (!opts.meta) {
+      state.savedCopy = true;
+      setConn(SAVED_NOTE);
+    }
   } else if (state.savedCopy) {
     state.savedCopy = false;
     if (connEl && connEl.textContent === SAVED_NOTE) setConn('');
@@ -180,12 +183,16 @@ function mountModal(ov, card, title, focusEl) {
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-modal', 'true');
   card.setAttribute('aria-label', title);
+  // Callers dismiss overlays with remove(), including after async saves.
+  // Restore focus on removal, before the next key can land on the page.
+  const closed = new MutationObserver(() => {
+    if (ov.isConnected) return;
+    closed.disconnect();
+    document.removeEventListener('keydown', keys, true);
+    if (document.activeElement === document.body && opener?.isConnected) opener.focus();
+  });
   const keys = (e) => {
-    if (!ov.isConnected) {
-      document.removeEventListener('keydown', keys, true);
-      if (opener && opener.isConnected && opener.focus) opener.focus();
-      return;
-    }
+    if (!ov.isConnected || !ov.contains(e.target)) return;
     if (e.key === 'Escape') { e.stopPropagation(); ov.remove(); return; }
     if (e.key !== 'Tab') return;
     const f = [...card.querySelectorAll(
@@ -199,6 +206,7 @@ function mountModal(ov, card, title, focusEl) {
   };
   document.addEventListener('keydown', keys, true);
   document.body.appendChild(ov);
+  closed.observe(document.body, { childList: true });
   if (focusEl && focusEl.focus) focusEl.focus();
 }
 
@@ -208,6 +216,7 @@ function promptModal(title, value, onok) {
   const card = el('div', 'modal__card');
   card.appendChild(el('h3', null, title));
   const i = el('input'); i.value = value || '';
+  i.setAttribute('aria-label', title);
   card.appendChild(i);
   const row = el('div', 'modal__row');
   const no = el('button', 'btn btn--ghost btn--sm', 'Cancel');
@@ -242,6 +251,7 @@ function confirmModal(title, okLabel, onok, cancelLabel = 'Keep editing') {
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
   mountModal(ov, card, title, no);
 }
+let modalFieldId = 0;
 function modalForm(title, fields, onSave) {
   const ov = el('div', 'overlay');
   const card = el('div', 'modal__card');
@@ -272,7 +282,9 @@ function modalForm(title, fields, onSave) {
     }
     if (f.placeholder) inp.placeholder = f.placeholder;
     else inp.placeholder = f.label;
-    if (f.id) inp.id = f.id;
+    inp.id = f.id || 'modal-field-' + ++modalFieldId;
+    lab.htmlFor = inp.id;
+    if (f.type === 'checkbox') wrap.classList.add('field--check');
     wrap.append(lab, inp);
     card.appendChild(wrap);
     inputs[f.key] = inp;
@@ -364,6 +376,7 @@ function renderAuth(notice = '') {
   const inviteToken = state.inviteToken || '';
   let mode = inviteToken ? 'register' : 'login';
   let regInfo = null;
+  let updatePolicy;
 
   const draw = () => {
     app.textContent = '';
@@ -388,7 +401,10 @@ function renderAuth(notice = '') {
       msg.hidden = !text;
     };
     if (notice) say(notice, 'info');
-    if (mode === 'register' && regInfo) {
+    // Registration policy can arrive after autofill or typing. Keep this form
+    // and its focus, and never replace a validation error with an invite notice.
+    updatePolicy = () => {
+      if (mode !== 'register' || !regInfo || !msg.hidden || btn.disabled) return;
       if (regInfo.mode === 'closed') {
         say('Account creation is closed on this server. Ask the owner to create an account for you.', 'info');
       } else if (inviteToken && regInfo.invite_valid) {
@@ -401,7 +417,7 @@ function renderAuth(notice = '') {
           + (regInfo.mode === 'invite-owner' ? 'the server owner' : 'a member')
           + ' to send you one.', 'info');
       }
-    }
+    };
     /* gh #5: a real <form> gives Enter-to-submit and required-field
        validation; the toggle is a keyboard-reachable button; copy carries
        no raw status codes (api() strips them). Every field has a real
@@ -426,18 +442,25 @@ function renderAuth(notice = '') {
     email.placeholder = 'you@example.com';
     if (mode === 'register') {
       pass.minLength = 6;
-      g2.appendChild(el('div', 'field__hint', 'At least 6 characters'));
+      const hint = el('div', 'field__hint', 'At least 6 characters');
+      hint.id = 'auth-pass-hint';
+      pass.setAttribute('aria-describedby', hint.id);
+      g2.appendChild(hint);
     }
     const btn = el('button', 'btn btn--primary', mode === 'login' ? 'Sign in' : 'Create account');
     btn.type = 'submit';
+    const action = btn.textContent;
+    updatePolicy();
     form.onsubmit = async (e) => {
       e.preventDefault();
+      if (btn.disabled) return;
       if (!email.value.trim() || !pass.value) {
         say('Enter your email and password.');
         (email.value.trim() ? pass : email).focus();
         return;
       }
-      btn.disabled = true;
+      btn.disabled = link.disabled = true;
+      btn.textContent = mode === 'login' ? 'Signing in…' : 'Creating account…';
       say('');
       try {
         const body = { email: email.value, password: pass.value };
@@ -459,7 +482,8 @@ function renderAuth(notice = '') {
         say(String(e2.message || e2));
         pass.select();
       }
-      btn.disabled = false;
+      btn.textContent = action;
+      btn.disabled = link.disabled = false;
     };
     form.appendChild(btn);
     card.appendChild(form);
@@ -474,14 +498,16 @@ function renderAuth(notice = '') {
     wrap.appendChild(card);
     app.appendChild(wrap);
     email.focus();
+    cardRoot = wrap;
   };
+  let cardRoot;
   draw();
-  const cardRoot = app.querySelector('.auth');
   const q = inviteToken ? `?invite=${encodeURIComponent(inviteToken)}` : '';
   api(`/api/auth/registration${q}`).then((info) => {
+    if (state.user || !app.contains(cardRoot)) return;
+    if (info.setup) return renderOwnerSetup('claim');
     regInfo = info;
-    if (info.setup && !state.user && app.contains(cardRoot)) return renderOwnerSetup('claim');
-    if (!state.user && (mode === 'register' || inviteToken)) draw();
+    updatePolicy();
   }).catch(() => {});
 }
 

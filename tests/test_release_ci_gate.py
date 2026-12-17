@@ -46,7 +46,7 @@ from _releasegate_kit import (  # noqa: F401
     RedirectHandler, RUNNER_BEFORE, RUNNER_OWNED, SHA, SUMMARY_IDS, TMP,
     ThreadingHTTPServer, check, check_expectations_pinned, cli, private_summary,
     fail_job, gate_command, green_api, job, serve, suite_jobs, verdict, wf_run,
-    write_list,
+    write_list, SOON,
 )
 import release_ci_gate as gate_mod  # noqa: E402
 
@@ -224,7 +224,7 @@ def main() -> int:
     failing.runs[0]["conclusion"] = "failure"
     fail_job(failing, 110, "tests (no browser)")
     entry = {"check": "tests (no browser)", "workflow": "CI",
-             "reason": "quarantined while the flake is fixed", "issue": "#77"}
+             "reason": "quarantined while the flake is fixed", "issue": "#77", "suites": ["test_issue_drafting.py"], "expires": SOON}
     out = io.StringIO()
     with redirect_stdout(out):
         blocked = gate_mod.run_gate(failing, REPO, SHA, ["CI", "Security"], [entry], 0, 0, say=QUIET, workflow_dir=None)
@@ -261,11 +261,11 @@ def main() -> int:
     both.checks.append(job("tests (browser)", 120, conclusion="failure"))
     both.checks.append(job("tests (no browser)", 120, conclusion="failure"))
     fail_job(both, 110, "tests (browser)")
-    pair = [{**entry, "check": c, "workflow": w}
+    pair = [{**entry, "check": c, "workflow": w, "suites": ["test_owner_setup_ui.py" if c == "tests (browser)" else "test_issue_drafting.py"]}
             for c in ("tests (browser)", "tests (no browser)") for w in ("CI", "Security")]
     blocked = gate_mod.run_gate(both, REPO, SHA, ["CI", "Security"], pair, 0, 0, say=QUIET, workflow_dir=None)
-    check("the same job name in two workflows is two decisions, both recorded and both used",
-          not blocked.blocked and len(blocked.accepted) == 4 and not blocked.stale,
+    check("Security refuses even a same-named job with an explicit entry",
+          blocked.blocked and len(blocked.accepted) == 2 and blocked.stale,
           (blocked.accepted, blocked.stale))
 
     # An allowance scoped to Security must not count as used because CI accepted a
@@ -543,12 +543,12 @@ def main() -> int:
           out.strip()[-200:])
     code, out, _ = verdict(green_api(), ["--repo", "troubadour"])
     check("a repo without an owner is refused as bad input", code == 2, out.strip())
-
     # The known-failures file's own rules.
     def lint_problems(body) -> list[str]:
         return gate_mod.validate_allowances(body, "list.json")[1]
 
-    ok_entry = {"check": "tests (browser)", "workflow": "CI", "reason": "flake", "issue": "#77"}
+    ok_entry = {"check": "tests (browser)", "workflow": "CI", "reason": "flake", "issue": "#77",
+                "suites": ["test_owner_setup_ui.py"], "expires": SOON}
     check("a complete entry is accepted", lint_problems({"failures": [ok_entry]}) == [],
           lint_problems({"failures": [ok_entry]}))
     check("a wildcard is refused", lint_problems({"failures": [{**ok_entry, "check": "*"}]}),
@@ -568,8 +568,8 @@ def main() -> int:
     check("an entry whose workflow is blank is refused",
           lint_problems({"failures": [{**ok_entry, "workflow": "   "}]}))
     check("a wildcard workflow is refused", lint_problems({"failures": [{**ok_entry, "workflow": "C*"}]}))
-    check("the same job in two workflows is two decisions, not a duplicate",
-          lint_problems({"failures": [ok_entry, {**ok_entry, "workflow": "Security"}]}) == [],
+    check("a Security entry for a CI job is refused",
+          lint_problems({"failures": [ok_entry, {**ok_entry, "workflow": "Security"}]}) != [],
           lint_problems({"failures": [ok_entry, {**ok_entry, "workflow": "Security"}]}))
     check("and the same job in the same workflow twice is",
           lint_problems({"failures": [ok_entry, dict(ok_entry)]}))
@@ -757,7 +757,7 @@ def main() -> int:
     messy = {"check": "tests (no browser)", "workflow": "CI",
              "reason": "flake\nsee **the tracker** for #77\n::error::pwned\n"
                        "- not a new bullet",
-             "issue": "#77"}
+             "issue": "#77", "suites": ["test_issue_drafting.py"], "expires": SOON}
     check("a reason that holds newlines is collapsed to one line",
           "\n" not in gate_mod.describe(messy, "CI", "tests (no browser)"),
           gate_mod.describe(messy, "CI", "tests (no browser)"))

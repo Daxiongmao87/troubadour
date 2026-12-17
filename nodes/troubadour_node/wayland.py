@@ -139,9 +139,47 @@ def select(context, control, check):
         raise
 
 
+def _streams_caller_owns():
+    """GI transfer ownership for Xdp.Session.get_streams, or None.
+
+    GI_TRANSFER_EVERYTHING (2) means the wrapper believes it owns the
+    returned GVariant; anything else means it does not unref it.
+    """
+    try:
+        import gi
+
+        gi.require_version("Xdp", "1.0")
+        from gi.repository import Xdp  # noqa: F401 - load the typelib
+        info = (gi._gi.Repository.get_default().find_by_name("Xdp", "Session")
+                .find_method("get_streams"))
+        return info.get_caller_owns()
+    except Exception:
+        return None
+
+
+_STREAMS_CALLER_OWNS = _streams_caller_owns()
+
+
+def _streams_variant(session):
+    raw = session.get_streams()
+    # libportal's xdp_session_get_streams returns its stored GVariant without
+    # a ref, while the GI typelib marks the return transfer-full. PyGObject's
+    # GLib.Variant then unrefs that borrowed pointer on collection, corrupting
+    # GLib type info; the third query aborts the process. Suppress only this
+    # wrapper's unref, and only while the typelib claims caller ownership, so
+    # sessions and wrappers are still collected normally with no leaked refs.
+    if (_STREAMS_CALLER_OWNS == 2 and isinstance(raw, GLib.Variant)
+            and hasattr(raw, "unref")):
+        try:
+            raw.unref = lambda: None
+        except (AttributeError, TypeError):
+            pass
+    return raw
+
+
 def stream_info(session):
     require(session.get_session_state() == Xdp.SessionState.ACTIVE)
-    streams = session.get_streams().unpack()
+    streams = _streams_variant(session).unpack()
     require(len(streams) == 1)
     stream, props = streams[0]
     require(props.get("source_type", 1) == 1)

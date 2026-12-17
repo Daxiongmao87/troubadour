@@ -11,7 +11,7 @@
    "id": "J03-V01",
    "name": "empty",
    "desc": "Chat with no messages",
-   "invariant": "helpful empty state, composer focused"
+   "invariant": "Helpful empty state with a named composer. A failed history read offers retry without clearing a draft."
   },
   {
    "id": "J03-V02",
@@ -96,7 +96,7 @@
    "from": "J03-V01",
    "to": "J03-V02",
    "trigger": "type a message and press Enter",
-   "expected_before_capture": "user bubble appears at once (optimistic), composer clears",
+   "expected_before_capture": "Enter during input composition keeps the draft. A normal send replaces empty guidance with the user bubble and clears the composer.",
    "oracle": [
     "structural",
     "pixel"

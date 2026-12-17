@@ -341,13 +341,16 @@ function startShellPollers() {
 (async function boot() {
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   registerOffline();
-  const linked = parseDeepLink(location.hash);
+  const address = parseDeepLink(location.hash);
   try {
     state.user = await api('/api/me');
     if (state.user.setup_step) return renderOwnerSetup(state.user.setup_step);
     const saved = localStorage.getItem('tb-view');
     if (saved && (TABS.includes(saved) || saved === 'settings')) state.view = saved;
-    /* a notification (or any #projects/<id> / #chat/<id> link) names where to open */
+    /* A notification (or any #projects/<id> / #chat/<id> link) names where to open.
+       One tapped while this page was starting waits in pendingLink and is newer. */
+    const linked = state.pendingLink || address;
+    state.pendingLink = null;
     if (linked) {
       state.view = linked.view;
       if (linked.chatId) state.pendingChatId = linked.chatId;

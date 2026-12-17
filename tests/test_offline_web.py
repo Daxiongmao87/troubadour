@@ -30,6 +30,8 @@ emulated as offline, so set_offline would test nothing here.)
    (troubadour://connect?server=<this origin>), and the build command, which
    takes no address.
 7. sign-out - leaves no outbox and no tb-data cache on the device.
+8. upgrade - with older cached HTML the rest of Settings stays usable if
+   the scheduling script is unavailable. Reopening retries the load.
 
 Script-style: PASS/FAIL per check, non-zero exit on any FAIL.
 """
@@ -277,6 +279,52 @@ try:
               p.locator(".auth__card a[href='troubadour://setup']").count() == 1)
         c.close()
         print("shots in", env.tmp)
+        # 8. An older shell predates the split of settings-scheduled.js.
+        c = browser.new_context(viewport={"width": 375, "height": 800})
+        c.add_cookies([{"name": "tb_session", "value": env.new_cookie(), "url": env.base}])
+        p = c.new_page()
+        p.goto(env.base)
+        p.wait_for_selector(".composer__ta")
+        p.evaluate("navigator.serviceWorker.ready")
+        p.reload()
+        p.wait_for_selector(".composer__ta")
+        p.evaluate("""async () => {
+          const cache = await caches.open('tb-static-v1');
+          const response = await cache.match('/');
+          const html = await response.text();
+          const old = html.replace('<script src="settings-scheduled.js"></script>', '');
+          if (old === html) throw Error('scheduled script missing from current HTML');
+          await cache.put('/', new Response(old, {headers: response.headers}));
+          await cache.delete('/settings-scheduled.js');
+        }""")
+
+        def unavailable(route):
+            if route.request.service_worker:
+                route.abort("connectionfailed")
+            else:
+                route.continue_()
+
+        c.route(env.base + "/", unavailable)
+        c.route(env.base + "/settings-scheduled.js", unavailable)
+        p.reload()
+        p.wait_for_selector(".composer__ta")
+        p.evaluate("nav('settings')")
+        p.wait_for_function("""() => document.querySelector('.settings-cards') ||
+                             document.body.innerText.includes('load this page')""")
+        check("older shell still shows Settings with a scheduling warning",
+              p.locator(".settings-android").is_visible()
+              and "Scheduled tasks unavailable" in p.locator("body").inner_text()
+              and not p.locator("#cron-add").count())
+        c.unroute(env.base + "/settings-scheduled.js", unavailable)
+        p.evaluate("nav('chat')")
+        p.wait_for_selector(".composer__ta")
+        p.evaluate("nav('settings')")
+        p.wait_for_function("""() => document.querySelector('#cron-add') ||
+                             document.body.innerText.includes('load this page')""")
+        check("reopening Settings recovers scheduling without reloading the shell",
+              p.locator("#cron-add").count() == 1
+              and "Scheduled tasks unavailable" not in p.locator("body").inner_text())
+        c.close()
         browser.close()
 finally:
     env.stop()

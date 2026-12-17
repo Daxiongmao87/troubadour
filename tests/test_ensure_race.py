@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -65,6 +66,7 @@ class FakeDocker:
 
     def __init__(self):
         self.state: dict[str, str] = {}
+        self.started = "2026-01-01T00:00:00.123456789Z"
         self.runs: list[str] = []
         self.run_entered = threading.Event()
         self.release = threading.Event()
@@ -81,6 +83,8 @@ class FakeDocker:
         if verb == "inspect":
             if self.state.get(name, "missing") != "running":
                 return completed(argv, 1, "", "Error: No such object")
+            if "{{.State.StartedAt}}" in argv:
+                return completed(argv, 0, self.started + "\n", "")
             return completed(argv, 0, "running\n", "")
         if verb == "run":
             with self._lock:
@@ -199,6 +203,25 @@ def main() -> None:
     check("s4 gh#20: ensure returns live info with the mapped port",
           i4a.status == "running" and "41000" in i4b.vnc_url,
           repr(i4b))
+
+    # ---- Scenario 5: a host reboot starts the container, not ensure(). Its
+    # desktop comes up seconds later, so a fresh start waits and an old one does not.
+    probes: list[str] = []
+
+    def second_time(port):
+        probes.append(port)
+        return len(probes) > 1
+
+    manager.SandboxManager._novnc_ready = staticmethod(second_time)
+    mgr4.ensure(54)
+    check("s5: a container that has been up for long is not probed", not probes)
+    fake4.started = time.strftime("%Y-%m-%dT%H:%M:%S.123456789Z", time.gmtime())
+    i5 = mgr4.ensure(54)
+    check("s5: a container Docker just restarted is ready before its address is given",
+          len(probes) == 2 and "41000" in i5.vnc_url, repr(probes))
+    fake4.started = ""
+    mgr4.ensure(54)
+    check("s5: an unreadable start time does not hold the sandbox up", len(probes) == 2)
 
     fails = [n for n, ok in RESULTS if not ok]
     print(f"TOTAL {len(RESULTS)} FAIL {len(fails)}")

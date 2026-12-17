@@ -14,7 +14,6 @@
 """
 from __future__ import annotations
 
-import base64
 import json
 import sys
 import tempfile
@@ -27,10 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tests.journey_kit import Env  # noqa: E402
-
-PNG_1X1 = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
-)
+from tests._png import PNG_1X1  # noqa: E402
 RESULTS: list[tuple[str, bool, str]] = []
 
 

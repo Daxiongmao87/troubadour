@@ -33,9 +33,9 @@ NOVNC_PORT = int(os.environ.get("TB_NOVNC_PORT", "8940"))
 PASSWORD = "upload-pass-1"
 RESULTS: list[tuple[str, bool, str]] = []
 LLM_DELAY = [0.0]  # mutable knob: set >0 to hold a turn busy
-PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00"
-       b"\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc"
-       b"\x00\x01\x00\x01\x05\x18\x0b\x80\x00\x00\x00\x00IEND\xaeB`\x82")
+from _png import PNG_1X1  # noqa: E402
+
+PNG = PNG_1X1
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:

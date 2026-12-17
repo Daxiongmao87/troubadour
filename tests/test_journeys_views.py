@@ -1,18 +1,14 @@
-"""Journeys J05-J12: Feed, ideas and goals, projects, sandbox, settings,
-shell navigation, hostile environments, data extremes.
+"""J05-J12 browser journeys, including scheduling, navigation and data extremes.
 
-Same contract as test_journeys_core.py: one ``@edge`` per transition in
-docs/journeys/*.json, the expectation written there first, measured in
-real Chromium at 1280x800 (d) and 375x812 (m), a screenshot under
-shots/journeys/, NOTRUN with a reason for what is pinned elsewhere.
-
-Script-style: PASS/FAIL per edge, TOTAL n FAIL m, non-zero on any FAIL.
+Each @edge checks a documented transition at 1280x800 (d) or 375x812 (m).
+Screenshots go under shots/journeys/. NOTRUN records checks outside this suite.
 """
 from __future__ import annotations
 
 import json
 import time
 
+import _journey_crons as crons
 from journey_kit import Env, edge, not_run, run
 
 TAB_VIEWS = ["chat", "feed", "ideas", "goals", "library", "approvals", "projects"]
@@ -74,6 +70,8 @@ def seed_extremes(store, uid, anchor):
 
 
 def env_factory(group):
+    if group == "cron":
+        return Env(seed=lambda s, u, c: s.claim_greeting(u), steps=[{"role": "assistant", "content": "Done."}] * 4)
     if group == "empty":
         return Env(seed=None)
     if group == "extremes":
@@ -140,11 +138,13 @@ def j05_e03(ctx):
 @edge("J05-E04", vps=("d",))
 def j05_e04(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
-    h = pg.locator(".feed-react").first
-    h.click(); pg.wait_for_timeout(500)
-    now = h.text_content()
+    from playwright.sync_api import expect
+    heart = pg.locator(".feed-react").first
+    heart.click()
+    expect(heart).to_have_text("♥")
     pg.reload(); go(ctx, pg, "feed")
-    return now == "♥" and pg.locator(".feed-react").first.text_content() == "♥", f"{now!r}"
+    expect(heart).to_have_text("♥")
+    return True, "heart filled and persisted after reload"
 
 
 @edge("J05-E05", vps=("d",))
@@ -257,11 +257,47 @@ def j05_e12(ctx):
 @edge("J06-E01")
 def j06_e01(ctx):
     pg = ctx.page(); go(ctx, pg, "ideas")
-    n0 = pg.locator(".idea-grid .card").count()
-    pg.fill(".create-row input >> nth=0", "fresh idea")
-    pg.press(".create-row input >> nth=0", "Enter"); pg.wait_for_timeout(1200)
-    n1 = pg.locator(".idea-grid .card").count()
-    return n1 == n0 + 1 and pg.input_value(".create-row input >> nth=0") == "", f"{n0} -> {n1}"
+    title = pg.get_by_placeholder("New idea…")
+    details = pg.get_by_placeholder("details (optional)")
+    title.wait_for()
+    cards = pg.locator(".idea-grid .card")
+    n0 = cards.count()
+    # Release a real list response after a newer render has mounted.
+    pg.evaluate("""() => {
+      const get = api, render = drawIdeas;
+      api = async (...args) => {
+        if (args[0] !== '/api/ideas') return get(...args);
+        api = get;
+        const data = await get(...args);
+        await new Promise(resolve => window.releaseList = resolve);
+        return data;
+      };
+      drawIdeas = root => { drawIdeas = render; return window.oldList = render(root); };
+      draw();
+    }""")
+    pg.wait_for_function("() => !!window.releaseList")
+    pg.evaluate("draw()")
+    title.first.wait_for()
+    pg.evaluate("() => { window.releaseList(); return window.oldList; }")
+    if title.count() != 1 or cards.count() != n0:
+        return False, "stale response duplicated the Ideas view"
+
+    title.fill("fresh idea")
+    details.fill("keep these details")
+    pg.route("**/api/ideas", lambda r: r.fulfill(status=503, json={"detail": "unavailable"})
+             if r.request.method == "POST" else r.continue_())
+    pg.click(".create-row .btn--primary")
+    pg.wait_for_selector(".toast--error[role=alert]")
+    pg.unroute("**/api/ideas")
+    if title.input_value() != "fresh idea" or details.input_value() != "keep these details":
+        return False, "failed Add discarded the draft"
+
+    title.press("Enter")
+    pg.wait_for_function("n => document.querySelectorAll('.idea-grid .card').length > n", arg=n0)
+    focused = title.evaluate("e => document.activeElement === e")
+    saved = cards.filter(has_text="fresh idea").filter(has_text="keep these details").count()
+    ok = cards.count() == n0 + 1 and focused and not title.input_value() and not details.input_value()
+    return ok and saved >= 1, f"{n0} -> {cards.count()}, focused={focused}"
 
 
 @edge("J06-E02")
@@ -346,6 +382,24 @@ not_run({"J06-E09": "rename/detail edits pinned by tests/test_manage_wiring_pixe
 
 
 # --------------------------------------------------------------------- J07
+@edge("J07-E01")
+@g("cron")
+def j07_e01(ctx):
+    return crons.bad_schedule(ctx)
+
+
+@edge("J07-E02")
+@g("cron")
+def j07_e02(ctx):
+    return crons.run_now(ctx)
+
+
+@edge("J07-E03")
+@g("cron")
+def j07_e03(ctx):
+    return crons.pause_resume(ctx)
+
+
 @edge("J07-E04", vps=("d", "m"))
 @g("empty")
 def j07_e04(ctx):
@@ -382,15 +436,23 @@ def j07_e07(ctx):
 @edge("J07-E08", vps=("m",))
 def j07_e08(ctx):
     pg = ctx.page(); go(ctx, pg, "projects")
-    h = pg.evaluate("Math.min(...[...document.querySelectorAll('.list-item .btn')].map(b => b.getBoundingClientRect().height))")
-    return h >= 36 and overflow(pg) <= 0, f"smallest button {h:.0f}px, overflow {overflow(pg)}"
+    cards = pg.locator(".project-card")
+    stops = cards.get_by_role("button", name="Stop", exact=True)
+    stops.first.wait_for()
+    boxes = stops.evaluate_all("""els => els.map(b => {
+      const {left, right, width, height} = b.getBoundingClientRect();
+      return [left, right, width, height];
+    })""")
+    stacked = cards.evaluate_all("""els => els.length > 1 && els.every((el, i) =>
+      !i || els[i-1].getBoundingClientRect().bottom <= el.getBoundingClientRect().top)""")
+    ctx.shot(pg)
+    ok = bool(boxes) and all(left >= 0 and right <= 375 and min(w, h) >= 44
+                             for left, right, w, h in boxes)
+    return ok and stacked and overflow(pg) <= 0, f"Stop {boxes}, stacked {stacked}, overflow {overflow(pg)}"
 
 
-not_run({"J07-E01": "cron form validation: tests/test_manage_wiring_pixel.py + test_cron_audit.py",
-         "J07-E02": "run-now/history: tests/test_cron_audit.py",
-         "J07-E14": "event task controls and status: tests/test_trigger_settings.py",
-         "J07-E13": "approval, CLI and notification verdicts: tests/test_trigger_cli.py",
-         "J07-E03": "pause/resume: tests/test_cron_audit.py"})
+not_run({"J07-E14": "event task controls and status: tests/test_trigger_settings.py",
+         "J07-E13": "approval, CLI and notification verdicts: tests/test_trigger_cli.py"})
 
 
 # --------------------------------------------------------------------- J08

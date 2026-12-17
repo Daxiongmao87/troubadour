@@ -747,6 +747,8 @@ def test_live_api_and_ui() -> None:
                 p1.wait_for_selector(".sys-update__versions", timeout=8000)
                 check("desktop 1280: no alert when signature verification is on",
                       p1.locator(".sys-update__insecure").count() == 0)
+                from _update_offer import check_withdrawal
+                check_withdrawal(c1, p1, base, latest, check)
                 c1.close()
 
                 # 1b. The signature-OFF alert at phone width in dark mode: the

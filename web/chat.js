@@ -63,6 +63,7 @@ function drawChat(root) {
   const box = el('div', 'composer__box');
   const ta = el('textarea', 'composer__ta');
   ta.placeholder = 'Message your agent…';
+  ta.setAttribute('aria-label', 'Message your agent');
   ta.rows = 1;
   const send = el('button', 'composer__send', '➤');
   /* gh #45: paperclip picks files. Non-audio files upload immediately to
@@ -202,7 +203,11 @@ function drawChat(root) {
     renderTray();
     grow();
   };
-  ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } };
+  ta.onkeydown = (e) => {
+    // Enter confirms an input-method candidate before it can send a message.
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+  };
   send.onclick = () => {
     if (send.classList.contains('composer__stop')) {
       /* gh #65: Stop answers for what it did. Discarding the response
@@ -240,45 +245,71 @@ function drawChat(root) {
   state.replyTarget = null;
   const evidenceSeq = state.evidenceSeq;
   state.evidenceSeq = null;
-  Promise.all([fetchEvents(),
-    api(`/api/chats/${qcid}/queued`).catch(() => [])])
-    .then(([fetchInfo, q]) => {
-      if (state.chatId !== qcid) return;
-      /* gh #24 reload parity: live engine queue paints the same rows;
-         gh #74: unsent local rows are kept and paint on their chat. */
-      state.queued = (Array.isArray(q) ? q : []).concat(state.queued);
-      const jumpBottom = !!(fetchInfo && fetchInfo.hadNew) || !!state.chatForceBottom[qcid];
-      delete state.chatForceBottom[qcid];
-      if (jumpBottom) {
-        delete state.chatScroll[qcid];
-        try { sessionStorage.removeItem('tb-cs-' + qcid); } catch (e) { /* ignore */ }
+  // Retry only the history read. Remounting the composer would discard
+  // typed text, attachments and any recording the user is reviewing.
+  async function loadHistory() {
+    let fetchInfo, q;
+    try {
+      [fetchInfo, q] = await Promise.all([fetchEvents(),
+        api(`/api/chats/${qcid}/queued`).catch(() => [])]);
+    } catch (error) {
+      if (!here()) return;
+      const retry = el('button', 'btn btn--primary', 'Try again');
+      const notice = emptyState('alert', "Couldn’t load chat history",
+        'Check your connection and try again. Your draft will stay in place.', retry);
+      notice.setAttribute('role', 'alert');
+      retry.onclick = () => {
+        notice.remove();
+        ta.focus({ preventScroll: true });
+        loadHistory();
+      };
+      scroll.prepend(notice);
+      return;
+    }
+    if (!here()) return;
+    /* gh #24 reload parity: live engine queue paints the same rows;
+       gh #74: unsent local rows are kept and paint on their chat. */
+    state.queued = (Array.isArray(q) ? q : []).concat(state.queued);
+    const jumpBottom = !!(fetchInfo && fetchInfo.hadNew) || !!state.chatForceBottom[qcid];
+    delete state.chatForceBottom[qcid];
+    if (jumpBottom) {
+      delete state.chatScroll[qcid];
+      try { sessionStorage.removeItem('tb-cs-' + qcid); } catch (e) { /* ignore */ }
+    }
+    renderChat(() => {
+      if (state.llmSet && !inner.childElementCount && !state.busy[qcid]) {
+        const intro = emptyState('chat', 'Start a conversation',
+          'Ask a question or describe a task. Use the paperclip to add a file.');
+        intro.classList.add('chat-start');
+        scroll.appendChild(intro);
+        if (document.activeElement === document.body) ta.focus({ preventScroll: true });
       }
-      renderChat(() => {
-        const replySeq = reply?.chatId === qcid && state.events.find(
-          e => e.chat_id === qcid && e.id === reply.eventId && e.type === 'assistant_message')?.seq;
-        const seq = replySeq || evidenceSeq;
-        const target = seq && inner.querySelector(`[data-event-seq="${seq}"]`);
-        if (target) {
-          target.scrollIntoView({ block: 'center' });
-          target.tabIndex = -1;
-          target.focus({ preventScroll: true });
-          pillSync();
-          return;
-        }
-        const sc = $('.content');
-        if (!sc) return;
-        if (jumpBottom) {
-          sc.scrollTop = sc.scrollHeight;
-          pillSync();
-          return;
-        }
-        let saved = state.chatScroll[state.chatId];
-        const mem = sessionStorage.getItem('tb-cs-' + state.chatId);
-        if (saved == null && mem != null) saved = Number(mem);
-        sc.scrollTop = saved != null ? saved : sc.scrollHeight;
+      const replySeq = reply?.chatId === qcid && state.events.find(
+        e => e.chat_id === qcid && e.id === reply.eventId && e.type === 'assistant_message')?.seq;
+      const seq = replySeq || evidenceSeq;
+      const target = seq && inner.querySelector(`[data-event-seq="${seq}"]`);
+      if (target) {
+        target.scrollIntoView({ block: 'center' });
+        target.tabIndex = -1;
+        target.focus({ preventScroll: true });
         pillSync();
-      });
+        return;
+      }
+      const sc = $('.content');
+      if (!sc) return;
+      if (jumpBottom) {
+        sc.scrollTop = sc.scrollHeight;
+        pillSync();
+        return;
+      }
+      let saved = state.chatScroll[state.chatId];
+      const mem = sessionStorage.getItem('tb-cs-' + state.chatId);
+      if (saved == null && mem != null) saved = Number(mem);
+      sc.scrollTop = saved != null ? saved : sc.scrollHeight;
+      pillSync();
     });
+  }
+  loadHistory();
 }
 
 async function fetchEvents(opts = {}) {

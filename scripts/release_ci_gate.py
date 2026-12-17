@@ -58,8 +58,8 @@ again at every redirect: https only, or plain http to a loopback host
 
 The one escape hatch is the committed known-failures list (default
 `.github/release-known-failures.json`): it names a failing check exactly - the
-workflow it belongs to, the job inside it, a reason and a linked issue - and only
-lifts a job that reported `failure`. Nothing that is unfinished or unreported can be
+CI job, exact suite filenames, a reason, a linked issue and a last day at
+most 14 days ahead - and only lifts a job that reported `failure`. Nothing that is unfinished or unreported can be
 accepted, no key may be a wildcard and no key may be left out: an entry covers one
 job in one workflow, never a job name across all of them. `issue` must be `#123` or a
 github.com issue or pull request link, because it is the evidence that a human made
@@ -112,6 +112,7 @@ from release_gate_api import (  # noqa: F401
     api_root_problem, clean, excerpt, http_fetch, in_suite, md_escape,
     md_escape_keep_urls, paged, suite_id_of, throttle_wait,
 )
+import release_suites
 from release_gate_list import (  # noqa: F401
     ENTRY_KEYS, ISSUE_RE, allowance_for, load_allowances, validate_allowances, waiver_verdicts)
 # The job-coverage reading half lives in its own module (the workflow file's own
@@ -229,7 +230,7 @@ def parse_workflows(spec: str) -> list[str]:
 
 
 def _classify_failing(bad: list[dict], workflow: str,
-                      allowances: list[dict], used: set, gate: "Gate"
+                      allowances: list[dict], used: set, gate: "Gate", fetch, repo, sha, run
                       ) -> list[tuple[str, list[dict]]]:
     """Split a run's jobs that did not pass into waived and still blocking.
 
@@ -241,14 +242,26 @@ def _classify_failing(bad: list[dict], workflow: str,
     """
     names = sorted({clean(c.get("name") or "(unnamed job)") for c in bad})
     left: list[tuple[str, list[dict]]] = []
-    for check_name in names:
+    # Neither aggregate can excuse the other. Verify the actual suites first.
+    waived_suite = False
+    for check_name in sorted(names, key=lambda n: n in release_suites.ROLLUPS):
         failing = [c for c in bad if clean(c.get("name") or "(unnamed job)") == check_name]
         reported_failure = all(c.get("status") == "completed"
                                and c.get("conclusion") == "failure" for c in failing)
         entry = allowance_for(allowances, workflow, check_name) if reported_failure else None
-        if entry is None:
+        rollup = check_name in release_suites.ROLLUPS and waived_suite and not left
+        if (workflow != "CI" or not reported_failure or len(failing) != 1
+                or not (rollup or (entry and entry.get("suites") and check_name in release_suites.KINDS))):
             left.append((check_name, failing))
-        else:
+            continue
+        try:
+            release_suites.verify(fetch, repo, sha, run, check_name, entry)
+        except (ValueError, OSError, ApiError) as exc:
+            gate.blocked.append(f"{check_name}: cannot verify suite waiver: {clean(str(exc))}")
+            left.append((check_name, failing))
+            continue
+        if entry is not None:
+            waived_suite = True
             used.add((workflow, check_name))
             gate.accepted.append(describe(entry, workflow, check_name))
     return left
@@ -262,9 +275,9 @@ def describe(entry: dict, workflow: str, check_name: str) -> str:
     summary each read their input, and a multi-line reason would split the audit
     line this module promises a human will read at release time.
     """
-    return (f'{workflow}: job "{clean(check_name)}" accepted as a known failure - '
-            f'{clean(entry["reason"])} ({clean(entry["issue"])}, listed in the '
-            f'known-failures file)')
+    return (f'{workflow}: job "{clean(check_name)}" accepted as a known failure - {", ".join(entry["suites"])} - '
+            f'{clean(entry["reason"])} ({clean(entry["issue"])}, until '
+            f'{clean(entry.get("expires"))}, listed in the known-failures file)')
 
 
 def evaluate(fetch, repo: str, sha: str, workflows: list[str],
@@ -489,7 +502,7 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             if not bad:
                 gate.lines.append(f"{clean(name)}: success (run {run_id}, {url})")
                 continue
-            left = _classify_failing(bad, name, allowances, used, gate)
+            left = _classify_failing(bad, name, allowances, used, gate, fetch, repo, sha, run)
             for check_name, failing in left:
                 states = sorted({job_state(c) for c in failing})
                 gate.blocked.append(f'{clean(name)}: job "{check_name}" {", ".join(states)} '
@@ -514,7 +527,7 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             gate.blocked.append(f"{clean(name)}: run {run_id} concluded "
                                 f"{clean(run.get('conclusion'))} ({url}) {said}")
             continue
-        left = _classify_failing(bad, name, allowances, used, gate)
+        left = _classify_failing(bad, name, allowances, used, gate, fetch, repo, sha, run)
         for check_name, failing in left:
             states = sorted({job_state(c) for c in failing})
             gate.blocked.append(f'{clean(name)}: job "{check_name}" {", ".join(states)} '

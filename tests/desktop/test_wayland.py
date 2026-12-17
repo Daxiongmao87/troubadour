@@ -231,3 +231,45 @@ print("PASS degraded wayland backend refuses without locking")
 '''
 subprocess.run([sys.executable, "-c", check_missing,
                 str(Path(__file__).resolve().parents[2] / "nodes")], check=True)
+
+
+# Regression for #44: libportal's xdp_session_get_streams returns a borrowed
+# GVariant while the GI typelib marks it transfer-full; PyGObject unrefs a
+# borrowed pointer on collection and the third query aborts. stream_info()
+# must suppress only that wrapper's unref (when the typelib claims caller
+# ownership), keep no variants/sentinel on the session, and still notice a
+# stream change on the next query.
+class _Session:
+    def __init__(self, variants):
+        self.variants = list(variants)
+        self.queries = 0
+
+    def get_session_state(self):
+        return w.Xdp.SessionState.ACTIVE
+
+    def get_streams(self):
+        self.queries += 1
+        return self.variants[(self.queries - 1) % len(self.variants)]
+
+
+if w.GLib is not None:
+    assert hasattr(w, "_streams_variant"), "stream_info must guard borrowed variant ownership"
+    def streams_variant(stream, size):
+        return w.GLib.Variant("a(ua{sv})", [(stream, {
+            "source_type": w.GLib.Variant("u", 1),
+            "size": w.GLib.Variant("(ii)", size),
+        })])
+    one = streams_variant(51, (128, 72))
+    two = streams_variant(52, (640, 360))
+    sess = _Session([one, two])
+    first = w.stream_info(sess)
+    assert first == (51, (128, 72)), first
+    if w._STREAMS_CALLER_OWNS == 2:
+        assert not hasattr(one.unref, "__self__"), "borrowed unref was not suppressed"
+    second = w.stream_info(sess)
+    assert second == (52, (640, 360)), second
+    assert sess.queries == 2
+    assert not hasattr(sess, "_tb_stream_variants"), "session must not retain variants"
+    print("PASS borrowed portal variant unref is suppressed only by ownership metadata and stream changes are observed")
+else:
+    print("PASS borrowed portal variant regression skipped: GI/Xdp unavailable")

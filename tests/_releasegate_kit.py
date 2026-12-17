@@ -22,6 +22,7 @@ Three things here that a check may be tempted to reinvent:
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -39,6 +40,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import release_gate_list as list_mod  # noqa: E402
 import release_ci_gate as gate_mod  # noqa: E402
+
+# A last day every known-failures entry here can carry (#505).
+SOON = (datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=7)).isoformat()
 
 RESULTS: list[tuple[str, bool]] = []
 # A directory of this run's own. The gate appends to $GITHUB_STEP_SUMMARY, so a
@@ -100,7 +104,7 @@ def check(name: str, ok: bool, detail: object = "") -> None:
 
 def wf_run(name, sha=SHA, status="completed", conclusion="success", event="push",
            run_id=1, suite=None):
-    return {"id": run_id, "name": name, "head_sha": sha, "status": status,
+    return {"id": run_id, "run_attempt": 1, "name": name, "head_sha": sha, "status": status,
             "conclusion": conclusion, "event": event, "run_number": run_id,
             "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
             "check_suite_id": suite if suite is not None else run_id * 10}
@@ -109,6 +113,31 @@ def wf_run(name, sha=SHA, status="completed", conclusion="success", event="push"
 def job(name, suite, status="completed", conclusion="success", sha=SHA):
     return {"name": name, "head_sha": sha, "status": status, "conclusion": conclusion,
             "check_suite": {"id": suite}}
+
+
+# Do not let a CLI fixture contact GitHub. Serve the exact suite inventory.
+def _artifact_stub():
+    from ci_gate import suite_names
+    for kind, failure in (("fast", "test_issue_drafting.py"), ("browser", "test_owner_setup_ui.py")):
+        suites = {}
+        for name in suite_names(kind):
+            failed = int(name == failure)
+            status = "fail" if failed else "pass"
+            item = {"rc": failed, "pass": 1, "fail": failed, "skip": 0, "status": status}
+            suites[name] = {"status": status, "attempts": [item]}
+        (TMP / f"evidence-{kind}-{SHA}-1").write_text(json.dumps(
+            {"sha": SHA, "kind": kind, "suites": suites}))
+    gh = TMP / "gh"
+    gh.write_text("""#!/bin/sh
+set -eu
+test "$1 $2 $3 $4 $5 $6 $8" = "run download 11 --repo octo/troubadour --name --dir"
+cp "$(dirname "$0")/$7" "$9/evidence.json"
+""")
+    gh.chmod(0o700)
+    os.environ["PATH"] = str(TMP) + os.pathsep + os.environ["PATH"]
+
+
+_artifact_stub()
 
 
 class FakeAPI:
@@ -136,6 +165,16 @@ class FakeAPI:
             raise gate_mod.ApiError(f"HTTP {self.fail_status} from {path}: try again",
                                     self.fail_status, self.fail_retry_after)
         page, per = int(params.get("page", 1)), int(params.get("per_page", 30))
+        if path.endswith("/attempts/1/jobs"):
+            from release_suites import KINDS, STEPS
+            def steps(c):
+                if c["name"] == "CI no new failures":
+                    return [{"name": "Validate reports and check Bandit", "conclusion": "success"},
+                            {"name": "No failure that main does not have", "conclusion": c["conclusion"]}]
+                return [{"name": STEPS.get(KINDS.get(c["name"]), "Every job passed"),
+                         "conclusion": c["conclusion"]}]
+            return {"jobs": [dict(c, steps=c.get("steps", steps(c)))
+                             for c in self.checks if c["check_suite"]["id"] == 110]}
         if path.endswith("/actions/runs"):
             want = params.get("head_sha")
             body = self.runs if self.ignore_head_sha else [r for r in self.runs if r["head_sha"] == want]
@@ -238,7 +277,8 @@ SECURITY_JOBS = gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.y
 # `check_expectations_pinned()` - which the suites call from their fast path -
 # fails in `tests (no browser)` when either list drifts, in either direction.
 EXPECTED_CI_PUSH_JOBS = ["lint", "docs", "tests (no browser)", "tests (browser)",
-                         "tests (desktop X11)", "CI ok", "CI no new failures"]
+                         "tests (desktop X11)", "CI ok", "Quarantine flaky suites",
+                         "CI no new failures"]
 EXPECTED_SECURITY_PUSH_JOBS = ["secrets", "dependencies", "static analysis"]
 
 
@@ -246,7 +286,7 @@ def check_expectations_pinned() -> None:
     """Both required workflows' push-job expectations, against the literals above.
     Call once per suite; the results land in this kit's RESULTS, which every
     suite reports in its own TOTAL."""
-    check("the jobs ci.yml runs on a push are the seven every tag is held to, pinned "
+    check("the jobs ci.yml runs on a push are the eight every tag is held to, pinned "
           "as a literal beside the parser that derives them",
           CI_JOBS == EXPECTED_CI_PUSH_JOBS, CI_JOBS)
     check("and security.yml's three likewise, so neither fixture expectation can "

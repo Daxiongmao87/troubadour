@@ -61,11 +61,15 @@ def rehearse_publish(release):
     publish = next(block for block in run_blocks(release) if "gh release create" in block)
     notes = next(block for block in run_blocks(release) if "> notes.md" in block)
     for kind, problem in (("commit", ""), ("tag", ""), ("tag", "moved"), ("commit", "moved"),
-                          ("tag", "untrusted"), ("tag", "missing"), ("tag", "changed")):
+                          ("tag", "untrusted"), ("tag", "missing"), ("tag", "changed"),
+                          ("tag", "draft"), ("tag", "public"), ("tag", "lookup")):
         moved = problem == "moved"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "dist").mkdir()
+            (root / "scripts").mkdir()
+            for name in ("release_state.py", "release_artifacts.py"):
+                (root / "scripts" / name).write_text((ROOT / "scripts" / name).read_text())
             (root / "dist" / "archive").write_text("fixture")
             import hashlib
             (root / "dist" / "SHA256SUMS").write_text(hashlib.sha256(b"fixture").hexdigest() + "  archive\n")
@@ -80,7 +84,14 @@ case "$*" in
     if [[ $KIND == tag ]]; then ref=annotation; fi
     jq -n --arg type "$KIND" --arg sha "$ref" '{object: {type:$type,sha:$sha}}' ;;
   "api repos/test/app/git/tags/annotation --jq .object.sha") echo "$TARGET" ;;
-  "release view "*) echo false ;;
+  "api repos/test/app/git/tags/annotation") jq -n --arg sha "$TARGET" '{object: {type:"commit",sha:$sha}}' ;;
+  "api --paginate repos/test/app/releases --jq "*)
+    case "$PROBLEM" in
+      draft) echo '{"tag_name":"v1.2.3","draft":true}' ;;
+      public) echo '{"tag_name":"v1.2.3","draft":false}' ;;
+      lookup) exit 63 ;;
+    esac ;;
+  "release delete v1.2.3 --yes") test "$PROBLEM" = draft ;;
   "release create v1.2.3 --draft --verify-tag --target $COMMIT "*) test -s notes.md ;;
   "release download v1.2.3 --dir "*)
     mkdir "$5"
@@ -108,6 +119,13 @@ esac
                 check(f"moved {kind} refuses before any release operation",
                       result.returncode == 1 and "tag moved" in result.stdout
                       and "release " not in calls, result.stderr)
+            elif problem == "draft":
+                check("a draft left by a failed attempt is replaced, then published",
+                      result.returncode == 0 and calls.endswith("release edit v1.2.3 --draft=false\n")
+                      and 0 < calls.find("release delete") < calls.find("release create"), result.stderr)
+            elif problem in ("public", "lookup"):
+                check(f"{problem} state found after the build leaves every release alone",
+                      result.returncode != 0 and "release " not in calls, calls + result.stderr)
             elif problem:
                 check(f"{problem} release proof blocks publication",
                       result.returncode != 0 and "release download" in calls and "release edit" not in calls,
@@ -118,6 +136,86 @@ esac
                       and "attestation verify SHA256SUMS" in calls
                       and (root / "notes.md").read_text() == env["NOTES"] + "\n",
                       result.stderr)
+
+
+def rehearse_outcome(release):
+    """What the job summary says after each ending."""
+    import subprocess
+    import tempfile
+    import textwrap
+
+    script = textwrap.dedent(next(b for b in run_blocks(release) if 'case' not in b and '"$OUTCOME" = success' in b))
+    for outcome, state, want in (("success", "published", "Nothing to do"), ("success", "absent", "Published aaa"),
+                                 ("failure", "", "/blob/aaa/docs/release-recovery.md"),
+                                 ("cancelled", "draft", "/blob/aaa/docs/release-recovery.md")):
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary"
+            subprocess.run(["bash", "-eo", "pipefail", "-c", script], check=True, env=dict(
+                PATH="/usr/bin:/bin", OUTCOME=outcome, STATE=state, COMMIT="aaa", GITHUB_SERVER_URL="https://x",
+                GITHUB_REPOSITORY="test/app", GITHUB_REF_NAME="v1.2.3", GITHUB_STEP_SUMMARY=str(summary)))
+            check(f"the summary after {outcome} ({state or 'state unknown'}) says what happened",
+                  want in summary.read_text(), summary.read_text())
+
+
+def rehearse_android_scope(android):
+    """Run the workflow's path decision in a repository where only prose changed."""
+    import os
+    import subprocess
+    import tempfile
+    import textwrap
+
+    script = textwrap.dedent(next(b for b in run_blocks(android) if 'echo "run=false"' in b))
+    with tempfile.TemporaryDirectory() as tmp:
+        root, out = Path(tmp), Path(tmp) / "output"
+        env = dict(PATH=os.environ["PATH"], HOME=tmp, GIT_CONFIG_NOSYSTEM="1",
+                   GITHUB_STEP_SUMMARY=str(root / "summary"), GITHUB_OUTPUT=str(out))
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run([*git, "init", "-q"], cwd=tmp, env=env, check=True)
+        for text in ("one", "two"):
+            (root / "README.md").write_text(text)
+            subprocess.run([*git, "add", "README.md"], cwd=tmp, env=env, check=True)
+            subprocess.run([*git, "commit", "-qm", text], cwd=tmp, env=env, check=True)
+        before = subprocess.run([*git, "rev-parse", "HEAD^"], cwd=tmp, env=env,
+                                capture_output=True, text=True, check=True).stdout.strip()
+        for force, want in (("true", "run=true\n"), ("", "run=false\n")):
+            out.write_text("")
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=tmp,
+                                    env=dict(env, EVENT="push", BEFORE=before, FORCE=force),
+                                    capture_output=True, text=True, check=False)
+            check("a release walks J13 even when no Android path changed" if force else
+                  "control: an ordinary push without Android changes still skips J13",
+                  result.returncode == 0 and out.read_text() == want, out.read_text() + result.stderr)
+
+
+def rehearse_android_verdict(android):
+    """Run the workflow's verdict step on a full walk and on one with an edge left out."""
+    import json
+    import os
+    import subprocess
+    import tempfile
+
+    step = android.split("- name: Verdicts\n", 1)[1].split("\n\n", 1)[0]
+    script = re.search(r"^ +run: (python .+)$", step, re.M).group(1).replace("python", sys.executable, 1)
+    wired = "J13_COMPLETE: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}" in step
+    check("a release and a run started by hand need every J13 edge", wired)
+    edges = json.loads((ROOT / "docs/journeys/J13-android-app.json").read_text())["edges"]
+    walked = {e["id"]: ["pass", "seen"] for e in edges}
+    partial = dict(walked, **{"J13-E26": ["not-run", "no browser in the emulator image"]})
+    for verdicts, force, want, label in (
+            (walked, "true", 0, "a release accepts a J13 walk with every edge passed"),
+            (partial, "true", 1, "a release refuses a J13 walk with an edge not run on purpose"),
+            (partial, "", 0, "control: an ordinary run only reports an edge not run on purpose")):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "j13").mkdir()
+            (Path(tmp) / "j13" / "verdicts.json").write_text(json.dumps(verdicts))
+            summary = Path(tmp) / "summary"
+            env = dict(PATH=os.environ["PATH"], RUNNER_TEMP=tmp, GITHUB_STEP_SUMMARY=str(summary))
+            if wired:
+                env["J13_COMPLETE"] = force
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=ROOT,
+                                    env=env, capture_output=True, text=True, check=False)
+            check(label, result.returncode == want and ("**Failed:**" in summary.read_text()) == bool(want),
+                  result.stdout[:200] + result.stderr)
 
 
 def run_blocks(text: str) -> list[str]:
@@ -212,8 +310,30 @@ def push_covers_main(wf_text: str) -> tuple[bool, str]:
 def main() -> int:
     text = WORKFLOW.read_text()
     found = jobs(text)
-    check("the workflow has a dry run, a read-only gate job and a write-only publish job",
-          sorted(found) == ["dry-run", "gate", "github-release"], repr(sorted(found)))
+    check("the workflow has a dry run, gate, Android journey, archive boot and publisher",
+          sorted(found) == ["android", "archive-boot", "dry-run", "gate", "github-release"], repr(sorted(found)))
+    # #504: the Android check on main reports success in seconds when its paths
+    # did not change, so a release calls the journey itself on the gated commit.
+    caller = found.get("android", "")
+    android = (ROOT / ".github" / "workflows" / "android.yml").read_text()
+    check("a tag walks the Android journey on the gated commit, read-only and never path-skipped",
+          "uses: ./.github/workflows/android.yml" in caller
+          and "needs: gate" in caller
+          and "if: github.event_name == 'push'" in caller
+          and "commit: ${{ needs.gate.outputs.commit }}" in caller
+          and "force: true" in caller
+          and permissions(caller) == [["contents: read"]])
+    check("the Android workflow can be called, checks out that commit and honours force",
+          re.search(r"^  workflow_call:\n    inputs:\n", android, re.M) is not None
+          and "ref: ${{ inputs.commit }}" in android
+          and "FORCE: ${{ inputs.force }}" in android)
+    publisher = found.get("github-release", "")
+    check("publication needs the Android journey to have succeeded",
+          "needs: [gate, archive-boot, android]" in publisher
+          and "needs.android.result == 'success'" in publisher)
+    rehearse_android_scope(android)
+    rehearse_android_verdict(android)
+    boot = found.get("archive-boot", "")
     dry, gate, release = (found.get("dry-run", ""), found.get("gate", ""),
                           found.get("github-release", ""))
 
@@ -273,6 +393,18 @@ def main() -> int:
     # commit, and pins the release to that SHA; the checkout is pinned too.
     rehearse_publish(release)
     check("publish explicitly requires a successful gate", "needs.gate.result == 'success'" in release)
+    # #508: a second run must not push an image, sign or create anything for a
+    # release that is already public and intact.
+    steps = re.split(r"^      - ", release, flags=re.M)[1:]
+    reader = next((i for i, s in enumerate(steps) if "id: existing\n" in s), len(steps))
+    after = [s for s in steps[reader + 1:] if "if: always()" not in s]
+    check("the release state is read before the build, the registry push and signing",
+          reader < len(steps) and "python3 scripts/release_state.py\n" in steps[reader]
+          and not any(word in s for s in steps[:reader] for word in ("release-build", "release_desktop", "attest@", "gh ")))
+    check("an intact public release skips every later step",
+          len(after) == 6 and all("        if: steps.existing.outputs.state != 'published'\n" in s for s in after),
+          repr([s.splitlines()[0] for s in after]))
+    rehearse_outcome(release)
     checkouts = re.findall(r"^      - uses: actions/checkout@.*(?:\n        .*)*", text, re.M)
     check("every checkout drops its credentials", bool(checkouts) and
           all("persist-credentials: false" in step for step in checkouts))
@@ -350,8 +482,8 @@ def main() -> int:
           permissions(release) == [signing], repr(permissions(release)))
     check("the publish job needs the gate job, so nothing is built or published "
           "before the gate has run",
-          re.search(r"^    needs: gate$", gate + release, re.MULTILINE) is not None
-          and "needs: gate" in release, "needs: gate wires the order across jobs")
+          re.search(r"^    needs: \[gate, archive-boot, android\]$", gate + release, re.MULTILINE) is not None
+          and "needs: [gate, archive-boot, android]" in release, "needs: gate wires the order across jobs")
     check("the workflows that must be green are named once, in the environment",
           re.search(r"^  REQUIRED_WORKFLOWS: CI,Security$", text, re.MULTILINE) is not None)
     # The old shape of this check compared step *indices* that were never
@@ -364,10 +496,10 @@ def main() -> int:
           "python3 scripts/release_ci_gate.py" in gate_executed
           and "release-build" not in gate and "gh release" not in gate,
           "a build or publish step in the gate job would run before the audit")
-    check("and the publish job is the only one that builds, waiting on the gate "
+    check("and the tag publisher waits on the gate and archive boot "
           "across the job boundary - `needs:` is the only order Actions has",
           release.count("uses: ./.github/actions/release-build") == 1
-          and "needs: gate" in release and "needs: gate" not in gate,
+          and "needs: [gate, archive-boot, android]" in release and "needs: gate" not in gate,
           "the dry run builds too, on its own pull-request path")
     check("the gate is asked about the tagged commit, not about the branch head",
           '--sha "$COMMIT"' in gate_executed and "--sha HEAD" not in text
@@ -516,6 +648,22 @@ def main() -> int:
           smoke in dry and smoke not in release and smoke not in action
           and dry.index("uses: ./.github/actions/release-build") < dry.index(smoke)
           < dry.index("uses: actions/upload-artifact"))
+    boot_script = step_bodies(boot).get("probe", "")
+    check("tag archive boots on the gated commit with read-only access",
+          permissions(boot) == [["contents: read"]] and "needs: gate" in boot
+          and "ref: ${{ needs.gate.outputs.commit }}" in boot
+          and "sha256: ${{ steps.probe.outputs.sha256 }}" in boot
+          and "if:" not in boot and "set -euo pipefail" in boot_script
+          and 'git archive --format=tar.gz --prefix="troubadour-$VERSION/" "$COMMIT"' in boot_script
+          and '"$RUNNER_TEMP/venv/bin/python" -I scripts/release_smoke.py "$archive"' in boot_script
+          and 'echo "sha256=$digest" >> "$GITHUB_OUTPUT"' in boot_script)
+    compare = 'echo "$BOOT_SHA256  dist/troubadour-$VERSION.tar.gz" | sha256sum -c -'
+    check("tag publication requires the booted bytes before any registry push or signing",
+          "needs.archive-boot.result == 'success'" in release
+          and "BOOT_SHA256: ${{ needs.archive-boot.outputs.sha256 }}" in release
+          and compare in release_executed
+          and release.index("uses: ./.github/actions/release-build") < release.index(compare)
+          < release.index("scripts/release_desktop.py publish") < release.index("uses: actions/attest@"))
     smoke_text = (ROOT / smoke).read_text()
     check("the boot check keeps its password in the phase env and bounds each phase",
           "TROUBADOUR_SMOKE_PASSWORD" in smoke_text and "smoke-password" not in smoke_text

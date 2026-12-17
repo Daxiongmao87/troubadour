@@ -6,12 +6,13 @@ APK_DIR holds troubadour.apk + build.json from scripts/build_android.sh run
 with TB_ANDROID_WEBVIEW_DEBUG=1 (so DevTools can drive the WebView; never ship
 such a build). Needs Docker, KVM, the images troubadour-android-build:1 and
 troubadour-android-emu:1 (docker build -f android/qa/emulator.Dockerfile), and
-the repo's test dependencies (Playwright). Ports 18971-18973 must be free.
+the repo's test dependencies (Playwright). Ports 18971-18974 must be free.
 
 Native screens are driven with uiautomator, the web part with DevTools. Every
 J13 edge gets a verdict: pass | fail | not-run (with the reason). Screenshots
 land in SHOTS_DIR, never in the repo. The emulator reaches this host as
-10.0.2.2, over plain http -- the case a browser service worker cannot cover.
+10.0.2.2, over plain http -- the case a browser service worker cannot cover --
+and over https for the edges that ask for it (https_setup.py).
 """
 from __future__ import annotations
 
@@ -30,10 +31,11 @@ from pathlib import Path
 from urllib.parse import quote
 
 import apk_offer
+import https_setup
 import reply_notice
 import round_prose
 from cdp import Page
-from browser_tap import center, reset_setup, tap_point
+from browser_tap import center, hide_keyboard, reset_setup, tap_point
 
 REPO = Path(__file__).resolve().parents[2]
 APKDIR = Path(sys.argv[1]).resolve()
@@ -289,6 +291,11 @@ def main() -> int:
             time.sleep(5)       # the app writes its session to disk every 3 s while in front
             return page
 
+        tls = https_setup.Https(EMU, A_PORT, adb=adb, wait=wait, ui=ui, node=node, tap=tap,
+                                shot=shot, cdp=cdp, has=has, on_setup=on_setup, run_job=run_job,
+                                enter_address=enter_address, reset_app=reset_app,
+                                notif_titles=notif_titles)
+
         # ---------------------------------------------- S1: the setup screen
         def seg_setup():
             reset_app()
@@ -339,6 +346,15 @@ def main() -> int:
 
         # ---------------------------------------------- S2: connect, sign in, server down, change server
         def seg_connect():
+            tls.trust()
+            reset_app()
+            enter_address(https_setup.ADDRESS)
+            ok, seen, page = tls.connect("E01")
+            signin = has(page, "#auth-email")
+            shot("E01_https_sign_in")
+            edge("E01", ok and signin, f"refused while untrusted; then {seen}")
+            edge("E02", ok and signin, "the server answered and its sign-in page loaded")
+            page.close()
             reset_app()
             ok = connect_http(A)
             page = cdp()
@@ -346,8 +362,6 @@ def main() -> int:
             change_link = page.count(".auth__card a[href='troubadour://setup']") == 1
             shot("E07_sign_in")
             edge("E07", ok and signin and change_link, f"sign-in={signin} change-link={change_link}")
-            edge("E01", ok and signin, "connected through the setup screen")
-            edge("E02", signin, "the server answered and its sign-in page loaded")
             page.close()
             env.outage()
             adb("shell", "am", "force-stop", PKG)
@@ -469,8 +483,10 @@ def main() -> int:
 
         # ---------------------------------------------- S5: updates and changing servers
         def seg_updates():
+            tls.trust()
             page = signed_in()
             page.close()
+            before = "First server, before" in https_setup.notices(tls.h, [(env, "First server, before")])
             # A newer APK is a higher version code (#43 ignores web_build alone).
             newer = dict(rec, web_build="f" * 16,
                          version_code=int(rec.get("version_code") or 0) + 1)
@@ -522,35 +538,37 @@ def main() -> int:
             page.close()
             on = wait(on_setup, 15)
             edge("E20", bool(on) and text_of("address") == A, f"address={text_of('address')!r}")
-            ok = connect_http(B)
-            page = cdp()
-            host = page.evaluate("location.host")
-            on_b = has(page, "#auth-email") and host == "10.0.2.2:18973"
+            tls.upstream = B_PORT
+            enter_address(https_setup.ADDRESS)
+            ok, seen, page = tls.connect("E21")
             shot("E21_other_server")
-            edge("E21", ok and on_b, f"now on {host}")
+            on_b = ok and sign_in(page, env_b)
+            time.sleep(5)       # the app writes its session to disk every 3 s while in front
             page.close()
+            told = https_setup.notices(tls.h, [(env, "First server, after"), (env_b, "Second server")])
+            adb("shell", "cmd", "statusbar", "expand-notifications")
+            shot("E21_notices")
+            adb("shell", "cmd", "statusbar", "collapse")
+            edge("E21", on_b and before and "Second server" in told and "First server, after" not in told,
+                 f"old server notified before={before}; signed in to the new one={on_b}; "
+                 f"then {[t for t in told if 'server' in t]}; {seen}")
+            tls.upstream = A_PORT
 
         # ---------------------------------------------- S6: handed address, newer UI, keyboard
         def seg_links():
+            tls.trust()
             page = signed_in()
             page.close()
-            link = f"troubadour://connect?server={quote(A, safe='')}"
+            link = f"troubadour://connect?server={quote(https_setup.ADDRESS, safe='')}"
             adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", link)
             time.sleep(4)
-            handed = wait(lambda: on_setup() and text_of("address") == A, 15)
+            handed = wait(lambda: on_setup() and text_of("address") == https_setup.ADDRESS, 15)
             shot("E22_handed_address")
             edge("E22", bool(handed),
                  "the link opened setup with the address filled in (sent with am start; "
                  "the tap in the phone browser is E26)")
-            tap("connect")
-            warned = wait(lambda: node("http_use") is not None, 30)
-            tap("http_use")
-            page = cdp()
-            # DevTools can attach before the server's page has loaded: an empty
-            # host then (measured on CI, run 47420047140), not a wrong one
-            page.wait_for("location.host !== ''", 20)
-            host = page.evaluate("location.host")
-            edge("E23", bool(warned) and host == "10.0.2.2:18971", f"host={host}")
+            ok, seen, page = tls.connect("E23")
+            edge("E23", ok, seen)
             page.close()
             probe = REPO / "web" / "zz-emulator-probe.txt"
             probe.write_text("probe")
@@ -568,11 +586,10 @@ def main() -> int:
             adb("shell", "input", "keyevent", "KEYCODE_TAB")
             conn = node("connect")
             tab_to_connect = conn is not None and conn.get("focused") == "true"
-            adb("shell", "input", "keyevent", "KEYCODE_ENTER")
-            started = wait(lambda: node("http_use") is not None
-                           or "Checking" in (node("connect").get("text", "")
-                                             if node("connect") is not None else ""), 15)
-            shot("E25_keyboard")
+            with tls.held():
+                adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+                started = wait(lambda: "Checking" in text_of("connect"), 15)
+                shot("E25_keyboard")
             edge("E25", meta.get("first_ok") and meta.get("focused_first") and tab_to_connect
                  and bool(started) and meta.get("sizes_ok") and meta.get("named_ok"),
                  f"field focused first={meta.get('focused_first')}, Tab reaches Connect="
@@ -696,6 +713,8 @@ def main() -> int:
                 cx, cy = center(n)
                 return area[0] < cx < area[2] and area[1] < cy < area[3]
 
+            taps = []                            # where each tap went, for the step log
+
             def tap_text(*needles, exact=False, web=False):
                 """Tap the first node labelled with one of the needles. web=True:
                 only inside the page Chrome draws (its WebView node), wherever the
@@ -711,6 +730,7 @@ def main() -> int:
                         if point is None:
                             continue
                         adb("shell", "input", "tap", str(point[0]), str(point[1]))
+                        taps.append(f"{label!r} at {point}, listed {n.get('bounds')}")
                         return label
                 return None
 
@@ -832,7 +852,7 @@ def main() -> int:
             # sign-in (CI: glyph tapped, no modal). Clear them and tap again.
             got, modal, seen = None, [], []
             for attempt in range(4):
-                steps.append(f"round {attempt + 1}: chores={chrome_chores()!r}")
+                steps.append(f"round {attempt + 1}: chores={chrome_chores()!r} keyboard closed={hide_keyboard(adb)}")
                 time.sleep(1)
                 got = wait(tap_glyph, 30 if attempt == 0 else 10)
                 if not got:
@@ -899,7 +919,7 @@ def main() -> int:
                     if link:
                         steps.append("hand-off taken from Settings -> Android app")
                 if link:
-                    steps.append("tapped 'Open the app' in Chrome")
+                    steps.append(f"tapped in Chrome: {taps[-1]}")
                     time.sleep(3)
                     steps.append(f"then in front: {resumed()}")
                     if install_prompt():                   # it came late, over the hand-off
@@ -922,7 +942,7 @@ def main() -> int:
         only = {x for x in os.environ.get("J13_ONLY", "").split(",") if x}
         for name, edges, fn in (
                 ("setup", ["E03", "E04", "E05", "E06", "E08"], seg_setup),
-                ("connect", ["E07", "E01", "E02", "E13", "E14", "E09"], seg_connect),
+                ("connect", ["E01", "E02", "E07", "E13", "E14", "E09"], seg_connect),
                 ("offline", ["E10", "E11", "E12"], seg_offline),
                 ("notify", ["E16", "E17", "E28", "E29", "E15"], seg_notify),
                 ("updates", ["E18", "E19", "E20", "E21"], seg_updates),
@@ -951,6 +971,8 @@ def main() -> int:
                 (APKDIR / "build.json").write_text(json.dumps(rec))
                 adb("shell", "input", "keyevent", "3")
     finally:
+        if "tls" in locals():
+            tls.close()
         env.stop()
         env_b.stop()
         other.shutdown()

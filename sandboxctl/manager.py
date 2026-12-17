@@ -41,6 +41,7 @@ import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -273,7 +274,10 @@ class SandboxManager:
             else:
                 self._touch(user_id)
                 self.reconcile_limits(user_id)
-                ports = self.port_map(user_id)
+                # After a host reboot Docker starts the container without us, and
+                # its desktop needs a few seconds more.
+                ports = (self._wait_ports(user_id) if self._just_started(user_id)
+                         else self.port_map(user_id))
             return self._info(user_id, ports)
 
     def _user_lock(self, user_id: int) -> threading.Lock:
@@ -752,6 +756,17 @@ class SandboxManager:
                 f"http://127.0.0.1:{ports.get('6080', '')}{_VNCPATH}"
             ),
         )
+
+    def _just_started(self, user_id: int) -> bool:
+        """True within a minute of the container's start: the ``_wait_ports`` window."""
+        proc = subprocess.run(
+            ["docker", "inspect", "-f", "{{.State.StartedAt}}", self._container(user_id)],
+            capture_output=True, text=True)
+        try:
+            started = datetime.fromisoformat(proc.stdout.strip()[:19] + "+00:00")
+        except ValueError:
+            return False
+        return 0 <= time.time() - started.timestamp() < 60
 
     def _wait_ports(self, user_id: int, timeout: float = 60.0) -> dict:
         """Poll until the noVNC port is published and answers.

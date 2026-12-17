@@ -129,6 +129,34 @@ def checkout_sha():
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def run_suite(path, env, log, timeout):
+    """Give this attempt its own process group so a timeout frees its ports."""
+    with subprocess.Popen([sys.executable, path], cwd=ROOT, env=env,
+                          stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+                          stdout=log, start_new_session=True) as proc:
+        try:
+            return proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass  # exited between wait and kill
+            else:
+                proc.kill()
+            proc.wait()
+            return "TIMEOUT"
+
+
+def reported_attempt(attempts):
+    """Index of the last result that could settle the original failure."""
+    for i in reversed(range(len(attempts))):
+        row = attempts[i]
+        if row["rc"] != 0 or row["fail"] or row["pass"]:
+            return i
+    return 0
+
+
 def main() -> int:
     sha = checkout_sha()
     args = sys.argv[1:]
@@ -173,6 +201,10 @@ def main() -> int:
         sys.exit("base server did not boot; see " + base_dir + "/server.log")
     print("base server on", base_port, "logs in", out, flush=True)
 
+    def log_path(name, attempt):
+        suffix = "" if attempt == 1 else ".retry" if attempt == 2 else f".retry{attempt - 1}"
+        return f"{out}/logs/{name}{suffix}.log"
+
     def run(i: int, attempt: int = 1):
         path = suites[i]
         name = os.path.basename(path)
@@ -196,20 +228,16 @@ def main() -> int:
         if wants_base:
             env["TB_BASE"] = f"http://127.0.0.1:{base_port}"
         started = time.time()
-        try:
-            rc = subprocess.run([sys.executable, path], cwd=ROOT, env=env,
-                                stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT,
-                                stdout=open(f"{out}/logs/{name}{'' if attempt == 1 else '.retry'}.log", "w"),
-                                timeout=int(os.environ.get("SUITE_TIMEOUT", "600"))).returncode
-        except subprocess.TimeoutExpired:
-            rc = "TIMEOUT"
+        with open(log_path(name, attempt), "w") as log:
+            rc = run_suite(path, env, log, int(os.environ.get("SUITE_TIMEOUT", "600")))
         return name, rc, time.time() - started
 
-    def log_lines(name: str, retry: bool = False) -> list[str]:
-        return open(f"{out}/logs/{name}{'.retry' if retry else ''}.log", errors="replace").read().splitlines()
+    def log_lines(name: str, attempt: int):
+        with open(log_path(name, attempt), errors="replace") as log:
+            return log.read().splitlines()
 
-    def tally(name: str, retry: bool = False):
-        lines = log_lines(name, retry)
+    def tally(name: str, attempt: int):
+        lines = log_lines(name, attempt)
         return tuple(sum(l.startswith(tag) for l in lines) for tag in ("PASS", "FAIL", "SKIP"))
 
     with ThreadPoolExecutor(max_workers=int(os.environ.get("J", "6"))) as pool:
@@ -225,28 +253,25 @@ def main() -> int:
     record: dict[str, dict] = {}   # results.json: what scripts/ci_gate.py compares with main
     evidence = {}
     for i, (name, rc, took) in enumerate(results):
-        first = tally(name)
-        attempts = [attempt_result(rc, first)]
-        last_log = False           # which log holds the final attempt
+        attempts = [attempt_result(rc, tally(name, 1))]
+        note = ""
         if rc != 0 and retries > 0:
+            note = " (still failing after retry)"
             for attempt in range(2, retries + 2):
                 _, rc2, took2 = run(i, attempt)
-                attempts.append(attempt_result(rc2, tally(name, retry=True)))
-                last_log = True
+                took += took2
+                attempts.append(attempt_result(rc2, tally(name, attempt)))
                 if attempts[-1]["status"] == "pass":
                     flaky.append(name)
-                    final.append((name, 0, tally(name, retry=True), took + took2,
-                                  f" (passed on retry; first run: fail={first[1]})"))
-                    rc = 0
+                    note = f" (passed on retry; first run: fail={attempts[0]['fail']})"
                     break
-            else:
-                final.append((name, rc, first, took, " (still failing after retry)"))
-        else:
-            final.append((name, rc, first, took, ""))
         evidence[name] = suite_evidence(attempts)
-        p, f, k = tally(name, retry=last_log)
-        record[name] = {"rc": rc, "pass": p, "fail": f, "skip": k,
-                        "failed": sorted({fail_name(line) for line in log_lines(name, retry=last_log)
+        index = reported_attempt(attempts)
+        result = attempts[index]
+        p, f, k = result["pass"], result["fail"], result["skip"]
+        final.append((name, result["rc"], (p, f, k), took, note))
+        record[name] = {"rc": result["rc"], "pass": p, "fail": f, "skip": k,
+                        "failed": sorted({fail_name(line) for line in log_lines(name, index + 1)
                                           if line.startswith("FAIL")}) if f else []}
 
     total = {"pass": 0, "fail": 0, "skip": 0, "bad": 0}

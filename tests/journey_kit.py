@@ -184,12 +184,12 @@ class Ctx:
 
     def page(self, signed_in: bool = True, dark: bool = False,
              init: str = "", clock: bool = False, reduced: bool = False,
-             size=None, scale: float = 1.0):
+             size=None, scale: float = 1.0, service_workers: str = "block"):
         # service_workers="block": these journeys inject failures with
         # page.route, which cannot see a service worker's fetches (Playwright's
         # documented limit). The worker itself is tested in test_offline_web.
         ctx = self.browser.new_context(
-            bypass_csp=True, service_workers="block",
+            bypass_csp=True, service_workers=service_workers,
             viewport=size or self.size, has_touch=(self.vp == "m"),
             color_scheme="dark" if dark else "light",
             reduced_motion="reduce" if reduced else "no-preference",

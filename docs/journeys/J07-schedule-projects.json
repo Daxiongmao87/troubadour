@@ -120,7 +120,7 @@
    "from": "J07-V04",
    "to": "J07-V04",
    "trigger": "open Projects with none",
-   "expected_before_capture": "empty copy says how projects start",
+   "expected_before_capture": "Open chat leads to the composer so the user can ask the agent to start a project.",
    "oracle": [
     "structural",
     "pixel"
@@ -173,7 +173,7 @@
    "from": "J07-V02",
    "to": "J07-V02",
    "trigger": "375 px",
-   "expected_before_capture": "rows stack; Stop >= 44 px",
+   "expected_before_capture": "rows stack; active project Stop buttons are at least 44 px wide and tall, no horizontal overflow",
    "oracle": [
     "pixel"
    ],
