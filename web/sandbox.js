@@ -124,6 +124,9 @@ function loadDesktopSessionFrame(forceReload) {
   fetch(viewerUrl)
     .then((r) => {
       if (!frame.isConnected || (state.desktopSession || 'primary') !== sid) return;
+      // A stop can clear sessionSrc or another probe can load the viewer while we wait.
+      if (state.sandboxStatus !== 'running') return;
+      if (!forceReload && frame.dataset.sessionSrc === target) return;
       if (r.ok) {
         frame.dataset.sessionSrc = target;
         frame.onload = () => signInDesktopViewer(frame, target, sid);

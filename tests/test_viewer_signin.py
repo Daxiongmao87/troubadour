@@ -40,7 +40,25 @@ def run(browser, width):
     # Load only the viewer code. The rest of sandbox.js boots the app.
     source = SCRIPT.read_text()
     page.add_script_tag(content=source[source.index('function paintTakeover'):source.index('async function refreshSandbox(')])
-    page.evaluate('loadDesktopSessionFrame(false)')
+    # Hold successful probes across a stop and a competing pane refresh.
+    page.evaluate("""() => {
+      window.holdProbe = () => {
+        const fetch = window.fetch;
+        window.fetch = () => new Promise(resolve => window.finishProbe = resolve);
+        loadDesktopSessionFrame(false);
+        window.fetch = fetch;
+      };
+      holdProbe();
+      state.sandboxStatus = 'stopped';
+      finishProbe({ok:true});
+    }""")
+    assert page.evaluate("!$('iframe').dataset.sessionSrc && !$('iframe').hasAttribute('src')")
+    print('PASS', width, 'stopped viewer ignored late probe')
+    page.evaluate("""() => {
+      state.sandboxStatus = 'running';
+      holdProbe();
+      loadDesktopSessionFrame(false);
+    }""")
     frame = page.frame_locator('iframe')
     dialog = frame.locator('#noVNC_credentials_dlg')
     expect(dialog).to_be_attached()
@@ -49,6 +67,18 @@ def run(browser, width):
     expect(dialog).to_have_attribute('data-result', 'connected')
     assert page.evaluate('requests') == ['/api/desktop/password']
     print('PASS', width, 'waited for viewer credentials request')
+    page.evaluate("""() => {
+      window.navigations = 0;
+      new MutationObserver(records => navigations += records.length)
+        .observe($('iframe'), {attributeFilter:['src']});
+      finishProbe({ok:true});
+    }""")
+    assert page.evaluate('navigations') == 0
+    expect(dialog).to_have_attribute('data-result', 'connected')
+    page.evaluate('loadDesktopSessionFrame(true)')
+    page.wait_for_function('navigations === 1')
+    expect(dialog).not_to_have_attribute('data-result', 'connected')
+    print('PASS', width, 'overlap preserved viewer and explicit reload replaced it')
     page.evaluate("""() => {
       window.delay = true;
       state.desktopSession='project-2';
