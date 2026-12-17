@@ -73,13 +73,17 @@ tools.SUBAGENT_ENABLED = True
 
 LOG: list[tuple[str, str, float]] = []      # (who, "start"/"end", t)
 USER_HOLD = {"s": 0.9}
+release_first = threading.Event()
 
 
 def fake(cfg, messages, tools=None, on_delta=None, max_tokens=None):
     last = next((str(m.get("content")) for m in reversed(messages) if m.get("role") == "user"), "")
     who = "user" if "hello from the person" in last else ("worker" if "Supervision check" in last else "other")
     LOG.append((who, "start", time.monotonic()))
-    time.sleep(USER_HOLD["s"] if who == "user" else 0.05)
+    if who == "user" and not release_first.is_set():
+        release_first.wait(15)
+    else:
+        time.sleep(USER_HOLD["s"] if who == "user" else 0.05)
     LOG.append((who, "end", time.monotonic()))
     text = "done. [project: continue]" if who == "worker" else "ok. [notify: none]"
     return {"content": text, "reasoning": None, "tool_calls": [], "usage": {}}
@@ -107,9 +111,17 @@ t_end = time.time() + 5
 while not when("user", "start") and time.time() < t_end:
     time.sleep(0.02)
 eng._project_tick(store.project_get(p["id"]))
-time.sleep(0.5)
-snap = llm_gate.snapshot()
-waiting_why = {w["chat_id"]: w["why"] for w in snap["waiting"]}
+# Keep the first fake request in flight until the worker actually queues.
+try:
+    deadline = time.monotonic() + 10
+    while True:
+        snap = llm_gate.snapshot()
+        waiting_why = {w["chat_id"]: w["why"] for w in snap["waiting"]}
+        if waiting_why.get(p["chat_id"]) == "pause" or time.monotonic() >= deadline:
+            break
+        time.sleep(0.02)
+finally:
+    release_first.set()
 idle(main, p["chat_id"])
 time.sleep(0.5)
 idle(main, p["chat_id"])

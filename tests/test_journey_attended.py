@@ -4,15 +4,14 @@
 Runs tests/desktop/test_attended_x11.py on its own private X server. Without
 Xvfb, xauth, OpenSSL and Tk the journey is recorded as not run, never as passed.
 """
-import importlib.util
-import json
+import importlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
-from journey_kit import SHOTS, Env, edge, run
+from journey_kit import Env, coverage_path, edge, record, run
 
 SUITE = Path(__file__).resolve().parent / "desktop" / "test_attended_x11.py"
 # In order: the local refusal, the approved click, and the live chat.
@@ -24,7 +23,9 @@ PROOF = ("PASS denied/panel click, approved XTEST click, new frame and green ver
 
 def missing():
     gaps = [tool for tool in ("xvfb-run", "Xvfb", "xauth", "openssl") if not shutil.which(tool)]
-    if importlib.util.find_spec("_tkinter") is None:
+    try:
+        importlib.import_module("tkinter")
+    except ImportError:
         gaps.append("Tk for Python")
     if os.geteuid() == 0:
         gaps.append("an ordinary user account")
@@ -45,9 +46,10 @@ if __name__ == "__main__":
     gaps = missing()
     if gaps:
         why = "needs " + ", ".join(gaps)
-        SHOTS.mkdir(parents=True, exist_ok=True)
-        with open(SHOTS / "coverage.jsonl", "a") as out:
-            out.write(json.dumps({"edge": "J09-E21", "verdict": "not-run", "detail": why}) + "\n")
+        report = coverage_path()
+        report.parent.mkdir(parents=True, exist_ok=True)
+        with open(report, "a") as out:
+            out.write(record("J09-E21", "not-run", why) + "\n")
         print(f"SKIP J09-E21 [{why}]")
         raise SystemExit(0)
     raise SystemExit(run(lambda _: Env(), "J09-E21", only_registered=True))

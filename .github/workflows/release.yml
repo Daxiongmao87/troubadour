@@ -16,6 +16,8 @@ on:
       - scripts/release_gate_jobs.py
       - scripts/release_suites.py
       - tests/test_release_suites.py
+      - scripts/release_journeys.py
+      - tests/test_release_journeys.py
       - scripts/release_gate_list.py
       - scripts/release_gate_report.py
       - tests/_releasegate_kit.py
@@ -84,6 +86,15 @@ jobs:
           # The escape hatch a tag release would honour, checked here where a
           # pull request can still fix it.
           python3 scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json
+          # The other list that can turn an untested journey into a published release:
+          # an accepted journey gap needs one edge named, an issue behind it and a last
+          # day that has not passed, judged by the same clock as the list above
+          # (release_gate_list.expiry_problem). Nothing is accepted here yet, so this is
+          # the empty path and it still has to be the path the tag would take: a waiver
+          # file is opt-in, and pointing this flag at it is the change that accepts one -
+          # a gap excused by a file nobody reviewed is not a decision, it is the coverage
+          # hole arriving with better formatting.
+          python3 scripts/release_ci_gate.py --lint-journey-waivers ""
           commit="$(git rev-parse HEAD)"
           {
             echo "VERSION=$version"
@@ -192,6 +203,14 @@ jobs:
           python3 scripts/release_ci_gate.py \
             --repo "$GITHUB_REPOSITORY" --sha "$COMMIT" \
             --workflows "$REQUIRED_WORKFLOWS" --known-failures "$KNOWN_FAILURES"
+      # After the gate, because the gate is what waits for CI to publish this report.
+      - name: Every browser journey passed first time on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.main.outputs.commit }}
+        run: |
+          set -euo pipefail  # or tee's success would hide a refusal
+          python3 scripts/release_journeys.py --ci "$COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The Android journey on the gated commit, never skipped by path. The APK is a
   # debug build signed with a throwaway key, and neither is published.

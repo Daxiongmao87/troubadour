@@ -197,6 +197,8 @@ async function refreshSandbox(watching = false) {
     await refreshDesktopSessions();
     if (frame) {
       frame.style.display = s.status === 'running' ? '' : 'none';
+      /* A stopped desktop drops the viewer, so the next one has to load again. */
+      if (s.status !== 'running') delete frame.dataset.sessionSrc;
       if (s.status === 'running') {
         loadDesktopSessionFrame(false);
       }
@@ -375,9 +377,10 @@ function startShellPollers() {
     /* No answer at all (and no saved copy): that is a connection problem,
        not a signed-out user, so say so and come back when the network does. */
     if (/can't reach the server/.test(String(e.message))) {
+      window.addEventListener('online', () => location.reload(), { once: true });
+      if (inAndroidApp()) return showUnreachableServer();
       renderAuth('Can\u2019t reach your Troubadour server right now. This '
         + 'page reconnects by itself when your connection returns.');
-      window.addEventListener('online', () => location.reload(), { once: true });
     } else {
       renderAuth();
     }

@@ -32,6 +32,8 @@ emulated as offline, so set_offline would test nothing here.)
 7. sign-out - leaves no outbox and no tb-data cache on the device.
 8. upgrade - with older cached HTML the rest of Settings stays usable if
    the scheduling script is unavailable. Reopening retries the load.
+9. J13-E13 - without a saved identity, the app names the unreachable
+   server and offers Retry and Change server instead of credentials.
 
 Script-style: PASS/FAIL per check, non-zero exit on any FAIL.
 """
@@ -277,6 +279,29 @@ try:
         p.wait_for_selector(".auth__card", timeout=20000)
         check("in the app, the sign-in card offers Change server",
               p.locator(".auth__card a[href='troubadour://setup']").count() == 1)
+        c.close()
+        # A fresh WebView has the UI bundle but no saved /api/me response.
+        c = browser.new_context(viewport={"width": 375, "height": 812}, service_workers="block",
+                                user_agent=ANDROID_UA + f" TroubadourAndroid/{info['web_build']}" + same)
+        p = c.new_page()
+        p.route("**/api/me", lambda route: route.abort("connectionrefused"))
+        p.goto(env.base)
+        p.wait_for_selector(".auth__card")
+        p.screenshot(path=str(Path(env.tmp) / "android_unreachable.png"))
+        retry = p.get_by_role("button", name="Retry", exact=True)
+        card = p.locator(".auth__card")
+        check("J13-E13 names server, offers recovery without sign-in or saved data",
+              env.base in card.inner_text() and retry.is_visible()
+              and card.locator("a[href='troubadour://setup']").is_visible()
+              and not card.locator("form, input").count()
+              and not p.locator("#conn-banner").is_visible(), card.inner_text())
+        p.unroute("**/api/me")
+        if retry.is_visible():
+            retry.press("Enter")
+            p.wait_for_selector(".auth__card input")
+        check("Retry reaches sign-in when the server returns",
+              not retry.count() and card.locator("input[type=password]").is_visible()
+              and "reach your Troubadour server" not in card.inner_text())
         c.close()
         print("shots in", env.tmp)
         # 8. An older shell predates the split of settings-scheduled.js.

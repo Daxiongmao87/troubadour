@@ -52,8 +52,19 @@ def main() -> int:
           and "`Android journey on the tagged commit`" in doc)
 
     # Docker viewer build scope in CI.
-    check("CI has exactly one Docker build, in the PR viewer step",
-          ci.count("docker build") == 1
+    fast, browser = ci.split("\n  tests-browser:", 1)
+    fast_setup = fast.split("\n  tests-fast:", 1)[1].split("python tests/run_all.py --fast", 1)[0]
+    check("CI installs FFmpeg and FFprobe before the fast media tests",
+          "sudo apt-get install -y --no-install-recommends ffmpeg" in fast_setup
+          and all(name in doc for name in ("FFprobe", "test_audio_inspect.py", "test_media_validation.py")))
+    check("CI builds a disposable desktop for the VNC check in the fast job",
+          fast.count("docker build") == 1
+          and 'docker build --iidfile "$RUNNER_TEMP/desktop.id" -f scripts/Dockerfile.sandbox scripts/' in fast
+          and 'TB_TEST_DESKTOP_IMAGE=$(cat "$RUNNER_TEMP/desktop.id")' in fast
+          and 'TB_TEST_MISSING_DESKTOP: "1"' in browser
+          and all(key in doc for key in ("TB_TEST_DESKTOP_IMAGE", "TB_TEST_MISSING_DESKTOP")))
+    check("the only browser Docker build is the PR viewer comparison",
+          browser.count("docker build") == 1
           and "docker build -t viewer-test -f scripts/Dockerfile.sandbox scripts/" in ci
           and "if: github.event_name == 'pull_request'" in ci
           and "git show HEAD^1:web/sandbox.js" in ci)

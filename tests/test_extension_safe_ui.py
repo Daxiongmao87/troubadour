@@ -3,7 +3,7 @@ from pathlib import Path
 
 import requests
 from journey_kit import Env, edge, run
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 shots = Path(__file__).resolve().parents[1] / "shots" / "extension-safe"
 shots.mkdir(exist_ok=True, parents=True)
@@ -82,6 +82,17 @@ finally:
 # The journey runner also records these two flows independently for coverage.
 
 
+def seed_history(store, uid, chat):
+    store.claim_greeting(uid)
+    store.events_append(chat, "user_message", {"text": "Show the harvest."})
+    store.events_append(chat, "card", {
+        "extension": {"id": "example.echo", "version": "1.0.0", "digest": "a" * 64},
+        "spec": {"version": 1, "title": "Harvest", "components": [
+            {"type": "chart", "kind": "bar", "label": "Crates", "values": [12, 18, 16]}]},
+    })
+    store.events_append(chat, "assistant_message", {"text": "Here are the totals."})
+
+
 @edge("J03-E28", vps=("d", "m"))
 def pause_chat(ctx):
     with ctx.env.session() as session:
@@ -89,17 +100,23 @@ def pause_chat(ctx):
         generation = session.get(url).json()["generation"]
         session.post(url, json={"safe": False, "generation": generation}).raise_for_status()
     page = ctx.page()
+    saved = page.locator(".chat-card").get_by_text("Saved extension output · example.echo 1.0.0", exact=True)
+    saved.wait_for()
     draft = page.locator(".composer__ta")
     draft.fill("A draft")
     page.get_by_role("button", name="Pause extensions", exact=True).press("Enter")
     paused = page.get_by_text("Extensions paused", exact=True)
     paused.wait_for()
+    expect(saved).to_be_visible()
+    expect(saved).to_be_in_viewport(ratio=1)
     ctx.shot(page)
     kept = draft.input_value() == "A draft"
     page.reload()
     paused.wait_for()
+    expect(saved).to_be_visible()
+    expect(saved).to_be_in_viewport(ratio=1)
     ctx.shot(page, "history")
-    return kept and not page.errors, f"draft retained={kept}, paused after reload"
+    return kept and not page.errors, f"draft retained={kept}, paused after reload, saved source visible"
 
 
 @edge("J09-E17", vps=("d", "m"))
@@ -118,5 +135,5 @@ def resume_settings(ctx):
 
 
 if __name__ == "__main__":
-    raise SystemExit(run(lambda group: Env(seed=lambda store, uid, chat: store.claim_greeting(uid)),
+    raise SystemExit(run(lambda group: Env(seed=seed_history),
                          ("J03-E28", "J09-E17"), only_registered=True))

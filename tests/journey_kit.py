@@ -241,6 +241,43 @@ def not_run(reasons: dict[str, str]) -> None:
     NOT_RUN.update(reasons)
 
 
+def checkout_sha() -> str:
+    """The commit this checkout is on, or "" when git cannot say."""
+    try:
+        done = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], check=False, cwd=ROOT,
+                              capture_output=True, text=True)
+    except OSError:
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def attempt_number() -> int:
+    """The runner attempt this process is, set by run_all as JOURNEY_ATTEMPT."""
+    raw = os.environ.get("JOURNEY_ATTEMPT", "1")
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise SystemExit(f"JOURNEY_ATTEMPT must be a positive integer, got {raw!r}")
+    return value
+
+
+def record(edge_id: str, verdict: str, detail: str = "", viewports=None) -> str:
+    """One coverage.jsonl line bound to this checkout's commit and runner attempt."""
+    body = {"edge": edge_id, "verdict": verdict, "detail": detail,
+            "sha": checkout_sha(), "attempt": attempt_number()}
+    if viewports is not None:
+        body["viewports"] = list(viewports)
+    return json.dumps(body)
+
+
+def coverage_path() -> Path:
+    """Where this process appends verdicts; run_all isolates one file per run."""
+    override = os.environ.get("JOURNEY_COVERAGE")
+    return Path(override) if override else SHOTS / "coverage.jsonl"
+
+
 def run(env_factory, prefix: str, groups: dict | None = None,
         only_registered: bool = False) -> int:
     """Run every registered edge under ``prefix``; print + record verdicts.
@@ -249,15 +286,25 @@ def run(env_factory, prefix: str, groups: dict | None = None,
     registers ``fn.group = name``; default group is ``"default"``), so a
     flow that needs a different seed or scripted LLM gets its own server.
     """
-    from playwright.sync_api import sync_playwright
-    SHOTS.mkdir(parents=True, exist_ok=True)
-    cov = open(SHOTS / "coverage.jsonl", "a")
-    envs: dict[str, Env] = {}
-    fails = 0
     todo = [(i, v, f) for i, v, f in REGISTRY if i.startswith(prefix)]
     only = {x for x in os.environ.get("JOURNEY_ONLY", "").split(",") if x}
     if only:   # re-run a few edges: JOURNEY_ONLY=J07-E06,J09-E09
         todo = [t for t in todo if t[0] in only]
+    label = prefix[0] + ".." if isinstance(prefix, tuple) else prefix or "all"
+    if not todo:
+        wanted = ",".join(sorted(only)) if only else str(prefix)
+        print(f"FAIL no registered journey edge matched {wanted!r}", flush=True)
+        print(f"JOURNEYS {label}: pass 0 fail 1 not-run 0")
+        print("TOTAL 0 FAIL 1")
+        return 2
+    attempt_number()  # refuse a malformed runner attempt before launching a browser
+    from playwright.sync_api import sync_playwright
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    cov_path = coverage_path()
+    cov_path.parent.mkdir(parents=True, exist_ok=True)
+    cov = open(cov_path, "a")
+    envs: dict[str, Env] = {}
+    fails = 0
     covered = {i for i, _, _ in todo}
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -281,10 +328,8 @@ def run(env_factory, prefix: str, groups: dict | None = None,
                 fails += (not ok)
                 print(f"{'PASS' if ok else 'FAIL'} {eid} "
                       f"[{'; '.join(details)[:220]}]", flush=True)
-                cov.write(json.dumps({"edge": eid, "verdict":
-                                      "pass" if ok else "fail",
-                                      "detail": "; ".join(details)[:400],
-                                      "viewports": list(vps)}) + "\n")
+                cov.write(record(eid, "pass" if ok else "fail",
+                                 "; ".join(details)[:400], list(vps)) + "\n")
                 cov.flush()   # a killed run keeps the verdicts it earned
         finally:
             browser.close()
@@ -294,12 +339,10 @@ def run(env_factory, prefix: str, groups: dict | None = None,
         if eid not in covered:
             why = NOT_RUN.get(eid, "no executable check yet")
             print(f"NOTRUN {eid} {why}", flush=True)
-            cov.write(json.dumps({"edge": eid, "verdict": "not-run",
-                                  "detail": why}) + "\n")
+            cov.write(record(eid, "not-run", why) + "\n")
     cov.close()
     n_pass = sum(1 for e in covered) - fails
     n_not = 0 if (only or only_registered) else len([e for e in edge_ids(prefix) if e not in covered])
-    print(f"JOURNEYS {prefix[0] + '..' if isinstance(prefix, tuple) else prefix or 'all'}: pass {n_pass} fail {fails} "
-          f"not-run {n_not}")
+    print(f"JOURNEYS {label}: pass {n_pass} fail {fails} not-run {n_not}")
     print(f"TOTAL {len(covered)} FAIL {fails}")
     return 1 if fails else 0

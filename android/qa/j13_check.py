@@ -6,7 +6,9 @@ APK_DIR holds troubadour.apk + build.json from scripts/build_android.sh run
 with TB_ANDROID_WEBVIEW_DEBUG=1 (so DevTools can drive the WebView; never ship
 such a build). Needs Docker, KVM, the images troubadour-android-build:1 and
 troubadour-android-emu:1 (docker build -f android/qa/emulator.Dockerfile), and
-the repo's test dependencies (Playwright). Ports 18971-18974 must be free.
+the repo's test dependencies (Playwright). Ports 18971-18974 must be free, and
+9222 unless the emulator container is already running: the walk refuses to start
+otherwise, because a server left over from another run would answer for this one.
 
 Native screens are driven with uiautomator, the web part with DevTools. Every
 J13 edge gets a verdict: pass | fail | not-run (with the reason). Screenshots
@@ -31,6 +33,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import apk_offer
+import free_ports
 import https_setup
 import reply_notice
 import round_prose
@@ -46,6 +49,7 @@ os.chdir(REPO)
 
 EMU, PKG = "tb-emu", "org.troubadour.app"
 A_PORT, OTHER_PORT, B_PORT = 18971, 18972, 18973
+DEVTOOLS_PORT = 9222
 A = f"http://10.0.2.2:{A_PORT}"
 B = f"http://10.0.2.2:{B_PORT}"
 JOURNEY = json.loads((REPO / "docs/journeys/J13-android-app.json").read_text())
@@ -185,8 +189,8 @@ def cdp(pw=None) -> "Page":
     Playwright's browser-level attach)."""
     pid = wait(lambda: adb("shell", "pidof", PKG), 30)
     adb("forward", "--remove-all")
-    adb("forward", "tcp:9222", f"localabstract:webview_devtools_remote_{pid}")
-    return Page(9222, timeout=40)
+    return Page(DEVTOOLS_PORT, timeout=40, forward=partial(
+        adb, "forward", f"tcp:{DEVTOOLS_PORT}", f"localabstract:webview_devtools_remote_{pid}"))
 
 
 def has(page, selector, timeout=30000) -> bool:
@@ -230,6 +234,8 @@ class NotTroubadour(http.server.SimpleHTTPRequestHandler):
 
 
 def main() -> int:
+    free_ports.require((A_PORT, OTHER_PORT, B_PORT, https_setup.PORT,
+                        *(() if free_ports.running(EMU) else (DEVTOOLS_PORT,))))
     from journey_kit import Env
 
     os.environ["TROUBADOUR_ANDROID_DIR"] = str(APKDIR)
@@ -247,9 +253,7 @@ def main() -> int:
     env.store.feed_add(uid, "post", "A card seen while online", "body")
     rec = json.loads((APKDIR / "build.json").read_text())
 
-    reuse = os.environ.get("J13_KEEP") == "1" and subprocess.run(
-        ["docker", "inspect", "-f", "{{.State.Running}}", EMU],
-        capture_output=True, text=True).stdout.strip() == "true"
+    reuse = os.environ.get("J13_KEEP") == "1" and free_ports.running(EMU)
     if not reuse:
         subprocess.run(["docker", "rm", "-f", EMU], capture_output=True)
         subprocess.run(["docker", "run", "-d", "--name", EMU, "--network", "host",
@@ -367,11 +371,11 @@ def main() -> int:
             adb("shell", "am", "force-stop", PKG)
             launch()
             page = cdp()
-            card = has(page, ".auth__card", 30000)
-            txt = page.text(".auth__card") if card else ""
+            txt = page.text(".auth__card") if has(page, ".auth__card") else ""
             shot("E13_unreachable_nothing_saved")
-            edge("E13", card and "reach your Troubadour server" in txt and "Change server" in txt,
-                 txt[:160])
+            edge("E13", "reach your Troubadour server" in txt and A in txt
+                 and page.count(".auth__card button:enabled:has-text('Retry')") == 1
+                 and "Change server" in txt and not page.count(".auth__card form"), txt[:160])
             page.click(".auth__card a[href='troubadour://setup']")
             page.close()
             on = wait(on_setup, 15)

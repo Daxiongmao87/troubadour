@@ -322,7 +322,12 @@ def main() -> int:
             box.fill("Please change your name to Lyra and use the avatar image.")
             box.press("Enter")
             page.get_by_text("I updated my name to Lyra", exact=False).wait_for(timeout=12000)
-            page.wait_for_function("() => document.querySelector('.avatar__name')?.textContent === 'Lyra'", timeout=8000)
+            # The name can repaint before the avatar request finishes. A broken
+            # image also completes, so keep checking its natural width below.
+            page.wait_for_function("""() =>
+                document.querySelector('.avatar__name')?.textContent === 'Lyra' &&
+                document.querySelector('.avatar__circle img')?.complete
+            """, timeout=8000)
             av_state = page.evaluate("""() => {
               const img = document.querySelector('.avatar__circle img');
               const c = document.querySelector('.avatar__circle');

@@ -27,6 +27,7 @@ def _call(ctx, path, body=None):
 
 class _Viewer(BaseHTTPRequestHandler):
     def do_GET(self):
+        self.server.viewers += "autoconnect=true" in self.path
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -40,20 +41,21 @@ class _Viewer(BaseHTTPRequestHandler):
 def _viewer():
     """A desktop viewer that answers, so the pane is live as it is in use."""
     http = ThreadingHTTPServer(("127.0.0.1", 0), _Viewer)
+    http.viewers = 0   # times the pane opened the viewer
     threading.Thread(target=http.serve_forever, daemon=True).start()
     try:
-        yield http.server_port
+        yield http
     finally:
         http.shutdown()
         http.server_close()
 
 
 def sandbox_stops(ctx):
-    with _viewer() as port:
-        return _sandbox_stops(ctx, port)
+    with _viewer() as viewer:
+        return _sandbox_stops(ctx, viewer)
 
 
-def _sandbox_stops(ctx, port):
+def _sandbox_stops(ctx, viewer):
     """Stop through the real route while the pane is open, in both modes."""
     folder = ctx.env.tmp / f"stop-{ctx.vp}"
     folder.mkdir()
@@ -72,7 +74,7 @@ case "$1" in
   inspect) if [ -e '{stopped}' ]; then echo exited; else echo running; fi;;
   stop) echo stop >> '{calls}'; touch '{stopped}';;
   start) echo start >> '{calls}'; rm '{stopped}';;
-  port) echo "6080/tcp -> 127.0.0.1:{port}";;
+  port) echo "6080/tcp -> 127.0.0.1:{viewer.server_port}";;
 esac
 """)
     try:
@@ -81,16 +83,22 @@ esac
         control, reason = page.locator(".pane__takeover"), page.locator(".pane__hint")
         start = page.locator(".pane__status").get_by_role("button", name="Start", exact=True)
 
-        def live():
+        def live(viewers):
             expect(control).to_be_enabled(timeout=20000)
             expect(reason).to_be_hidden()
             expect(page.locator(".pane__chip")).to_have_text("live")
+            # A restarted desktop needs a new viewer connection, not the dead one.
+            for _ in range(50):
+                if viewer.viewers == viewers:
+                    break
+                page.wait_for_timeout(200)
+            assert viewer.viewers == viewers, f"viewer opened {viewer.viewers} times, expected {viewers}"
 
         def stop():
             with ctx.env.session() as session:
                 session.post(ctx.env.base + "/api/sandbox/stop", timeout=10).raise_for_status()
 
-        live()
+        live(1)
         expect(page.locator(".pane__frame")).to_have_attribute("src", re.compile("vnc.html"))
         stop()
         expect(control).to_be_disabled(timeout=20000)
@@ -104,7 +112,7 @@ esac
         page.wait_for_timeout(9000)
         assert calls.read_text().split() == ["stop"], calls.read_text()
         start.click()
-        live()
+        live(2)
 
         def always_on(route):
             reply = route.fetch()
@@ -117,7 +125,7 @@ esac
             if calls.read_text().split() == ["stop", "start"] * 2:
                 break
             page.wait_for_timeout(200)
-        live()
+        live(3)
         seen = calls.read_text().split()
         return seen == ["stop", "start"] * 2 and not page.errors, message
     finally:

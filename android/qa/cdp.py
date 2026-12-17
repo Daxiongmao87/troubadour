@@ -34,17 +34,21 @@ def _parts(selector: str) -> list[tuple[str, str | None]]:
 class Page:
     """The one page the WebView shows, driven over its DevTools socket."""
 
-    def __init__(self, port: int = 9222, timeout: float = 30.0):
-        self.port, self.timeout = port, timeout
+    def __init__(self, port: int = 9222, timeout: float = 30.0, forward=lambda: None):
+        self.port, self.timeout, self.forward = port, timeout, forward
         self._open()
 
     def _open(self) -> None:
         """(Re)attach to the WebView's page: it may have reloaded, which closes
-        the old target's socket and gives the page a new one."""
+        the old target's socket and gives the page a new one. adb forgets its
+        forwards whenever its connection to the device drops, which a loaded
+        host causes while the app runs on, so each try sets it up again.
+        The forward names one process: a page lost to a crash stays lost."""
         port, timeout = self.port, self.timeout
         end = time.time() + timeout
         target = None
         while time.time() < end and target is None:
+            self.forward()
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=3) as r:
                     pages = [t for t in json.load(r) if t.get("type") == "page"]

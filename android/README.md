@@ -23,6 +23,8 @@ One interface, several shells. The app is a thin native shell around the
   app keeps a copy of what the server last answered (`ApiCache.java`), on
   `http` and `https` alike, so on a bad connection you read your chats and
   Feed; messages you send wait in an outbox and go out by themselves.
+  If nothing is saved yet and the server is unreachable, check the address
+  shown and tap **Retry** or **Change server**.
 - **Notifications, with no push service.** Every 15 minutes (the shortest
   period Android allows) a background job asks your server what is new
   (`GET /api/notifications`) and routes alerts onto 7 native Android

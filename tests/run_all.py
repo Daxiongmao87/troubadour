@@ -9,8 +9,10 @@ Chromium. Neither flag: everything.
 What it guarantees, because each of these once produced a "failure" that was
 the harness and not the product:
 
-* **Docker is a stub, always.** ``inspect`` says running, ``port`` answers, ``version``
-  says ``troubadour-test-stub``; a suite that needs a real one skips itself.
+* **Docker on PATH stays stubbed.** ``inspect`` says running, ``port`` answers, ``version``
+  says ``troubadour-test-stub``. CI opts into two isolated checks with
+  TB_TEST_DESKTOP_IMAGE (local image ID) and TB_TEST_MISSING_DESKTOP=1.
+  Without those fixtures the two checks report their environment skips.
 * **A private base server.** Suites that drive a running server (the ones
   importing ``_tbbase``) get ``TB_BASE`` pointing at a throwaway server with
   its own DB, sandbox root and a docker stub that answers ``inspect`` and
@@ -112,6 +114,16 @@ def attempt_result(rc, counts):
     return {"rc": rc, "pass": passed, "fail": failed, "skip": skipped, "status": status}
 
 
+def write_journeys(sha, out):
+    """Write OUT/journeys.json from this run's isolated coverage; return refused lines."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import _journey_evidence as journey_evidence
+    report, broken = journey_evidence.report(sha, os.path.join(out, "coverage.jsonl"))
+    with open(os.path.join(out, "journeys.json"), "w", encoding="utf-8") as fh:
+        json.dump(report, fh, indent=1, sort_keys=True)
+    return broken
+
+
 def suite_evidence(attempts):
     """A recovered failure stays visible even if the last exit was successful."""
     status = attempts[-1]["status"]
@@ -165,6 +177,9 @@ def main() -> int:
     out = args.pop(0) if args and "/" in args[0] else tempfile.mkdtemp(prefix="tbrun-")
     only = args
     os.makedirs(out + "/logs", exist_ok=True)
+    journeys = kind in ("browser", "")
+    if journeys and os.path.exists(out + "/coverage.jsonl"):
+        os.remove(out + "/coverage.jsonl")
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     from ci_gate import suite_names
     suites = [os.path.join(ROOT, "tests", name) for name in suite_names(kind)]
@@ -222,14 +237,23 @@ def main() -> int:
                    TROUBADOUR_UPLOAD_ROOT=stem + "-up")
         env.update(TB_PORT=str(blocks[i]), TB_UI_PORT=str(blocks[i]),
                    TB_FAKE_PORT=str(blocks[i] + 5), TB_NOVNC_PORT=str(blocks[i] + 6), TB_DB=base_dir + "/d.db", TMPDIR=tmp)
-        # No suite touches a real Docker daemon: a turn that ensures a sandbox would create
+        env["JOURNEY_ATTEMPT"] = str(attempt)
+        if journeys:
+            env["JOURNEY_COVERAGE"] = out + "/coverage.jsonl"
+        # Keep the stub first on PATH: a turn that ensures a sandbox would create
         # real containers for throwaway accounts (the live host once ended up with 912).
         env["PATH"] = base_dir + "/bin:" + env.get("PATH", "")
         if wants_base:
             env["TB_BASE"] = f"http://127.0.0.1:{base_port}"
         started = time.time()
         with open(log_path(name, attempt), "w") as log:
-            rc = run_suite(path, env, log, int(os.environ.get("SUITE_TIMEOUT", "600")))
+            from _desktop_fixture import desktop_fixture
+            try:
+                with desktop_fixture(name, env):
+                    rc = run_suite(path, env, log, int(os.environ.get("SUITE_TIMEOUT", "600")))
+            except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
+                print(f"FAIL suite setup or execution: {exc}", file=log)
+                rc = 1
         return name, rc, time.time() - started
 
     def log_lines(name: str, attempt: int):
@@ -287,6 +311,11 @@ def main() -> int:
         json.dump({"sha": sha, "kind": kind or "all", "suites": record}, fh, indent=1, sort_keys=True)
     with open(out + "/evidence.json", "w") as fh:
         json.dump({"sha": sha, "kind": kind or "all", "suites": evidence}, fh, indent=1, sort_keys=True)
+    broken: list[int] = []
+    if journeys:
+        broken = write_journeys(sha, out)
+        if broken:
+            print(f"FAIL journey evidence refused malformed or foreign-commit lines {broken}", flush=True)
     srv.send_signal(signal.SIGTERM)
     print("DONE suites=%d pass=%d fail=%d skip=%d nonzero_rc=%d"
           % (len(suites), total["pass"], total["fail"], total["skip"], total["bad"]), flush=True)
@@ -294,7 +323,7 @@ def main() -> int:
         if not sha or sha != os.environ.get("GITHUB_SHA") or not evidence:
             print("FAIL missing suites or checkout does not match GITHUB_SHA")
             return 1
-    return 1 if total["fail"] or total["bad"] else 0
+    return 1 if total["fail"] or total["bad"] or broken else 0
 
 
 if __name__ == "__main__":

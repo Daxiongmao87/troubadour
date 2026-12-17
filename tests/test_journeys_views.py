@@ -111,9 +111,15 @@ def drawer(ctx, pg):
 @g("empty")
 def j05_e01(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
-    ok = pg.locator(".empty").count() == 1 and pg.locator(".feed-prompt textarea").count() == 1
+    # The tab can still show its loading skeleton after go() returns.
+    pg.wait_for_selector(".feed-list", timeout=10000)
+    empty = pg.locator(".feed-list .empty")
+    prompt = pg.locator(".feed-prompt textarea")
+    copy = (empty.count() == 1 and empty.get_by_text("Nothing new yet", exact=True).is_visible()
+            and empty.get_by_text("Posts appear here as your agent finds news", exact=False).is_visible())
+    editor = prompt.count() == 1 and prompt.is_visible() and prompt.is_editable()
     ctx.shot(pg)
-    return ok, "empty copy + prompt editor"
+    return copy and editor, f"empty copy={copy}, prompt editor={editor}"
 
 
 @edge("J05-E02")
@@ -379,7 +385,7 @@ def j06_e10(ctx):
     return on == 1 and pg.locator(".goal-row:has-text('Ship it').is-done").count() == 1, "ticked by keyboard, persisted"
 
 
-not_run({"J06-E09": "rename/detail edits pinned by tests/test_manage_wiring_pixel.py (19 checks)"})
+not_run({"J06-E09": "owned by tests/test_journeys_goals_events.py"})
 
 
 # --------------------------------------------------------------------- J07
@@ -452,8 +458,7 @@ def j07_e08(ctx):
     return ok and stacked and overflow(pg) <= 0, f"Stop {boxes}, stacked {stacked}, overflow {overflow(pg)}"
 
 
-not_run({"J07-E14": "event task controls and status: tests/test_trigger_settings.py",
-         "J07-E13": "approval, CLI and notification verdicts: tests/test_trigger_cli.py"})
+not_run({eid: "owned by tests/test_journeys_goals_events.py" for eid in ("J07-E12", "J07-E13", "J07-E14")})
 
 
 # --------------------------------------------------------------------- J08

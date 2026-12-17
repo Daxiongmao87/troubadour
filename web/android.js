@@ -173,6 +173,27 @@ function appAuthExtras(card) {
   card.appendChild(a);
 }
 
+/* The bundle loaded but /api/me has no saved answer (J13-E13). */
+function showUnreachableServer() {
+  const wrap = el('div', 'auth');
+  const card = el('div', 'auth__card');
+  const head = el('div', 'auth__head');
+  head.appendChild(el('h1', null, 'Offline'));
+  const message = el('div', 'auth__error');
+  message.setAttribute('role', 'alert');
+  message.appendChild(el('span', null, `Can’t reach your Troubadour server at ${location.origin}.`));
+  const retry = el('button', 'btn btn--primary', 'Retry');
+  retry.onclick = () => location.reload();
+  const change = el('a', 'auth__toggle linkbtn', 'Change server');
+  change.href = 'troubadour://setup';
+  const actions = el('div', 'auth__group');
+  actions.append(retry, change);
+  card.append(head, message, actions);
+  wrap.appendChild(card);
+  $('#app').replaceChildren(wrap);
+  retry.focus();
+}
+
 /* Settings -> Android app. */
 function androidSettingsGroup() {
   const g = el('div', 'settings-group settings-android');

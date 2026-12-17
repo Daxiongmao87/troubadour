@@ -5,6 +5,10 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 ### Release verification (patch)
+- Check that saved extension results still show their source after pausing
+  extensions and reloading chat (J03-E28).
+- On Android, show the unreachable server address, Retry and Change server
+  when the app opens offline with no saved data (J13-E13).
 - Reject server archives and Android packages missing a script or stylesheet
   referenced by the web entry page.
 - Stop a timed-out test suite's process group on POSIX, keep every attempt's

@@ -45,13 +45,26 @@ reconciled.
 - `Android emulator journey (J13)`
 <!-- ruleset-contexts:end -->
 
+## Media checks
+
+The fast job installs the `ffmpeg` package on the runner. Its FFmpeg and
+FFprobe binaries let `test_audio_inspect.py` and `test_media_validation.py`
+probe synthetic audio and decode browser recordings. Without those tools
+the suites report skipped checks even when the job succeeds.
+
 ## Docker CI coverage
 
 - **Viewer comparison in CI (`ci.yml`)**: the `tests (browser)` job builds the
   `viewer-test` image with `scripts/Dockerfile.sandbox` only on `pull_request`,
   and only when `web/sandbox.js` differs from `HEAD^1` (the PR base). The
   comparison and image build do not run on `push` or tag runs, and the release
-  gate does not require this image. There is no other Docker build in `ci.yml`.
+  gate does not require this image.
+- **Desktop fixtures in CI (`ci.yml`)**. The fast job builds the sandbox and
+  passes its local image ID as `TB_TEST_DESKTOP_IMAGE`. The VNC check reads
+  the security types from a disposable container with networking disabled.
+  The browser job sets `TB_TEST_MISSING_DESKTOP=1` to check the paused state
+  against a unique absent container. The private test server can only inspect
+  that name. Both jobs keep the Docker stub for ordinary app requests.
 - **Android emulator images (`android.yml`)**: the workflow runs on
   `pull_request`, `push` to `main`, `workflow_dispatch`, and `workflow_call`.
   Its change check builds and boots the emulator only when the diff touches
@@ -103,10 +116,8 @@ reconciled.
 ## Accepted residual gaps
 
 - Docker viewer coverage is PR-only and delta-triggered on `web/sandbox.js`; tag
-  and push runs do not rebuild or compare it. Docker-dependent paths are scoped
-  out here and tracked by the open parent #507 (its Docker coverage child was
-  closed as a duplicate pointing to #507) until real-Docker CI coverage is
-  added.
+  and push runs do not rebuild or compare it. Docker-dependent paths beyond
+  the fixtures described above remain scoped out and tracked by #507.
 - Android main pushes skip the emulator when no Android-dependent path changed;
   only the release tag forces the J13 walk (and `.github/workflows/release.yml`
   requires that job before publication).
