@@ -386,7 +386,7 @@ function projectRoutingSelect(current, defaultLabel) {
   return select;
 }
 
-function projectRow(p) {
+function projectRow(p, grouped = false) {
   const item = el('div', 'list-item project-card');
   item.dataset.id = String(p.id);
   const mainEl = el('div', 'list-item__main');
@@ -398,8 +398,7 @@ function projectRow(p) {
   else reportEl.textContent = report;
   reportEl.title = p.last_report || '';
   const topRow = el('div', 'project-card__top');
-  const chip = el('span', 'chip', (PROJECT_LABEL[p.status] || p.status).toLowerCase());
-  chip.dataset.status = p.status;
+  const chip = projectStatusChip(p.status, grouped);
   topRow.append(el('div', 'list-item__tool', p.title), chip);
   mainEl.append(topRow, reportEl);
   if (p.supervision) appendSupervision(mainEl, p);
@@ -695,7 +694,7 @@ async function drawProjects(root) {
       || status[0].toUpperCase() + status.slice(1));
     gt.appendChild(el('span', 'group-title__count', String(group.length)));
     sec.appendChild(gt);
-    group.forEach((p) => sec.appendChild(projectRow(p)));
+    group.forEach((p) => sec.appendChild(projectRow(p, true)));
   });
   /* archived projects are one click away, never gone */
   const focusId = state.focusProjectId ? Number(state.focusProjectId) : null;

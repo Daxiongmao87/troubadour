@@ -415,10 +415,10 @@ def j07_e04(ctx):
 def j07_e05(ctx):
     pg = ctx.page(); go(ctx, pg, "projects")
     expect(pg.locator(".group-title")).to_have_count(4)
-    m = pg.evaluate("""() => ({ groups: document.querySelectorAll('.group-title').length,
-      chips: [...document.querySelectorAll('.list-item')].map(r => r.querySelectorAll('.chip').length) })""")
+    labels = pg.locator(".list-item").evaluate_all("""rows => rows.map(row =>
+      [...row.querySelectorAll('.chip')].map(chip => chip.innerText))""")
     ctx.shot(pg)
-    return m["groups"] == 4 and m["chips"] == [1, 1, 1, 1], json.dumps(m)
+    return labels == [[""]] * 4, f"visible status text by row: {labels}"
 
 
 @edge("J07-E06", vps=("d",))
