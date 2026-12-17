@@ -20,6 +20,7 @@ import time
 import requests
 
 from journey_kit import Env, edge, not_run, run
+from playwright.sync_api import TimeoutError as PlaywrightTimeout  # noqa: E402
 from _png import PNG_1X1
 import _journey_core_extra as extra
 
@@ -455,13 +456,26 @@ def j02_e10(ctx):
 # --------------------------------------------------------------------- J03
 @edge("J03-E01")
 def j03_e01(ctx):
-    pg = ctx.page(); pg.wait_for_selector(".composer__ta")
-    t0 = time.time(); send(pg, "journey hello")
-    pg.wait_for_selector(".bubble--user", timeout=2000)
+    pg = ctx.page(); ta = pg.locator(".composer__ta")
+    # The composer is drawn before the socket opens and the history loads. A
+    # message sent earlier is kept and delivered, but this times a ready chat.
+    pg.wait_for_function("""() => state.ws?.readyState === 1 && !filling
+        && document.querySelector('.chat-start, .chat__inner > *')""", timeout=30000)
+    text = f"journey hello {ctx.vp}"    # both sizes share a chat: only this one's message counts
+    mine = pg.locator(".bubble--user", has_text=text)
+    ta.fill(text)
+    ta.dispatch_event("keydown", {"key": "Enter", "isComposing": True})
+    composing = ta.input_value() == text and mine.count() == 0
+    t0 = time.time(); ta.press("Enter")
+    try:
+        mine.wait_for(timeout=2000)
+    except PlaywrightTimeout:
+        return False, f"no bubble for this message in 2 s, draft kept while composing={composing}"
     dt = time.time() - t0
-    cleared = pg.input_value(".composer__ta") == ""
+    cleared = ta.input_value() == ""
     ctx.shot(pg)
-    return cleared and dt < 1.0, f"bubble in {dt*1000:.0f} ms, composer cleared={cleared}"
+    return (composing and cleared and mine.count() == 1 and dt < 1.0,
+            f"own bubble in {dt*1000:.0f} ms, composer cleared={cleared}, draft kept while composing={composing}")
 
 
 @edge("J03-E02", vps=("d",))

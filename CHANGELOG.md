@@ -10,6 +10,11 @@ fix bumps the patch.
   for every GitHub release. Server builds keep their independent signing keys.
 
 ### Release verification (patch)
+- Tell TalkBack why Android setup failed when focus returns to the server
+  address field.
+- The Android walk taps a Feed post, an approval, a project notice and a chat
+  notice and requires each exact destination (J13-E17), and closes the app before
+  checking that an unsent message is kept (J13-E11).
 - Check that saved extension results still show their source after pausing
   extensions and reloading chat (J03-E28).
 - On Android, show the unreachable server address, Retry and Change server

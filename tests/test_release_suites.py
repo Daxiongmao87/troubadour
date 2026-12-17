@@ -3,7 +3,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from _releasegate_kit import TMP, SHA, SOON, check, green_api, fail_job, RESULTS, verdict, write_list
+from _releasegate_kit import (SHA, SOON, CI_RUN, RESULTS, check, evidence_name,
+                              green_api, fail_job, verdict, write_list)
 from release_gate_list import validate_allowances
 
 entry = {"workflow": "CI", "check": "tests (no browser)", "reason": "flake",
@@ -38,7 +39,7 @@ def main():
     child["conclusion"] = "failure"
     check("another suite cannot substitute", run("chat_stop.py")[0] != 0)
     check("stale suite alongside a real failure", run("test_issue_drafting.py", "chat_stop.py")[0] != 0)
-    artifact = TMP / f"evidence-fast-{SHA}-1"
+    artifact = api.store / str(CI_RUN) / evidence_name("fast")
     saved = artifact.read_bytes()
     artifact.unlink()
     check("missing download refuses", run("test_issue_drafting.py")[0] != 0)
@@ -55,6 +56,7 @@ def main():
     from release_suites import verify
     def infra(*args):
         return {"jobs": [{"name": entry["check"], "head_sha": SHA, "conclusion": "failure",
+                          "run_attempt": 1,
                           "steps": [{"name": "setup", "conclusion": "failure"}]}]}
     try:
         verify(infra, "octo/troubadour", SHA, api.runs[0], entry["check"], entry)

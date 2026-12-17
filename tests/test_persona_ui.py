@@ -123,15 +123,18 @@ def main() -> int:
     for h in (fake, novnc):
         threading.Thread(target=h.serve_forever, daemon=True).start()
     try:
-        for _ in range(80):
-            time.sleep(0.25)
+        from scripts.release_smoke import STARTUP_POLL_S, STARTUP_WINDOW_S
+        started = time.monotonic()
+        while srv.poll() is None and time.monotonic() - started < STARTUP_WINDOW_S:
             try:
                 if requests.get(f"{BASE}/", timeout=1).status_code == 200:
                     break
             except requests.RequestException:
                 pass
+            time.sleep(STARTUP_POLL_S)
         else:
-            check("server boot", False, "timeout")
+            check("server boot", False,
+                  f"elapsed={time.monotonic() - started:.2f}s rc={srv.poll()}")
             return 1
 
         # Inside main(), after the TROUBADOUR_* env exists: server.config
@@ -286,6 +289,7 @@ def main() -> int:
             srv.wait(timeout=10)
         except subprocess.TimeoutExpired:
             srv.kill()
+            srv.wait()
         fake.shutdown()
         novnc.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)

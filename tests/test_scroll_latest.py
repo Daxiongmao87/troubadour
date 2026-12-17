@@ -132,12 +132,19 @@ def main():
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
     try:
-        for _ in range(80):
+        sys.path.insert(0, str(ROOT))
+        from scripts.release_smoke import STARTUP_POLL_S, STARTUP_WINDOW_S
+        started = time.monotonic()
+        while srv.poll() is None and time.monotonic() - started < STARTUP_WINDOW_S:
             try:
-                if requests.get(f"{BASE}/", timeout=1).status_code < 500:
+                if requests.get(f"{BASE}/", timeout=1).status_code == 200:
                     break
-            except requests.ConnectionError:
-                time.sleep(0.25)
+            except requests.RequestException:
+                pass
+            time.sleep(STARTUP_POLL_S)
+        else:
+            check("server boot", False, f"elapsed={time.monotonic() - started:.2f}s rc={srv.poll()}")
+            raise SystemExit(1)
         s = requests.Session()
         r = s.post(f"{BASE}/api/register",
                    json={"email": EMAIL, "password": PASSWORD}, timeout=10)
@@ -147,7 +154,6 @@ def main():
             "api_key": "sk-sl", "model": "fake", "policy": "standard",
             "vision": "off"}, timeout=10)
 
-        sys.path.insert(0, str(ROOT))
         os.environ.update({k: env[k] for k in env
                            if k.startswith("TROUBADOUR_")})
         os.environ["TROUBADOUR_DB_PATH"] = str(db_path)
@@ -274,6 +280,12 @@ def main():
     finally:
         srv.terminate()
         fake.terminate()
+        for child in (srv, fake):
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
         novnc.shutdown()
 
     fails = [n for n, ok, _ in RESULTS if not ok]

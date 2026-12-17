@@ -137,8 +137,9 @@ chat, ticker, identity, card, and sandbox gaps above. See
   [core suite](../../tests/test_journeys_core.py) checks the Feed, both badges
   and the pending row in Approvals.
 - **J13-E16/E17** cover notification delivery and routing. The native check
-  uses an unlinked notice and verifies that Chat opens. Add Feed, Approvals,
-  chat, and project destinations with assertions for the exact target.
+  taps a Feed post, an approval, a project notice and a chat notice, each from
+  another view, and requires the exact destination
+  ([notice_targets.py](../../android/qa/notice_targets.py)).
   J13-E25 still needs a TalkBack announcement check.
 
 The web report reads browser evidence. Android verdicts come from the separate

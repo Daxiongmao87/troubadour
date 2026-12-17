@@ -326,12 +326,8 @@ def j06_e03(ctx):
 
 @edge("J06-E04", vps=("d",))
 def j06_e04(ctx):
-    pg = ctx.page(); go(ctx, pg, "ideas")
-    pg.locator(".card:has-text('Agent suggestion B') [data-action=snooze]").click(); pg.wait_for_timeout(900)
-    gone = pg.locator(".card:has-text('Agent suggestion B')").count()
-    pg.reload(); go(ctx, pg, "ideas")
-    sn = pg.locator(".section__title:text-is('Snoozed')").count()
-    return sn == 1, f"card count after snooze {gone}, Snoozed section={sn}"
+    from _journey_ideas import snooze_and_dismiss
+    return snooze_and_dismiss(ctx, go)
 
 
 @edge("J06-E05", vps=("d",))

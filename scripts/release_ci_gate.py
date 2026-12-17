@@ -285,6 +285,50 @@ def describe(entry: dict, workflow: str, check_name: str) -> str:
             f'{clean(entry.get("expires"))}, listed in the known-failures file)')
 
 
+def green_suite_blockers(fetch, repo: str, sha: str, workflow: str, run: dict, jobs: list[dict],
+                         allowances: list[dict], used: set, gate: "Gate") -> list[str]:
+    """Ask each green suite job what ran inside itself, and refuse what it hid (#61).
+
+    A job that concluded success is the one case the roll-up cannot audit: GitHub says
+    nothing about a check skipped inside it or a suite that passed only on the retry
+    `RETRIES: "1"` allows, so the artifact that job's own attempt published is the only
+    record, and reading it is bound to that attempt for the same reason the failed path
+    binds there. A suite the known-failures file already carries stays excused, exactly
+    as on the failing path, and costs the same audit line.
+
+    A suite job that did not report, or reported anything but success, is left alone:
+    `job_gaps` names a job that never ran and `_classify_failing` reads the evidence of a
+    failed one, so asking here would refuse the same job twice with different words.
+    """
+    if workflow != "CI":
+        return []
+    run_id = clean(run.get("id"))
+    blockers = []
+    for check_name in sorted(release_suites.KINDS):
+        mine = [c for c in jobs if clean(c.get("name") or "(unnamed job)") == check_name]
+        if (len(mine) != 1 or mine[0].get("status") != "completed"
+                or mine[0].get("conclusion") != "success"):
+            continue
+        entry = allowance_for(allowances, workflow, check_name)
+        waived = set(entry["suites"]) if entry and entry.get("suites") else set()
+        try:
+            problems = release_suites.green_problems(fetch, repo, sha, run, check_name)
+        except (ValueError, OSError, ApiError) as exc:
+            blockers.append(f'{clean(check_name)}: concluded success (run {run_id}) but its own '
+                            f'suite evidence cannot be read: {clean(str(exc))}')
+            continue
+        held = {name: why for name, why in problems.items() if name not in waived}
+        if held:
+            blockers.append(f'{clean(check_name)}: concluded success (run {run_id}) although its '
+                            f'own evidence says ' + ", ".join(f"{n} {held[n]}" for n in sorted(held))
+                            + " - a skip or a retry-recovered suite inside a green job is a known "
+                              "failure like any other, and needs its own current committed entry")
+        if problems and not held and entry is not None:
+            used.add((workflow, check_name))
+            gate.accepted.append(describe(entry, workflow, check_name))
+    return blockers
+
+
 def evaluate(fetch, repo: str, sha: str, workflows: list[str],
              allowances: list[dict], workflow_dir: str | None,
              catalog: list[dict] | None = None) -> Gate:
@@ -504,8 +548,16 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             # the run concluding `success` with its own check run saying it did
             # not pass, and one line in a workflow would otherwise turn a red
             # Bandit run into a green release with nothing recorded anywhere.
+            #
+            # And what a green suite job ran inside itself is asked of its own
+            # artifact: `RETRIES: "1"` and a skipped check both leave the job
+            # concluding success while the run it produced says a suite failed
+            # once or never ran, and the roll-up cannot see either (#61).
+            green = green_suite_blockers(fetch, repo, sha, name, run, jobs, allowances, used, gate)
+            gate.blocked += green
             if not bad:
-                gate.lines.append(f"{clean(name)}: success (run {run_id}, {url})")
+                if not green:
+                    gate.lines.append(f"{clean(name)}: success (run {run_id}, {url})")
                 continue
             left = _classify_failing(bad, name, allowances, used, gate, fetch, repo, sha, run)
             for check_name, failing in left:

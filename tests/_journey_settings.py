@@ -147,7 +147,8 @@ def memory_save(ctx):
     page.get_by_role("button", name="Save MEMORY", exact=True).click()
     expect(marker).to_have_text("")
     expect(stamp).to_have_text("edited just now")
-    assert _call(ctx, "memory/MEMORY")["text"] == saved
+    if _call(ctx, "memory/MEMORY")["text"] != saved:
+        return False, "first MEMORY save did not match"
 
     page.route("**/api/memory/SOUL", lambda route: route.fulfill(
         status=500, json={"detail": "disk unavailable"}))

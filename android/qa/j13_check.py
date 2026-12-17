@@ -35,6 +35,7 @@ from urllib.parse import quote
 import apk_offer
 import free_ports
 import https_setup
+import notice_targets
 import reply_notice
 import round_prose
 from cdp import Page
@@ -276,6 +277,10 @@ def main() -> int:
                   "animator_duration_scale"):
             adb("shell", "settings", "put", "global", k, "0")
         adb("shell", "svc power stayon true; settings put system screen_off_timeout 1800000")
+        # Play Services restarts itself once on a new emulator, and Android then
+        # kills every app holding its font provider: ours, for 35 s after a start.
+        print(adb("shell", "su", "0", "pm", "disable",
+                  "com.google.android.gms/.fonts.provider.FontsProvider"), flush=True)
         adb("shell", "pm", "uninstall", PKG)
         print(adb("install", "-r", "/apk/troubadour.apk", timeout=300), flush=True)
         dpi = int(adb("shell", "wm", "density").split()[-1] or 420)
@@ -423,9 +428,13 @@ def main() -> int:
             waiting = has(page, ".queued-row--offline", 10000)
             time.sleep(1)
             shot("E11_outbox")
-            edge("E11", waiting, "pending row waiting for a connection")
-            env.recover()
-            page.evaluate("window.dispatchEvent(new Event('online'))")
+            page.close()
+            restart_app()
+            page = cdp()
+            kept = has(page, ".queued-row--offline", 60000)
+            shot("E11_after_restart")
+            edge("E11", waiting and kept, f"pending row waiting={waiting}, still there after closing the app={kept}")
+            env.recover()           # nothing tells the page: it has to notice and send by itself
             sent = has(page, ".bubble--user:has-text('sent from the phone offline')", 120000)
             time.sleep(4)
             copies = page.count(".bubble--user:has-text('sent from the phone offline')")
@@ -449,26 +458,11 @@ def main() -> int:
             shot("E16_notification")
             edge("E16", bool(got) and "Approval needed: shell" not in first,
                  f"first look posted {first}; job: {log[-200:]!r}")
-            root = ui()
-            target = next((n for n in root.iter("node")
-                           if n.get("text") == "Approval needed: shell"), None)
-            if target is not None:
-                adb("shell", "input", "tap", *map(str, center(target)))
-                time.sleep(5)
-                page = cdp()
-                # a notification with no approval behind it opens in the chat
-                on_chat = page.wait_for(
-                    "typeof state !== 'undefined' && state.view === 'chat'", 30)
-                shot("E17_opened_chat")
-                edge("E17", bool(on_chat), "tapping the notification opened the chat it belongs to")
-                page.close()
-            else:
-                edge("E17", False, "the notification was not on screen to tap")
-                adb("shell", "cmd", "statusbar", "collapse")
+            helpers = dict(env=env, uid=uid, edge=edge, shot=shot, ui=ui, center=center,
+                           cdp=cdp, adb=adb, pkg=PKG, launch=launch, run_job=run_job)
+            notice_targets.run(helpers, "Approval needed: shell")
             # gh #70: its own module, and its own subject. See reply_notice.py.
-            reply_notice.run(dict(env=env, uid=uid, edge=edge, shot=shot,
-                                  ui=ui, center=center, cdp=cdp, adb=adb,
-                                  pkg=PKG))
+            reply_notice.run(helpers)
             # the session ends on the server
             env.store._conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
             env.store._conn.commit()
