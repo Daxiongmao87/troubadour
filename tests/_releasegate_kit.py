@@ -172,9 +172,14 @@ def write_evidence(kind, failed=(), retried=(), skipped=(), attempt=1, sha=SHA, 
         failed_here, retried_here = name in failed, name in retried
         item = {"rc": int(failed_here), "pass": int(not failed_here), "fail": int(failed_here),
                 "skip": int(name in skipped), "status": "fail" if failed_here else "pass"}
+        # A recovered failure is a real failing attempt followed by a real passing one,
+        # because that is what `run_all.attempt_result` writes: its status is `fail`
+        # whenever `rc != 0 or failed`, so an attempt that claims failure while recording
+        # no failing check and no bad exit is a shape the runner cannot produce.
+        recovered = {"rc": 1, "pass": 0, "fail": 1, "skip": 0, "status": "fail"}
         suites[name] = {
             "status": "flaky" if retried_here else item["status"],
-            "attempts": ([{**item, "pass": 0, "status": "fail"},
+            "attempts": ([recovered,
                           {"rc": 0, "pass": 1, "fail": 0, "skip": 0, "status": "pass"}]
                          if retried_here else [item])}
     folder = (store or TMP) / str(run)
@@ -252,6 +257,7 @@ class FakeAPI:
     def withdraw(self, kind, run_id=CI_RUN, attempt=1):
         """Take back one run's published artifact: the job ran and published nothing."""
         self.withdrawn.add((run_id, kind, attempt))
+        self.seeded.add(run_id)
         (self.store / str(run_id) / evidence_name(kind, attempt)).unlink(missing_ok=True)
 
     def __call__(self, path, params):

@@ -348,8 +348,8 @@ def main() -> int:
             tap("http_back")
             back_ok = wait(lambda: node("connect") is not None and node("http_use") is None, 10)
             still = text_of("address")
-            adb("shell", "am", "force-stop", PKG)
-            launch()
+            shot("E08_address_kept")
+            restart_app()
             edge("E08", bool(back_ok) and still == A and on_setup(),
                  f"address kept={still!r}, setup again after restart={on_setup()}")
 
@@ -438,7 +438,10 @@ def main() -> int:
             sent = has(page, ".bubble--user:has-text('sent from the phone offline')", 120000)
             time.sleep(4)
             copies = page.count(".bubble--user:has-text('sent from the phone offline')")
-            edge("E12", sent and copies == 1, f"delivered={sent} copies={copies}")
+            pending = page.count(".queued-row:has-text('sent from the phone offline')")
+            shot("E12_delivered")
+            edge("E12", sent and copies == 1 and pending == 0,
+                 f"delivered={sent} copies={copies} pending={pending}")
             page.close()
 
         # ---------------------------------------------- S4: notifications, session ended
@@ -489,8 +492,7 @@ def main() -> int:
             newer = dict(rec, web_build="f" * 16,
                          version_code=int(rec.get("version_code") or 0) + 1)
             (APKDIR / "build.json").write_text(json.dumps(newer))
-            adb("shell", "am", "force-stop", PKG)
-            launch()
+            restart_app()
             page = cdp()
             # #43: a navbar glyph with a dot, whose tap opens the offer; the tap
             # is part of the edge. Only a shown button counts: the dot is always
@@ -500,8 +502,7 @@ def main() -> int:
             page.close()
             (APKDIR / "build.json").write_text(json.dumps(dict(rec, web_build="f" * 16,
                                                                signer="f" * 16)))
-            adb("shell", "am", "force-stop", PKG)
-            launch()
+            restart_app()
             page = cdp()
             has(page, ".composer__ta")
             app_ready(page)
@@ -534,8 +535,9 @@ def main() -> int:
             (APKDIR / "build.json").write_text(json.dumps(rec))
             page.click(".settings-android a[href='troubadour://setup']")
             page.close()
-            on = wait(on_setup, 15)
-            edge("E20", bool(on) and text_of("address") == A, f"address={text_of('address')!r}")
+            on = wait(lambda: on_setup() and text_of("address") == A, 15)
+            shot("E20_current_address")
+            edge("E20", bool(on), f"address={text_of('address')!r}")
             tls.upstream = B_PORT
             enter_address(https_setup.ADDRESS)
             ok, seen, page = tls.connect("E21")
@@ -572,11 +574,14 @@ def main() -> int:
             probe.write_text("probe")
             try:
                 mark = len(server_log(env))
-                adb("shell", "am", "force-stop", PKG)
-                launch()
-                time.sleep(8)
+                restart_app()
+                page = cdp()
+                visible = page.wait_visible(https_setup.ADDRESS, "#auth-email, .composer__ta")
+                shot("E24_server_ui")
+                page.close()
                 hits = static_hits(env, mark)
-                edge("E24", any(h.endswith(".js") for h in hits), f"static from server={hits[:4]}")
+                edge("E24", visible and any(h.endswith(".js") for h in hits),
+                     f"visible={visible} static from server={hits[:4]}")
             finally:
                 probe.unlink()
             adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "troubadour://setup")

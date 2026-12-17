@@ -56,6 +56,31 @@ def rewrite(api, kind, body):
     return path
 
 
+def with_row(kind, suite, row):
+    """A green world whose one artifact carries one suite's row exactly as given.
+
+    `write_evidence` cannot express these shapes - it builds a whole report from passes -
+    so the row is written verbatim here, which is the point: the gate is being asked about
+    a row nobody would publish on purpose.
+    """
+    assert suite in suite_names(kind), f"{suite} is not a {kind} suite"
+    api = green_api()
+    write_evidence(kind, run=CI_RUN, store=api.store)
+    path = api.store / str(CI_RUN) / evidence_name(kind)
+    body = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(body, suites=dict(body["suites"], **{suite: row}))))
+    return api
+
+
+def blamed(out, needle) -> str:
+    """The blocker lines a refusal actually printed, without the operator advice.
+
+    Every refusal ends with the same paragraph about re-running a tag, so the tail of
+    `out` says nothing about which rule fired; the line that names the suite does.
+    """
+    return " | ".join(line.strip() for line in out.splitlines() if needle in line)[:220]
+
+
 def main() -> int:
     check_expectations_pinned()
 
@@ -63,16 +88,17 @@ def main() -> int:
     code, out, _ = verdict(faulted("fast", "chat_stop.py", "skipped"))
     check("a green suite job whose own evidence skipped a check is refused",
           code == 1 and "tests (no browser)" in out and "chat_stop.py skipped 1 check(s)" in out,
-          out.strip()[-220:])
+          blamed(out, "skipped"))
 
     code, out, _ = verdict(faulted("fast", "test_issue_drafting.py", "retried"))
     check("and a suite that passed only on the retry the runner allows is refused",
-          code == 1 and "test_issue_drafting.py passed only on a retry" in out, out.strip()[-220:])
+          code == 1 and "test_issue_drafting.py passed only on a retry" in out,
+          blamed(out, "retry"))
 
     code, out, _ = verdict(faulted("browser", "test_owner_setup_ui.py", "skipped"))
     check("the browser job is held to the same rule as the other one",
           code == 1 and "tests (browser)" in out
-          and "test_owner_setup_ui.py skipped 1 check(s)" in out, out.strip()[-220:])
+          and "test_owner_setup_ui.py skipped 1 check(s)" in out, blamed(out, "skipped"))
 
     # --- what the evidence cannot answer at all ------------------------------
     # No suite name exists for these, so no entry can speak to them.
@@ -85,7 +111,7 @@ def main() -> int:
     code, out, _ = verdict(api)
     check("evidence whose inventory is not this checkout's refuses rather than "
           "scoring the suites it happens to list", code == 1 and "inventory" in out,
-          out.strip()[-220:])
+          blamed(out, "inventory"))
 
     api = green_api()
     write_evidence("fast", run=CI_RUN, store=api.store)
@@ -93,18 +119,58 @@ def main() -> int:
     rewrite(api, "fast", {"sha": OTHER, "kind": "fast", "suites": rows})
     code, out, _ = verdict(api)
     check("and evidence for another commit refuses instead of carrying this one",
-          code == 1 and "cannot be read" in out, out.strip()[-220:])
+          code == 1 and "cannot be read" in out, blamed(out, "cannot be read"))
 
+    # The other kind is published first: a withheld run that had published nothing at
+    # all would refuse both jobs, and the check would read as one job's refusal while it
+    # was the fixture forgetting the other one.
     api = green_api()
+    write_evidence("browser", run=CI_RUN, store=api.store)
     api.withdraw("fast")
     code, out, _ = verdict(api)
     check("a green suite job that published no evidence refuses on its own",
-          code == 1 and "tests (no browser)" in out and "could not download" in out,
-          out.strip()[-220:])
+          code == 1 and "tests (no browser)" in out and "could not download" in out
+          and "evidence-browser" not in out, blamed(out, "download"))
     code, out, _ = verdict(api)
     check("and the artifact is not quietly published by a later read of the same run",
-          code == 1 and "evidence-fast" in out and "evidence-browser" not in out,
-          out.strip()[-220:])
+          code == 1 and "could not download" in out, blamed(out, "download"))
+
+    # --- the rest of the row, not just the attempt the rule names -------------
+    # A row can end in a failure, skip on its second attempt, carry an attempt with no
+    # counters in it, or state a final status its own attempts do not support. All four
+    # published while the rule read attempt one alone (#61, review round bd4154).
+    good = {"rc": 0, "pass": 1, "fail": 0, "skip": 0, "status": "pass"}
+    bad = {"rc": 1, "pass": 0, "fail": 1, "skip": 0, "status": "fail"}
+    for label, row, why in (
+            ("no final status at all", {"attempts": [dict(good)]}, "inconsistent final status"),
+            ("a final status its attempts do not support",
+             {"status": "fail", "attempts": [dict(good)]}, "inconsistent final status"),
+            ("a second attempt that failed under a flaky label",
+             {"status": "flaky", "attempts": [dict(bad), dict(bad)]}, "inconsistent final status"),
+            ("a second attempt with no counters in it",
+             {"status": "pass", "attempts": [dict(bad), {}]}, "invalid or timed-out attempt 2")):
+        code, out, _ = verdict(with_row("fast", "chat_stop.py", row))
+        check(f"a green job is refused by a row with {label}",
+              code == 1 and "chat_stop.py" in out and why in out, blamed(out, "chat_stop"))
+
+    code, out, _ = verdict(with_row("fast", "chat_stop.py",
+                                    {"status": "flaky",
+                                     "attempts": [dict(bad), {**good, "skip": 1}]}))
+    check("a check skipped on the retry rather than the first attempt is refused too",
+          code == 1 and "chat_stop.py skipped 1 check(s)" in out, blamed(out, "chat_stop"))
+
+    listed = str(write_list({"failures": [dict(entry, suites=["chat_stop.py"])]}))
+    for label, status, attempts in (
+            ("second success", "flaky", [good, good]),
+            ("success then failure", "fail", [good, bad]),
+            ("extra retry", "flaky", [bad, bad, good]),
+            ("failed final", "fail", [bad, bad]),
+            ("empty retry", "flaky", [bad, {**good, "pass": 0}])):
+        for args in ([], ["--known-failures", listed]):
+            api = with_row("fast", "chat_stop.py", {"status": status, "attempts": attempts})
+            code, out, _ = verdict(api, args)
+            check(f"impossible green history {label}, listed={bool(args)}",
+                  code == 1 and "chat_stop.py" in out, blamed(out, "chat_stop"))
 
     # --- the green path an honest release still takes ------------------------
     code, out, summary = verdict(green_api())
@@ -114,15 +180,15 @@ def main() -> int:
           "CI: success (run 11" in out and "CI: success (run 11" in summary, summary[-200:])
 
     # --- a named suite can still be waived, and only that suite --------------
-    listed = write_list({"failures": [dict(entry, suites=["test_issue_drafting.py"])]})
+    listed = str(write_list({"failures": [dict(entry, suites=["test_issue_drafting.py"])]}))
     code, out, _ = verdict(faulted("fast", "test_issue_drafting.py", "retried"),
-                           ["--known-failures", str(listed)])
+                           ["--known-failures", listed])
     check("a retry the known-failures file names by suite is accepted, and the "
           "release publishes", code == 0 and "1 accepted known failure" in out, out.strip()[-220:])
 
-    listed = write_list({"failures": [dict(entry, suites=["chat_stop.py"])]})
+    listed = str(write_list({"failures": [dict(entry, suites=["chat_stop.py"])]}))
     code, out, _ = verdict(faulted("fast", "test_issue_drafting.py", "retried"),
-                           ["--known-failures", str(listed)])
+                           ["--known-failures", listed])
     check("an entry naming a different suite does not excuse the one that retried",
           code == 1 and "test_issue_drafting.py passed only on a retry" in out,
           out.strip()[-220:])
@@ -151,7 +217,9 @@ def main() -> int:
     check("while the same job cannot borrow the evidence its first attempt left",
           code == 1 and "could not download" in out
           and (api.store / str(CI_RUN) / evidence_name("fast", 1)).exists(), out.strip()[-220:])
-    return 1 if sum(1 for _, ok in RESULTS if not ok) else 0
+    failed = sum(1 for _, ok in RESULTS if not ok)
+    print(f"TOTAL {len(RESULTS)} FAIL {failed}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
