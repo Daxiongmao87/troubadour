@@ -806,10 +806,8 @@ class SchemaMixin:
             self._conn.commit()
         # #43 migrate_only: schema-only on a live DB. Skip every heal that
         # touches rows another process may still own - expiring approvals,
-        # healing open turns, and main's acceptance-ledger backfill (#93),
-        # idempotent but still an INSERT into a live account's data. The normal
-        # boot path runs all three, so nothing is lost: the backfill is written
-        # by the restart that follows a successful update.
+        # healing open turns, migrating retired cap reviews, and the
+        # acceptance-ledger backfill (#93). They run on normal restart only.
         if not migrate_only:
             # A claimed task may already have caused effects. Never replay it.
             self._conn.execute("UPDATE trigger_events SET status='interrupted', "
@@ -818,6 +816,14 @@ class SchemaMixin:
             self._expire_orphan_approvals()
             self._heal_interrupted_turns()
             self._migrate_acceptance_backfill()
+            # #24: the old worker used "cap" only for its retired automatic
+            # turn/character limit. Keep the same session, counters and reports.
+            # Completion claims, owner decisions and archived projects stay put.
+            self._conn.execute(
+                "UPDATE projects SET status='queued', next_check_at=0, "
+                "review_reason=NULL, notified_at=0 "
+                "WHERE status='review' AND review_reason='cap' AND archived=0")
+            self._conn.commit()
 
     @_rolls_back
     def _migrate_chat_kinds(self):

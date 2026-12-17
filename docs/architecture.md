@@ -512,6 +512,11 @@ alone does not start a sandbox or keep one alive.
   cursor persist; it can adjust the next interval or leave ordered guidance in
   the same worker transcript at the next inference boundary. Periodic review
   cannot accept TODOs, submit a project, or replace independent verification.
+  On normal startup after an upgrade, projects parked solely by the retired
+  turn or character cap rejoin the queue in the same worker chat, keeping
+  reports and counters. Completion claims, requests for input, archived
+  projects and owner reviews are unchanged. The upgrade's schema-only
+  preflight does not change project status.
 
   A worker can use `project.ask_manager` for an explicit question. A standalone
   blocking request yields the worker slot until answered. The project stays
