@@ -166,6 +166,8 @@ if command == "create":
         handle.seek(0)
         handle.write("x")
     cid = "fakecontainer" + str(number)
+    with open(os.path.join(STATE, "live.txt"), "a", encoding="utf-8") as handle:
+        handle.write(cid + "\\n")
     suffix = ".raw" if "__raw__" in rules else ".json"
     with open(os.path.join(STATE, cid + suffix), "w", encoding="utf-8") as handle:
         if suffix == ".raw":
@@ -182,7 +184,26 @@ elif command == "inspect":
     else:
         sys.exit(1)
 elif command == "rm":
-    sys.exit(int(os.environ.get("FAKE_RM", "0")))
+    code = int(os.environ.get("FAKE_RM", "0"))
+    live = os.path.join(STATE, "live.txt")
+    held = [line.strip() for line in open(live, encoding="utf-8")] if os.path.exists(live) else []
+    target = argv[-1] if argv else ""
+    if code == 0 or os.environ.get("FAKE_RM_LOSES") == "1":
+        # The daemon no longer holds the container: deleted as asked, or deleted
+        # by someone else while the delete was in flight.
+        held = [line for line in held if line != target]
+    with open(live, "w", encoding="utf-8") as handle:
+        handle.write("".join(line + "\\n" for line in held))
+    sys.exit(code)
+elif command == "ps":
+    if os.environ.get("FAKE_PS") == "1":
+        sys.stderr.write("Cannot connect to the Docker daemon\\n")
+        sys.exit(1)
+    wanted = [item[3:] for item in argv if item.startswith("id=")]   # --filter id=<cid>
+    live = os.path.join(STATE, "live.txt")
+    for line in open(live, encoding="utf-8").read().split() if os.path.exists(live) else []:
+        if not wanted or any(line.startswith(one) for one in wanted):
+            print(line)
 elif command == "start":
     with open(os.path.join(STATE, "stdin.txt"), "wb") as handle:
         handle.write(sys.stdin.buffer.read())
@@ -232,14 +253,24 @@ def staged(source=f"def main(value): return {CANARY!r}", **resources):
 
 
 @contextmanager
-def daemon(tamper=None, payload=b"null", exit_code=0, rm_code=0, create_empty=False):
-    """A fresh call log, an optionally weakened daemon record, and container output."""
+def daemon(tamper=None, payload=b"null", exit_code=0, rm_code=0, create_empty=False,
+           rm_loses=False, ps_fails=False):
+    """A fresh call log, an optionally weakened daemon record, and container output.
+
+    ``rm_code`` is what ``docker rm`` answers, ``rm_loses`` says the daemon no
+    longer holds the container whatever it answers, and ``ps_fails`` that the
+    daemon cannot answer the question of what it holds at all. What the daemon
+    holds survives a fresh call log, as it does on a real host: a container the
+    daemon would not delete is still there for the next retry.
+    """
     (ROOT / "calls.log").write_text("")
     (ROOT / "payload.bin").write_bytes(payload)
     os.environ["FAKE_TAMPER"] = json.dumps(tamper or {})
     os.environ["FAKE_EXIT"] = str(exit_code)
     os.environ["FAKE_RM"] = str(rm_code)
     os.environ["FAKE_CREATE_EMPTY"] = "1" if create_empty else "0"
+    os.environ["FAKE_RM_LOSES"] = "1" if rm_loses else "0"
+    os.environ["FAKE_PS"] = "1" if ps_fails else "0"
     yield
 
 
@@ -453,6 +484,56 @@ WEAKER = {
                                             "extra groups"),
     "another container's cgroup": ({"HostConfig.Cgroup": "container:other"}, "cgroup"),
     "a container that removes itself": ({"HostConfig.AutoRemove": True}, "remove itself"),
+    # Controls the worker never asks for. A stock daemon records each of these
+    # absent, null, empty or zero, so a recorded value is a client, a wrapper or
+    # an API default handing the container something the dispatcher never declared.
+    "a mount recorded on the host config": (
+        {"HostConfig.Mounts": [{"Type": "bind", "Source": "/etc", "Target": "/etc"}]},
+        "files would be handed"),
+    "a mount recorded as a path": ({"HostConfig.Mounts": "/etc"}, "files would be handed"),
+    "the container id written to a host file": (
+        {"HostConfig.ContainerIDFile": "/run/host/id.txt"}, "write to a path on the host"),
+    "a named volume driver": ({"HostConfig.VolumeDriver": "friendly-local"}, "volume driver"),
+    "a link to another container": ({"HostConfig.Links": ["other:alias"]}, "another container"),
+    "a published container port": (
+        {"HostConfig.PortBindings": {"80/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8080"}]}},
+        "published on the host"),
+    "every exposed port published": ({"HostConfig.PublishAllPorts": True}, "published"),
+    "a host name handed to the package": (
+        {"HostConfig.ExtraHosts": ["registry:172.17.0.1"]}, "host names"),
+    "a name server handed to the package": ({"HostConfig.Dns": ["172.17.0.1"]}, "name servers"),
+    "a DNS option handed to the package": ({"HostConfig.DnsOptions": ["ndots:5"]}, "DNS options"),
+    "a DNS search domain": ({"HostConfig.DnsSearch": ["internal.example"]}, "search domains"),
+    "a kernel parameter set for the package": (
+        {"HostConfig.Sysctls": {"net.ipv4.conf.all.forwarding": "1"}}, "kernel parameters"),
+    "a sysctl recorded as a string": ({"HostConfig.Sysctls": "net.x=1"}, "kernel parameters"),
+    "a process resource limit the worker never set": (
+        {"HostConfig.Ulimits": [{"Name": "nofile", "Soft": 1048576, "Hard": 1048576}]},
+        "process resource limits"),
+    "runtime annotations the worker never declared": (
+        {"HostConfig.Annotations": {"securecontainer.aliyun.com/cpu-mode": "exclusive"}},
+        "metadata the worker never declared"),
+    "an injected init process": ({"HostConfig.Init": True}, "init process"),
+    "CPU weight beside the declared quota": ({"HostConfig.CpuShares": 512}, "CPU weight"),
+    "a CPU set the worker never asked for": ({"HostConfig.CpusetCpus": "0-1"}, "CPU set"),
+    "a memory node set the worker never asked for": (
+        {"HostConfig.CpusetMems": "0"}, "memory node set"),
+    "real-time CPU scheduling": ({"HostConfig.CpuRealtimePeriod": 1000000,
+                                  "HostConfig.CpuRealtimeRuntime": 2000000},
+                                 "real-time CPU scheduling"),
+    "host memory the account never asked for": (
+        {"HostConfig.MemoryReservation": 8589934592}, "reserved"),
+    "block IO weight on host devices": ({"HostConfig.BlkioWeight": 10}, "block IO"),
+    "a block IO weight device": (
+        {"HostConfig.BlkioWeightDevice": [{"Path": "/dev/sda", "Weight": 50}]}, "block IO"),
+    "a block IO read throttle on a host device": (
+        {"HostConfig.BlkioDeviceReadBps": [{"Path": "/dev/sda", "Rate": 16384}]}, "block IO"),
+    "a block IO write throttle on a host device": (
+        {"HostConfig.BlkioDeviceWriteBps": [{"Path": "/dev/sda", "Rate": 16384}]}, "block IO"),
+    "a block IO read iops throttle": (
+        {"HostConfig.BlkioDeviceReadIOps": [{"Path": "/dev/sda", "Rate": 10}]}, "block IO"),
+    "a block IO write iops throttle": (
+        {"HostConfig.BlkioDeviceWriteIOps": [{"Path": "/dev/sda", "Rate": 10}]}, "block IO"),
     "another image than the verified one": ({"Image": "sha256:" + "b" * 64}, "image"),
     "no inspect record at all": ({"__raw__": "[]"}, "Cannot confirm"),
     "an unreadable inspect reply": ({"__raw__": "not json at all"}, "Cannot confirm"),
@@ -486,7 +567,21 @@ for tamper, label in (
         ({"HostConfig.Devices": [], "HostConfig.Tmpfs": {}, "HostConfig.GroupAdd": [],
           "HostConfig.Cgroup": "", "HostConfig.DeviceRequests": [],
           "HostConfig.DeviceCgroupRules": []},
-         "no device, device request, writable path, group or foreign cgroup recorded")):
+         "no device, device request, writable path, group or foreign cgroup recorded"),
+        # The form a stock daemon records for a control nobody asked for: empty,
+        # null or zero. The worker asks for none of them, and their absence is
+        # the private container the worker created.
+        ({"HostConfig.Mounts": [], "HostConfig.ContainerIDFile": "",
+          "HostConfig.VolumeDriver": "", "HostConfig.Links": [],
+          "HostConfig.PortBindings": {}, "HostConfig.PublishAllPorts": False,
+          "HostConfig.ExtraHosts": [], "HostConfig.Dns": [], "HostConfig.DnsOptions": [],
+          "HostConfig.DnsSearch": [], "HostConfig.Sysctls": {}, "HostConfig.Ulimits": [],
+          "HostConfig.Annotations": {}, "HostConfig.Init": False, "HostConfig.CpuShares": 0,
+          "HostConfig.CpusetCpus": "", "HostConfig.CpusetMems": "",
+          "HostConfig.CpuRealtimePeriod": 0, "HostConfig.CpuRealtimeRuntime": 0,
+          "HostConfig.MemoryReservation": 0, "HostConfig.BlkioWeight": 0,
+          "HostConfig.BlkioDeviceReadBps": [], "HostConfig.BlkioDeviceWriteIOps": None},
+         "every control the worker never asked for recorded empty or zero")):
     with daemon(tamper=tamper, payload=b'"echo"'):
         check(label + " is accepted", run(data, meta)[1] == "echo" and verbs()[:1] == ["create"])
 
@@ -524,12 +619,41 @@ with daemon(rm_code=1, payload=b'"echo"'):
                     "a container the daemon will not delete")
     check("an unconfirmed removal is refused instead of returned as a result",
           "removal" in str(error).lower() and stalled._cid is not None, str(error))
-    check("the reply of a container that was not deleted is not a tool result",
-          verbs() == ["create", "inspect", "start", "rm"], verbs())
+    check("the reply of a container that was not deleted is not a tool result, and the"
+          " daemon is asked whether it holds the container",
+          verbs() == ["create", "inspect", "start", "rm", "ps"], verbs())
 with daemon():
     stalled.cancel()
     check("cancellation deletes the container a failed removal left behind",
           stalled._cid is None and verbs() == ["rm"], verbs())
+
+# --- a delete that failed over a container the daemon no longer holds ----------------
+with daemon(rm_code=1, rm_loses=True, payload=b'"echo"'):
+    vanished = DockerWorker(IMAGE, 4096)
+    check("a failed delete over a container the daemon no longer holds is a confirmed removal",
+          vanished.run(json.loads(data), meta, "hello") == "echo", verbs())
+    check("the worker asked the daemon whether it still holds the container",
+          verbs() == ["create", "inspect", "start", "rm", "ps"], verbs())
+    check("no removal stays pending for a container the daemon does not hold",
+          vanished._cid is None and not vanished.has_pending_removal())
+    before = verbs()
+    vanished.cancel()
+    check("a worker with nothing left to delete cancels without asking the daemon again",
+          verbs() == before, verbs())
+with daemon(rm_code=1, ps_fails=True, payload=b'"echo"'):
+    unknown = DockerWorker(IMAGE, 4096)
+    error = rejects(WorkerError, lambda: unknown.run(json.loads(data), meta, "hello"),
+                    "a daemon that cannot say what it holds")
+    check("a daemon that cannot answer whether the container is gone is no confirmation",
+          "removal" in str(error).lower() and unknown._cid is not None
+          and verbs()[-2:] == ["rm", "ps"], f"{error} {verbs()}")
+with daemon(rm_code=1, ps_fails=True, payload=b'"echo"'):
+    unreachable = DockerWorker(IMAGE, 4096)
+    unreachable._cid = "fakecontainer-unreachable"
+    error = rejects(WorkerError, unreachable._remove, "a daemon unreachable for the removal check")
+    check("an unreachable daemon keeps the removal unconfirmed",
+          "removal" in str(error).lower() and unreachable._cid == "fakecontainer-unreachable",
+          str(error))
 
 # --- a removal error is a worker error, never a raw client error ---------------------
 with tempfile.TemporaryDirectory() as nowhere:
@@ -607,5 +731,33 @@ with tempfile.TemporaryDirectory() as folder:
     check("grant removal retries deletion of a retained failed-removal worker",
           state["active"] == 0 and meta["digest"] not in store.extension_grants(uid)
           and verbs() == ["rm"], (state, verbs()))
+
+# --- a container deleted outside the worker does not wedge the account ---------------
+with tempfile.TemporaryDirectory() as folder:
+    store = Store(str(Path(folder) / "state.db"))
+    uid = store.create_user("vanished@example.test", "fixture")
+    data, meta = staged()
+    store.extension_import(uid, data)
+    store.extension_grant(uid, meta["digest"], True, 0)
+    broker = Broker(store, lambda: DockerWorker(IMAGE, 4096))
+    lease = broker.lease(uid, meta["digest"])
+    with daemon(rm_code=1, rm_loses=True, payload=b'"echo"'):
+        ok, output = broker.dispatch(uid, lease, {"value": "hello"})
+    check("a package whose container was deleted elsewhere still reports its result",
+          ok and "echo" in output, output)
+    check("no worker stays active for a container the daemon no longer holds",
+          broker.status(uid)["active"] == 0, broker.status(uid))
+    lease = broker.lease(uid, meta["digest"])
+    with daemon(rm_code=1, ps_fails=True, payload=b'"echo"'):
+        ok, output = broker.dispatch(uid, lease, {"value": "hello"})
+    check("a worker the daemon could not confirm as deleted stays active",
+          not ok and "removal" in output and broker.status(uid)["active"] == 1,
+          f"{output} {broker.status(uid)}")
+    with daemon(rm_code=1, rm_loses=True):
+        state = broker.set_safe(uid, True)
+    check("suspension confirms the removal once the daemon says the container is gone",
+          state["active"] == 0 and state["safe"], state)
+    check("the account resumes instead of staying suspended over a container that is not there",
+          not broker.set_safe(uid, False)["safe"])
 
 shutil.rmtree(ROOT, ignore_errors=True)

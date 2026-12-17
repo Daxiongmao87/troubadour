@@ -186,29 +186,42 @@ explicit response byte allowance and the same operator maxima. It uses
 the approved CPU, memory, process and duration values. A failure, timeout
 or oversized reply discards the output.
 
-Asking for those limits is not the same as having them. Before the container
-starts, the worker reads the created container back from the daemon and runs
-the package only when every control it asked for is recorded: no host files, a
-read-only root filesystem, no network, every capability dropped and none
-added, privilege escalation prevented, the unprivileged user, the declared
-CPU, memory, swap and process values, and the declared duration on an isolated
-interpreter that writes no bytecode. The same record must also hold nothing the
-worker never asked for: private/empty process, IPC, hostname, user and cgroup
-namespace modes (empty accepts the daemon default), no host device, device
-request or device cgroup rule, no writable path, no extra group, no restart
-policy, and no cgroup taken from another container. Checking only the controls
-one asked for would let a wrapper hand over whatever else it likes. A control
-the host did not apply, and any reach the record adds, is a refusal that names
-it; the container is removed, nothing of the package runs, and the account
-keeps its active version. A refusal reaches the model as a failed tool call,
-never as a package result.
+Asking for those limits is not the same as having them. Before the container starts, the
+worker reads the created container back from the daemon and runs the package only when
+every control it asked for is recorded: no host files, a read-only root filesystem, no
+network, every capability dropped and none added, privilege escalation prevented, the
+unprivileged user, the declared CPU, memory, swap and process values, and the declared
+duration on an isolated interpreter that writes no bytecode. The same record must also
+hold nothing the worker never asked for: private/empty process, IPC, hostname, user and
+cgroup namespace modes (empty accepts the daemon default), no host device, device
+request or device cgroup rule, no writable path, no extra group, no restart policy, and
+no cgroup taken from another container. Checking only the controls one asked for would
+let a wrapper hand over whatever else it likes. The record must also hold none of the
+controls the worker never names at all: a mount on the host config, a container-id file,
+a volume driver, a link to another container, published ports, extra hosts, DNS servers,
+options or search domains, sysctls, ulimits, runtime annotations, an injected init
+process, CPU shares, a CPU or memory node set, real-time CPU scheduling, a memory
+reservation, or any block IO control. A stock daemon records each of those absent, null,
+empty or zero, so a value in it means someone asked. What the daemon sets for itself -
+shm size, OOM score, storage options, the OCI runtime identity and the container id
+Docker appends to the cgroup path - is operator configuration, not reach handed to the
+package. A daemon set to add controls to every container - default ulimits, default
+init, default annotations - is a host this dispatcher refuses to run packages on, and
+each refusal names the control it found. A control the host did not apply, and any reach
+the record adds, is a refusal that names it; the container is removed, nothing of the
+package runs, and the account keeps its active version. A refusal reaches the model as a
+failed tool call, never as a package result.
 
-The container is deleted before the reply is handed back. A daemon that will
-not confirm the deletion (or a missing Docker client) has not stopped the
-package, so the worker refuses instead of returning the value, names the
-removal, and keeps the failed container registered as active so a later
-cancellation asks for it again. Status reports that active worker until the
-removal is confirmed; suspension cannot be resumed before then.
+The container is deleted before the reply is handed back, and the worker accepts the
+daemon's own list of containers as the answer, not the exit code of the delete command.
+A daemon that will not delete a container it still holds (or a missing Docker client, or
+a daemon that cannot say what it holds) has not stopped the package, so the worker
+refuses instead of returning the value, names the removal, and keeps that container
+registered as active so a later cancellation asks again. A delete that failed over a
+container the daemon no longer holds - deleted by an operator or by the daemon in
+between - has stopped the package: it is confirmed, the result stands and no worker
+stays active. Status reports an active worker until the removal is confirmed; suspension
+cannot be resumed before then.
 
 Calling `set_safe(user_id, True)` on the shared runtime persists a new
 generation, prevents staging and cancels registered workers. Read status
