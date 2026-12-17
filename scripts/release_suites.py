@@ -20,15 +20,52 @@ def unique_fields(pairs):
     return fields
 
 
-def _ci_attempts(name, row):
-    """CI allows at most one retry, and run_all retries only nonzero exits."""
+MAX_ATTEMPTS = 2  # ci.yml sets RETRIES: "1", so run_all appends at most one retry
+
+
+def _attempt(name, item, index):
+    """One attempt, accepted only in a shape `run_all.attempt_result` can write."""
+    if not isinstance(item, dict) or any(type(item.get(k)) is not int or item[k] < 0
+                                         for k in ("pass", "fail", "skip", "rc")):
+        raise ValueError(f"{name}: invalid or timed-out attempt {index}")
+    if item["rc"] not in (0, 1):
+        raise ValueError(f"{name}: abnormal exit on attempt {index}")
+    if item.get("status") == "fail" and item["fail"]:
+        return
+    if item.get("status") == "pass" and not item["fail"] and item["pass"] and item["rc"] == 0:
+        return
+    raise ValueError(f"{name}: incomplete or inconsistent attempt {index}")
+
+
+def _history(name, row):
+    """One suite's attempts, accepted only in a history the runner could publish (#61).
+
+    Three facts about `run_all.py` decide this, and the gate has to hold them because the
+    artifact is the only record of what ran. A retry is entered only on a nonzero exit
+    (line 279), so a first attempt that exited 0 is the only attempt there will ever be -
+    which is what makes a pass anywhere but last, and any second attempt behind an exit-0
+    first, evidence that did not come from the runner. `RETRIES: "1"` in ci.yml bounds the
+    list to two. And `suite_evidence` derives the row's final status from the last attempt,
+    so a row whose status disagrees with its own attempts is not the runner's summary.
+
+    A history outside that grammar raises on both paths rather than becoming a suite to
+    weigh or to waive: an allowance attached to evidence that cannot exist excuses nothing
+    real, and a green job carrying it has told us nothing about the suite.
+    """
     attempts = row.get("attempts") if isinstance(row, dict) else None
     if not isinstance(attempts, list) or not attempts:
         raise ValueError(f"{name}: missing attempts")
-    if len(attempts) > 2:
-        raise ValueError(f"{name}: too many attempts")
-    if len(attempts) == 2 and isinstance(attempts[0], dict) and attempts[0].get("rc") == 0:
-        raise ValueError(f"{name}: retry after successful exit")
+    if len(attempts) > MAX_ATTEMPTS:
+        raise ValueError(f"{name}: {len(attempts)} attempts, ci.yml retries once")
+    for index, item in enumerate(attempts, start=1):
+        _attempt(name, item, index)
+    for index, item in enumerate(attempts[:-1], start=1):
+        if not item["rc"]:
+            raise ValueError(f"{name}: retried after exit 0 on attempt {index}")
+    final = ("flaky" if len(attempts) > 1 and attempts[-1]["status"] == "pass"
+             else attempts[-1]["status"])
+    if row.get("status") != final:
+        raise ValueError(f"{name}: inconsistent final status")
     return attempts
 
 
@@ -41,25 +78,12 @@ def failed_suites(report, sha, kind):
         raise ValueError("suite inventory differs from checkout")
     failed = set()
     for name, row in rows.items():
-        attempts = _ci_attempts(name, row)
-        for index, item in enumerate(attempts):
-            if not isinstance(item, dict) or any(type(item.get(k)) is not int or item[k] < 0
-                                                for k in ("pass", "fail", "skip", "rc")):
-                raise ValueError(f"{name}: invalid or timed-out attempt")
-            if item["skip"] or item["rc"] not in (0, 1):
-                raise ValueError(f"{name}: skipped or abnormal exit")
-            if item["fail"] and item.get("status") == "fail":
-                failed.add(name)
-            elif (not item["fail"] and item["pass"] and item["rc"] == 0
-                  and item.get("status") == "pass" and index == len(attempts) - 1):
-                pass
-            else:
-                raise ValueError(f"{name}: incomplete or inconsistent result")
-        status = item["status"]
-        if status == "pass" and len(attempts) > 1:
-            status = "flaky"
-        if row.get("status") != status:
-            raise ValueError(f"{name}: inconsistent final status")
+        attempts = _history(name, row)
+        for index, item in enumerate(attempts, start=1):
+            if item["skip"]:
+                raise ValueError(f"{name}: skipped or abnormal exit on attempt {index}")
+        if any(item["status"] == "fail" for item in attempts):
+            failed.add(name)
     return failed
 
 
@@ -101,46 +125,25 @@ def _download(run_id, repo, kind, sha, attempt):
 
 
 def _green_row(name, row):
-    """One suite of a green job's evidence: every attempt checked, then the first scored.
+    """One suite of a green job's evidence: what the runner's own history says it did.
 
-    Reading only the attempt a rule is about is how a green job keeps a suite. A row can
-    end in a failure, skip on its second attempt, carry an attempt with no counters in it,
-    or state a final status its own attempts do not support, and a rule that looks at
-    attempt one alone publishes all four (#61, review round bd4154).
+    Reading only the attempt a rule is about is how a green job keeps a suite - a row can
+    end in a failure or skip on its second attempt, and a rule that looks at attempt one
+    alone publishes it (#61, review rounds bd4154 and codex). So the history is validated
+    first, by `_history`, the same function the waiver path uses, and only then classified.
+    A skip is what the two paths still read differently: the waiver path refuses it, because
+    a skip explains no failure, while here it is one named suite's problem so the
+    known-failures file can carry it.
 
-    `failed_suites` does check every attempt, but its policy is the waiver path's: it
-    refuses a skip outright, and here a skip has to survive as one named suite's problem so
-    the known-failures file can carry it. That difference is why these are two functions
-    rather than one, and it is the only difference - the structural checks are the same.
-
-    Returns the suite's problem, or None when its first attempt is a clean pass.
+    Returns the suite's problem, or None when its single attempt passed first time.
     """
-    attempts = _ci_attempts(name, row)
-    skipped = 0
-    for index, item in enumerate(attempts, start=1):
-        if not isinstance(item, dict) or any(type(item.get(k)) is not int or item[k] < 0
-                                             for k in ("pass", "fail", "skip", "rc")):
-            raise ValueError(f"{name}: invalid or timed-out attempt {index}")
-        if item["rc"] not in (0, 1):
-            raise ValueError(f"{name}: abnormal exit on attempt {index}")
-        if not ((item.get("status") == "fail" and item["fail"])
-                or (item.get("status") == "pass" and not item["fail"] and item["rc"] == 0)):
-            raise ValueError(f"{name}: incomplete or inconsistent attempt {index}")
-        if item["status"] == "pass" and not item["pass"]:
-            raise ValueError(f"{name}: passed without checks")
-        skipped += item["skip"]
-        last = item
-    final = "flaky" if last["status"] == "pass" and len(attempts) > 1 else last["status"]
-    if row.get("status") != final:
-        raise ValueError(f"{name}: inconsistent final status")
-    first = attempts[0]
-    if last["status"] != "pass":
+    attempts = _history(name, row)
+    skipped = sum(item["skip"] for item in attempts)
+    if attempts[-1]["status"] != "pass":
         raise ValueError(f"{name}: green job ended in failure")
     if skipped:
         return f"skipped {skipped} check(s)"
-    if first["fail"] or first["rc"] or first.get("status") != "pass":
-        return "passed only on a retry" if len(attempts) > 1 else "did not pass"
-    return "ran no checks" if not first["pass"] else None
+    return "passed only on a retry" if len(attempts) > 1 else None
 
 
 def green_problems(fetch, repo, sha, run, check):

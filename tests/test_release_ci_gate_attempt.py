@@ -26,10 +26,12 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 from _releasegate_kit import (RESULTS, SHA, SOON, OTHER, CI_RUN, check,
                               check_expectations_pinned, evidence_name, fail_job, green_api,
                               suite_jobs, wf_run, write_evidence, write_list, verdict)
+import release_suites
 from ci_gate import suite_names  # noqa: E402
 
 entry = {"workflow": "CI", "check": "tests (no browser)", "reason": "flake",
@@ -79,6 +81,23 @@ def blamed(out, needle) -> str:
     `out` says nothing about which rule fired; the line that names the suite does.
     """
     return " | ".join(line.strip() for line in out.splitlines() if needle in line)[:220]
+
+
+def waived_row(row, suite="test_issue_drafting.py"):
+    """A **failed** job's artifact carrying one suite's row verbatim, plus a waiver for it.
+
+    The waiver path is the other half of the same rule: `failed_suites` is what an entry is
+    checked against, so a history outside the runner's grammar has to be refused here too.
+    An allowance pinned to evidence that could never be published excuses nothing real, and
+    the release would go out on the strength of a row nobody ran.
+    """
+    api = green_api()
+    api.runs[0].update(conclusion="failure")
+    fail_job(api, 110, "tests (no browser)")
+    path = api.store / str(CI_RUN) / evidence_name("fast")
+    body = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(body, suites=dict(body["suites"], **{suite: row}))))
+    return api, str(write_list({"failures": [dict(entry, suites=[suite])]}))
 
 
 def main() -> int:
@@ -135,22 +154,41 @@ def main() -> int:
     check("and the artifact is not quietly published by a later read of the same run",
           code == 1 and "could not download" in out, blamed(out, "download"))
 
-    # --- the rest of the row, not just the attempt the rule names -------------
-    # A row can end in a failure, skip on its second attempt, carry an attempt with no
-    # counters in it, or state a final status its own attempts do not support. All four
-    # published while the rule read attempt one alone (#61, review round bd4154).
+    # --- histories the runner cannot produce ---------------------------------
+    # `run_all.py:279` enters a retry only on a nonzero exit, `RETRIES: "1"` in ci.yml caps
+    # the list at two, and `attempt_result` never writes a `pass` with no passing check in
+    # it. So a pass that is not last, a third attempt and a zero-check pass are not reports
+    # about a suite at all - they are evidence that did not come from the runner. Each of
+    # these published until three reviewers reproduced it (#61).
     good = {"rc": 0, "pass": 1, "fail": 0, "skip": 0, "status": "pass"}
     bad = {"rc": 1, "pass": 0, "fail": 1, "skip": 0, "status": "fail"}
+    zero = {**good, "pass": 0}
     for label, row, why in (
             ("no final status at all", {"attempts": [dict(good)]}, "inconsistent final status"),
             ("a final status its attempts do not support",
              {"status": "fail", "attempts": [dict(good)]}, "inconsistent final status"),
-            ("a second attempt that failed under a flaky label",
-             {"status": "flaky", "attempts": [dict(bad), dict(bad)]}, "inconsistent final status"),
+            ("two passing attempts", {"status": "flaky", "attempts": [dict(good), dict(good)]},
+             "retried after exit 0 on attempt 1"),
+            ("a first attempt retried though it exited 0",
+             {"status": "flaky", "attempts": [{**bad, "rc": 0}, dict(good)]},
+             "retried after exit 0 on attempt 1"),
+            ("three attempts under a single retry",
+             {"status": "flaky", "attempts": [dict(bad), dict(bad), dict(good)]},
+             "3 attempts, ci.yml retries once"),
+            ("three failures no retry allows",
+             {"status": "fail", "attempts": [dict(bad), dict(bad), dict(bad)]},
+             "3 attempts, ci.yml retries once"),
+            ("a passing attempt that ran no checks", {"status": "pass", "attempts": [dict(zero)]},
+             "incomplete or inconsistent attempt 1"),
+            ("a retry that ran no checks", {"status": "flaky", "attempts": [dict(bad), dict(zero)]},
+             "incomplete or inconsistent attempt 2"),
             ("a second attempt with no counters in it",
-             {"status": "pass", "attempts": [dict(bad), {}]}, "invalid or timed-out attempt 2")):
+             {"status": "pass", "attempts": [dict(good), {}]}, "invalid or timed-out attempt 2"),
+            ("a failed second attempt under a flaky label",
+             {"status": "flaky", "attempts": [dict(good), dict(bad)]},
+             "retried after exit 0 on attempt 1")):
         code, out, _ = verdict(with_row("fast", "chat_stop.py", row))
-        check(f"a green job is refused by a row with {label}",
+        check(f"a green job is refused by a row carrying {label}",
               code == 1 and "chat_stop.py" in out and why in out, blamed(out, "chat_stop"))
 
     code, out, _ = verdict(with_row("fast", "chat_stop.py",
@@ -159,18 +197,22 @@ def main() -> int:
     check("a check skipped on the retry rather than the first attempt is refused too",
           code == 1 and "chat_stop.py skipped 1 check(s)" in out, blamed(out, "chat_stop"))
 
+    failing = with_row("fast", "chat_stop.py",
+                       {"status": "fail", "attempts": [dict(bad), dict(bad)]})
+    code, out, _ = verdict(failing)
+    check("a failed final suite contradicts a successful job",
+          code == 1 and "green job ended in failure" in out, blamed(out, "chat_stop"))
     listed = str(write_list({"failures": [dict(entry, suites=["chat_stop.py"])]}))
-    for label, status, attempts in (
-            ("second success", "flaky", [good, good]),
-            ("success then failure", "fail", [good, bad]),
-            ("extra retry", "flaky", [bad, bad, good]),
-            ("failed final", "fail", [bad, bad]),
-            ("empty retry", "flaky", [bad, {**good, "pass": 0}])):
-        for args in ([], ["--known-failures", listed]):
-            api = with_row("fast", "chat_stop.py", {"status": status, "attempts": attempts})
-            code, out, _ = verdict(api, args)
-            check(f"impossible green history {label}, listed={bool(args)}",
-                  code == 1 and "chat_stop.py" in out, blamed(out, "chat_stop"))
+    code, out, _ = verdict(failing, ["--known-failures", listed])
+    check("a waiver cannot reconcile a failed suite with a successful job",
+          code == 1 and "green job ended in failure" in out, blamed(out, "chat_stop"))
+
+    for args in ([], ["--known-failures", listed]):
+        malformed = with_row("fast", "chat_stop.py",
+                             {"status": "pass", "attempts": [{"pass": 1, "fail": 0, "skip": 0, "rc": 0}]})
+        code, out, _ = verdict(malformed, args)
+        check(f"missing attempt status is refused normally, listed={bool(args)}",
+              code == 1 and "incomplete or inconsistent attempt 1" in out, blamed(out, "chat_stop"))
 
     # --- the green path an honest release still takes ------------------------
     code, out, summary = verdict(green_api())
@@ -192,6 +234,44 @@ def main() -> int:
     check("an entry naming a different suite does not excuse the one that retried",
           code == 1 and "test_issue_drafting.py passed only on a retry" in out,
           out.strip()[-220:])
+
+    # --- a waiver cannot excuse evidence the runner could not have written ----
+    # `failed_suites` is where an entry is matched against the artifact, so the grammar the
+    # green path enforces has to hold here too. An allowance pinned to a row nobody could
+    # publish excuses nothing that actually happened, and the release would go out on the
+    # strength of an attempt no runner wrote.
+    for label, row, why in (
+            ("two passing attempts", {"status": "flaky", "attempts": [dict(good), dict(good)]},
+             "retried after exit 0 on attempt 1"),
+            ("three attempts under a single retry",
+             {"status": "fail", "attempts": [dict(bad)] * 3}, "3 attempts, ci.yml retries once"),
+            ("a retry that ran no checks",
+             {"status": "flaky", "attempts": [dict(bad), dict(zero)]},
+             "incomplete or inconsistent attempt 2"),
+            ("a second attempt with no counters in it",
+             {"status": "pass", "attempts": [dict(good), {}]}, "invalid or timed-out attempt 2")):
+        api, listed = waived_row(row)
+        code, out, _ = verdict(api, ["--known-failures", listed])
+        check(f"the waiver path is refused too by a row carrying {label}",
+              code == 1 and "test_issue_drafting.py" in out and why in out, blamed(out, why))
+
+    api, listed = waived_row({"status": "fail", "attempts": [dict(bad)]})
+    code, out, _ = verdict(api, ["--known-failures", listed])
+    check("while the honest failed row the waiver was written for still publishes",
+          code == 0 and "1 accepted known failure" in out, out.strip()[-200:])
+
+    # --- the bound these rules cite is the one CI actually runs ---------------
+    # Two attempts is only a fact about this repo while ci.yml asks for one retry. If that
+    # setting moves, a third attempt stops being impossible and this rule has to move with
+    # it - so the file is read here rather than trusted from the ticket text.
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows"
+                / "ci.yml").read_text(encoding="utf-8")
+    settings = [line.strip() for line in workflow.splitlines() if line.lstrip().startswith("RETRIES:")]
+    check("ci.yml still runs the suites with a single retry, which is what makes a third "
+          "attempt impossible", settings == ['RETRIES: "1"'] * 2 and release_suites.MAX_ATTEMPTS == 2,
+          "MAX_ATTEMPTS=%d, ci.yml: %s"
+          % (release_suites.MAX_ATTEMPTS,
+             ", ".join(line.strip() for line in workflow.splitlines() if "RETRIES" in line)))
 
     # --- two runs of one commit, two answers ---------------------------------
     api = green_api()

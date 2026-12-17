@@ -557,8 +557,7 @@ def main() -> int:
         # ---------------------------------------------- S6: handed address, newer UI, keyboard
         def seg_links():
             tls.trust()
-            page = signed_in()
-            page.close()
+            signed_in().close()
             link = f"troubadour://connect?server={quote(https_setup.ADDRESS, safe='')}"
             adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", link)
             time.sleep(4)
@@ -576,12 +575,14 @@ def main() -> int:
                 mark = len(server_log(env))
                 restart_app()
                 page = cdp()
-                visible = page.wait_visible(https_setup.ADDRESS, "#auth-email, .composer__ta")
+                served = wait(lambda: re.search(r'"GET /shell\.js HTTP/\S+" 200\b', server_log(env)[mark:]), 60)
+                def rendered():
+                    return page.visible_document(https_setup.ADDRESS, "#auth-email, .composer__ta")
+                doc = wait(rendered) if served else None
                 shot("E24_server_ui")
+                stable = bool(doc and rendered() == doc)
                 page.close()
-                hits = static_hits(env, mark)
-                edge("E24", visible and any(h.endswith(".js") for h in hits),
-                     f"visible={visible} static from server={hits[:4]}")
+                edge("E24", stable, f"shell.js 200={bool(served)} visible same document={stable}")
             finally:
                 probe.unlink()
             adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "troubadour://setup")

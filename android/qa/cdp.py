@@ -152,17 +152,20 @@ class Page:
             time.sleep(0.5)
         return False
 
-    def wait_visible(self, origin: str, selector: str, timeout: float = 30.0) -> bool:
-        """Require a visible control on the expected server after WebView navigation."""
-        return self.wait_for(f"""
-            location.origin === {json.dumps(origin)} &&
-            Array.from(document.querySelectorAll({json.dumps(selector)})).some(el => {{
-                const b = el.getBoundingClientRect();
-                if (!b.width || !b.height || document.hidden) return false;
-                for (let n = el; n; n = n.parentElement) {{
-                    const style = getComputedStyle(n);
-                    if (style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
-                }}
-                return el.contains(document.elementFromPoint(b.x+b.width/2, b.y+b.height/2));
-            }})
-        """, timeout)
+    def visible_document(self, origin: str, selector: str) -> float | None:
+        """Return the loaded document's time origin while a control is visible."""
+        try:
+            return self.evaluate(f"""
+                document.readyState === "complete" && location.origin === {json.dumps(origin)} &&
+                Array.from(document.querySelectorAll({json.dumps(selector)})).some(el => {{
+                    const b = el.getBoundingClientRect();
+                    if (!b.width || !b.height || document.hidden) return false;
+                    for (let n = el; n; n = n.parentElement) {{
+                        const style = getComputedStyle(n);
+                        if (style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
+                    }}
+                    return el.contains(document.elementFromPoint(b.x+b.width/2, b.y+b.height/2));
+                }}) ? performance.timeOrigin : null
+            """)
+        except RuntimeError:  # WebView can navigate while probing.
+            return None
