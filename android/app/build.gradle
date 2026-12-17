@@ -32,7 +32,9 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.release
+            if (!project.hasProperty('tbUnsignedProject')) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

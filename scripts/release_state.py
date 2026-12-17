@@ -76,7 +76,7 @@ def check_files(folder: Path, version: str, image: str) -> list[str]:
             raise StateError(f"SHA256SUMS has a malformed or repeated line: {line!r}")
         listed[match[2]] = match[1]
     prefix = f"troubadour-{version}"
-    for name in (f"{prefix}.tar.gz", f"{prefix}.cdx.json", f"{prefix}.provenance.json",
+    for name in (f"{prefix}.apk", f"{prefix}.tar.gz", f"{prefix}.cdx.json", f"{prefix}.provenance.json",
                  f"troubadour-sandbox-{version}-amd64.cdx.json"):
         if name not in listed:
             raise StateError(f"SHA256SUMS does not list {name}")

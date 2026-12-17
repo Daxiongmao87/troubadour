@@ -22,6 +22,11 @@ on:
       - scripts/release_gate_report.py
       - tests/_releasegate_kit.py
       - scripts/release_artifacts.py
+      - scripts/release_apk.py
+      - scripts/build_project_apk.sh
+      - scripts/android_version.py
+      - scripts/android_stamp.py
+      - android/**
       - scripts/release_smoke.py
       - scripts/release_state.py
       - scripts/Dockerfile.sandbox
@@ -306,6 +311,33 @@ jobs:
           BOOT_SHA256: ${{ needs.archive-boot.outputs.sha256 }}
         run: |
           echo "$BOOT_SHA256  dist/troubadour-$VERSION.tar.gz" | sha256sum -c -
+      - name: Build the unsigned project APK from the gated checkout
+        if: steps.existing.outputs.state != 'published'
+        run: bash scripts/build_project_apk.sh "$VERSION" "$RUNNER_TEMP/unsigned.apk"
+      - name: Sign and verify the project APK
+        if: steps.existing.outputs.state != 'published'
+        env:
+          PROJECT_KEY: ${{ secrets.ANDROID_PROJECT_KEY_BASE64 }}
+          PROJECT_PASSWORD: ${{ secrets.ANDROID_PROJECT_PASSWORD }}
+          CERT_SHA256: ${{ vars.ANDROID_PROJECT_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${PROJECT_KEY:?missing project keystore}" "${PROJECT_PASSWORD:?missing password}" "${CERT_SHA256:?missing signer pin}"
+          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$PROJECT_KEY" | base64 --decode > "$key"
+          unset PROJECT_KEY
+          zipalign -f 4 "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+          apk="troubadour-$VERSION.apk"
+          apksigner sign --ks "$key" --ks-key-alias troubadour --ks-pass env:PROJECT_PASSWORD \
+            --key-pass env:PROJECT_PASSWORD --out "$RUNNER_TEMP/$apk" "$RUNNER_TEMP/aligned.apk"
+          unset PROJECT_PASSWORD
+          rm -f "$key"
+          python3 scripts/release_apk.py "$VERSION" "$RUNNER_TEMP/$apk" "$CERT_SHA256"
+          cp "$RUNNER_TEMP/$apk" "dist/$apk"
+          (cd dist && sha256sum "$apk" >> SHA256SUMS)
       - name: Recheck the tag and publish the tested desktop by digest
         if: steps.existing.outputs.state != 'published'
         env:

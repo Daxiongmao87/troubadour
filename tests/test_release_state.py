@@ -88,7 +88,8 @@ def main() -> int:
         (good / "troubadour-1.2.3.cdx.json").write_text("{}")
         (good / desktop).write_text("{}")
         (good / image).write_text(f"ghcr.io/test/app-sandbox@sha256:{'a' * 64}\n")
-        names = [tarball, "troubadour-1.2.3.cdx.json", "troubadour-1.2.3.provenance.json", desktop, image]
+        (good / "troubadour-1.2.3.apk").write_bytes(b"fixture")
+        names = [tarball, "troubadour-1.2.3.apk", "troubadour-1.2.3.cdx.json", "troubadour-1.2.3.provenance.json", desktop, image]
         (good / "SHA256SUMS").write_text(sums(good, names))
         (good / "release.sigstore.json").write_text("simulated")
 

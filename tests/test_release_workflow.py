@@ -402,8 +402,15 @@ def main() -> int:
           reader < len(steps) and "python3 scripts/release_state.py\n" in steps[reader]
           and not any(word in s for s in steps[:reader] for word in ("release-build", "release_desktop", "attest@", "gh ")))
     check("an intact public release skips every later step",
-          len(after) == 6 and all("        if: steps.existing.outputs.state != 'published'\n" in s for s in after),
+          len(after) == 8 and all("        if: steps.existing.outputs.state != 'published'\n" in s for s in after),
           repr([s.splitlines()[0] for s in after]))
+    check("only gated release builds a project APK and covers it before attestation",
+          "PROJECT_KEY" not in dry + gate and "build_project_apk.sh" not in dry + gate
+          and release.index("scripts/build_project_apk.sh") < release.index("apksigner sign")
+          < release.index('scripts/release_apk.py "$VERSION" "$RUNNER_TEMP/$apk" "$CERT_SHA256"')
+          < release.index('cp "$RUNNER_TEMP/$apk" "dist/$apk"')
+          < release.index('sha256sum "$apk" >> SHA256SUMS')
+          < release.index("scripts/release_desktop.py publish") < release.index("uses: actions/attest@"))
     rehearse_outcome(release)
     checkouts = re.findall(r"^      - uses: actions/checkout@.*(?:\n        .*)*", text, re.M)
     check("every checkout drops its credentials", bool(checkouts) and

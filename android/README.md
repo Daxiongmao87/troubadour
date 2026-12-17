@@ -41,6 +41,43 @@ One interface, several shells. The app is a thin native shell around the
 Who it is for and every path through it: the personas in
 `docs/journeys/README.md` and the edges in `docs/journeys/J13-android-app.json`.
 
+## Choose an update channel
+
+Every GitHub release must include `troubadour-X.Y.Z.apk` signed with the
+project key. Install subsequent project updates from the same release
+channel. The emulator journey uses a separate disposable build with WebView
+debugging enabled. That build must never appear in the release assets.
+
+A server-built APK and a project APK use the same Android package name.
+You can connect either one to any server. A server with a different signer
+cannot update the installed app, so no compatible in-app update is offered.
+Changing server addresses leaves the installed signer unchanged.
+
+To switch signers, first reconnect and confirm that pending work has synced.
+Save any local drafts and make sure you can sign in again. Uninstall the old
+app, install the other build, reconnect and sign in. Uninstalling removes local
+data, including cached conversations and unsent work. Server data remains.
+Android normally refuses an older project build over a newer one. Prefer a
+newer corrective release. Installing an older project version requires the
+same uninstall precautions.
+
+### Project build verification
+
+The gated publisher builds the tagged sources without credentials, then signs
+only the resulting APK. Provision a dedicated backed-up project keystore
+(alias `troubadour`, same store and key password) separately in the app
+repository. The signing step expects secrets `ANDROID_PROJECT_KEY_BASE64`
+and `ANDROID_PROJECT_PASSWORD` and the independently recorded certificate
+digest variable `ANDROID_PROJECT_CERT_SHA256` (64 hex digits, no separators).
+Never substitute a server or emulator key. The workflow verifies the APK
+with `apksigner`, checks the signer, package, version and debug flags, and
+includes the APK in the attested checksum manifest before publication.
+
+For stable X.Y.Z the project version name is X.Y.Z and the version code is
+`(X * 1280 + Y) * 1280 + Z`. For example, 1.1.0 yields 1639680. The
+[encoding bounds](../docs/generation-caps.md) prevent collisions. Rebuilding
+the same release keeps its code. Server builds retain their own counter.
+
 ## For the server's owner: build and offer the app
 
 You need Docker and Python 3.11+. On the server, from the repository:

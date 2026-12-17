@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import time
+from playwright.sync_api import expect
 
 import _journey_crons as crons
 import _journey_settings as settings
@@ -145,7 +146,6 @@ def j05_e03(ctx):
 @edge("J05-E04", vps=("d",))
 def j05_e04(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
-    from playwright.sync_api import expect
     heart = pg.locator(".feed-react").first
     heart.click()
     expect(heart).to_have_text("♥")
@@ -602,7 +602,6 @@ def j09_e10(ctx):
 
 @edge("J09-E20", vps=("d", "m"))
 def j09_e20(ctx):
-    from playwright.sync_api import expect
     pg = ctx.page()
     node = dict(id=42, name="Test laptop", os="linux", arch="x86_64", online=True,
                 status="online", permissions={}, capabilities=dict(desktop=True, desktop_control=True))
@@ -696,7 +695,6 @@ def j09_e13(ctx):
     pg.click(".interest-list__all"); pg.wait_for_timeout(200)
     all_rows = pg.locator(".settings-interests .interest-row").locator("visible=true").count()
     title = pg.locator(".settings-interests .interest-row__topic").nth(2).text_content()
-    from playwright.sync_api import expect
     rows.nth(2).locator("text=Remove").click()
     expect(rows).to_have_count(total - 1, timeout=10000)
     left = pg.locator(".settings-interests .interest-row").count()
@@ -751,7 +749,6 @@ def j10_e01(ctx):
 @edge("J10-E02")
 def j10_e02(ctx):
     pg = ctx.page(); pg.wait_for_selector(".sidebar", state="attached")
-    from playwright.sync_api import expect
     # The sidebar shell renders before the seeded conversations arrive.
     pg.locator(".thread.is-active").first.wait_for(state="attached", timeout=10000)
     drawer(ctx, pg)
@@ -760,8 +757,7 @@ def j10_e02(ctx):
     expect(pg.locator(".thread")).to_have_count(n0 + 1, timeout=10000)
     title = pg.locator(".thread.is-active .thread__title")
     expect(title).to_have_text("New chat", timeout=10000)
-    count = pg.locator(".thread").count()
-    active = title.text_content()
+    count, active = pg.locator(".thread").count(), title.text_content()
     return count == n0 + 1 and active == "New chat", f"rows {n0} -> {count}, active={active!r}"
 
 

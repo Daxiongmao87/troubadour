@@ -4,6 +4,11 @@ All notable changes to Troubadour. The project follows [Semantic Versioning](htt
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
+### Android (patch)
+
+- Require a project-signed Android APK and verify its certificate and version
+  for every GitHub release. Server builds keep their independent signing keys.
+
 ### Release verification (patch)
 - Check that saved extension results still show their source after pausing
   extensions and reloading chat (J03-E28).
