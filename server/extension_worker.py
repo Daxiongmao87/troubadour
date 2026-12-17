@@ -118,7 +118,7 @@ class DockerWorker:
     def has_pending_removal(self):
         """True while a created container is still recorded and not confirmed deleted."""
         with self._lock:
-            return self._cid is not None
+            return bool(self._cid)
 
     def cancel(self):
         with self._lock:
@@ -244,9 +244,12 @@ class DockerWorker:
             for key in _LIMITS:
                 if limits[key] > self.resource_caps[key]:
                     raise WorkerError("Extension resource exceeds the operator maximum")
-        self._cid = subprocess.check_output(
+        cid = subprocess.check_output(
             self._command(limits), text=True, stderr=subprocess.DEVNULL
         ).strip()
+        if not cid:
+            raise WorkerError("Cannot confirm the worker configuration: empty container id")
+        self._cid = cid
         try:
             listed = json.loads(subprocess.check_output(
                 ["docker", "inspect", self._cid], text=True, stderr=subprocess.DEVNULL))

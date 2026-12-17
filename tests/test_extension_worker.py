@@ -157,6 +157,8 @@ def weaken(doc, every):
 
 command = argv[0] if argv else ""
 if command == "create":
+    if os.environ.get("FAKE_CREATE_EMPTY") == "1":
+        sys.exit(0)
     image, cmd, values = describe(argv[1:])
     with open(os.path.join(STATE, "count"), "a+", encoding="utf-8") as handle:
         handle.seek(0)
@@ -230,13 +232,14 @@ def staged(source=f"def main(value): return {CANARY!r}", **resources):
 
 
 @contextmanager
-def daemon(tamper=None, payload=b"null", exit_code=0, rm_code=0):
+def daemon(tamper=None, payload=b"null", exit_code=0, rm_code=0, create_empty=False):
     """A fresh call log, an optionally weakened daemon record, and container output."""
     (ROOT / "calls.log").write_text("")
     (ROOT / "payload.bin").write_bytes(payload)
     os.environ["FAKE_TAMPER"] = json.dumps(tamper or {})
     os.environ["FAKE_EXIT"] = str(exit_code)
     os.environ["FAKE_RM"] = str(rm_code)
+    os.environ["FAKE_CREATE_EMPTY"] = "1" if create_empty else "0"
     yield
 
 
@@ -558,6 +561,20 @@ with tempfile.TemporaryDirectory() as folder:
           not ok and "network mode" in output, output)
     check("a refusal leaves the grant and the account usable",
           meta["digest"] in store.extension_grants(uid) and not broker.status(uid)["safe"])
+    with daemon(create_empty=True):
+        ok, output = broker.dispatch(uid, lease, {"value": "hello"})
+    check("an empty container id is refused as a failed tool call",
+          not ok and "container id" in output.lower() and verbs() == ["create"], (output, verbs()))
+    check("an empty container id does not leave a worker active",
+          broker.status(uid)["active"] == 0 and not broker.status(uid)["safe"],
+          broker.status(uid))
+    with daemon():
+        paused = broker.set_safe(uid, True)
+    check("the account can pause after an empty container id",
+          paused["active"] == 0 and paused["safe"], paused)
+    check("the account can resume after an empty container id",
+          not broker.set_safe(uid, False)["safe"])
+    lease = broker.lease(uid, meta["digest"])
     with daemon(rm_code=1, payload=b'"echo"'):
         ok, output = broker.dispatch(uid, lease, {"value": "hello"})
     check("an unconfirmed removal is reported as a tool failure naming the removal",
@@ -579,5 +596,16 @@ with tempfile.TemporaryDirectory() as folder:
           (state, verbs()))
     check("the account resumes after the removal is confirmed",
           not broker.set_safe(uid, False)["safe"])
+    lease = broker.lease(uid, meta["digest"])
+    with daemon(rm_code=1, payload=b'"echo"'):
+        ok, output = broker.dispatch(uid, lease, {"value": "hello"})
+    check("a failed removal is registered before grant removal",
+          not ok and broker.status(uid)["active"] == 1, broker.status(uid))
+    generation = broker.status(uid)["generation"]
+    with daemon():
+        state = broker.grant(uid, meta["digest"], False, generation)
+    check("grant removal retries deletion of a retained failed-removal worker",
+          state["active"] == 0 and meta["digest"] not in store.extension_grants(uid)
+          and verbs() == ["rm"], (state, verbs()))
 
 shutil.rmtree(ROOT, ignore_errors=True)

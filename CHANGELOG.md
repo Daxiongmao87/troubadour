@@ -21,7 +21,8 @@ fix bumps the patch.
   another container - and reports a container it could not delete (including a
   missing Docker client) as a failed tool call naming the removal, keeping the
   worker registered as active so suspension or grant removal retries the
-  deletion. Checking only the limits one asked for would let a wrapper hand
+  deletion; an empty container ID from create is refused rather than wedging
+  the account. Checking only the limits one asked for would let a wrapper hand
   over anything else. Patch.
 
 - **Worker limit confirmation (#170).** A package runs only after the Docker
