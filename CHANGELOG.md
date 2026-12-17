@@ -4,6 +4,10 @@ All notable changes to Troubadour. The project follows [Semantic Versioning](htt
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
+### Contributor checks
+- **Sandbox image build (#513).** Build the image in CI when speech files, sandbox scripts,
+  dependencies or the build workflow change. CI only. No version change.
+
 ### Card tests
 - **Android preview comparison (#178).** Check progressive cards, local
   input and touch targets in a debug WebView. Test only. No version change.

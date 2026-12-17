@@ -230,11 +230,41 @@ jobs:
           xvfb-run -a "$RUNNER_TEMP/desktop-venv/bin/python" tests/desktop/test_node_panel.py
           python3 tests/desktop/test_wayland.py
 
+  sandbox-image:
+    name: Sandbox image build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Build the sandbox image when its inputs change
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base=
+          case "$EVENT" in
+            pull_request) base=HEAD^1 ;;
+            push) base="$PUSH_BEFORE" ;;
+          esac
+          # If a multi-commit push has an unavailable base, build rather than skip.
+          if [ -n "$base" ] && git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+            if git diff --quiet "$base" HEAD -- scripts/ ':(top,glob)requirements*.txt' .github/workflows/ci.yml; then
+              echo "No sandbox image or build inputs changed."
+              exit 0
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then exit "$rc"; fi
+            fi
+          fi
+          docker build -t sandbox-ci -f scripts/Dockerfile.sandbox scripts/
+
   # One status to require in branch protection: green only when every job above is.
   ok:
     name: CI ok
     if: always()
-    needs: [lint, docs, tests-fast, tests-browser, desktop]
+    needs: [lint, docs, tests-fast, tests-browser, desktop, sandbox-image]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed
@@ -245,6 +275,7 @@ jobs:
           test "${{ needs.tests-fast.result }}" = success
           test "${{ needs.tests-browser.result }}" = success
           test "${{ needs.desktop.result }}" = success
+          test "${{ needs.sandbox-image.result }}" = success
 
   # The merge gate while main is red (issue #83): fails on any failure main does
   # not already have. .github/ci-baseline.json is read from the pull request's
@@ -254,7 +285,7 @@ jobs:
   gate:
     name: CI no new failures
     if: always()
-    needs: [lint, docs, tests-fast, tests-browser, desktop]
+    needs: [lint, docs, tests-fast, tests-browser, desktop, sandbox-image]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -277,6 +308,7 @@ jobs:
           test "${{ needs.lint.result }}" = success
           test "${{ needs.docs.result }}" = success
           test "${{ needs.desktop.result }}" = success
+          test "${{ needs.sandbox-image.result }}" = success
       - name: Bandit, as the static analysis job runs it
         run: |
           pip install bandit==1.9.4
