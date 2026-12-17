@@ -31,7 +31,10 @@ class _Viewer(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
-        self.wfile.write(b"<!doctype html><title>Viewer</title>")
+        # A connected noVNC frame. The sign-in contract is exercised separately.
+        self.wfile.write(b"""<!doctype html><html class="noVNC_connected"><title>Viewer</title>
+            <div id="noVNC_status"></div><div id="noVNC_credentials_dlg" hidden>
+            <input id="noVNC_password_input"><button id="noVNC_credentials_button"></button></div>""")
 
     def log_message(self, *args):
         pass
@@ -86,6 +89,7 @@ esac
         def live(viewers):
             expect(control).to_be_enabled(timeout=20000)
             expect(reason).to_be_hidden()
+            expect(page.locator(".pane__frame")).to_be_visible()
             expect(page.locator(".pane__chip")).to_have_text("live")
             # A restarted desktop needs a new viewer connection, not the dead one.
             for _ in range(50):

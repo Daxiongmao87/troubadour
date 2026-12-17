@@ -111,7 +111,10 @@ def main() -> int:
         cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         ready = False
-        for _ in range(80):
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if srv.poll() is not None:
+                break
             try:
                 if requests.get(f"{base}/healthz", timeout=2).status_code == 200:
                     ready = True
@@ -119,7 +122,7 @@ def main() -> int:
             except Exception:
                 pass
             time.sleep(0.25)
-        check("fixture server boots", ready)
+        check("fixture server boots", ready, f"child exit={srv.returncode}" if srv.returncode is not None else "")
         if not ready:
             return 1
         requests.post(f"{base}/api/register",
@@ -292,8 +295,9 @@ def main() -> int:
         srv.terminate()
         try:
             srv.wait(timeout=10)
-        except Exception:
+        except subprocess.TimeoutExpired:
             srv.kill()
+            srv.wait()
         gsrv.shutdown()
 
     bad = sum(1 for _, ok, _ in RESULTS if not ok)

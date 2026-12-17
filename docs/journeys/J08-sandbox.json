@@ -37,7 +37,7 @@
    "from": "J08-V01",
    "to": "J08-V02",
    "trigger": "press Sandbox",
-   "expected_before_capture": "The pane opens with aria-pressed true and a status line. A running desktop connects without a manual password prompt. Overlapping checks leave a connected viewer intact. A check that finishes while the desktop is stopped cannot prevent reconnection on restart. A response arriving after switching sessions cannot fill another viewer.",
+   "expected_before_capture": "The pane opens with aria-pressed true and a status line. A running desktop connects without showing a password prompt, even during a delayed sign-in. If sign-in fails, the pane offers Retry. Retry reconnects the selected desktop once authentication succeeds. Overlapping checks leave a connected viewer intact. A check that finishes while the desktop is stopped cannot prevent reconnection on restart. A response arriving after switching sessions cannot fill another viewer.",
    "oracle": [
     "structural",
     "pixel"

@@ -82,8 +82,22 @@ async function refreshDesktopSessions() {
   } catch (e) { /* desktop sessions optional when signed out */ }
 }
 
-/* The packaged noVNC client opens its credentials dialog on the RFB
-   challenge. A frame load alone does not mean it can accept a password. */
+/* Conceal the viewer before navigation. Its credentials dialog may paint
+   before load, and the RFB challenge may also arrive much later. */
+function desktopHint(frame, message, retry) {
+  const hint = $('.pane__hint');
+  frame.style.display = message ? 'none' : '';
+  hint.style.display = message ? '' : 'none';
+  hint.textContent = message;
+  if (retry) {
+    const button = document.createElement('button');
+    button.className = 'btn btn--sm';
+    button.textContent = 'Retry';
+    button.onclick = retry;
+    hint.append(button);
+  }
+}
+
 function signInDesktopViewer(frame, target, sid) {
   const doc = frame.contentDocument;
   const current = () => frame.isConnected && frame.contentDocument === doc
@@ -93,23 +107,59 @@ function signInDesktopViewer(frame, target, sid) {
   const dialog = doc.getElementById('noVNC_credentials_dlg');
   const input = doc.getElementById('noVNC_password_input');
   const send = doc.getElementById('noVNC_credentials_button');
-  if (!dialog || !input || !send) return;
+  const status = doc.getElementById('noVNC_status');
   const open = () => dialog.classList.contains('noVNC_open')
     && input.isConnected && send.isConnected && !input.value;
-  const observer = new MutationObserver(submit);
-  async function submit() {
-    if (!current() || !open()) return;
+  let timeout, pending = false;
+  const observer = new MutationObserver(update);
+  function cancel() {
     observer.disconnect();
+    clearTimeout(timeout);
+    frame.cancelViewer = null;
+  }
+  const active = () => frame.cancelViewer === cancel && current();
+  function failed() {
+    if (!active()) return;
+    cancel();
+    desktopHint(frame, 'Could not connect to the desktop. ', () => {
+      if (current()) loadDesktopSessionFrame(true);
+    });
+  }
+  async function update() {
+    if (!active()) return;
+    if (!open() && doc.documentElement.classList.contains('noVNC_connected')) {
+      clearTimeout(timeout);
+      timeout = null;
+      desktopHint(frame, '');
+      return;
+    }
+    if (status.matches('.noVNC_open.noVNC_status_error')) return failed();
+    desktopHint(frame, 'Connecting to the desktop…');
+    timeout ??= setTimeout(failed, 30000);
+    if (pending || !open()) return;
+    pending = true;
     try {
       const result = await api('/api/desktop/password');
-      if (!current() || !open() || !result.password) return;
+      if (!active() || !open()) return;
+      if (!result.password) return failed();
+      // Dismiss the challenge warning before showing a connected desktop.
+      if (status.matches('.noVNC_open.noVNC_status_warn')) status.click();
       input.value = result.password;
       try { send.click(); } finally { input.value = ''; }
-    } catch (e) { /* Leave the viewer's own form available. */ }
+    } catch (e) { failed(); }
+    finally { pending = false; }
   }
-  doc.defaultView.addEventListener('pagehide', () => observer.disconnect(), { once: true });
-  observer.observe(dialog, { attributes: true, attributeFilter: ['class'] });
-  submit();
+  frame.cancelViewer = cancel;
+  doc.defaultView.addEventListener('pagehide', () => {
+    if (frame.cancelViewer !== cancel) return;
+    cancel();
+    frame.style.display = 'none';
+  }, { once: true });
+  if (!dialog || !input || !send || !status) return failed();
+  for (const node of [dialog, doc.documentElement, status]) {
+    observer.observe(node, { attributeFilter: ['class'] });
+  }
+  update();
 }
 
 function loadDesktopSessionFrame(forceReload) {
@@ -121,21 +171,36 @@ function loadDesktopSessionFrame(forceReload) {
   const viewerUrl = '/' + base + '/vnc.html';
   const target = `${viewerUrl}?autoconnect=true&resize=scale&path=${encodeURIComponent(base + '/websockify')}`;
   if (!forceReload && frame.dataset.sessionSrc === target) return;
-  fetch(viewerUrl)
+  frame.cancelViewer?.();
+  delete frame.dataset.sessionSrc;
+  desktopHint(frame, 'Connecting to the desktop…');
+  const probe = new AbortController();
+  const deadline = setTimeout(unavailable, 30000);
+  frame.cancelViewer = () => {
+    clearTimeout(deadline);
+    probe.abort();
+  };
+  const current = () => !probe.signal.aborted && frame.isConnected
+    && (state.desktopSession || 'primary') === sid && state.sandboxStatus === 'running';
+  function unavailable() {
+    if (!current()) return;
+    frame.cancelViewer();
+    desktopHint(frame, 'Could not reach the desktop. ', () => loadDesktopSessionFrame(true));
+    setTimeout(refreshSandbox, 5000);
+  }
+  fetch(viewerUrl, { signal: probe.signal })
     .then((r) => {
-      if (!frame.isConnected || (state.desktopSession || 'primary') !== sid) return;
-      // A stop can clear sessionSrc or another probe can load the viewer while we wait.
-      if (state.sandboxStatus !== 'running') return;
-      if (!forceReload && frame.dataset.sessionSrc === target) return;
-      if (r.ok) {
-        frame.dataset.sessionSrc = target;
-        frame.onload = () => signInDesktopViewer(frame, target, sid);
-        frame.src = target;
-      } else {
-        setTimeout(refreshSandbox, 5000);
-      }
+      if (!current()) return;
+      if (!r.ok) throw Error();
+      frame.dataset.sessionSrc = target;
+      frame.onload = () => {
+        if (!current()) return;
+        clearTimeout(deadline);
+        signInDesktopViewer(frame, target, sid);
+      };
+      frame.src = target;
     })
-    .catch(() => setTimeout(refreshSandbox, 5000));
+    .catch(unavailable);
 }
 
 async function refreshSandbox(watching = false) {
@@ -198,16 +263,13 @@ async function refreshSandbox(watching = false) {
     }
     const frame = $('.pane__frame'), hint = $('.pane__hint');
     await refreshDesktopSessions();
-    if (frame) {
-      frame.style.display = s.status === 'running' ? '' : 'none';
-      /* A stopped desktop drops the viewer, so the next one has to load again. */
-      if (s.status !== 'running') delete frame.dataset.sessionSrc;
-      if (s.status === 'running') {
-        loadDesktopSessionFrame(false);
-      }
-    }
-    if (hint) {
-      hint.style.display = s.status === 'running' ? 'none' : '';
+    if (s.status === 'running') {
+      loadDesktopSessionFrame(false);
+    } else if (frame && hint) {
+      frame.cancelViewer?.();
+      frame.style.display = 'none';
+      delete frame.dataset.sessionSrc;
+      hint.style.display = '';
       hint.textContent = state.sbPaused
         ? 'Agent paused — turn Paused off in Settings › Agent to resume.'
         : state.sbStopped ? SB_STOPPED : 'The desktop appears here once it is live.';
