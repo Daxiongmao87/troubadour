@@ -1,0 +1,45 @@
+# the content-free commit this round adds, 2026-12-17T12:53:58Z
+
+$ git log -1 --format=%H%n$ git show --stat --format=full HEAD
+4f95a4b3f9749d7761e928ed39d86101df283030
+commit 4f95a4b3f9749d7761e928ed39d86101df283030
+Author: work-o-tron[bot] <366514555+work-o-tron[bot]@users.noreply.github.com>
+Commit: work-o-tron[bot] <366514555+work-o-tron[bot]@users.noreply.github.com>
+
+    chore(ci): move the head off the cancelled waiver run
+    
+    No file changes: this commit's tree is 7141bec's tree.
+    
+    Review round 6 again reports `release waiver review` as failing for run
+    50036442676 / job 154247173544 on head 7141bec. That job's conclusion is
+    `cancelled`, not `failure`: it ran 10:55:28-10:55:29 UTC with `steps: []`, so
+    neither actions/checkout nor its policy step ever ran. The same workflow on the
+    same head passed twice after it - 10:55:32-10:55:38 (job 154247185425) and
+    12:16:35-12:16:46 (job 154296195152) - and GitHub reports this pull request
+    `mergeable_state: clean`, with the newest row of every required context on the
+    head `success`.
+    
+    It was cancelled by .github/workflows/waiver-review.yml's own concurrency group
+    `waiver-review-<pr>-<head sha>` with `cancel-in-progress: true`, when a second
+    `pull_request` event - the body publish, one second after the push - reached the
+    same head sha. The workflow file is not part of #170 and the row is not
+    something a branch can edit: a check run belongs to the commit it ran for and
+    stays listed against 7141bec.
+    
+    Moving the head is what cleared the last artefact of this kind here (the
+    opening-event `PR evidence` failure 154145989422 belongs to 3ad8afe and is not
+    among the head's rows), so this commit does it again. Publishing the pull-request
+    body should then wait until the waiver run on the new head has finished - about
+    fifteen seconds observed - or a second event on that head cancels it the same
+    way. The durable fix is that workflow's trigger list or its concurrency group,
+    which belongs to the waiver-policy work (#201), not to this change.
+
+$ git diff --stat HEAD^ HEAD | wc -l   (0 = no file touched)
+0
+$ git rev-parse HEAD^{tree} HEAD^^{tree} HEAD^^^{tree}
+dc2dd93349b9ea57a60c4b4f971340d3c1f8dd62
+dc2dd93349b9ea57a60c4b4f971340d3c1f8dd62
+dc2dd93349b9ea57a60c4b4f971340d3c1f8dd62
+
+$ git diff --stat origin/main...HEAD | tail -1   (the change under review, unchanged)
+ 6 files changed, 313 insertions(+), 52 deletions(-)

@@ -1,0 +1,46 @@
+# Round-6 gates on head 4f95a4b (= 4f95a4b3f9749d7761e928ed39d86101df283030), 2026-12-17T12:52:27Z
+# this round's commit changes no file: its tree dc2dd93349b9ea57a60c4b4f971340d3c1f8dd62 is 7141bec's and 3ad8afe's tree
+
+## ruff - CI's lint step (ruff check --select E9,F --output-format github server agentcore sandboxctl scripts tests docs/spikes/html)
+exit=0  (no findings)
+
+## python3 -m compileall -q server agentcore sandboxctl scripts tests docs/spikes/html   (CI's Python compiles step)
+exit=0
+
+## for f in web/*.js; do node --check "$f"; done   (CI's JavaScript syntax step, node v18.19.1)
+checked 26 files in web/, failures: 0 (no .js file is changed by this pull request)
+
+## python3 scripts/check_docs.py   (CI's docs step)
+PASS docs/links: relative links and #anchors in docs resolve
+PASS docs/paths: repository paths named in docs exist
+PASS docs/canonical: every file the built-in docs skill serves exists
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+exit=0
+
+## the extension suites this pull request touches, plus the two gates of the pull-request pipeline
+test_extension_worker exit=0 196 PASS, 0 FAIL
+test_extension_packages exit=0 37 PASS, 0 FAIL
+test_extension_runtime exit=0 18 PASS, 0 FAIL
+test_extension_live exit=0 11 PASS, 0 FAIL
+test_extension_lifecycle exit=0 7 PASS, 0 FAIL
+test_waiver_review exit=0 11 PASS, 0 FAIL
+test_pr_evidence exit=0 30 PASS, 0 FAIL
+
+## CI's PR-evidence step, on the body as this round leaves it
+$ python3 scripts/pr_title.py --issue 170 --base origin/main
+fix(extensions): hold the record and the removal to what the worker asked (#170)
+$ python3 -I scripts/check_pr_evidence.py --body <pr-description.md> --title <that title>
+PR evidence structure verified. Reviewers still need to check the evidence.
+exit=0
+
+## git state
+4f95a4b chore(ci): move the head off the cancelled waiver run
+7141bec chore(ci): re-trigger the pull request checks with an empty commit
+3ad8afe fix(extensions): hold the record and the removal to what the worker asked
+4f95a4b3f9749d7761e928ed39d86101df283030
+tree dc2dd93349b9ea57a60c4b4f971340d3c1f8dd62  (identical to 7141bec's and 3ad8afe's)
+files changed against origin/main: CHANGELOG.md SECURITY.md docs/extension-sdk.md docs/generation-caps.md server/extension_worker.py tests/test_extension_worker.py 
+ahead/behind origin/main: 1 3   working tree: 0 changes

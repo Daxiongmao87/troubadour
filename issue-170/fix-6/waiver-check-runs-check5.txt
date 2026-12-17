@@ -1,0 +1,104 @@
+release waiver review - what GitHub records for PR #564 / head 7141bec7069c
+read live from https://api.github.com unauthenticated, 2026-12-17 ~12:02 UTC
+the point cited https://github.com/Daxiongmao87/troubadour/actions/runs/50036442676/job/154247173544
+
+A. the cited job  154247173544  ("release waiver review")
+   status         completed
+   conclusion     cancelled
+   started_at     2026-12-17T10:55:28Z
+   completed_at   2026-12-17T10:55:29Z
+   queue_position None
+   runner_name    
+   html_url       https://github.com/Daxiongmao87/troubadour/actions/runs/50036442676/job/154247173544
+   steps          []   <- the job never executed a step (no checkout, no policy step)
+   duration       1 second
+   the same endpoint for the job in B returns 5 populated steps, so an empty list
+   here means "no step ran", not an omission of the unauthenticated response.
+
+B. the job of the same workflow on the same head sha, 4 seconds later
+   status         completed
+   conclusion     success
+   started_at     2026-12-17T10:55:32Z
+   completed_at   2026-12-17T10:55:38Z
+   html_url       https://github.com/Daxiongmao87/troubadour/actions/runs/50036444553/job/154247185425
+   step 1  Set up job                                               completed success
+   step 2  Run actions/checkout@3d3c42e5aac5ba805825da76410c181273b completed success
+   step 3  Check authorship and current owner approval              completed success
+   step 6  Post Run actions/checkout@3d3c42e5aac5ba805825da76410c18 completed success
+   step 7  Complete job                                             completed success
+   -> step 3 is .github/workflows/waiver-review.yml's only step, and it passed.
+
+C. the two runs of .github/workflows/waiver-review.yml on this head
+   run 50036442676  event=pull_request  cancelled  2026-12-17T10:55:27Z -> 2026-12-17T10:55:29Z
+   run 50036444553  event=pull_request  success    2026-12-17T10:55:28Z -> 2026-12-17T10:55:39Z
+   both pull_request events carry head_sha 7141bec7069c
+
+D. every check run on head 7141bec7069c (GET /commits/.../check-runs)
+   Analyze (javascript-typescript)   completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:56:40Z
+   Analyze (python)                  completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:56:54Z
+   Android emulator journey (J13)    completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:55:36Z
+   CI no new failures                completed success    2026-12-17T11:03:01Z -> 2026-12-17T11:03:12Z
+   CI ok                             completed success    2026-12-17T11:03:01Z -> 2026-12-17T11:03:04Z
+   CodeQL                            completed success    2026-12-17T10:56:25Z -> 2026-12-17T10:56:28Z
+   GitGuardian Security Checks       completed success    2026-12-17T10:55:25Z -> 2026-12-17T10:55:26Z
+   PR evidence                       completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:55:36Z
+   PR evidence                       completed success    2026-12-17T10:55:32Z -> 2026-12-17T10:55:39Z
+   conventional title                completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:55:39Z
+   conventional title                completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:55:35Z
+   dependencies                      completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:55:57Z
+   dependency review                 completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:55:35Z
+   docs                              completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:55:38Z
+   lint                              completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:55:38Z
+   release waiver review             completed cancelled  2026-12-17T10:55:28Z -> 2026-12-17T10:55:29Z
+   release waiver review             completed success    2026-12-17T10:55:32Z -> 2026-12-17T10:55:38Z
+   secrets                           completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:55:44Z
+   static analysis                   completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:55:54Z
+   tests (browser)                   completed success    2026-12-17T10:55:31Z -> 2026-12-17T11:01:59Z
+   tests (desktop X11)               completed success    2026-12-17T10:55:31Z -> 2026-12-17T10:56:07Z
+   tests (no browser)                completed success    2026-12-17T10:55:31Z -> 2026-12-17T11:02:59Z
+
+   names with a non-success row : ['release waiver review']
+   latest row per name          : Analyze (javascript-typescript)=success, Analyze (python)=success, Android emulator journey (J13)=success, CI no new failures=success, CI ok=success, CodeQL=success, GitGuardian Security Checks=success, PR evidence=success, conventional title=success, dependencies=success, dependency review=success, docs=success, lint=success, release waiver review=success, secrets=success, static analysis=success, tests (browser)=success, tests (desktop X11)=success, tests (no browser)=success
+
+E. the pull request itself (GET /pulls/564)
+   state             open
+   draft             False
+   mergeable         True
+   mergeable_state   clean
+   created_at        2026-12-17T08:06:13Z
+   updated_at        2026-12-17T10:55:25Z
+   head sha          7141bec7069c6bac1a39cb02fafed4941d637b6c
+   base sha          2323e7576779e3e0357e011886caecce802fc894   (= origin/main in this worktree)
+   body length       35443 chars, fenced pr-evidence blocks: 1
+
+F. this workflow on this branch: a cancelled row always sits beside a success on the same sha
+   (GET /actions/workflows/451882434/runs - "Release waiver policy", total_count 283)
+   head 7141bec : 50036442676 cancelled@10:55:27 | 50036444553 success@10:55:28
+   head b098978 : 49877443343 success@18:53:35 | 49877441173 cancelled@18:53:35 | 49892754450 success@20:06:40 | 49892753940 cancelled@20:06:40 | 49901008487 success@20:46:58
+   head c076098 : 49839976306 success@15:59:41 | 49839975918 cancelled@15:59:41 | 49840083904 success@16:00:10
+   head e6c77e9 : 49797310084 cancelled@12:32:04 | 49797309746 cancelled@12:32:04 | 49797311375 success@12:32:05 | 49797376347 success@12:32:26
+   head beff3f3 : 49736587223 cancelled@06:38:15 | 49736587220 cancelled@06:38:15 | 49736587572 success@06:38:16 | 49736639576 success@06:38:37
+   the b098978 pair in detail (the two runs of that workflow on it):
+     run 49892753940 event=pull_request_review cancelled 2026-12-16T20:06:40Z -> 2026-12-16T20:06:42Z
+     run 49892754450 event=pull_request_review success   2026-12-16T20:06:40Z -> 2026-12-16T20:06:54Z
+   a pull_request_review event - a review being posted, edited or dismissed - is enough to
+   produce the pair: the workflow also triggers on pull_request_review [submitted, edited, dismissed].
+
+G. a head sha carrying cancelled release-waiver rows that nevertheless MERGED
+   PR #560 "feat(extensions): confirm the container limits before a pa" head b098978 merged_at 2026-12-16T20:06:49Z
+   release waiver review     cancelled 2026-12-16T18:53:35Z -> 2026-12-16T18:53:36Z   job 153703711785
+   release waiver review     success   2026-12-16T18:53:39Z -> 2026-12-16T18:53:47Z   job 153703725536
+   release waiver review     cancelled 2026-12-16T20:06:41Z -> 2026-12-16T20:06:41Z   job 153757839834
+   release waiver review     success   2026-12-16T20:06:45Z -> 2026-12-16T20:06:53Z   job 153757852913
+   release waiver review     success   2026-12-16T20:47:06Z -> 2026-12-16T20:47:12Z   job 153787680960
+   conclusions on that merged head that are not success: ['cancelled']
+   -> GitHub merged that pull request with two cancelled rows and three successes under the
+      same required-context name on the same head sha, seconds after the second pair.
+
+H. the required contexts of .github/rulesets/main.json (this branch, in the repo)
+   CI no new failures, release waiver review, lint, docs, secrets, dependencies, dependency review, conventional title, PR evidence, Analyze (python), Analyze (javascript-typescript), Android emulator journey (J13)
+
+I. why the point came with no log: GET /actions/jobs/154247173544/logs
+   {   "message": "Must have admin rights to Repository.",   "documentation_url": "https://docs.github.com/rest/actions/workflow-jobs#download-job-logs-for-a-workflow-run",   "status": "403" }
+   (that endpoint is admin-scoped; the run, job and check-run records above are public and
+    are what this file is built from.)

@@ -1,0 +1,111 @@
+# release waiver review - live GitHub records for PR #564, head 7141bec7069
+# read unauthenticated from https://api.github.com/repos/Daxiongmao87/troubadour - 2026-12-08T02:22:26Z
+# the review point cites
+# https://github.com/Daxiongmao87/troubadour/actions/runs/50036442676/job/154247173544
+
+A. the cited job 154247173544
+   status         completed
+   conclusion     cancelled
+   started_at     2026-12-17T10:55:28Z
+   completed_at   2026-12-17T10:55:29Z
+   html_url       https://github.com/Daxiongmao87/troubadour/actions/runs/50036442676/job/154247173544
+   steps          []  <- not one step ran (no checkout, no policy step)
+
+B. the same workflow's other jobs on this head sha, newest first
+   run 50050735312 job 154296195152 success  2026-12-17T12:16:35Z -> 2026-12-17T12:16:46Z steps=5/5 ok, https://github.com/Daxiongmao87/troubadour/actions/runs/50050735312
+       step  1 Set up job                                           success  2026-12-17T12:16:35Z -> 2026-12-17T12:16:38Z
+       step  2 Run actions/checkout@3d3c42e5aac5ba805825da76410c181 success  2026-12-17T12:16:38Z -> 2026-12-17T12:16:44Z
+       step  3 Check authorship and current owner approval          success  2026-12-17T12:16:44Z -> 2026-12-17T12:16:45Z
+       step  6 Post Run actions/checkout@3d3c42e5aac5ba805825da7641 success  2026-12-17T12:16:45Z -> 2026-12-17T12:16:45Z
+       step  7 Complete job                                         success  2026-12-17T12:16:45Z -> 2026-12-17T12:16:45Z
+   run 50036444553 job 154247185425 success  2026-12-17T10:55:32Z -> 2026-12-17T10:55:38Z steps=5/5 ok, https://github.com/Daxiongmao87/troubadour/actions/runs/50036444553
+       step  1 Set up job                                           success  2026-12-17T10:55:33Z -> 2026-12-17T10:55:33Z
+       step  2 Run actions/checkout@3d3c42e5aac5ba805825da76410c181 success  2026-12-17T10:55:33Z -> 2026-12-17T10:55:36Z
+       step  3 Check authorship and current owner approval          success  2026-12-17T10:55:36Z -> 2026-12-17T10:55:36Z
+       step  6 Post Run actions/checkout@3d3c42e5aac5ba805825da7641 success  2026-12-17T10:55:36Z -> 2026-12-17T10:55:36Z
+       step  7 Complete job                                         success  2026-12-17T10:55:36Z -> 2026-12-17T10:55:36Z
+   run 50036442676 job 154247173544 cancelled 2026-12-17T10:55:28Z -> 2026-12-17T10:55:29Z steps=0/0 ok, https://github.com/Daxiongmao87/troubadour/actions/runs/50036442676
+   -> the step named in the workflow is 'Check authorship and current owner approval'
+
+B2. every workflow run on this head sha, grouped by workflow file
+   .github/workflows/android.yml: 1 run(s); answers `edited`: False; concurrency group: android-${{ github.event.pull_request.number || github.ref }}; cancel-in-progress: true
+       50036442603 completed/success 2026-12-17T10:55:27Z -> 2026-12-17T10:55:37Z
+   .github/workflows/ci.yml: 1 run(s); answers `edited`: False; concurrency group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}; cancel-in-progress: true
+       50036442525 completed/success 2026-12-17T10:55:27Z -> 2026-12-17T11:03:13Z
+   .github/workflows/codeql.yml: 1 run(s); answers `edited`: False; concurrency group: codeql-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}; cancel-in-progress: true
+       50036442662 completed/success 2026-12-17T10:55:27Z -> 2026-12-17T10:56:54Z
+   .github/workflows/pr-title.yml: 3 run(s); answers `edited`: True; concurrency group: none
+       50036442671 completed/success 2026-12-17T10:55:27Z -> 2026-12-17T10:55:36Z
+       50036444771 completed/success 2026-12-17T10:55:28Z -> 2026-12-17T10:55:40Z
+       50050735360 completed/success 2026-12-17T12:16:32Z -> 2026-12-17T12:16:41Z
+   .github/workflows/security.yml: 1 run(s); answers `edited`: False; concurrency group: security-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}; cancel-in-progress: true
+       50036442636 completed/success 2026-12-17T10:55:27Z -> 2026-12-17T10:55:58Z
+   .github/workflows/waiver-review.yml: 3 run(s); answers `edited`: True; concurrency group: waiver-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}; cancel-in-progress: true
+       50036442676 completed/cancelled 2026-12-17T10:55:27Z -> 2026-12-17T10:55:29Z
+       50036444553 completed/success 2026-12-17T10:55:28Z -> 2026-12-17T10:55:39Z
+       50050735312 completed/success 2026-12-17T12:16:32Z -> 2026-12-17T12:16:47Z
+   -> the two files that answer `edited` are the two that ran twice, and of
+      those only the one with a concurrency group lost a run to cancellation
+
+C. every check run GitHub lists for this head sha
+   ('Analyze (javascript-typescript)', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:56:40Z')
+   ('Analyze (python)', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:56:54Z')
+   ('Android emulator journey (J13)', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:55:36Z')
+   ('CI no new failures', 'completed', 'success', '2026-12-17T11:03:01Z', '2026-12-17T11:03:12Z')
+   ('CI ok', 'completed', 'success', '2026-12-17T11:03:01Z', '2026-12-17T11:03:04Z')
+   ('CodeQL', 'completed', 'success', '2026-12-17T10:56:25Z', '2026-12-17T10:56:28Z')
+   ('GitGuardian Security Checks', 'completed', 'success', '2026-12-17T10:55:25Z', '2026-12-17T10:55:26Z')
+   ('PR evidence', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:55:36Z')
+   ('PR evidence', 'completed', 'success', '2026-12-17T10:55:32Z', '2026-12-17T10:55:39Z')
+   ('PR evidence', 'completed', 'success', '2026-12-17T12:16:35Z', '2026-12-17T12:16:41Z')
+   ('conventional title', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:55:35Z')
+   ('conventional title', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:55:39Z')
+   ('conventional title', 'completed', 'success', '2026-12-17T12:16:35Z', '2026-12-17T12:16:39Z')
+   ('dependencies', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:55:57Z')
+   ('dependency review', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:55:35Z')
+   ('docs', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:55:38Z')
+   ('lint', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:55:38Z')
+   ('release waiver review', 'completed', 'cancelled', '2026-12-17T10:55:28Z', '2026-12-17T10:55:29Z')
+   ('release waiver review', 'completed', 'success', '2026-12-17T10:55:32Z', '2026-12-17T10:55:38Z')
+   ('release waiver review', 'completed', 'success', '2026-12-17T12:16:35Z', '2026-12-17T12:16:46Z')
+   ('secrets', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:55:44Z')
+   ('static analysis', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:55:54Z')
+   ('tests (browser)', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T11:01:59Z')
+   ('tests (desktop X11)', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T10:56:07Z')
+   ('tests (no browser)', 'completed', 'success', '2026-12-17T10:55:31Z', '2026-12-17T11:02:59Z')
+
+   rows that are not success : ['release waiver review']
+   latest row per name       : Analyze (javascript-typescript)=success, Analyze (python)=success, Android emulator journey (J13)=success, CI no new failures=success, CI ok=success, CodeQL=success, GitGuardian Security Checks=success, PR evidence=success, conventional title=success, dependencies=success, dependency review=success, docs=success, lint=success, release waiver review=success, secrets=success, static analysis=success, tests (browser)=success, tests (desktop X11)=success, tests (no browser)=success
+   non-success latest rows   : none
+
+D. the pull request, as GitHub's merge box sees it
+   state=open draft=False mergeable=True mergeable_state=clean
+   head=7141bec7069 base=2323e757677 updated_at=2026-12-17T12:16:29Z
+   required contexts checked in (.github/rulesets/main.json): 12
+     Analyze (javascript-typescript)    latest row = success
+     Analyze (python)                   latest row = success
+     Android emulator journey (J13)     latest row = success
+     CI no new failures                 latest row = success
+     PR evidence                        latest row = success
+     conventional title                 latest row = success
+     dependencies                       latest row = success
+     dependency review                  latest row = success
+     docs                               latest row = success
+     lint                               latest row = success
+     release waiver review              latest row = success
+     secrets                            latest row = success
+   mergeable_state=clean means GitHub itself counts every required context as satisfied
+
+E. the head this round commits, and what GitHub lists for it
+   head 4f95a4b3f9749d7761e928ed39d86101df283030
+   GET /commits/4f95a4b3f9749d7761e928ed39d86101df283030/check-runs -> HTTP 422: No commit found for SHA: 4f95a4b3f9749d7761e928ed39d86101df283030
+   check rows: none, because the commit is not on GitHub yet
+   (the branch is not pushed from this worktree, so the workflows have not
+    run against it yet; no row of any kind, least of all the cancelled one,
+    belongs to a commit that did not exist when it was cancelled)
+   the cancelled run 50036442676 keeps head_sha 7141bec7069c6bac1a39cb02fafed4941d637b6c
+   and conclusion cancelled: a finished run never moves to a new commit.
+
+F. why no log can be attached to the cited job
+   GET /actions/jobs/154247173544/logs -> HTTP 403
+   {'message': 'Must have admin rights to Repository.', 'documentation_url': 'https://docs.github.com/rest/actions/workflow-jobs#download-job-logs-for-a-workflow-run', 'status': '403'}

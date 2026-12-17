@@ -1,0 +1,38 @@
+# Round-5 gates on head 7141bec, 2026-12-17T11:26:34Z; no source file was changed this round
+
+## ruff (CI's lint step: ruff check --select E9,F ...)
+All checks passed!
+exit=0
+
+## python -m compileall -q (CI's Python compiles step)
+exit=0
+
+## node --check web/*.js (CI's JavaScript syntax step)
+node not installed in this VM; no .js file is changed by this pull request (see the diff list in waiver-policy-check5.log)
+
+## scripts/check_docs.py (CI's docs step)
+PASS docs/config: .env.example matches the settings the runtime reads
+PASS docs/limits: every limit-like setting has a ledger row with its evidence
+PASS docs/journeys: journey maps are well-formed graphs
+TOTAL 6 FAIL 0
+exit=0
+
+## the extension suites this pull request touches, plus the ones around it
+test_extension_worker            exit=0 196 PASS, 0 FAIL
+test_extension_packages          exit=0 37 PASS, 0 FAIL
+test_extension_runtime           exit=0 18 PASS, 0 FAIL
+test_extension_live              exit=0 11 PASS, 0 FAIL
+test_extension_lifecycle         exit=0 7 PASS, 0 FAIL
+
+## git state
+branch: work-o-tron/issue-170
+7141bec chore(ci): re-trigger the pull request checks with an empty commit
+3ad8afe fix(extensions): hold the record and the removal to what the worker asked
+7141bec7069c6bac1a39cb02fafed4941d637b6c
+ahead/behind origin/main: 1	2
+
+## appended 12:12Z - node was installable after all (the earlier failure was a stale apt index:
+## `apt-get install -y nodejs` said `E: Unable to locate package nodejs` until `apt-get update`)
+## CI's JavaScript syntax step: for f in web/*.js; do node --check "$f"; done
+node version: v18.19.1  (CI runs a newer one; nothing here failed)
+checked 26 files in web/, failures: 0  (no .js file is changed by this pull request)

@@ -1,0 +1,36 @@
+# Round-5 gates on head 7141bec (2026-12-17T11:26:16Z
+
+## 1. CI's own waiver step, replayed with PR #564's payload (base 2323e75, head 7141bec, author work-o-tron[bot])
+$ GITHUB_EVENT_PATH=/tmp/wv/event.json GITHUB_REPOSITORY=Daxiongmao87/troubadour python3 -I scripts/waiver_review.py
+Release waiver review passed
+exit=0
+
+## 2. The gate the script stops at: does this branch touch .github/release-known-failures.json?
+$ git merge-base 2323e7576779e3e0357e011886caecce802fc894 7141bec7069c6bac1a39cb02fafed4941d637b6c
+b6dd90654816b72c2ed4b74ee577212861db1833
+$ git diff --name-only --no-renames b6dd906 7141bec -- .github/release-known-failures.json | wc -l
+0
+$ git diff --name-only b6dd906 HEAD   # everything this pull request changes
+CHANGELOG.md
+SECURITY.md
+docs/extension-sdk.md
+docs/generation-caps.md
+server/extension_worker.py
+tests/test_extension_worker.py
+$ git show 2323e75:scripts/waiver_review.py | diff - scripts/waiver_review.py && echo byte-identical
+byte-identical (the base-revision copy CI prefers is this one too)
+
+## 3. tests/test_waiver_review.py (the policy script and its workflow, unit level)
+PASS no change requires no API access 
+PASS self-authored waiver refused 
+PASS unknown base author refused 
+PASS different author accepted 
+PASS first commit to waiver file accepted 
+PASS explanation edit also requires an independent author 
+PASS unrelated PR needs no waiver API access 
+PASS workflow fetches the PR head ref explicitly for fork/review events 
+PASS workflow runs the base-revision policy script when present 
+PASS recovery note covers unattributed/deleted base author 
+PASS release waiver review is in the checked-in required checks 
+TOTAL 11 FAIL 0
+exit=0
