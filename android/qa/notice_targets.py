@@ -89,4 +89,5 @@ def run(h: dict, waiting: str) -> None:
         landed[name] = "opened" if arrived else "on " + str(page.evaluate("state.view"))
         page.close()
     adb("shell", "cmd", "statusbar", "collapse")
-    h["edge"]("E17", set(landed.values()) == {"opened"}, f"tapped from another view: {landed}")
+    edge = h["edge"]
+    edge("E17", set(landed.values()) == {"opened"}, f"tapped from another view: {landed}")
