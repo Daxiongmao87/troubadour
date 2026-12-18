@@ -61,12 +61,14 @@ the same runner is a different thing. Clean VM installation, host reboot, model
 and desktop operation, interruption recovery, version upgrade and rollback
 still require separate tests.
 
-`Release dry run` is not a required status check, its `pull_request` path
-filter covers only the release files, and it is skipped on tag pushes
-(`if: github.event_name != 'push'`), so a green dry run is evidence about the
-release-path change it ran on, never about the commit a tag points at; booting
-the archive of a published tag remains with #153's open criterion "installs
-from published artifacts". The workflow also runs the same dry run weekly
-(`schedule`), so an archive that stops booting on the default branch is caught
-without waiting for a release-path pull request. The tag publisher does not
-execute the archive in its privileged job.
+The weekly read-only `Release dry run` and release-path pull requests still
+boot their own archives. For a real tag (#501), the separate read-only
+`archive-boot` job checks out the gated commit, builds one source archive
+and boots it with the same smoke check. A failure blocks the publisher.
+The publisher downloads those exact bytes by the same-run artifact ID,
+validates the archive SHA-256 and commit recorded in `release-boot.txt`,
+and adds the desktop assets without rebuilding the source bundle.
+The checksum manifest covers the boot report; the release verifies the
+signed manifest and its files again after draft download, before promotion.
+The privileged publisher never executes the archive. A read-only runner smoke
+is not a live staging or install rehearsal, which remains tracked separately.

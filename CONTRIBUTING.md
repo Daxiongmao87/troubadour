@@ -148,6 +148,11 @@ not change live required checks or approval counts.
 
 ## Continuous integration
 
+A tagged release boots the exact source archive in a read-only job before
+the publishing job can use it. The release includes its checksummed
+`release-boot.txt` report. See [release gate checks](docs/release-gate-regressions.md)
+for the artifact handoff and limits.
+
 Every pull request runs these checks (see `.github/workflows/`). A dated inventory of workflows, protection and gaps is in [docs/ci-review-audit.md](docs/ci-review-audit.md). The required ones are listed in
 `.github/rulesets/main.json`:
 
@@ -526,7 +531,10 @@ Maintainers:
   so a tag force-pushed while the gate waited is refused rather than published.
   The gated tag job also uses GitHub's signing identity to attest the checksum
   manifest. Only that job has `id-token: write` and `attestations: write`.
-  The signed bundle is attached as `release.sigstore.json`. The draft stays
+  The signed bundle is attached as `release.sigstore.json`. The publication
+  handoff and downloaded draft both require a complete inventory of regular
+  files: only the manifest and its separately verified attestation bundle
+  are exempt from checksum entries. The draft stays
   unpublished if the downloaded manifest differs from the build, if signature
   verification fails, or if an asset fails its checksum. Signing the bundle
   can create a public attestation even when publication later fails.

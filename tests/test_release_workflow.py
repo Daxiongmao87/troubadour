@@ -61,10 +61,12 @@ def rehearse_publish(release):
     publish = next(block for block in run_blocks(release) if "gh release create" in block)
     notes = next(block for block in run_blocks(release) if "> notes.md" in block)
     for kind, problem in (("commit", ""), ("tag", ""), ("tag", "moved"), ("commit", "moved"),
-                          ("tag", "untrusted"), ("tag", "missing"), ("tag", "changed")):
+                          ("tag", "untrusted"), ("tag", "missing"), ("tag", "changed"),
+                          ("tag", "extra")):
         moved = problem == "moved"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            stage_inventory_script(root)
             (root / "dist").mkdir()
             (root / "dist" / "archive").write_text("fixture")
             import hashlib
@@ -88,7 +90,8 @@ case "$*" in
     if [[ $PROBLEM == changed ]]; then
       echo modified > "$5/archive"
       (cd "$5" && sha256sum archive > SHA256SUMS)
-    elif [[ $PROBLEM == missing ]]; then rm "$5/release.sigstore.json"; fi ;;
+    elif [[ $PROBLEM == missing ]]; then rm "$5/release.sigstore.json"
+    elif [[ $PROBLEM == extra ]]; then echo fixture > "$5/unlisted.txt"; fi ;;
   "attestation verify SHA256SUMS --bundle release.sigstore.json --repo test/app --signer-workflow test/app/.github/workflows/release.yml --source-ref refs/tags/v1.2.3 --source-digest $COMMIT")
     test -s release.sigstore.json && test "$PROBLEM" != untrusted || exit 92 ;;
   "release edit v1.2.3 --draft=false") ;;
@@ -118,6 +121,97 @@ esac
                       and "attestation verify SHA256SUMS" in calls
                       and (root / "notes.md").read_text() == env["NOTES"] + "\n",
                       result.stderr)
+
+
+def rehearse_boot(job):
+    """Execute the tag's boot step, including a failing smoke and altered bytes."""
+    import hashlib
+    import os
+    import subprocess
+    import tempfile
+    import textwrap
+
+    step = next(block for block in run_blocks(job) if "scripts/release_smoke.py" in block)
+    for outcome in ("pass", "fail", "changed"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dist = root / "dist"
+            dist.mkdir()
+            archive = dist / "troubadour-1.2.3.tar.gz"
+            archive.write_bytes(b"exact archive")
+            checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+            (dist / "SHA256SUMS").write_text(f"{checksum}  {archive.name}\n")
+            shim = root / "venv" / "bin" / "python"
+            shim.parent.mkdir(parents=True)
+            shim.write_text('#!/bin/bash\n'
+                            'test "$*" = "-I scripts/release_smoke.py dist/troubadour-1.2.3.tar.gz" || exit 99\n'
+                            'echo "boot ran"\n'
+                            'case "$OUTCOME" in fail) exit 13;; changed) echo changed > "$3";; esac\n')
+            shim.chmod(0o700)
+            env = dict(os.environ, RUNNER_TEMP=tmp, VERSION="1.2.3", COMMIT="a"*40, OUTCOME=outcome)
+            r = subprocess.run(["bash", "-c", textwrap.dedent(step)],
+                               cwd=tmp, env=env, capture_output=True, text=True, check=False)
+            evidence = dist / "release-boot.txt"
+            if outcome == "pass":
+                check("tag smoke evidence includes the exact booted archive and is checksummed",
+                      r.returncode == 0 and evidence.is_file()
+                      and f"Archive SHA256: {checksum}  {archive.name}" in evidence.read_text()
+                      and "release-boot.txt" in (dist / "SHA256SUMS").read_text(), r.stderr)
+            else:
+                check(f"tag smoke {outcome} fails before staging a publishable archive",
+                      r.returncode != 0 and not evidence.exists(), r.stderr)
+
+
+def stage_inventory_script(root):
+    source = ROOT / "scripts/release_inventory.py"
+    if source.exists():
+        (root / "scripts").mkdir()
+        (root / "scripts" / source.name).write_bytes(source.read_bytes())
+
+
+def rehearse_handoff(job):
+    """Exercise the publisher's real preflight before any write-capable step."""
+    import hashlib
+    import os
+    import subprocess
+    import tempfile
+    import textwrap
+
+    step = next(block for block in run_blocks(job) if 'test -s release-boot.txt' in block)
+    for problem in ("", "changed archive", "wrong commit", "unlisted report",
+                    "extra file", "extra directory", "symlink", "missing restart"):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage_inventory_script(Path(tmp))
+            dist = Path(tmp) / "dist"
+            dist.mkdir()
+            archive = dist / "troubadour-1.2.3.tar.gz"
+            archive.write_bytes(b"booted archive")
+            checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+            report = dist / "release-boot.txt"
+            cited = ("b" if problem == "wrong commit" else "a") * 40
+            result_lines = "PASS initial: database, web assets, sign-in, session expiry, default policy\n"
+            if problem != "missing restart":
+                result_lines += "PASS restart: database, web assets, sign-in, session expiry, default policy\n"
+            report.write_text(f"Commit: {cited}\nArchive SHA256: {checksum}  {archive.name}\n" + result_lines)
+            sums = f"{checksum}  {archive.name}\n"
+            if problem != "unlisted report":
+                sums += hashlib.sha256(report.read_bytes()).hexdigest() + "  release-boot.txt\n"
+            (dist / "SHA256SUMS").write_text(sums)
+            if problem == "changed archive":
+                archive.write_bytes(b"other archive")
+            elif problem == "extra file":
+                (dist / "unlisted.txt").write_text("fixture")
+            elif problem == "extra directory":
+                (dist / "unlisted").mkdir()
+            elif problem == "symlink":
+                copy = Path(tmp) / "archive-copy"
+                archive.rename(copy)
+                archive.symlink_to(copy)
+            env = dict(os.environ, VERSION="1.2.3", COMMIT="a"*40)
+            r = subprocess.run(["bash", "-c", textwrap.dedent(step)],
+                               cwd=tmp, env=env, capture_output=True, text=True, check=False)
+            check(f"artifact handoff {'refuses ' + problem if problem else 'accepts the booted archive'}",
+                  (r.returncode != 0) == bool(problem), r.stderr)
 
 
 def run_blocks(text: str) -> list[str]:
@@ -212,10 +306,11 @@ def push_covers_main(wf_text: str) -> tuple[bool, str]:
 def main() -> int:
     text = WORKFLOW.read_text()
     found = jobs(text)
-    check("the workflow has a dry run, a read-only gate job and a write-only publish job",
-          sorted(found) == ["dry-run", "gate", "github-release"], repr(sorted(found)))
+    check("the workflow separates dry run, gate, read-only boot and publisher",
+          sorted(found) == ["archive-boot", "dry-run", "gate", "github-release"], repr(sorted(found)))
     dry, gate, release = (found.get("dry-run", ""), found.get("gate", ""),
                           found.get("github-release", ""))
+    boot = found.get("archive-boot", "")
 
     check("no permission is granted to the workflow as a whole",
           re.search(r"^permissions: \{\}$", text, re.MULTILINE) is not None)
@@ -242,9 +337,10 @@ def main() -> int:
           and "if: github.event_name == 'push'" in release)
     check("the dry run publishes nothing",
           "gh release" not in dry and "GH_TOKEN" not in dry and "gh api" not in dry)
-    check("both jobs build and verify through the same action",
-          dry.count("uses: ./.github/actions/release-build") == 1
-          and release.count("uses: ./.github/actions/release-build") == 1)
+    check("all build stages use the shared action, without rebuilding the source at publish",
+          all(job.count("uses: ./.github/actions/release-build") == 1
+              for job in (dry, boot, release))
+          and "mode:" not in dry and "mode: archive" in boot and "mode: desktop" in release)
     check("the dry run runs on pull requests that change the release path, and by hand",
           all(p in text for p in ("  pull_request:\n    paths:\n",
                                   "      - .github/workflows/release.yml\n",
@@ -348,27 +444,28 @@ def main() -> int:
           repr(permissions(gate)))
     check("the publish job holds only the grants for signing and publication",
           permissions(release) == [signing], repr(permissions(release)))
-    check("the publish job needs the gate job, so nothing is built or published "
-          "before the gate has run",
-          re.search(r"^    needs: gate$", gate + release, re.MULTILINE) is not None
-          and "needs: gate" in release, "needs: gate wires the order across jobs")
+    check("archive boot waits for the gate; publication waits for both to succeed",
+          "needs: gate" in boot and "needs.gate.result == 'success'" in boot
+          and "needs: [gate, archive-boot]" in release
+          and "needs.gate.result == 'success' && needs.archive-boot.result == 'success'" in release)
     check("the workflows that must be green are named once, in the environment",
           re.search(r"^  REQUIRED_WORKFLOWS: CI,Security$", text, re.MULTILINE) is not None)
     # The old shape of this check compared step *indices* that were never
     # compared - the only ordering fact Actions has is `needs:` - so it now
     # proves the split it was written for instead: the gate job runs the gate
-    # and holds no build or publish step of its own, and the publish job is
-    # the only one that builds, wired to the gate across the job boundary
-    # (review round 13).
+    # and holds no build or publish step of its own. Both tag build stages
+    # wait on the gate across the job boundary (review round 13).
     check("the gate job runs the gate and builds or publishes nothing itself",
           "python3 scripts/release_ci_gate.py" in gate_executed
           and "release-build" not in gate and "gh release" not in gate,
           "a build or publish step in the gate job would run before the audit")
-    check("and the publish job is the only one that builds, waiting on the gate "
-          "across the job boundary - `needs:` is the only order Actions has",
-          release.count("uses: ./.github/actions/release-build") == 1
-          and "needs: gate" in release and "needs: gate" not in gate,
-          "the dry run builds too, on its own pull-request path")
+    check("only the boot job provides the archive consumed by the publisher",
+          "artifact-id: ${{ steps.archive.outputs.artifact-id }}" in boot
+          and "artifact-ids: ${{ needs.archive-boot.outputs.artifact-id }}" in release
+          and "digest-mismatch: error" in release and "continue-on-error" not in boot
+          and release.index("uses: actions/download-artifact@") < release.index("mode: desktop")
+          and "gh release" not in boot and "GH_TOKEN" not in boot
+          and permissions(boot) == [["contents: read"]])
     check("the gate is asked about the tagged commit, not about the branch head",
           '--sha "$COMMIT"' in gate_executed and "--sha HEAD" not in text
           and "$GITHUB_SHA" not in text, "--sha" in gate_executed)
@@ -516,6 +613,16 @@ def main() -> int:
           smoke in dry and smoke not in release and smoke not in action
           and dry.index("uses: ./.github/actions/release-build") < dry.index(smoke)
           < dry.index("uses: actions/upload-artifact"))
+    check("the tag archives boot and report before artifact upload, never in the publisher",
+          smoke in boot
+          and boot.index("mode: archive") < boot.index(smoke) < boot.index("uses: actions/upload-artifact")
+          and "ref: ${{ needs.gate.outputs.commit }}" in boot
+          and "sha256sum release-boot.txt >> SHA256SUMS" in boot
+          and 'grep -Fx "Archive SHA256: $sum" release-boot.txt' in release
+          and release.index("test -s release-boot.txt") < release.index("mode: desktop")
+          and 'dist/*' in release and "sha256sum -c SHA256SUMS" in release)
+    rehearse_boot(boot)
+    rehearse_handoff(release)
     smoke_text = (ROOT / smoke).read_text()
     check("the boot check keeps its password in the phase env and bounds each phase",
           "TROUBADOUR_SMOKE_PASSWORD" in smoke_text and "smoke-password" not in smoke_text
