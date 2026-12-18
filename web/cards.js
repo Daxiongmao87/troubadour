@@ -621,7 +621,7 @@ function settleCardAction(payload) {
       }
       return;
     }
-    if (!Object.hasOwn(vals, name)) return;
+    if (!Object.prototype.hasOwnProperty.call(vals, name)) return;
     const v = vals[name];
     if (ftype === 'input' || ftype === 'textarea' || ftype === 'select') {
       const ctrl = field.querySelector('input, textarea, select');
@@ -654,7 +654,7 @@ function settleCardAction(payload) {
 }
 
 function renderComponent(component, depth, ctx = {}) {
-  const render = component && Object.hasOwn(CARD_RENDERERS, component.type)
+  const render = component && Object.prototype.hasOwnProperty.call(CARD_RENDERERS, component.type)
     && CARD_RENDERERS[component.type];
   if (!render || depth > 8) return cardFallback(component || {});
   try { return render(component, depth, ctx); }
