@@ -51,13 +51,21 @@ def main():
             page.evaluate("renderChat()")
             expect(rows).to_have_count(len(TYPES))
             assert warnings == [
-                "Unsupported chat event: future_widget",
-                "Unsupported chat event: second_future_widget",
+                "Unsupported chat event: 1",
+                "Unsupported chat event: 2",
             ], warnings
             page.reload()
             expect(rows).to_have_count(len(TYPES))
             assert len(warnings) == 4, warnings
-            print("PASS one warning per type across rerenders, reset on new page")
+            assert warnings[2:] == warnings[:2]
+            print("PASS one numeric-only warning per type across rerenders, reset on new page")
+
+            missing_time = page.evaluate("""() => {
+                const row = renderEvent({type: 'future_widget'});
+                return {tabIndex: row.tabIndex, title: row.title, hasTime: !!row.querySelector('time')};
+            }""")
+            assert missing_time == {"tabIndex": 0, "title": "future_widget", "hasTime": False}
+            print("PASS unknown row is keyboard reachable even without a timestamp")
 
             browser.close()
     finally:

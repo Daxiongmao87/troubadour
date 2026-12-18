@@ -709,30 +709,6 @@ function thinkingRow(p, live = false) {
   return det;
 }
 
-// One diagnostic per unknown type in this page, including transcript replay.
-const warnedEventTypes = new Set();
-
-function unsupportedEventRow(ev) {
-  const kind = String(ev.type);
-  if (!warnedEventTypes.has(kind)) {
-    warnedEventTypes.add(kind);
-    console.warn('Unsupported chat event:', kind);
-  }
-  const row = el('div', 'bubble bubble--system bubble--unsupported');
-  row.title = kind;
-  row.appendChild(el('div', 'b__body', 'Unsupported event'));
-  const date = new Date(ev.created_at * 1000);
-  if (Number.isFinite(date.getTime())) {
-    row.tabIndex = 0; // The timestamp is available without a pointer.
-    const meta = el('div', 'b__meta b__meta--on-demand');
-    const time = el('time', null, date.toLocaleTimeString());
-    time.dateTime = date.toISOString();
-    meta.appendChild(time);
-    row.appendChild(meta);
-  }
-  return row;
-}
-
 function renderEvent(ev) {
   // Legacy attachment notices carry no action ID. Suppress only those
   // old status templates, never infer an action count from their text.
