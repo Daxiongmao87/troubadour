@@ -19,6 +19,7 @@ on:
       - tests/_releasegate_kit.py
       - scripts/release_artifacts.py
       - scripts/release_smoke.py
+      - scripts/release_inventory.py
       - scripts/Dockerfile.sandbox
       - scripts/speech/**
       - scripts/troubadour
@@ -268,10 +269,13 @@ jobs:
       - name: Require the tested archive and its boot evidence
         run: |
           set -euo pipefail
+          python3 scripts/release_inventory.py dist
           cd dist
           test -s release-boot.txt
           sum="$(sha256sum -- "troubadour-$VERSION.tar.gz")"
           grep -Fx "Commit: $COMMIT" release-boot.txt
+          grep -Eq '^PASS initial: .+' release-boot.txt
+          grep -Eq '^PASS restart: .+' release-boot.txt
           grep -Fx "Archive SHA256: $sum" release-boot.txt
           grep -Fx "$sum" SHA256SUMS
           report_sum="$(sha256sum release-boot.txt)"
@@ -337,6 +341,7 @@ jobs:
             echo "tag $GITHUB_REF_NAME now points at $tagged, but the gate accepted $COMMIT"
             echo "the tag moved after the gate ran. Check the ref and cut a new tag." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1; }
+          python3 scripts/release_inventory.py dist --attested
           # A draft first, so a half-uploaded release is never public. A draft left by
           # an earlier failed attempt was never published and is replaced.
           if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
@@ -346,6 +351,7 @@ jobs:
             --title "Troubadour $GITHUB_REF_NAME" --notes-file notes.md dist/*
           # What GitHub now holds is what was verified.
           gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/published"
+          python3 scripts/release_inventory.py "$RUNNER_TEMP/published" --attested
           cmp dist/SHA256SUMS "$RUNNER_TEMP/published/SHA256SUMS"
           (
             cd "$RUNNER_TEMP/published"

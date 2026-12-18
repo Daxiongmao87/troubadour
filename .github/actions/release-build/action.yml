@@ -16,6 +16,15 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Validate release build mode
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        case "$MODE" in
+          all|archive|desktop) ;;
+          *) echo "Unknown release build mode" >&2; exit 1 ;;
+        esac
     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: "3.12"
@@ -44,6 +53,7 @@ runs:
         VERSION: ${{ inputs.version }}
         COMMIT: ${{ inputs.commit }}
       run: |
+        python3 scripts/release_inventory.py dist
         (cd dist && sha256sum -c SHA256SUMS)
         # The archive is the commit, byte for byte: rebuild it and compare.
         rebuilt="$(git archive --format=tar.gz --prefix="troubadour-$VERSION/" "$COMMIT" | sha256sum | cut -d' ' -f1)"

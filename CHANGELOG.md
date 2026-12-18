@@ -63,8 +63,8 @@ fix bumps the patch.
   The configured model receives the transcript. Minor.
 ### Fixed
 - **Release archive startup (#501).** Boot and restart the exact archive in
-  a read-only tag job before publication; ship its checksummed boot report.
-  Patch.
+  a read-only tag job before publication; ship its checksummed boot report
+  and refuse incomplete file inventories before publishing. Patch.
 - **Legacy project cap reviews (#24).** Resume projects parked solely by
   retired limits on normal startup without losing history or bypassing review
   or approval for other projects. Patch.

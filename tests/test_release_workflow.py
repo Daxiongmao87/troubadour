@@ -61,10 +61,12 @@ def rehearse_publish(release):
     publish = next(block for block in run_blocks(release) if "gh release create" in block)
     notes = next(block for block in run_blocks(release) if "> notes.md" in block)
     for kind, problem in (("commit", ""), ("tag", ""), ("tag", "moved"), ("commit", "moved"),
-                          ("tag", "untrusted"), ("tag", "missing"), ("tag", "changed")):
+                          ("tag", "untrusted"), ("tag", "missing"), ("tag", "changed"),
+                          ("tag", "extra")):
         moved = problem == "moved"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            stage_inventory_script(root)
             (root / "dist").mkdir()
             (root / "dist" / "archive").write_text("fixture")
             import hashlib
@@ -88,7 +90,8 @@ case "$*" in
     if [[ $PROBLEM == changed ]]; then
       echo modified > "$5/archive"
       (cd "$5" && sha256sum archive > SHA256SUMS)
-    elif [[ $PROBLEM == missing ]]; then rm "$5/release.sigstore.json"; fi ;;
+    elif [[ $PROBLEM == missing ]]; then rm "$5/release.sigstore.json"
+    elif [[ $PROBLEM == extra ]]; then echo fixture > "$5/unlisted.txt"; fi ;;
   "attestation verify SHA256SUMS --bundle release.sigstore.json --repo test/app --signer-workflow test/app/.github/workflows/release.yml --source-ref refs/tags/v1.2.3 --source-digest $COMMIT")
     test -s release.sigstore.json && test "$PROBLEM" != untrusted || exit 92 ;;
   "release edit v1.2.3 --draft=false") ;;
@@ -159,6 +162,13 @@ def rehearse_boot(job):
                       r.returncode != 0 and not evidence.exists(), r.stderr)
 
 
+def stage_inventory_script(root):
+    source = ROOT / "scripts/release_inventory.py"
+    if source.exists():
+        (root / "scripts").mkdir()
+        (root / "scripts" / source.name).write_bytes(source.read_bytes())
+
+
 def rehearse_handoff(job):
     """Exercise the publisher's real preflight before any write-capable step."""
     import hashlib
@@ -168,8 +178,10 @@ def rehearse_handoff(job):
     import textwrap
 
     step = next(block for block in run_blocks(job) if 'test -s release-boot.txt' in block)
-    for problem in ("", "changed archive", "wrong commit", "unlisted report"):
+    for problem in ("", "changed archive", "wrong commit", "unlisted report",
+                    "extra file", "extra directory", "symlink", "missing restart"):
         with tempfile.TemporaryDirectory() as tmp:
+            stage_inventory_script(Path(tmp))
             dist = Path(tmp) / "dist"
             dist.mkdir()
             archive = dist / "troubadour-1.2.3.tar.gz"
@@ -177,13 +189,24 @@ def rehearse_handoff(job):
             checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
             report = dist / "release-boot.txt"
             cited = ("b" if problem == "wrong commit" else "a") * 40
-            report.write_text(f"Commit: {cited}\nArchive SHA256: {checksum}  {archive.name}\n")
+            result_lines = "PASS initial: database, web assets, sign-in, session expiry, default policy\n"
+            if problem != "missing restart":
+                result_lines += "PASS restart: database, web assets, sign-in, session expiry, default policy\n"
+            report.write_text(f"Commit: {cited}\nArchive SHA256: {checksum}  {archive.name}\n" + result_lines)
             sums = f"{checksum}  {archive.name}\n"
             if problem != "unlisted report":
                 sums += hashlib.sha256(report.read_bytes()).hexdigest() + "  release-boot.txt\n"
             (dist / "SHA256SUMS").write_text(sums)
             if problem == "changed archive":
                 archive.write_bytes(b"other archive")
+            elif problem == "extra file":
+                (dist / "unlisted.txt").write_text("fixture")
+            elif problem == "extra directory":
+                (dist / "unlisted").mkdir()
+            elif problem == "symlink":
+                copy = Path(tmp) / "archive-copy"
+                archive.rename(copy)
+                archive.symlink_to(copy)
             env = dict(os.environ, VERSION="1.2.3", COMMIT="a"*40)
             r = subprocess.run(["bash", "-c", textwrap.dedent(step)],
                                cwd=tmp, env=env, capture_output=True, text=True, check=False)

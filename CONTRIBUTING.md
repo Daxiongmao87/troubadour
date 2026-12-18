@@ -531,7 +531,10 @@ Maintainers:
   so a tag force-pushed while the gate waited is refused rather than published.
   The gated tag job also uses GitHub's signing identity to attest the checksum
   manifest. Only that job has `id-token: write` and `attestations: write`.
-  The signed bundle is attached as `release.sigstore.json`. The draft stays
+  The signed bundle is attached as `release.sigstore.json`. The publication
+  handoff and downloaded draft both require a complete inventory of regular
+  files: only the manifest and its separately verified attestation bundle
+  are exempt from checksum entries. The draft stays
   unpublished if the downloaded manifest differs from the build, if signature
   verification fails, or if an asset fails its checksum. Signing the bundle
   can create a public attestation even when publication later fails.
