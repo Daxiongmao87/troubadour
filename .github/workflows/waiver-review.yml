@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: waiver-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-  cancel-in-progress: true
+  # Queue repeated events for this PR and head instead of cancelling a check.
+  queue: max
 
 jobs:
   waiver:

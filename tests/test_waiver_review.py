@@ -70,6 +70,17 @@ check("workflow fetches the PR head ref explicitly for fork/review events",
       and "fetch-depth: 0" in workflow)
 check("workflow runs the base-revision policy script when present",
       'git show "$BASE:scripts/waiver_review.py"' in workflow)
+concurrency = workflow.split("\nconcurrency:\n", 1)[-1].split("\njobs:", 1)[0]
+concurrency_keys = [
+    line.strip() for line in concurrency.splitlines()
+    if line.strip() and not line.lstrip().startswith("#")
+]
+check("workflow queues same-head duplicate events without replacing pending runs",
+      concurrency_keys == [
+          "group: waiver-review-${{ github.event.pull_request.number }}-"
+          "${{ github.event.pull_request.head.sha }}",
+          "queue: max",
+      ], str(concurrency_keys))
 guide = (ROOT / "CONTRIBUTING.md").read_text()
 check("recovery note covers unattributed/deleted base author",
       "deleted account" in guide and "fails closed" in guide)
