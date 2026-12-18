@@ -407,7 +407,10 @@ deleted account, the check fails closed and blocks all edits to the file; a
 maintainer must restore attribution or use the repository-admin route to
 update the file, recording the recovery reason in the pull request. The check
 becomes a merge requirement when the maintainer applies the updated ruleset;
-it does not change the review count for other PRs.
+it does not change the review count for other PRs. Duplicate events for the
+same pull request and head commit queue instead of cancelling the in-flight
+or pending review checks. The group uses GitHub Actions' `queue: max` rather
+than cancellation; GitHub can still cancel new runs if its queue fills.
 
 Five files, along the seam between asking and deciding: `scripts/release_gate_api.py` is the half
 that talks to GitHub (paging, what a rate limit means, and the check that the runner's token is

@@ -647,6 +647,9 @@ fix bumps the patch.
 - **Pull request evidence (#182).** CI checks the issue links and evidence
   block on edits and pushes. The hook installer adds conventional subject
   checks for local commits. Minor.
+- **Waiver review queue (#574).** Duplicate events for the same pull request
+  and head commit wait rather than cancelling in-flight or pending waiver
+  checks. CI only. No version change.
 ### Documentation
 - CI now publishes suite counts and retry outcomes for the tested commit.
   The regression check rejects missing or mismatched results (#183).
