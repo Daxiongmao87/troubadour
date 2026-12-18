@@ -143,6 +143,10 @@ network except the calls you configure.
 - **No build step.** The front end is vanilla HTML, CSS and JavaScript served
   from `web/`.
 
+Chat history shows **Unsupported event** if it contains an event this client
+does not recognize. On a pointer device, hover the row for its technical type;
+hover or focus the row to see its timestamp.
+
 ### Working with recorded attachments
 
 The agent receives the typed instructions and a reference to each audio

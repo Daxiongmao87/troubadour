@@ -62,6 +62,8 @@ fix bumps the patch.
   English speech locally with Moonshine Tiny in the updated sandbox image.
   The configured model receives the transcript. Minor.
 ### Fixed
+- **Unknown chat events (#456).** Show a neutral transcript line with the
+  event type in its tooltip and one warning per type per page. Patch.
 - **Legacy project cap reviews (#24).** Resume projects parked solely by
   retired limits on normal startup without losing history or bypassing review
   or approval for other projects. Patch.
