@@ -761,8 +761,8 @@ function renderEvent(ev) {
         b.appendChild(strip);
       }
     }
-    if (t === 'error' && /Settings/i.test(p.text || '')) {
-      /* gh #4: the LLM-not-configured error carries its fix */
+    if (t === 'error' && p.action === 'settings') {
+      /* Only an explicit server action can attach a Settings control. */
       const go = el('button', 'btn btn--sm btn--ghost bubble__fix',
         'Open Settings →');
       go.onclick = () => nav('settings');
