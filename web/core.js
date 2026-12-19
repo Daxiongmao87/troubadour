@@ -28,6 +28,16 @@ function el(tag, cls, text) {
   return n;
 }
 
+/* The displayed Reasoning labels are shared; these values also go over the API. */
+function fillReasoningOptions(select, current) {
+  for (const [value, label] of [['off', 'Hidden'], ['collapsed', 'Collapsed'], ['expanded', 'Expanded']]) {
+    const option = el('option', null, label);
+    option.value = value;
+    option.selected = (current || 'collapsed') === value;
+    select.appendChild(option);
+  }
+}
+
 /* A tab's opening: title (the .section__title the suites read), one
    line of what the tab is for, and the primary action(s) on the right.
    Every tab starts the same way, so the page never jumps between them. */

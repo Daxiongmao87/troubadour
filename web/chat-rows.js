@@ -632,12 +632,7 @@ function chatbar() {
   bar.appendChild(lab);
   const sel = el('select', 'chatbar__sel');
   sel.id = 'chat-reason';
-  ['off', 'collapsed', 'expanded'].forEach((v) => {
-    const o = el('option', null, v);
-    o.value = v;
-    if ((state.showReason || 'collapsed') === v) o.selected = true;
-    sel.appendChild(o);
-  });
+  fillReasoningOptions(sel, state.showReason);
   sel.onchange = async () => {
     const v = sel.value;
     try {
