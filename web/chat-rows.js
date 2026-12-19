@@ -745,6 +745,8 @@ function renderEvent(ev) {
         : t === 'error' ? 'bubble bubble--error'
           : 'bubble bubble--system';
     const b = el('div', cls);
+    if (t === 'user_message' || t === 'assistant_message')
+      b.appendChild(el('h3', 'sr-only', t === 'user_message' ? 'Your message' : 'Assistant reply'));
     const body = el('div', 'b__body');
     body.appendChild(renderMarkdown(t === 'assistant_message'
       ? stripNotify(p.text) : (p.text || '')));
@@ -802,7 +804,7 @@ function renderEvent(ev) {
     const row = el('div', 'bubble bubble--agent');
     const body = el('div', 'b__body');
     body.appendChild(renderMarkdown(p.text || ''));
-    row.append(body, el('div', 'b__meta', 'Partial reply'));
+    row.append(el('h3', 'sr-only', 'Partial assistant reply'), body, el('div', 'b__meta', 'Partial reply'));
     if (typeof hydrateFilePreviews === 'function') {
       hydrateFilePreviews(row, p.text || '', []);
     }
@@ -874,7 +876,7 @@ function renderEvent(ev) {
     /* a notification from background work (a project, the heartbeat): it
        lives in the chat it concerns, never in the Feed */
     const row = el('div', 'bubble bubble--notice' + (p.important ? ' bubble--notice-important' : ''));
-    row.setAttribute('role', 'status');
+    row.setAttribute('role', 'note');
     row.appendChild(el('div', 'notice__title', p.title || 'Update'));
     if (p.text) {
       const nt = el('div', 'notice__text');

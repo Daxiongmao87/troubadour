@@ -229,7 +229,11 @@ function drawChat(root) {
   const footer = el('div', 'composer__footer');
   footer.append(cInner.querySelector('.composer__hint'), extensionControl(false));
   cInner.appendChild(footer);
-  chat.append(scroll, pill, comp);
+  // Keep the live region mounted outside the history and token renderers.
+  const announcer = el('div', 'chat__announcer sr-only');
+  announcer.setAttribute('aria-live', 'polite');
+  announcer.setAttribute('aria-atomic', 'true');
+  chat.append(scroll, pill, comp, announcer);
   root.textContent = '';
   root.appendChild(chat);
   /* gh #74: rows the server has never seen ride across redraws; the
@@ -415,6 +419,19 @@ function renderChat(done) {
   };
   step();
 }
+function announceChatEvent(ev) {
+  const live = $('.chat__announcer');
+  if (!live) return;
+  const p = ev.payload || {};
+  const text = ev.type === 'assistant_message' ? 'Assistant reply ready.'
+    : ev.type === 'notice' ? [p.title || 'Update', p.text].filter(Boolean).join('. ') : '';
+  // Use a fresh addition even if consecutive replies have the same status.
+  if (text) {
+    live.textContent = '';
+    live.appendChild(el('span', null, text));
+  }
+}
+
 /* gh #20: one appended node per live event; a full renderChat() on every
    WS event re-rendered every bubble (markdown included) per token. */
 function appendEvent(ev) {
