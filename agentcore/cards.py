@@ -45,6 +45,13 @@ def _field_hint(prop: dict) -> str:
         return "|".join(str(v) for v in prop["enum"])
     t = prop.get("type")
     if t == "string":
+        lo, hi = prop.get("minLength"), prop.get("maxLength")
+        if hi is not None:
+            if lo not in (None, 0, 1):
+                return f"str{lo}..{hi}"
+            return f"str<={hi}"
+        if lo:
+            return f"str>={lo}"
         return ""
     if t == "integer":
         if "minimum" in prop and "maximum" in prop and abs(prop["maximum"]) <= 1000:
@@ -61,7 +68,11 @@ def _field_hint(prop: dict) -> str:
         if items.get("$ref"):
             return "[comp]"
         if items.get("type") == "object":
-            return "[{" + ",".join((items.get("properties") or {}).keys()) + "}]"
+            fields = []
+            for key, sub in (items.get("properties") or {}).items():
+                hint = _field_hint(sub)
+                fields.append(f"{key}:{hint}" if hint else key)
+            return "[{" + ",".join(fields) + "}]"
         if items.get("type") == "array":
             return "[[str]]"
         short = {"string": "str", "number": "num", "integer": "int"}.get(
@@ -255,8 +266,10 @@ def _validate(value, spec, path="spec", depth=0):
         raise CardError(f"{path}: expected a finite number (got {value!r})")
     if kind in ("number", "integer") and not spec["minimum"] <= value <= spec["maximum"]:
         raise CardError(f"{path}: number {value!r} outside allowed range {spec['minimum']}..{spec['maximum']}")
-    if kind == "string" and not spec.get("minLength", 0) <= len(value) <= spec.get("maxLength", 1024):
-        raise CardError(f"{path}: text length {len(value)} outside allowed range")
+    if kind == "string":
+        low, high = spec.get("minLength", 0), spec.get("maxLength", 1024)
+        if not low <= len(value) <= high:
+            raise CardError(f"{path}: text length {len(value)} outside allowed range {low}..{high}")
     if kind == "object":
         props = spec.get("properties")
         if props is None:

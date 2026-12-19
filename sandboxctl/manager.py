@@ -334,6 +334,10 @@ class SandboxManager:
         a method name). A nonzero command exit is reported as ``rc``, not
         raised; only docker-invocation failures raise SandboxError.
 
+        If the container stopped or vanished mid-turn (#253), the status cache
+        is invalidated, ``ensure()`` runs once, and the same command is retried
+        once; otherwise a clear SandboxError is raised and status refreshed.
+
         ``secrets`` maps secret-name -> plaintext value; every occurrence
         of a value in stdout/stderr (raw, base64, urlsafe, URL-encoded)
         is replaced by ``[redacted:<name>]`` before returning (gh #1).
@@ -345,19 +349,50 @@ class SandboxManager:
         if cwd:
             args += ["-w", cwd]
         args += ["bash", "-lc", cmd]
-        try:
-            proc = subprocess.run(
-                args, capture_output=True, text=True, timeout=timeout,
-                input=stdin
-            )
-        except FileNotFoundError:
-            raise SandboxError("docker CLI not found on host")
-        except subprocess.TimeoutExpired as exc:
+
+        def _spawn():
+            try:
+                return subprocess.run(
+                    args, capture_output=True, text=True, timeout=timeout,
+                    input=stdin
+                ), None
+            except FileNotFoundError:
+                raise SandboxError("docker CLI not found on host")
+            except subprocess.TimeoutExpired as exc:
+                return None, exc
+
+        proc, timed_out = _spawn()
+        if timed_out is not None:
             return {
                 "rc": 124,
-                "out": self._mask(exc.stdout or "", secrets),
-                "err": self._mask(exc.stderr or "timeout", secrets),
+                "out": self._mask(timed_out.stdout or "", secrets),
+                "err": self._mask(timed_out.stderr or "timeout", secrets),
             }
+        if proc.returncode != 0 and self._container_unavailable_error(proc.stderr):
+            # Container stopped or vanished mid-turn. Drop the cached status
+            # first: ensure() must observe the real state, not the TTL value
+            # that said "running" moments ago.
+            self._status_cache.pop(user_id, None)
+            try:
+                self.ensure(user_id)
+            except SandboxError:
+                self._refresh_status(user_id)
+                raise SandboxError(
+                    "the sandbox is not running and could not be restarted; "
+                    "retry the task or restart the sandbox")
+            proc, timed_out = _spawn()
+            if timed_out is not None:
+                return {
+                    "rc": 124,
+                    "out": self._mask(timed_out.stdout or "", secrets),
+                    "err": self._mask(timed_out.stderr or "timeout", secrets),
+                }
+            if proc.returncode != 0 and self._container_unavailable_error(proc.stderr):
+                self._refresh_status(user_id)
+                raise SandboxError(
+                    "the sandbox stopped while the tool was running and could "
+                    "not be restarted after one attempt; retry the task or "
+                    "restart the sandbox")
         out = self._mask(proc.stdout or "", secrets)
         err = self._mask(proc.stderr or "", secrets)
         oom = False
@@ -373,6 +408,32 @@ class SandboxManager:
             "err": err,
             "oom": oom,
         }
+
+    @staticmethod
+    def _container_unavailable_error(err: str) -> bool:
+        """True when docker exec failed because the container is not running.
+        Only Docker's own daemon error counts; command stderr passes through."""
+        lines = [ln.strip().lower() for ln in (err or "").splitlines() if ln.strip()]
+        if not lines:
+            return False
+        first = lines[0]
+        if not (first.startswith("error response from daemon:")
+                or first.startswith("docker: error response from daemon:")
+                or first.startswith("error: no such container")):
+            return False
+        return any(marker in first for marker in (
+            "is not running",
+            "no such container",
+            "cannot exec in a stopped container",
+        ))
+
+    def _refresh_status(self, user_id: int) -> str:
+        """Invalidate the cached state and read it back, best-effort."""
+        self._status_cache.pop(user_id, None)
+        try:
+            return self.status(user_id)
+        except SandboxError:
+            return "unknown"
 
     @staticmethod
     def _mask(text: str, secrets: Optional[dict]) -> str:

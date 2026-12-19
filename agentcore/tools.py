@@ -12,7 +12,7 @@ import re
 import shlex
 import time
 
-from . import account_settings, builtin_docs, cards, chat_images, desktop, exec_env, project_tools, web_tools
+from . import account_settings, builtin_docs, cards, chat_images, desktop, exec_env, project_tools, tool_args, web_tools
 from .web_tools import SCHEMAS as _WEB_SCHEMAS
 from . import skills as skills_mod
 from . import extension_management
@@ -642,6 +642,9 @@ def _screenshot_to_file(sandbox, user_id, png: bytes, prefix):
 
 def execute(user_id, name, args, store, sandbox, cfg, chat_id):
     """Run one tool; returns (ok, output-text)."""
+    bad = tool_args.argument_error(name, args)
+    if bad is not None:
+        return False, bad
     try:
         return _execute(user_id, name, args, store, sandbox, cfg, chat_id)
     except Exception as exc:  # noqa: BLE001 - tool errors are data
