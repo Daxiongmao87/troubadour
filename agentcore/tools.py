@@ -836,7 +836,7 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
         return True, f"forgot {gone} line(s) from {target.lower()}.md"
     if name in skills_mod.NAMES:
         return skills_mod.execute(name, a, store, cfg["sandbox_root"],
-                                  user_id)
+                                  user_id, sandbox=sandbox)
     if name == "subagent.spawn":
         if not SUBAGENT_ENABLED:
             return False, "subagents disabled"

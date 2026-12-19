@@ -10,6 +10,7 @@ skill.list / skill.read / skill.write (gh #10: it had only a blind read by id,
 and had to read Troubadour's source to find where a skill goes).
 """
 import re
+import shlex
 from pathlib import Path
 
 from . import builtin_audio, builtin_docs
@@ -51,7 +52,7 @@ def folder(skill_id) -> str:
     return f"{SANDBOX_DIR}/{skill_id}/"
 
 
-def ensure_root(sandbox_root, user_id):
+def ensure_root(sandbox_root, user_id, sandbox=None):
     """Create the skills folder when the account's sandbox volume exists (it
     did not exist until something made it, so the agent had nowhere obvious
     to put a skill). Returns the folder, or None when not provisioned."""
@@ -59,8 +60,28 @@ def ensure_root(sandbox_root, user_id):
     if not config_dir.is_dir():
         return None
     root = _skills_dir(sandbox_root, user_id)
-    root.mkdir(parents=True, exist_ok=True)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        if sandbox is None:
+            raise
+        run_root(sandbox, user_id, f"mkdir -p {shlex.quote(SANDBOX_DIR)}")
+        if not root.is_dir():
+            raise
     return root
+
+
+def run_root(sandbox, user_id, cmd, stdin=None):
+    """Run one command through the sandbox container's root identity."""
+    try:
+        res = sandbox.run(user_id, cmd, stdin=stdin)
+    except Exception as exc:  # noqa: BLE001 - surface a skill write error
+        raise OSError(f"sandbox write failed: {exc}") from exc
+    rc = res.get("rc") if isinstance(res, dict) else None
+    if rc not in (0, None):
+        detail = res.get("err") or res.get("out") or ""
+        raise OSError(f"sandbox write failed (rc={rc}): {str(detail).strip()[:200]}")
+    return res
 
 
 def files(sandbox_root, user_id, skill_id):
@@ -105,11 +126,13 @@ def load_skill(sandbox_root, user_id, skill_id):
     return body
 
 
-def write_skill(sandbox_root, user_id, skill_id, description, body):
+def write_skill(sandbox_root, user_id, skill_id, description, body, sandbox=None):
     """Create or replace a skill's SKILL.md; the folder's other files stay.
     The description is flattened to one line (it sits in front matter, and a
     newline would smuggle keys). Raises ValueError on a bad id or an empty
-    description or body; returns the folder as the agent sees it."""
+    description or body; returns the folder as the agent sees it. When the
+    host server UID cannot write a container-created path, the write falls
+    back to the sandbox container's root identity when ``sandbox`` is given."""
     if skill_id == builtin_audio.SKILL_ID:
         raise ValueError("built-in audio guidance is read-only")
     if not valid_id(skill_id):
@@ -122,18 +145,28 @@ def write_skill(sandbox_root, user_id, skill_id, description, body):
     if not text:
         raise ValueError("give the skill's instructions")
     d = _skills_dir(sandbox_root, user_id) / skill_id
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "SKILL.md").write_text(f"---\nname: {skill_id}\ndescription: {desc}\n---\n{text}\n")
+    content = f"---\nname: {skill_id}\ndescription: {desc}\n---\n{text}\n"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "SKILL.md").write_text(content)
+    except PermissionError:
+        if sandbox is None:
+            raise
+        container_folder = f"{SANDBOX_DIR}/{skill_id}"
+        run_root(sandbox, user_id,
+                 f"mkdir -p {shlex.quote(container_folder)} && "
+                 f"cat > {shlex.quote(container_folder + '/SKILL.md')}",
+                 stdin=content)
     return folder(skill_id)
 
 
-def sync(store, sandbox_root, user_id):
+def sync(store, sandbox_root, user_id, sandbox=None):
     """gh #46: refresh the DB view from the filesystem: identity and
     description come from disk, the DB keeps only ``enabled``, and
     vanished directories drop their rows (all of them when the folder is
     empty). A missing sandbox volume means the sandbox is not provisioned --
     not evidence of deletion -- so nothing is dropped."""
-    if ensure_root(sandbox_root, user_id) is None:
+    if ensure_root(sandbox_root, user_id, sandbox=sandbox) is None:
         return []
     found = scan(sandbox_root, user_id)
     store.skills_sync(user_id, found)
@@ -212,9 +245,9 @@ def get_for_api(store, sandbox_root, user_id, skill_id):
     return row
 
 
-def execute(name, a, store, sandbox_root, user_id):
+def execute(name, a, store, sandbox_root, user_id, sandbox=None):
     """Run skill.list / skill.read / skill.write; returns (ok, output-text)."""
-    found = sync(store, sandbox_root, user_id)
+    found = sync(store, sandbox_root, user_id, sandbox=sandbox)
     rows = {r["skill_id"]: r for r in store.skills_all(user_id)} if found else {}
     builtin_line = (
         f"- {builtin_docs.SKILL_ID} [BUILT-IN]: {builtin_docs.SKILL_DESCRIPTION}\n"
@@ -257,12 +290,12 @@ def execute(name, a, store, sandbox_root, user_id):
         return False, f"{builtin_docs.SKILL_ID!r} is a built-in read-only skill and cannot be overwritten."
     try:
         where = write_skill(sandbox_root, user_id, sid, a.get("description"),
-                            a.get("instructions"))
+                            a.get("instructions"), sandbox=sandbox)
     except ValueError as exc:
         return False, str(exc)
     except OSError as exc:
         return False, f"could not write the skill: {exc}"
-    sync(store, sandbox_root, user_id)
+    sync(store, sandbox_root, user_id, sandbox=sandbox)
     state = "" if rows.get(sid, {"enabled": True})["enabled"] else (
         " It is turned off by the owner in Settings, so it stays off.")
     return True, (f"{'updated' if sid in rows else 'created'} skill {sid}: {where}SKILL.md."

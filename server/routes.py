@@ -691,10 +691,11 @@ def skill_add(body: dict, request: Request):
     try:
         skills_mod.write_skill(config.SANDBOX_ROOT, user["id"],
                                (body.get("skill_id") or "").strip(),
-                               body.get("description"), body.get("body"))
+                               body.get("description"), body.get("body"),
+                               sandbox=manager)
     except ValueError as exc:
         return _err(400, f"invalid skill: {exc}")
-    skills_mod.sync(store, config.SANDBOX_ROOT, user["id"])
+    skills_mod.sync(store, config.SANDBOX_ROOT, user["id"], sandbox=manager)
     return {"ok": True}
 
 
