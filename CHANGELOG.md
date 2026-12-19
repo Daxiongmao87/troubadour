@@ -69,6 +69,8 @@ fix bumps the patch.
   for periodic reviews and worker questions. Patch.
 - **Preempted project reviews (#24).** Resume periodic reviews and worker
   questions on the next scheduler tick after yielding to foreground chat. Patch.
+- **Chat error actions (#457).** Show Open Settings for configuration errors
+  that explicitly request it, not for arbitrary error wording. Patch.
 - **Node service migration paths (#140).** Preserve interpreter and
   installation paths when generating systemd, LaunchAgent and Windows logon
   task entries across migrations; write Windows task scripts with a UTF-8

@@ -391,7 +391,7 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         if not cfg["base_url"] or not cfg["model"]:
             # #110 r6: the report runs before the main try/finally.
             self._fail_turn_before_loop(
-                chat_id, "set the LLM base URL and model in Settings")
+                chat_id, "set the LLM base URL and model in Settings", action="settings")
             return
         if cfg.get("vision", "auto") not in (False, "off", "on"):
             # gh #6: the cheap capability probe for vision "auto". The
