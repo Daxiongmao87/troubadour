@@ -624,6 +624,17 @@ alone does not start a sandbox or keep one alive.
   workers. Queued workers keep their arrival order. With no limit, background
   requests on that endpoint pause through the chat turn and its grace period.
   A different endpoint is unaffected.
+- **Small project context windows can end a tool-heavy turn early.** The
+  request fitter trims older tool output first, then some of the prompt if
+  needed. If it still cannot fit the request, it tells the worker transcript
+  that it is sending without tool definitions and lets the model answer in
+  text. This does not mark the project complete or erase completed calls
+  and results. It is a context fallback, not a tool-round or stint cap.
+  At 16,384 tokens the long-worker regression reaches the fallback; the
+  same scripted workload finishes all 80 rounds at 24,000. These are
+  fixture results, not a required minimum or a guarantee. If you see the
+  notice in your project transcript, use a larger context window that your
+  selected worker model and endpoint actually support.
   A preempted periodic review or worker question stays pending for the next
   scheduler tick without error backoff. A blocking question still holds its
   worker until it has an answer.

@@ -447,17 +447,10 @@ except Exception as exc:  # noqa: BLE001
 
 # ---------------------------------------------------------------- a turn is not cut
 try:
-    # Window above the skeleton floor (same 24000 B3 measures): at
-    # 16384 the fit ladder now eats instructions and then drops the
-    # tool definitions mid-turn as prompt/schemas grew, ending the
-    # turn at 58 rounds -- a context-fit degradation, not the stint
-    # cap this check pins (#444; the 16k behaviour is tracked in
-    # #453).
+    # Keep the no-stint-cap control above the fixture's context-fit floor.
+    # The separate 16k case below pins what happens when fit runs out of room.
     store.settings_put(uid, {"context_window": 24000})
     p = new_project()
-    # The 16k fixture drops all tools at round 61 with this schema.
-    # Use B3's window so we measure project limits independently of
-    # the context fit ladder. The input still requires trimming.
     s = run_script([("big",)] * 80 + [("ok", "finished. [project: continue]")])
     eng._project_tick(store.project_get(p["id"]))
     wait_for(lambda: store.project_get(p["id"])["status"] == "running"
@@ -469,8 +462,8 @@ try:
     # (fold summaries do not consume scripted actions, so all 80
     # scripted rounds run: well past the 7 rounds a 30000-char budget
     # used to allow is what matters)
-    check("one worker turn runs 60+ tool rounds; no output budget cuts it off",
-          rounds >= 60 and row["stint_chars"] > 100000,
+    check("one worker turn runs all 80 tool rounds; no output budget cuts it off",
+          rounds == 80 and s.tool_n == 81 and row["stint_chars"] > 100000,
           f"stint_chars={row['stint_chars']} tool rounds={rounds} tool_n={s.tool_n} n={s.n} status={row['status']}")
     check("a long turn ending in continue keeps the project running, not handed back",
           row["status"] == "running" and row["review_reason"] is None,
@@ -501,6 +494,40 @@ try:
 except Exception as exc:  # noqa: BLE001
     check("Stop interrupts a RUNNING worker turn, not only the next one",
           False, repr(exc))
+
+# ---------------------------------------------------------------- 16k context fit (#453)
+try:
+    p = new_project()
+    s = run_script([("big",)] * 80 + [("ok", "finished. [project: continue]")])
+    eng._project_tick(store.project_get(p["id"]))
+    settled = wait_for(lambda: store.events_last_seq(p["chat_id"]) > 0
+                       and not eng.is_busy(p["chat_id"]), 25)
+    restore()
+    evs = store.events_after(p["chat_id"], 0)
+    calls = [e["payload"]["call_id"] for e in evs if e["type"] == "tool_call"]
+    results = [e["payload"] for e in evs if e["type"] == "tool_result"]
+    dropped = [e for e in evs if e["type"] == "status"
+               and e["payload"].get("text") ==
+               "Sent without tool definitions to fit the model's context window."]
+    replies = [e for e in evs if e["type"] == "assistant_message"
+               and not e["payload"].get("harness")]
+    check("16k worker names context degradation before answering without tools",
+          settled and len(dropped) == len(replies) == 1
+          and evs.index(dropped[0]) < evs.index(replies[0])
+          and 0 < len(results) == s.tool_n < 80,
+          f"rounds={len(results)} tool_requests={s.tool_n} statuses={len(dropped)}"
+          f" replies={len(replies)}")
+    row = store.project_get(p["id"])
+    check("16k fit preserves completed work without marking the project done",
+          settled and bool(calls) and calls == [r["call_id"] for r in results]
+          and all(r["ok"] and r["output"] == TOOL_BIG for r in results)
+          and row["status"] == "running" and row["review_reason"] is None,
+          f"calls={len(calls)} results={len(results)} status={row['status']}")
+    store.project_set(p["id"], {"status": "cancelled", "next_check_at": 0})
+except Exception as exc:  # noqa: BLE001
+    for n in ("16k worker names context degradation before answering without tools",
+              "16k fit preserves completed work without marking the project done"):
+        check(n, False, repr(exc))
 
 # ---------------------------------------------------------------- stop wins
 try:
