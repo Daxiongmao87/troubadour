@@ -55,7 +55,6 @@
   background: var(--surface); }
 .card__code-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2);
   padding: var(--s1) var(--s2h); border-bottom: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
-.card__code-head .copybtn { opacity: 1; }
 .card__code-lang { font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.04em; }
 .card__code-body { margin: 0; padding: var(--s3); overflow: auto; max-height: 20rem;
   font: var(--fs-sm)/1.5 var(--mono); white-space: pre; }

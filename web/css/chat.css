@@ -23,7 +23,9 @@
 .bubble--agent .b__body > :last-child { margin-bottom: 0; }
 .b__meta { font-size: var(--fs-xs); color: var(--muted-2); padding: 0 var(--s1h);
   display: flex; align-items: center; gap: var(--s2); min-height: 20px; }
-.copybtn { height: 22px; padding: 0 var(--s2); font-size: var(--fs-xs); font-weight: 600; border-radius: var(--radius-xs); }
+.copybtn { height: 22px; padding: 0 var(--s2); font-size: var(--fs-xs); font-weight: 600;
+  border-radius: var(--radius-xs); color: var(--muted); }
+.copybtn:hover { color: var(--text); }
 .b__meta .copybtn { padding: 0 var(--s1h); height: 20px; border-color: transparent;
   background: transparent; color: var(--muted); }
 .b__meta .copybtn:hover { color: var(--text); background: var(--surface-2); }
@@ -40,9 +42,8 @@
 .b__body a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 .bubble--user .b__body a { color: inherit; }
 
-/* fenced code: its own surface, scrolls inside, Copy sits on the wrapper
-   (see markdown.js makeCodeBlock) so it never overlaps the code */
-.codeblock-wrap { position: relative; margin: var(--s2h) 0; max-width: 100%; }
+/* Keep a visible copy control above the scrollable code, not on top of it. */
+.codeblock-wrap { display: flex; flex-direction: column; margin: var(--s2h) 0; max-width: 100%; }
 pre.codeblock {
   margin: 0; padding: var(--s3) var(--s3h); max-width: 100%;
   background: var(--surface); border: 1px solid var(--border);
@@ -51,21 +52,12 @@ pre.codeblock {
 }
 pre.codeblock code { background: none; padding: 0; font: inherit; }
 .codeblock__copy {
-  position: absolute; top: 7px; right: 7px;
+  align-self: flex-end; margin-bottom: var(--s1);
   height: 24px; padding: 0 var(--s2); border: 1px solid var(--border-strong);
   border-radius: var(--radius-xs); background: var(--bg); color: var(--muted);
-  font: 600 var(--fs-xs) var(--font); cursor: pointer; box-shadow: var(--shadow-1);
-  opacity: 0; transition: opacity 0.12s;
+  font: 600 var(--fs-xs) var(--font); cursor: pointer;
 }
-.codeblock-wrap:hover .codeblock__copy, .codeblock__copy:focus-visible { opacity: 1; }
 .codeblock__copy:hover { color: var(--text); }
-/* touch: no hover to reveal it, so Copy gets its own slim row above the
-   code instead of overlapping the first line */
-@media (hover: none) {
-  .codeblock-wrap { display: flex; flex-direction: column; }
-  .codeblock__copy { position: static; opacity: 1; align-self: flex-end; margin-bottom: var(--s1);
-    box-shadow: none; }
-}
 
 /* blockquote: a bar and quiet text - it was unstyled, so a quote read as
    a mis-indented paragraph */
@@ -87,14 +79,6 @@ table.md__tbl th { background: var(--surface); font-weight: 650; font-size: var(
   color: var(--muted); }
 table.md__tbl tr:last-child td { border-bottom: none; }
 table.md__tbl tbody tr:hover td { background: var(--surface); }
-
-/* gh #70: per-row copy controls. Hidden at rest on pointer devices and
-   revealed by hover or keyboard focus; always visible on touch. */
-.copybtn { opacity: 0; transition: opacity 0.12s; }
-.copybtn:focus, .copybtn:focus-visible { opacity: 1; }
-.bubble:hover .copybtn, .tool:hover .copybtn, .think:hover .copybtn,
-.actgroup:hover > summary .copybtn { opacity: 1; }
-@media (hover: none), (max-width: 767px) { .copybtn { opacity: 1; } }
 
 /* gh #73 + chat presentation pass: quiet opt-in verbosity bar and refined
    exchange-top activity disclosures. Collapsed activity sits as a compact,
@@ -146,7 +130,7 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
 .actgroup__drawer { border-top: 1px solid var(--border); padding-top: var(--s2); margin-top: var(--s0); }
 .actgroup__bar { display: flex; align-items: center; justify-content: space-between;
   gap: var(--s2); margin-bottom: var(--s1h); font-size: var(--fs-xs); color: var(--muted); }
-.actgroup__bar .copybtn { opacity: 1; height: 24px; padding: 0 var(--s2); font-size: var(--fs-2xs); }
+.actgroup__bar .copybtn { height: 24px; padding: 0 var(--s2); font-size: var(--fs-2xs); }
 .actgroup__fail { margin-bottom: var(--s1h); }
 .actgroup__fail:empty { display: none; margin-bottom: 0; }
 .actgroup__fail div { color: var(--danger); font-size: var(--fs-xs); font-weight: 550;

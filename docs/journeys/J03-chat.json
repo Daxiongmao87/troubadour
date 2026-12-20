@@ -298,7 +298,7 @@
    "from": "J03-V02",
    "to": "J03-V02",
    "trigger": "copy a message",
-   "expected_before_capture": "clipboard holds the source text; button confirms",
+   "expected_before_capture": "copy is visible at rest on desktop and touch; clipboard holds the source text; button shows Copied for about one second",
    "oracle": [
     "structural"
    ],
