@@ -5,6 +5,17 @@
 
 .app-shell { display: flex; height: 100dvh; overflow: hidden; }
 
+.chat-skip-links {
+  position: fixed; inset: var(--s3) auto auto var(--s3); z-index: 31;
+  display: flex; flex-wrap: wrap; gap: var(--s2);
+  max-width: calc(100% - 2 * var(--s3));
+  padding: var(--s2); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.chat-skip-links:not(:focus-within) { clip-path: inset(50%); }
+.chat-skip-links a { padding: var(--s1) var(--s2); }
+
 .sidebar {
   width: var(--sidebar-w);
   flex: 0 0 var(--sidebar-w);

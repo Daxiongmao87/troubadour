@@ -19,7 +19,7 @@
    "from": "J11-V01",
    "to": "J11-V01",
    "trigger": "keyboard only through sign-in, chat, approval",
-   "expected_before_capture": "never trapped; focus ring visible; order follows layout",
+   "expected_before_capture": "never trapped; focus ring visible; order follows layout; first Tab in an open chat reveals skip links, and Enter focuses the conversation or editable composer without changing the URL",
    "oracle": [
     "structural"
    ],

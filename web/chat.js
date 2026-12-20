@@ -38,6 +38,10 @@ function drawChat(root) {
   if (!state.llmSet) chat.appendChild(setupBanner());
   chat.appendChild(chatbar());
   const scroll = el('div', 'chat__scroll');
+  scroll.id = 'chat-conversation';
+  scroll.tabIndex = -1;
+  scroll.setAttribute('role', 'region');
+  scroll.setAttribute('aria-label', 'Conversation');
   const inner = el('div', 'chat__inner');
   inner.dataset.chatId = state.chatId;
   scroll.appendChild(inner);
@@ -62,6 +66,7 @@ function drawChat(root) {
   const cInner = el('div', 'composer__inner');
   const box = el('div', 'composer__box');
   const ta = el('textarea', 'composer__ta');
+  ta.id = 'chat-composer';
   ta.placeholder = 'Message your agent…';
   ta.rows = 1;
   const send = el('button', 'composer__send', '➤');
