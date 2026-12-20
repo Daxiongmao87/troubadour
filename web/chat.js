@@ -20,6 +20,24 @@ function setupBanner() {
   return b;
 }
 
+/* The app header already sits outside .content. Account for the sticky
+   composer inside it, including drafts or attachments that change its height. */
+function trackChatComposer(scroller, composer) {
+  const measure = () => {
+    scroller.style.setProperty('--chat-composer-height', composer.offsetHeight + 'px');
+  };
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(composer);
+  window.addEventListener('resize', measure);
+  return () => {
+    observer.disconnect();
+    window.removeEventListener('resize', measure);
+    scroller.style.removeProperty('--chat-composer-height');
+    draw._releaseChatComposer = null;
+  };
+}
+
 function drawChat(root) {
   if (!state.chatId) {
     if (!state.llmSet) {
@@ -232,6 +250,7 @@ function drawChat(root) {
   chat.append(scroll, pill, comp);
   root.textContent = '';
   root.appendChild(chat);
+  draw._releaseChatComposer = trackChatComposer(root.closest('.content'), comp);
   /* gh #74: rows the server has never seen ride across redraws; the
      engine's queue is refetched below and owns the rest. */
   state.queued = state.queued.filter((e) => e.sending || e.failed || e.offline);

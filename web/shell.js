@@ -642,6 +642,7 @@ async function loadChats() {
 }
 
 function draw() {
+  if (draw._releaseChatComposer) draw._releaseChatComposer();
   const sb = document.querySelector('.sidebar');
   if (sb) {
     sb.classList.remove('open');

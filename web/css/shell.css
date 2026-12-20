@@ -307,7 +307,10 @@ html.dark .header__toggle[aria-pressed="true"] { color: var(--accent-ink); }
 
 /* gh #21: with a chat open the composer stays pinned at the scroller
    bottom while history scrolls beneath it. */
-.content.content--chat { padding-bottom: 0; }
+.content.content--chat { padding-bottom: 0;
+  scroll-padding-block-start: var(--s1);
+  scroll-padding-block-end: calc(var(--chat-composer-height, 0px) + var(--s1));
+}
 .content--chat .content__inner { min-height: 100%; display: flex;
   flex-direction: column; max-width: calc(var(--chat-w) + 2 * var(--s6)); }
 .content--chat .chat { flex: 1 1 auto; min-height: 0; height: auto; }
