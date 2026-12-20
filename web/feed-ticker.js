@@ -1,6 +1,5 @@
 /* An opt-in, one-line view of unread Feed posts with configurable length. */
 let feedFocusId = null;
-const reduceTickerMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const TICKER_SPEED = 28;
 const TICKER_MAX_CHARS = 500;
 
@@ -168,7 +167,7 @@ function animateHeadlines(strip, scroller, pause) {
     // Measure the original items without the extra separator at the join.
     const width = list.lastElementChild.getBoundingClientRect().right
       - list.firstElementChild.getBoundingClientRect().left;
-    const loop = !reduceTickerMotion.matches && width > scroller.clientWidth;
+    const loop = !reduceMotion() && width > scroller.clientWidth;
     scroller.classList.toggle('looping', loop);
     if (loop && !copy) {
       copy = list.cloneNode(true);
@@ -198,35 +197,35 @@ function animateHeadlines(strip, scroller, pause) {
 
     const dt = previous ? Math.min(.1, (stamp - previous) / 1000) : 0;
     previous = stamp;
-    if (!document.hidden && !pause && !reduceTickerMotion.matches
+    if (!document.hidden && !pause && !reduceMotion()
         && !strip.matches(':hover, :focus-within') && period > 0) {
       if (Math.abs(scroller.scrollLeft - lastScroll) > 2) position = scroller.scrollLeft;
       position = (position + dt * TICKER_SPEED) % period;
       scroller.scrollLeft = position;
       lastScroll = scroller.scrollLeft;
     }
-    if (!reduceTickerMotion.matches) frame = requestAnimationFrame(tick);
+    if (!reduceMotion()) frame = requestAnimationFrame(tick);
   };
   const onMotion = () => {
     if (!strip.isConnected) {
-      reduceTickerMotion.removeEventListener('change', onMotion);
+      document.removeEventListener('tb-motion-change', onMotion);
       return;
     }
     resize();
-    if (reduceTickerMotion.matches) {
+    if (reduceMotion()) {
       cancelAnimationFrame(frame);
       frame = 0;
     }
     else if (!frame) frame = requestAnimationFrame(tick);
   };
-  reduceTickerMotion.addEventListener('change', onMotion);
+  document.addEventListener('tb-motion-change', onMotion);
   onMotion();
   return {
     setPause(stopped) { pause = stopped; },
     dispose() {
       observer.disconnect();
       cancelAnimationFrame(frame);
-      reduceTickerMotion.removeEventListener('change', onMotion);
+      document.removeEventListener('tb-motion-change', onMotion);
     },
   };
 }

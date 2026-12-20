@@ -140,6 +140,17 @@ def check(browser, width, theme, reduced):
 
         page.mouse.move(0, 0)
         check_window_and_motion(page, reduced)
+        motion = appearance.get_by_label("Reduce motion")
+        pause = strip.locator(".feed-ticker__pause")
+        copies = strip.locator(".feed-ticker__copy")
+        motion.select_option("off" if reduced else "on")
+        pause.wait_for(state="visible" if reduced else "hidden")
+        copies.first.wait_for(state="attached" if reduced else "detached")
+        motion.select_option("system")
+        pause.wait_for(state="hidden" if reduced else "visible")
+        copies.first.wait_for(state="detached" if reduced else "attached")
+        if reduced:
+            strip.locator(".feed-ticker__scroll").evaluate("el => { el.scrollLeft = 0; }")
         days_label = "Show headlines from the last (days)"
         days = proactive.get_by_label(days_label)
         assert days.input_value() == ""

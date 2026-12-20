@@ -493,7 +493,7 @@ html.dark .feed-ticker__glyph[data-tone="success"] { color: var(--glyph-success)
 .feed-ticker__pause { color: var(--muted); }
 .feed-ticker__item:focus-visible { outline-offset: -2px; }
 .feed-ticker-target { outline: 2px solid var(--primary); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .feed-ticker__pause { display: none; } }
+html.reduce-motion .feed-ticker__pause { display: none; }
 
 /* Isolated project desktop session selector (#79) */
 .pane__sessions { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s2) var(--s3h);

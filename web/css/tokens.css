@@ -209,13 +209,11 @@ a { color: var(--primary); }
 .wordmark { font-weight: 800; font-style: italic; font-size: var(--fs-xl); line-height: 1;
   letter-spacing: -0.03em; }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    transition: none !important;
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    scroll-behavior: auto !important;
-  }
+html.reduce-motion, html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after {
+  transition: none !important;
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
 }
 
 /* forced-colors (Windows high contrast): keep controls findable */
