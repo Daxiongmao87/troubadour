@@ -19,7 +19,7 @@
    "from": "J11-V01",
    "to": "J11-V01",
    "trigger": "keyboard only through sign-in, chat, approval",
-   "expected_before_capture": "never trapped; focus ring visible; order follows layout",
+   "expected_before_capture": "never trapped; focus ring visible; order follows layout; transcript focus stays above the composer and below the header even when a draft grows",
    "oracle": [
     "structural"
    ],
