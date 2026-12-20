@@ -85,8 +85,8 @@
    "id": "J11-E06",
    "from": "J11-V01",
    "to": "J11-V01",
-   "trigger": "touch at 375 px",
-   "expected_before_capture": "interactive targets >= 40 px on primary actions",
+   "trigger": "navigate from the bottom tab edge at 375 px, and check desktop tabs at 1280 px, in both themes",
+   "expected_before_capture": "mobile bottom tabs are at least 44 by 44 CSS px and respond to a touch just inside the edge; the mobile composer send button is at least 40 px high; desktop tabs are at least 24 by 24 CSS px",
    "oracle": [
     "structural"
    ],

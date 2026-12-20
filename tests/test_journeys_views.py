@@ -843,12 +843,41 @@ def j11_e05(ctx):
     return r["body"] >= 4.5 and r["title"] >= 4.5 and r["btn"] >= 4.5 and r["muted"] >= 3, json.dumps({k: round(v, 2) for k, v in r.items()})
 
 
-@edge("J11-E06", vps=("m",))
+@edge("J11-E06")
 def j11_e06(ctx):
-    pg = ctx.page(); pg.wait_for_selector(".composer__send")
-    m = pg.evaluate("""() => ({ send: document.querySelector('.composer__send').getBoundingClientRect().height,
-      tab: Math.min(...[...document.querySelectorAll('.tab')].map(t => t.getBoundingClientRect().height)) })""")
-    return m["send"] >= 40 and m["tab"] >= 44, json.dumps(m)
+    mobile = ctx.vp == "m"
+    minimum = 44 if mobile else 24
+    measurements = {}
+    ok = True
+    for dark in (False, True):
+        theme = "dark" if dark else "light"
+        pg = ctx.page(dark=dark)
+        pg.wait_for_selector(".composer__send")
+        pg.wait_for_function("dark => document.documentElement.classList.contains('dark') === dark",
+                             arg=dark)
+        m = pg.evaluate("""() => {
+          const tabs = [...document.querySelectorAll('.header__tabs .tab')];
+          const box = el => el.getBoundingClientRect();
+          const inside = (tab, y) =>
+            document.elementFromPoint(box(tab).left + box(tab).width / 2, y)
+              ?.closest('.tab') === tab;
+          return {count: tabs.length, send: box(document.querySelector('.composer__send')).height,
+            w: Math.min(...tabs.map(t => box(t).width)),
+            h: Math.min(...tabs.map(t => box(t).height)),
+            edges: tabs.every(t => inside(t, box(t).top + 1) &&
+                                  inside(t, box(t).bottom - 1))};
+        }""")
+        ctx.shot(pg, theme)
+        ok = ok and m["count"] == len(TAB_VIEWS) and min(m["w"], m["h"]) >= minimum
+        if mobile:
+            # Tap near the inside edge of the button, not on its icon or label.
+            feed = pg.locator(".header__tabs .tab[data-tab=feed]")
+            box = feed.bounding_box()
+            pg.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] - 2)
+            feed.and_(pg.locator(".is-active")).wait_for(timeout=5000)
+            ok = ok and m["edges"] and m["send"] >= 40
+        measurements[theme] = [round(m["w"], 1), round(m["h"], 1), m["edges"]]
+    return ok, f"min width, height, hit edges: {measurements}"
 
 
 @edge("J11-E07", vps=("d",))

@@ -52,7 +52,7 @@
     display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0;
     overflow: visible; background: var(--bg); border-top: 1px solid var(--border);
     padding: var(--s1) var(--s1) env(safe-area-inset-bottom); height: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
-  .tab { flex-direction: column; justify-content: center; gap: var(--s0); height: auto; min-height: 50px;
+  .tab { flex-direction: column; justify-content: center; gap: var(--s0); height: auto; min-height: var(--touch-target-min);
     padding: var(--s1) 1px; /* token-exempt: seven tabs share 375 px; a wider side pad truncates a label */
     border-radius: var(--radius-sm); font-size: var(--fs-2xs); }
   .tab .icon { width: 21px; height: 21px; }
@@ -75,7 +75,7 @@
   .feed-row { grid-template-columns: 40px minmax(0, 1fr); column-gap: var(--s3); padding: var(--s3); }
   .feed-tile { width: 40px; height: 40px; border-radius: var(--radius-sm); }
   .list-item { padding: var(--s3); }
-  .btn, .tab { min-height: 40px; }
+  .btn { min-height: 40px; }
   .btn--sm { min-height: 36px; }
   .sidebar__new { min-height: 48px; height: auto; padding: var(--s3) var(--s4); font-size: var(--fs-md); }
   .modal__card { padding: var(--s4); }

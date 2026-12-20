@@ -91,6 +91,7 @@
   --pane-w: 392px;
   --header-h: 56px;
   --tabbar-h: 58px;
+  --touch-target-min: 44px; /* minimum for the phone bottom tabs */
   --content-w: 880px;
   --chat-w: 780px;
   --focus: 2px solid var(--primary);
