@@ -8,6 +8,29 @@ function groupLede(text) {
   return el('p', 'settings-group__lede', text);
 }
 
+/* Loading groups above a deep link can move its destination by more
+   than a viewport. Keep it in place until someone takes over navigation. */
+function revealSettingsSection(target) {
+  const scroll = () => target.scrollIntoView({ block: 'start' });
+  scroll();
+  const heading = target.querySelector('h3');
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
+  const observer = new ResizeObserver(scroll);
+  observer.observe(target.parentElement);
+  observer.observe(target);
+  const events = ['pointerdown', 'keydown', 'wheel', 'focusin'];
+  const release = () => {
+    observer.disconnect();
+    for (const type of events) document.removeEventListener(type, release, true);
+    if (draw._releaseSettingsAnchor === release) draw._releaseSettingsAnchor = null;
+  };
+  for (const type of events) document.addEventListener(type, release, true);
+  return release;
+}
+
 async function drawSettings(root) {
   const gen = draw.gen;
   const s = await api('/api/settings');
@@ -918,7 +941,6 @@ async function drawSettings(root) {
     state.pendingSettingsSection = null;
     const secEl = document.getElementById(secId);
     if (secEl) {
-      secEl.scrollIntoView({ block: 'start' });
       railBtns.forEach((btn) => btn.classList.remove('is-active'));
       const rb = railBtns.get(secEl);
       if (rb) rb.classList.add('is-active');
