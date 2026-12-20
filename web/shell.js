@@ -89,10 +89,40 @@ function paintAgentIdentity(name, avatarId) {
 const TAB_ICONS = { chat: 'chat', feed: 'feed', ideas: 'bulb', goals: 'target',
   library: 'folder', approvals: 'shield', projects: 'layers' };
 
+/* First in the signed-in shell's tab order, but only when both targets
+   exist. Keep app deep links and browser history unchanged. */
+function chatSkipLinks() {
+  const nav = el('nav', 'chat-skip-links');
+  nav.hidden = true;
+  nav.setAttribute('aria-label', 'Skip links');
+  for (const [id, label] of [
+    ['chat-conversation', 'Skip to conversation'],
+    ['chat-composer', 'Skip to composer'],
+  ]) {
+    const link = el('a', null, label);
+    link.href = '#' + id;
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      const target = document.getElementById(id);
+      if (!target) return;
+      if (id === 'chat-conversation') {
+        target.scrollIntoView({ block: 'start' });
+        target.focus({ preventScroll: true });
+      } else {
+        target.focus();
+      }
+    });
+    nav.appendChild(link);
+  }
+  return nav;
+}
+
 async function renderShell() {
   const app = $('#app');
   app.textContent = '';
   const shell = el('div', 'app-shell' + (state.paneOpen ? ' has-pane' : ''));
+  const skipLinks = chatSkipLinks();
+  shell.appendChild(skipLinks);
   /* sidebar */
   const side = el('aside', 'sidebar');
   side.setAttribute('aria-label', 'Chats');
@@ -369,7 +399,7 @@ async function renderShell() {
   if (typeof mountShellBanner === 'function' && connEl) {
     mountShellBanner(connEl, 'conn--floating');
   }
-  draw._list = list; draw._inner = inner;
+  draw._list = list; draw._inner = inner; draw._chatSkipLinks = skipLinks;
   /* gh #4: first-run gate — is a model endpoint configured at all? */
   try {
     const set = await api('/api/settings');
@@ -656,6 +686,7 @@ function draw() {
   const cont = $('.content');
   const hasComposer = state.view === 'chat' && !!state.chatId;
   document.body.classList.toggle('has-composer', hasComposer);
+  draw._chatSkipLinks.hidden = !hasComposer;
   if (cont) {
     cont.classList.toggle('content--chat', hasComposer);
   }
