@@ -69,6 +69,56 @@ state, trigger, observable result, and check or explicit `not-run` reason.
 Reuse an existing regression suite when it proves the same transition.
 The audit inventoried maps and test bindings. It did not run the journeys.
 
+### Empty states and loading
+
+This design note resolves the source check in
+[#345](https://github.com/Daxiongmao87/troubadour/issues/345) for the
+[#335](https://github.com/Daxiongmao87/troubadour/issues/335) implementation
+backlog. It describes what to build and verify, not what already ships.
+
+- **Empty is a result, not a wait.** [NN/G's empty-state guidance](https://www.nngroup.com/articles/empty-state-interface-design/)
+  separates a successful empty result from a request still running, a
+  failure, or a space that has never been set up. Keep the two sizes and
+  concise headline/body from [Canva's pattern](https://www.canva.dev/docs/apps/design-guidelines/empty-states/).
+  Name the specific condition (no projects yet vs. no matches for this
+  filter); say what will appear here when that helps. If there is a useful
+  next step, link directly to it: create the first project or clear the
+  current filter. A successfully empty list with nothing for the person
+  to do does not need a button. First-run chat is an intentional exception
+  to the single-action pattern: briefly state real capabilities and
+  provide the three or four suggested prompt buttons tracked in
+  [#344](https://github.com/Daxiongmao87/troubadour/issues/344), consistent
+  with [NN/G's first-run chatbot observations](https://www.nngroup.com/articles/ai-chatbots-design-guidelines/).
+- **Choose loading feedback by scope.** [NN/G's skeleton guide](https://www.nngroup.com/articles/skeleton-screens/)
+  agrees with [Vercel's design guidance](https://github.com/vercel-labs/web-interface-guidelines/blob/main/AGENTS.md#content--accessibility)
+  that a placeholder should match the expected content layout. NN/G
+  narrows the backlog's generic list/transcript rule: use a matched
+  skeleton for a full content view such as a first transcript or project
+  list load, not for one card, a button, or a shell with an empty middle.
+  Keep usable content on screen during an in-place refresh and show
+  pending status near the changed region. Avoid flashing a placeholder
+  for fast responses and keep skeletons static under reduced motion.
+- **Long operations need honest progress.** The timing bands summarized
+  in #335 and [NN/G's time scales](https://www.nngroup.com/articles/powers-of-10-time-scales-in-ux/)
+  are presentation heuristics, not latency guarantees or abort limits.
+  Show measured progress or known steps for long tasks when available;
+  otherwise show truthful pending status, and offer Cancel only when the
+  operation supports it. Surface a real failure with a recovery action;
+  never turn an unfinished request into an empty result or invent a
+  percent or timeout to fit the pattern. Skeletons are not a proven
+  universal speed improvement: the
+  [comparison study cited by NN/G](https://doi.org/10.1145/3232078.3232086)
+  found no statistically significant difference between the two indicators
+  it tested.
+- **Journey checks when implementing.** For a representative list and
+  transcript, separately exercise quick response, delayed initial view,
+  successful empty result, in-place refresh with old content, and an
+  actual failure with retry. Assert the state changes, not a screenshot
+  alone. Check desktop and narrow layouts with light/dark themes and
+  reduced motion. These checks belong to the implementation issues
+  [#342](https://github.com/Daxiongmao87/troubadour/issues/342) and
+  [#343](https://github.com/Daxiongmao87/troubadour/issues/343).
+
 ### Map first
 
 1. **Access, invites, and model sharing** (J01/J09). Map the owner and invitee
