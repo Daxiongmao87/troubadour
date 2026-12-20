@@ -317,12 +317,22 @@ function renderList(lines, i, indent) {
 
 /* Copy a code block to the clipboard; falls back to execCommand on insecure
    contexts (e.g. plain http) where navigator.clipboard is unavailable. */
+const copyFeedback = new WeakMap();
+
 function copyBlock(text, btn) {
-  const done = () => {
-    btn.textContent = 'Copied';
-    setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+  const setFeedback = (label) => {
+    clearTimeout(copyFeedback.get(btn));
+    btn.textContent = label;
+    copyFeedback.delete(btn);
+    if (label === 'Copied') {
+      copyFeedback.set(btn, setTimeout(() => {
+        btn.textContent = 'Copy';
+        copyFeedback.delete(btn);
+      }, 1000));
+    }
   };
-  const fail = () => { btn.textContent = 'Failed'; };
+  const done = () => setFeedback('Copied');
+  const fail = () => setFeedback('Failed');
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(done, fail);
   } else {
@@ -333,15 +343,14 @@ function copyBlock(text, btn) {
     ta.style.opacity = '0';
     document.body.appendChild(ta);
     ta.select();
-    try { document.execCommand('copy'); done(); } catch (e) { fail(); }
-    document.body.removeChild(ta);
+    try { document.execCommand('copy') ? done() : fail(); }
+    catch (e) { fail(); }
+    finally { ta.remove(); }
   }
 }
 
 function makeCodeBlock(code) {
-  /* wrapper > pre.codeblock + button: the Copy button is positioned on
-     the WRAPPER, so a long line scrolling inside the pre never carries it
-     off-screen or lets it sit on top of the code. */
+  /* The copy action stays outside the scrollable code. */
   const wrap = document.createElement('div');
   wrap.className = 'codeblock-wrap';
   const pre = document.createElement('pre');
@@ -354,7 +363,7 @@ function makeCodeBlock(code) {
   btn.className = 'codeblock__copy';
   btn.textContent = 'Copy';
   btn.addEventListener('click', () => copyBlock(c.textContent, btn));
-  wrap.append(pre, btn);
+  wrap.append(btn, pre);
   return wrap;
 }
 

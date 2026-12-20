@@ -124,7 +124,6 @@
 .fprev__acts {
   display: flex; align-items: center; gap: var(--s1h); flex: 0 0 auto; flex-wrap: wrap;
 }
-.fprev__acts .copybtn { opacity: 1; }
 a.fprev__dl, html.dark a.fprev__dl { text-decoration: none; color: var(--primary-ink); }
 a.fprev__acts-link, html.dark .fprev__acts a.btn--ghost { text-decoration: none; color: var(--text); }
 .fprev__close { min-width: 30px; padding: 0 var(--s2); }
