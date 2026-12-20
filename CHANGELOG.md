@@ -4,6 +4,10 @@ All notable changes to Troubadour. The project follows [Semantic Versioning](htt
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
+### Settings
+- **Open the app (#493).** A direct link to Android app settings opens
+  that section instead of restoring an unrelated Settings scroll position. Patch.
+
 ### Card tests
 - **Android preview comparison (#178).** Check progressive cards, local
   input and touch targets in a debug WebView. Test only. No version change.

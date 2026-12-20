@@ -642,6 +642,7 @@ async function loadChats() {
 }
 
 function draw() {
+  if (draw._releaseSettingsAnchor) draw._releaseSettingsAnchor();
   const sb = document.querySelector('.sidebar');
   if (sb) {
     sb.classList.remove('open');
@@ -664,6 +665,7 @@ function draw() {
      shrink-to-zero scroll this clear causes fires the listener under
      the NEW view, which would clobber the saved value. */
   const keepScroll = state.view !== 'chat' ? state.tabScroll[state.view] : null;
+  const settingsSection = state.view === 'settings' ? state.pendingSettingsSection : null;
   /* gh #41: same BEFORE-teardown capture for the chat view - the
      shrink-to-zero scroll of the clear fires the listener under the
      NEW view; only capture while the scroller actually scrolls so an
@@ -732,9 +734,14 @@ function draw() {
   });
   failed.finally(() => {
     sk.remove();
-    if (state.view !== 'chat') {
-      const sc = $('.content');
-      if (sc && keepScroll != null) sc.scrollTop = keepScroll;
+    if (generation !== draw.gen || state.view === 'chat') return;
+    // Explicit Settings links beat the remembered offset, even when the
+    // network delays rendering. Resolve the target after the skeleton leaves.
+    const target = settingsSection && document.getElementById(`settings-${settingsSection}`);
+    if (target) {
+      draw._releaseSettingsAnchor = revealSettingsSection(target);
+    } else if (cont && keepScroll != null) {
+      cont.scrollTop = keepScroll;
     }
   });
 }

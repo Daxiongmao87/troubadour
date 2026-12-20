@@ -129,11 +129,6 @@ async function applyDeepLink(raw) {
       const elNode = document.getElementById('settings-nodes');
       if (elNode) elNode.scrollIntoView({ block: 'start' });
     }, 80);
-  } else if (link.section) {
-    setTimeout(() => {
-      const target = document.getElementById(`settings-${link.section}`);
-      if (target) target.scrollIntoView({ block: 'start' });
-    }, 80);
   }
   return true;
 }

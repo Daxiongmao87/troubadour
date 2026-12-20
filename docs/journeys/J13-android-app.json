@@ -488,8 +488,8 @@
    "id": "J13-E26",
    "from": "J13-V05",
    "to": "J13-V16",
-   "trigger": "in the phone's own browser: sign in to the server, open Settings, tap 'Open the app'",
-   "expected_before_capture": "the installed app opens on setup with this server's address filled in",
+   "trigger": "in the phone's own browser: sign in to the server, open Settings → Android app, tap 'Open the app'",
+   "expected_before_capture": "a direct link to the Android app settings section takes precedence over saved Settings scroll, even on a slow response; the installed app opens on setup with this server's address filled in",
    "oracle": [
     "structural",
     "pixel"
