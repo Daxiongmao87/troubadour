@@ -329,7 +329,13 @@ function memGuard(fn) {
 /* gh #26: one choke point for view changes — any redraw of Settings
    while dirty asks instead of discarding. */
 function nav(view) {
-  memGuard(() => { state.view = view; draw(); });
+  memGuard(() => {
+    if (state.view === 'chat' && view === 'settings') {
+      state.settingsChatDraft = $('.composer')?.captureSettingsDraft?.() || null;
+    }
+    state.view = view;
+    draw();
+  });
 }
 window.onbeforeunload = (e) => {
   if (memDirty()) { e.preventDefault(); e.returnValue = ''; }
@@ -361,6 +367,7 @@ function renderAuth(notice = '') {
   disconnectWs();
   document.body.classList.remove('has-composer');
   state.user = null;
+  state.settingsChatDraft = null;
   state.events = [];
   state.chatLoaded = {};
   state.chatForceBottom = {};

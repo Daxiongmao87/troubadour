@@ -67,8 +67,8 @@
    "id": "J03-E28",
    "from": "J03-V01",
    "to": "J03-V01",
-   "trigger": "Use the keyboard to pause extensions with a draft in chat",
-   "expected_before_capture": "The draft stays intact, the paused status persists after reload and prior extension results remain visibly labelled as saved output.",
+   "trigger": "Type a draft in chat, use the keyboard to pause extensions in Settings, then return to the same chat",
+   "expected_before_capture": "The draft stays intact, chat shows a non-interactive paused status that persists after reload and prior extension results remain visibly labelled as saved output.",
    "oracle": [
     "structural",
     "pixel"

@@ -1,21 +1,47 @@
 /* Core account control. Never supplied by an extension or a chat message. */
 'use strict';
 
-function extensionControl(settings) {
-  const root = el('div', settings ? 'settings-group' : 'extension-quick');
-  if (settings) {
-    root.append(el('h3', null, 'Extensions'), groupLede('Safe Mode pauses extensions across your account. '
-      + 'It keeps your chats and installed packages. It cannot undo completed actions or stop unrelated commands.'));
+function extensionStateLabel(state) {
+  return state.admin ? 'Paused by administrator'
+    : state.safe && state.active > 0 ? 'Stopping extensions…'
+      : state.safe ? 'Extensions paused' : '';
+}
+
+function extensionChatStatus() {
+  const status = el('p', 'extension-status extension-chat-status');
+  status.setAttribute('role', 'status');
+  status.dataset.extensionRefresh = '';
+  let busy = false;
+  async function refresh() {
+    if (busy) return;
+    busy = true;
+    try {
+      status.textContent = extensionStateLabel(await api('/api/extensions/safe'));
+    } catch (_) {
+      status.textContent = 'Extension status unavailable';
+    } finally {
+      busy = false;
+    }
   }
+  status.refreshStatus = refresh;
+  refresh();
+  return status;
+}
+
+function extensionControl() {
+  const root = el('div', 'settings-group');
+  root.append(el('h3', null, 'Extensions'), groupLede('Safe Mode pauses extensions across your account. '
+    + 'It keeps your chats and installed packages. It cannot undo completed actions or stop unrelated commands.'));
   const status = el('span', 'extension-status');
   status.setAttribute('role', 'status');
   const button = el('button', 'btn btn--sm btn--ghost');
   button.type = 'button';
   const row = el('div', 'extension-actions');
+  row.dataset.extensionRefresh = '';
   row.append(status, button);
   root.appendChild(row);
   const list = el('div', 'extension-list');
-  if (settings) root.appendChild(list);
+  root.appendChild(list);
   let busy = false;
   let current;
   let rendered;
@@ -28,28 +54,15 @@ function extensionControl(settings) {
       if (body) {
         current = await api(grant ? '/api/extensions/grant' : '/api/extensions/safe', { body });
       }
-      if (settings) {
-        current = await api('/api/extensions/packages');
-        const snapshot = JSON.stringify(current);
-        if (snapshot !== rendered) {
-          renderExtensionList(list, current, patch => refresh(patch, true));
-          rendered = snapshot;
-        }
-      } else if (!body) {
-        current = await api('/api/extensions/safe');
+      current = await api('/api/extensions/packages');
+      const snapshot = JSON.stringify(current);
+      if (snapshot !== rendered) {
+        renderExtensionList(list, current, patch => refresh(patch, true));
+        rendered = snapshot;
       }
       const stopping = current.safe && current.active > 0;
-      status.textContent = current.admin ? 'Paused by administrator'
-        : stopping ? 'Stopping extensions…' : current.safe ? 'Extensions paused' : '';
+      status.textContent = extensionStateLabel(current);
       button.hidden = current.admin;
-      if (!current.admin && current.safe && !settings && !stopping) {
-        button.textContent = 'Manage';
-        button.onclick = () => {
-          state.pendingSettingsSection = 'extensions';
-          nav('settings');
-        };
-        return;
-      }
       button.textContent = stopping ? 'Check progress' : current.safe ? 'Resume extensions' : 'Pause extensions';
       button.onclick = () => refresh(stopping ? null : current.safe
         ? { safe: false, generation: current.generation } : { safe: true });
@@ -73,7 +86,7 @@ function extensionControl(settings) {
 
 function refreshExtensionControls() {
   if (!document.hidden) {
-    document.querySelectorAll('.extension-actions').forEach(row => row.refreshStatus?.());
+    document.querySelectorAll('[data-extension-refresh]').forEach(node => node.refreshStatus());
   }
 }
 window.addEventListener('focus', refreshExtensionControls);

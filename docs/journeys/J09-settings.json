@@ -44,8 +44,8 @@
    "id": "J09-E17",
    "from": "J09-V01",
    "to": "J09-V01",
-   "trigger": "Open Manage in paused chat, then resume in Settings",
-   "expected_before_capture": "The Extensions section offers progress while workers stop and explicit resumption restores the pause action after exit.",
+   "trigger": "Open Settings → Extensions while the account is paused, then restore extension operation",
+   "expected_before_capture": "The Extensions section offers progress while workers stop and explicit resumption restores the pause action in Settings. Chat loses the paused label without gaining a control.",
    "oracle": [
     "structural",
     "pixel"
