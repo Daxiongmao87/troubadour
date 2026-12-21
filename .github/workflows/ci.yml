@@ -264,9 +264,10 @@ jobs:
           test "${{ needs.desktop.result }}" = success
 
   # Flaky suites that passed only after a retry get one expiring quarantine
-  # issue (app #528; parent #507). This job is READ-ONLY dry-run pending
-  # owner activation of issue writes: it prints the plan and fails on an expired open
-  # quarantine, but never passes the apply flag and has no issues:write permission.
+  # issue (app #528; parent #507). Only this job may write issues, and it
+  # trusts only issues authored by github-actions[bot]; an expired open
+  # quarantine is refused rather than renewed. Every other job keeps read-only
+  # permissions.
   # Runs on main pushes only so PR merge commits are not reported as main
   # quarantine state.
   quarantine:
@@ -277,7 +278,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-      issues: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -293,13 +294,14 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name "evidence-browser-${GITHUB_SHA}-${GITHUB_RUN_ATTEMPT}" \
             --dir "$RUNNER_TEMP/quarantine/browser"
-      - name: Plan expiring quarantine issues (dry run, read-only)
+      - name: File or update expiring quarantine issues
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/quarantine_issues.py \
             --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --trusted-author "github-actions[bot]" --apply \
             --evidence "fast=$RUNNER_TEMP/quarantine/fast/evidence.json" \
             --evidence "browser=$RUNNER_TEMP/quarantine/browser/evidence.json"
 

@@ -190,8 +190,10 @@ copy is missing, the job exits 2. Restore the file on the base branch before ret
 `.github/rulesets/main.json` also requires `CI ok` and `static analysis`, which cover the desktop
 suites the comparison does not read. `CI no new failures` can be dropped once the applied
 protection no longer names it; removing the job first would block every merge.
-There is no quarantine on main. When a suite fails for a reason that cannot be fixed at once, track
-it in an issue; a release past it needs a dated entry in the known-failures list described below.
+There is no quarantine waiver on main. A suite that passes only after a CI retry is reported as
+flaky and the main-push quarantine job files or updates one expiring tracking issue for it; the
+suite is not waived. When a suite fails for a reason that cannot be fixed at once, track it in an
+issue; a release past it needs a dated entry in the known-failures list described below.
 The release gate never reads the baseline: it publishes when the `CI` and `Security` runs for the
 tagged commit concluded `success` and every push job inside them reported, or when a current
 known-failures entry covers the jobs that reported `failure`.

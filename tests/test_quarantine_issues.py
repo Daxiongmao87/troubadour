@@ -333,14 +333,17 @@ def main() -> int:
                        (["issue", "edit"], ["issue", "close"], ["issue", "reopen"])],
               result.stdout + result.stderr + str(state["issues"])[:400])
 
-        # 17. CI workflow stays read-only dry-run and public references only.
+        # 17. CI workflow activates issue writes for the quarantine job only and
+        # cites public references only.
         workflow = WORKFLOW.read_text()
         script_text = SCRIPT.read_text()
-        check("CI quarantine job is read-only dry run pending owner activation",
+        check("CI quarantine job files issues as github-actions[bot] with sole issues: write",
               "Quarantine flaky suites" in workflow
-              and "issues: read" in workflow and "issues: write" not in workflow
-              and "--apply" not in workflow and "scripts/quarantine_issues.py" in workflow
-              and "owner activation" in workflow)
+              and workflow.count("issues: write") == 1
+              and "issues: read" not in workflow
+              and '--trusted-author "github-actions[bot]"' in workflow
+              and "--apply" in workflow and "scripts/quarantine_issues.py" in workflow
+              and "READ-ONLY" not in workflow and "owner activation" not in workflow)
         check("script/workflow cite public issues, not Workboard-only IDs",
               "#505" in script_text and "#58" not in script_text
               and "#64" not in script_text and "#64" not in workflow

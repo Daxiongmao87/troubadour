@@ -12,8 +12,8 @@ rather than silently renewed.
 
 Without --apply the command is a dry run: it reads existing issues through gh
 and prints the plan, but performs no issue create/edit/reopen/close. With
---apply it mutates issues; the CI quarantine job currently runs the dry run
-only, read-only, pending owner activation of issue writes (app #528/#507).
+--apply it mutates issues; the CI quarantine job on main pushes runs with
+--apply for the confirmed github-actions[bot] author (app #528/#507).
 Issue lookup is paginated and restricted to trusted automation-authored issues
 (default github-actions[bot]); untrusted or human-authored issues are never
 parsed or mutated. No credentials are printed, and failure evidence is the
