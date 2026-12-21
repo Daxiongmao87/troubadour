@@ -48,6 +48,7 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         self._queue: dict[int, list[dict]] = {}
         self._qid = 0
         self._lock = threading.Lock()
+        self._approval_publication = threading.Lock()
         # gh #72: project supervision state. The live set guards against
         # double-launch; how many requests run at once is the account's own
         # LLM-concurrency setting (agentcore/llm_gate.py), not a fixed count.
@@ -795,18 +796,21 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         the wait watches the chat's Stop signal; Stop denies the card
         and frees the turn instead of leaving it parked until a restart.
         """
-        approval_id = self.store.approvals_create(
-            user_id, chat_id, tool, class_, args, purpose)
-        slot = {"event": threading.Event(), "decision": None}
-        with self._lock:
-            self._pending[approval_id] = slot
-            stop_ev = self._stops.get(chat_id)
-        feed_post(user_id, "needs_you",
-                  f"Approval needed: {tool}", purpose, chat_id=chat_id,
-                  important=True, ref_id=approval_id)
-        self.emit(chat_id, "approval_request",
-                  {"approval_id": approval_id, "tool": tool,
-                   "class": class_, "args": args, "purpose": purpose})
+        # The Approvals tab can see the committed row before create returns.
+        # Keep decisions behind both waiter registration and the request event.
+        with self._approval_publication:
+            approval_id = self.store.approvals_create(
+                user_id, chat_id, tool, class_, args, purpose)
+            slot = {"event": threading.Event(), "decision": None}
+            with self._lock:
+                self._pending[approval_id] = slot
+                stop_ev = self._stops.get(chat_id)
+            feed_post(user_id, "needs_you",
+                      f"Approval needed: {tool}", purpose, chat_id=chat_id,
+                      important=True, ref_id=approval_id)
+            self.emit(chat_id, "approval_request",
+                      {"approval_id": approval_id, "tool": tool,
+                       "class": class_, "args": args, "purpose": purpose})
         # waiting on the person is not using the model: background work
         # must not stay paused behind a card nobody has answered yet
         llm_gate.turn_hold(("chat", chat_id))
@@ -828,7 +832,8 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
                          decision: str, *, secret=None) -> None:
         """Resolve an owner-scoped approval without persisting credential input."""
         approval_id = int(approval_id)
-        row = self.store.approvals_get(approval_id)
+        with self._approval_publication:
+            row = self.store.approvals_get(approval_id)
         if row is None or row["user_id"] != user_id:
             raise LookupError("approval not found")
         if row["tool"] == "trigger.manage" and decision == "always":

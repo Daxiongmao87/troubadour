@@ -57,27 +57,46 @@ def boot_server(tmp):
     srv = subprocess.Popen([sys.executable, "-m", "server.main"], env=env,
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
-    for _ in range(80):
+    return srv, env
+
+
+def wait_ready(srv):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if srv.poll() is not None:
+            raise RuntimeError(f"test server exited during startup (rc={srv.returncode})")
         try:
-            if requests.get(f"{BASE}/", timeout=1).status_code < 500:
-                return srv, env
-        except requests.ConnectionError:
-            time.sleep(0.25)
-    raise RuntimeError("server did not boot")
+            if requests.get(f"{BASE}/", timeout=1).ok:
+                return
+        except (requests.ConnectionError, requests.Timeout):
+            pass
+        time.sleep(0.25)
+    raise TimeoutError("test server did not become ready in 60 seconds")
+
+
+def stop_process(proc):
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
 
 
 def main():
     tmp = Path(tempfile.mkdtemp(prefix="tb34ui-"))
     srv, env = boot_server(tmp)
-    db_path = tmp / "d.db"
-    # fake LLM
-    fake_env = dict(os.environ, FAKE_STEPS=json.dumps([{"role": "assistant", "content": "ok"}]))
-    fake = subprocess.Popen([sys.executable, "-m", "uvicorn", "scripts.fake_llm:app",
-                            "--port", str(FAKE_PORT), "--log-level", "warning"],
-                           cwd=str(ROOT), env=fake_env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL)
-    wait_up(FAKE_PORT)
+    fake = None
     try:
+        wait_ready(srv)
+        db_path = tmp / "d.db"
+        # fake LLM
+        fake_env = dict(os.environ, FAKE_STEPS=json.dumps([{"role": "assistant", "content": "ok"}]))
+        fake = subprocess.Popen([sys.executable, "-m", "uvicorn", "scripts.fake_llm:app",
+                                "--port", str(FAKE_PORT), "--log-level", "warning"],
+                               cwd=str(ROOT), env=fake_env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        wait_up(FAKE_PORT)
         s = requests.Session()
         r = s.post(f"{BASE}/api/register", json={"email": EMAIL, "password": PASSWORD}, timeout=10)
         check("register", r.status_code == 201, r.text[:80])
@@ -502,12 +521,9 @@ def main():
 
         # sibling suites not run here
     finally:
-        srv.terminate()
-        try:
-            srv.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            srv.kill()
-        fake.terminate()
+        stop_process(srv)
+        if fake is not None:
+            stop_process(fake)
         shutil.rmtree(tmp, ignore_errors=True)
 
     bad = sum(1 for _, ok, _ in RESULTS if not ok)

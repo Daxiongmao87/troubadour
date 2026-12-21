@@ -14,11 +14,21 @@ on:
       - scripts/release_ci_gate.py
       - scripts/release_gate_api.py
       - scripts/release_gate_jobs.py
+      - scripts/release_suites.py
+      - tests/test_release_suites.py
+      - scripts/release_journeys.py
+      - tests/test_release_journeys.py
       - scripts/release_gate_list.py
       - scripts/release_gate_report.py
       - tests/_releasegate_kit.py
       - scripts/release_artifacts.py
+      - scripts/release_apk.py
+      - scripts/build_project_apk.sh
+      - scripts/android_version.py
+      - scripts/android_stamp.py
+      - android/**
       - scripts/release_smoke.py
+      - scripts/release_state.py
       - scripts/Dockerfile.sandbox
       - scripts/speech/**
       - scripts/troubadour
@@ -40,7 +50,9 @@ permissions: {}
 env:
   # The workflows that must have succeeded on the tagged commit before anything
   # is published (#76). CI is lint, docs, the suites and the no-new-failures
-  # gate; Security is the secret scan, pip-audit and Bandit. CodeQL and J13 gate merges only.
+  # gate; Security is the secret scan, pip-audit and Bandit. CodeQL gates merges only.
+  # The `android` job below walks J13 itself, because that check passes without
+  # walking anything when a commit changed no Android path (#504).
   # A release that skipped CI and Security would be
   # handed to every instance by the updater (#43). A tag release refuses a name
   # no workflow in this repository defines, so a rename cannot silently stop
@@ -79,6 +91,15 @@ jobs:
           # The escape hatch a tag release would honour, checked here where a
           # pull request can still fix it.
           python3 scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json
+          # The other list that can turn an untested journey into a published release:
+          # an accepted journey gap needs one edge named, an issue behind it and a last
+          # day that has not passed, judged by the same clock as the list above
+          # (release_gate_list.expiry_problem). Nothing is accepted here yet, so this is
+          # the empty path and it still has to be the path the tag would take: a waiver
+          # file is opt-in, and pointing this flag at it is the change that accepts one -
+          # a gap excused by a file nobody reviewed is not a decision, it is the coverage
+          # hole arriving with better formatting.
+          python3 scripts/release_ci_gate.py --lint-journey-waivers ""
           commit="$(git rev-parse HEAD)"
           {
             echo "VERSION=$version"
@@ -140,6 +161,7 @@ jobs:
           test "$version" = "$manifest" || { echo "tag $GITHUB_REF_NAME but pyproject.toml says $manifest"; exit 1; }
           awk -v v="$version" 'index($0, "## [" v "]") == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
+          python3 scripts/release_suites.py >> notes.md
           # A unique runtime delimiter, not a fixed one: the value comes from
           # CHANGELOG.md, and GitHub's guidance is that the delimiter must not
           # occur on a line by itself in the value - a changelog section
@@ -186,11 +208,63 @@ jobs:
           python3 scripts/release_ci_gate.py \
             --repo "$GITHUB_REPOSITORY" --sha "$COMMIT" \
             --workflows "$REQUIRED_WORKFLOWS" --known-failures "$KNOWN_FAILURES"
+      # After the gate, because the gate is what waits for CI to publish this report.
+      - name: Every browser journey passed first time on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.main.outputs.commit }}
+        run: |
+          set -euo pipefail  # or tee's success would hide a refusal
+          python3 scripts/release_journeys.py --ci "$COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The Android journey on the gated commit, never skipped by path. The APK is a
+  # debug build signed with a throwaway key, and neither is published.
+  android:
+    name: Android journey on the tagged commit
+    needs: gate
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android.yml
+    with:
+      commit: ${{ needs.gate.outputs.commit }}
+      force: true
+
+  archive-boot:
+    name: Boot the tagged archive
+    needs: gate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.probe.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Boot and restart with disposable storage
+        id: probe
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+          COMMIT: ${{ needs.gate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/troubadour-$VERSION.tar.gz"
+          git archive --format=tar.gz --prefix="troubadour-$VERSION/" "$COMMIT" > "$archive"
+          digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -I scripts/release_smoke.py "$archive"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
 
   github-release:
     name: GitHub release
-    needs: gate
-    if: github.event_name == 'push' && needs.gate.result == 'success'
+    needs: [gate, archive-boot, android]
+    if: github.event_name == 'push' && needs.gate.result == 'success' && needs.archive-boot.result == 'success' && needs.android.result == 'success'
     runs-on: ubuntu-24.04
     # Only this gated tag job can sign the checksum file and publish assets.
     permissions:
@@ -217,11 +291,55 @@ jobs:
           # re-read: what is published is the changelog section the gate saw.
           test -n "$NOTES" || { echo "the gate verified no changelog section"; exit 1; }
           printf '%s\n' "$NOTES" > notes.md
+      - name: What GitHub already holds for this tag
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Before the build and the registry push. A public release is checked
+          # against its own signed checksums; if it is intact the steps below are
+          # skipped, and if it is not, or the lookup fails, the job stops here.
+          python3 scripts/release_state.py
       - uses: ./.github/actions/release-build
+        if: steps.existing.outputs.state != 'published'
         with:
           version: ${{ env.VERSION }}
           commit: ${{ env.COMMIT }}
+      - name: Require the exact archive tested by the read-only runner
+        if: steps.existing.outputs.state != 'published'
+        env:
+          BOOT_SHA256: ${{ needs.archive-boot.outputs.sha256 }}
+        run: |
+          echo "$BOOT_SHA256  dist/troubadour-$VERSION.tar.gz" | sha256sum -c -
+      - name: Build the unsigned project APK from the gated checkout
+        if: steps.existing.outputs.state != 'published'
+        run: bash scripts/build_project_apk.sh "$VERSION" "$RUNNER_TEMP/unsigned.apk"
+      - name: Sign and verify the project APK
+        if: steps.existing.outputs.state != 'published'
+        env:
+          PROJECT_KEY: ${{ secrets.ANDROID_PROJECT_KEY_BASE64 }}
+          PROJECT_PASSWORD: ${{ secrets.ANDROID_PROJECT_PASSWORD }}
+          CERT_SHA256: ${{ vars.ANDROID_PROJECT_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${PROJECT_KEY:?missing project keystore}" "${PROJECT_PASSWORD:?missing password}" "${CERT_SHA256:?missing signer pin}"
+          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$PROJECT_KEY" | base64 --decode > "$key"
+          unset PROJECT_KEY
+          zipalign -f 4 "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+          apk="troubadour-$VERSION.apk"
+          apksigner sign --ks "$key" --ks-key-alias troubadour --ks-pass env:PROJECT_PASSWORD \
+            --key-pass env:PROJECT_PASSWORD --out "$RUNNER_TEMP/$apk" "$RUNNER_TEMP/aligned.apk"
+          unset PROJECT_PASSWORD
+          rm -f "$key"
+          python3 scripts/release_apk.py "$VERSION" "$RUNNER_TEMP/$apk" "$CERT_SHA256"
+          cp "$RUNNER_TEMP/$apk" "dist/$apk"
+          (cd dist && sha256sum "$apk" >> SHA256SUMS)
       - name: Recheck the tag and publish the tested desktop by digest
+        if: steps.existing.outputs.state != 'published'
         env:
           GH_TOKEN: ${{ github.token }}
           SKIP_DESKTOP_PUBLISH: ${{ vars.TROUBADOUR_SKIP_DESKTOP_PUBLISH }}
@@ -247,16 +365,19 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
       - name: Sign the checksum manifest
         id: manifest
+        if: steps.existing.outputs.state != 'published'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/SHA256SUMS
       - name: Include the signed provenance bundle
+        if: steps.existing.outputs.state != 'published'
         env:
           BUNDLE: ${{ steps.manifest.outputs.bundle-path }}
         run: |
           test -s "$BUNDLE"
           cp "$BUNDLE" dist/release.sigstore.json
       - name: Publish the release
+        if: steps.existing.outputs.state != 'published'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -277,10 +398,15 @@ jobs:
             echo "the tag moved after the gate ran. Check the ref and cut a new tag." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1; }
           # A draft first, so a half-uploaded release is never public. A draft left by
-          # an earlier failed attempt was never published and is replaced.
-          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
-            gh release delete "$GITHUB_REF_NAME" --yes
-          fi
+          # an earlier failed attempt was never published and is replaced. Read the
+          # state again: the build took minutes, and a release that became public
+          # meanwhile, or a lookup that fails, must not reach the commands below.
+          state="$(python3 scripts/release_state.py --quick)"
+          case "$state" in
+            absent) ;;
+            draft) gh release delete "$GITHUB_REF_NAME" --yes ;;
+            *) echo "$GITHUB_REF_NAME became public while this job was building; run the job again to check it"; exit 1 ;;
+          esac
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --target "$COMMIT" \
             --title "Troubadour $GITHUB_REF_NAME" --notes-file notes.md dist/*
           # What GitHub now holds is what was verified.
@@ -300,9 +426,14 @@ jobs:
         if: always()
         env:
           OUTCOME: ${{ job.status }}
+          STATE: ${{ steps.existing.outputs.state }}
         run: |
-          if [ "$OUTCOME" = success ]; then
-            echo "Published $COMMIT at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME"
+          release="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME"
+          recovery="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$COMMIT/docs/release-recovery.md"
+          if [ "$OUTCOME" = success ] && [ "$STATE" = published ]; then
+            echo "Nothing to do: $release is already public, intact and built from $COMMIT."
+          elif [ "$OUTCOME" = success ]; then
+            echo "Published $COMMIT at $release"
           else
-            echo "Publication $OUTCOME for $COMMIT. Inspect the failed step and any draft before retrying."
+            echo "Publication $OUTCOME for $COMMIT. Before running it again, follow the [recovery steps]($recovery)."
           fi >> "$GITHUB_STEP_SUMMARY"

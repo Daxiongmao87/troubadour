@@ -2,6 +2,27 @@
    and formatted Briefing dialog. Classic script loaded before views.js. */
 'use strict';
 
+const PROJECT_STATUS_ICONS = {
+  stakeholder_review: 'eye', review: 'bot', running: 'loader', waiting: 'hand',
+  queued: 'clock', done: 'check', failed: 'alert', cancelled: 'x',
+};
+
+function projectStatusChip(status, grouped = false) {
+  const label = (PROJECT_LABEL[status] || status).toLowerCase();
+  const chip = el('span', 'chip');
+  chip.dataset.status = status;
+  if (grouped) {
+    // The heading already names the status. Keep the row accessible on its own.
+    chip.setAttribute('role', 'img');
+    chip.setAttribute('aria-label', label);
+    chip.title = label;
+    chip.appendChild(icon(PROJECT_STATUS_ICONS[status] || 'info', { size: 16 }));
+  } else {
+    chip.textContent = label;
+  }
+  return chip;
+}
+
 function appendLinkified(parent, text, cls) {
   const node = el('div', cls);
   if (typeof linkifyText === 'function') linkifyText(String(text || ''), node);
@@ -154,9 +175,7 @@ function openProjectReview(p) {
   const titleWrap = el('div', 'proj-modal__titlewrap');
   const titleRow = el('div', 'proj-modal__titlerow');
   titleRow.appendChild(el('h3', 'proj-modal__title', `Review: ${p.title}`));
-  const chip = el('span', 'chip', (PROJECT_LABEL[p.status] || p.status).toLowerCase());
-  chip.dataset.status = p.status;
-  titleRow.appendChild(chip);
+  titleRow.appendChild(projectStatusChip(p.status));
   const tally = verdictSummaryText(proposal.verdicts);
   if (tally) {
     titleRow.appendChild(el('span',

@@ -22,6 +22,7 @@ Three things here that a check may be tempted to reinvent:
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -39,6 +40,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import release_gate_list as list_mod  # noqa: E402
 import release_ci_gate as gate_mod  # noqa: E402
+
+# A last day every known-failures entry here can carry (#505).
+SOON = (datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=7)).isoformat()
 
 RESULTS: list[tuple[str, bool]] = []
 # A directory of this run's own. The gate appends to $GITHUB_STEP_SUMMARY, so a
@@ -100,7 +104,7 @@ def check(name: str, ok: bool, detail: object = "") -> None:
 
 def wf_run(name, sha=SHA, status="completed", conclusion="success", event="push",
            run_id=1, suite=None):
-    return {"id": run_id, "name": name, "head_sha": sha, "status": status,
+    return {"id": run_id, "run_attempt": 1, "name": name, "head_sha": sha, "status": status,
             "conclusion": conclusion, "event": event, "run_number": run_id,
             "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
             "check_suite_id": suite if suite is not None else run_id * 10}
@@ -109,6 +113,98 @@ def wf_run(name, sha=SHA, status="completed", conclusion="success", event="push"
 def job(name, suite, status="completed", conclusion="success", sha=SHA):
     return {"name": name, "head_sha": sha, "status": status, "conclusion": conclusion,
             "check_suite": {"id": suite}}
+
+
+# The suite a kind's evidence names when a check asks what its job failed on. The
+# inventory is read once and cached: `suite_names` opens every file under tests/, and a
+# stand-in API built per check would otherwise read all 274 of them each time.
+DEFAULT_FAILURE = {"fast": "test_issue_drafting.py", "browser": "test_owner_setup_ui.py"}
+CI_RUN = 11                      # the CI run `green_api` judges
+_INVENTORY: dict[str, list[str]] = {}
+WORLD_IDS = iter(range(1, 100000))
+
+
+def use_world(api) -> None:
+    """Point the `gh` stand-in at one world's artifact store.
+
+    The store is the world's, not the process's: a suite file builds a new GitHub for
+    nearly every check, and a failing report published into a shared directory would go
+    on to answer a later check's green job for the same run number. Called wherever a
+    world is built and wherever one is run, so the store the gate reads is always the
+    store the fake API seeded.
+
+    A check may hand `verdict` a bare fetch that wraps a world rather than the world
+    itself; that wrapper has no store to bind, and the world underneath it bound its own
+    when it was built, so the binding is left as it stands.
+    """
+    store = getattr(api, "store", None)
+    if store is not None:
+        os.environ["RELEASE_ARTIFACT_STORE"] = str(store)
+
+
+def evidence_name(kind, attempt=1, sha=SHA):
+    """The artifact name a job publishes, which is also its filename in the store."""
+    return f"evidence-{kind}-{sha}-{attempt}"
+
+
+def write_evidence(kind, failed=(), retried=(), skipped=(), attempt=1, sha=SHA, run=CI_RUN,
+                   store=None):
+    """Publish one attempt's evidence for one kind, under the world and run that published it.
+
+    Two directories deep on purpose. The outer is the world, because a suite file runs
+    many checks and each builds its own GitHub: a store shared between them would let one
+    check's failing report answer another check's green job, and the green rule would
+    refuse a world that never had a failure. The inner is the run, because that is how
+    GitHub scopes an artifact name - two runs of one commit both publish
+    `evidence-fast-<sha>-1` and `gh run download` picks the one from the run it is
+    pointed at, which is the substitution #61 is about.
+
+    Green is the default because the artifact stands in for what a job published, and a
+    job that concluded success published passes. `retried` is the #61 case a green job
+    hides - a first attempt that failed and a retry that passed, which
+    `run_all.suite_evidence` records as `flaky` over two attempts.
+    """
+    from ci_gate import suite_names
+    if kind not in _INVENTORY:
+        _INVENTORY[kind] = suite_names(kind)
+    suites = {}
+    for name in _INVENTORY[kind]:
+        failed_here, retried_here = name in failed, name in retried
+        item = {"rc": int(failed_here), "pass": int(not failed_here), "fail": int(failed_here),
+                "skip": int(name in skipped), "status": "fail" if failed_here else "pass"}
+        # A recovered failure is a real failing attempt followed by a real passing one,
+        # because that is what `run_all.attempt_result` writes: its status is `fail`
+        # whenever `rc != 0 or failed`, so an attempt that claims failure while recording
+        # no failing check and no bad exit is a shape the runner cannot produce.
+        recovered = {"rc": 1, "pass": 0, "fail": 1, "skip": 0, "status": "fail"}
+        suites[name] = {
+            "status": "flaky" if retried_here else item["status"],
+            "attempts": ([recovered,
+                          {"rc": 0, "pass": 1, "fail": 0, "skip": 0, "status": "pass"}]
+                         if retried_here else [item])}
+    folder = (store or TMP) / str(run)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / evidence_name(kind, attempt, sha)).write_text(
+        json.dumps({"sha": sha, "kind": kind, "suites": suites}))
+
+
+def _artifact_stub():
+    gh = TMP / "gh"
+    # The world comes from the environment, the run id selects its directory and the name
+    # selects the file, which is all `gh run download` is addressed by. Neither the
+    # repository nor the run number is asserted: a fixture that pinned them would refuse
+    # a gate call over an unrelated detail, and the check would read as a gate refusal
+    # when it was the stub.
+    gh.write_text("""#!/bin/sh
+set -eu
+test "$1 $2 $4 $6 $8" = "run download --repo --name --dir"
+cp "$RELEASE_ARTIFACT_STORE/$3/$7" "$9/evidence.json"
+""")
+    gh.chmod(0o700)
+    os.environ["PATH"] = str(TMP) + os.pathsep + os.environ["PATH"]
+
+
+_artifact_stub()
 
 
 class FakeAPI:
@@ -127,6 +223,42 @@ class FakeAPI:
         self.fail_limit = fail_limit
         self.fail_count = 0
         self.calls: list[tuple[str, dict]] = []
+        # Every run publishes the green evidence its successful jobs would have left,
+        # seeded the first time its job history is read - a run appended after the world
+        # was built is a run that ran too. `withdrawn` is how a check says a run published
+        # nothing, and seeding honours it instead of resurrecting the artifact.
+        self.seeded: set[int] = set()
+        self.withdrawn: set[tuple[int, str, int]] = set()
+        # This world's artifact store. Every check builds a new GitHub and reuses the same
+        # run numbers, so a store shared across worlds would let one check's failing
+        # report answer a later check's green job - the exact substitution #61 forbids.
+        self.store = TMP / f"world-{next(WORLD_IDS)}"
+        self.store.mkdir(parents=True, exist_ok=True)
+        use_world(self)
+
+    def _seed(self, run):
+        """Give a run the green artifacts its successful jobs would have published.
+
+        Only where nothing is published yet: a check that made a job fail writes that
+        job's failing artifact first, and the run's history is read afterwards - seeding
+        over it would hand the waiver path a green report and refuse for want of a failure.
+        """
+        run_id, attempt = run.get("id"), run.get("run_attempt", 1)
+        if type(run_id) is not int or run_id in self.seeded:
+            return
+        self.seeded.add(run_id)
+        for kind in DEFAULT_FAILURE:
+            if (run_id, kind, attempt) in self.withdrawn:
+                continue
+            if (self.store / str(run_id) / evidence_name(kind, attempt)).exists():
+                continue
+            write_evidence(kind, attempt=attempt, run=run_id, store=self.store)
+
+    def withdraw(self, kind, run_id=CI_RUN, attempt=1):
+        """Take back one run's published artifact: the job ran and published nothing."""
+        self.withdrawn.add((run_id, kind, attempt))
+        self.seeded.add(run_id)
+        (self.store / str(run_id) / evidence_name(kind, attempt)).unlink(missing_ok=True)
 
     def __call__(self, path, params):
         self.calls.append((path, dict(params)))
@@ -136,6 +268,42 @@ class FakeAPI:
             raise gate_mod.ApiError(f"HTTP {self.fail_status} from {path}: try again",
                                     self.fail_status, self.fail_retry_after)
         page, per = int(params.get("page", 1)), int(params.get("per_page", 30))
+        if path.endswith("/jobs") and "/actions/runs/" in path:
+            from release_suites import KINDS, STEPS
+            run_id, asked = path.split("/actions/runs/")[1].split("/attempts/")
+            attempt = int(asked.split("/")[0])
+            run = next((r for r in self.runs if r.get("id") == int(run_id)), None)
+            if run is not None:
+                self._seed(run)
+            # The jobs of the run named in the path, on the attempt named in the path.
+            # Answering every run with one fixed run's jobs, at one fixed attempt, made a
+            # read of attempt 2 die here with "unexpected path" rather than reach the
+            # gate - so the check that claimed to pin attempt binding proved nothing.
+            suite = run.get("check_suite_id") if run is not None else None
+            head = run.get("head_sha") if run is not None else None
+
+            def steps(c):
+                if c["name"] == "CI no new failures":
+                    return [{"name": "Validate reports and check Bandit", "conclusion": "success"},
+                            {"name": "No failure that main does not have", "conclusion": c["conclusion"]}]
+                return [{"name": STEPS.get(KINDS.get(c["name"]), "Every job passed"),
+                         "conclusion": c["conclusion"]}]
+            # GitHub's jobs endpoint answers with the run's own jobs: one row per job
+            # name, each at the run's commit. `self.checks` is the world's check-run list,
+            # which also carries superseded rows of a re-run and rows another app
+            # reported against a different commit - handing those to a caller that asks
+            # which job published this run's evidence gives it two rows for one job, and
+            # it refuses, correctly, because it cannot tell which one did.
+            rows = [c for c in self.checks
+                    if c["check_suite"]["id"] == suite and c.get("head_sha") == head]
+            newest: dict[str, dict] = {}
+            for c in rows:
+                held = newest.get(c["name"])
+                if held is None or (c.get("id") or 0) > (held.get("id") or 0):
+                    newest[c["name"]] = c
+            return {"jobs": [dict(c, run_attempt=c.get("run_attempt", attempt),
+                                  steps=c.get("steps", steps(c)))
+                             for c in newest.values()]}
         if path.endswith("/actions/runs"):
             want = params.get("head_sha")
             body = self.runs if self.ignore_head_sha else [r for r in self.runs if r["head_sha"] == want]
@@ -238,7 +406,8 @@ SECURITY_JOBS = gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.y
 # `check_expectations_pinned()` - which the suites call from their fast path -
 # fails in `tests (no browser)` when either list drifts, in either direction.
 EXPECTED_CI_PUSH_JOBS = ["lint", "docs", "tests (no browser)", "tests (browser)",
-                         "tests (desktop X11)", "CI ok", "CI no new failures"]
+                         "tests (desktop X11)", "CI ok", "Quarantine flaky suites",
+                         "CI no new failures"]
 EXPECTED_SECURITY_PUSH_JOBS = ["secrets", "dependencies", "static analysis"]
 
 
@@ -246,7 +415,7 @@ def check_expectations_pinned() -> None:
     """Both required workflows' push-job expectations, against the literals above.
     Call once per suite; the results land in this kit's RESULTS, which every
     suite reports in its own TOTAL."""
-    check("the jobs ci.yml runs on a push are the seven every tag is held to, pinned "
+    check("the jobs ci.yml runs on a push are the eight every tag is held to, pinned "
           "as a literal beside the parser that derives them",
           CI_JOBS == EXPECTED_CI_PUSH_JOBS, CI_JOBS)
     check("and security.yml's three likewise, so neither fixture expectation can "
@@ -264,10 +433,21 @@ def suite_jobs(suite, workflow="CI"):
 
 
 def fail_job(api, suite, name):
-    """Make one job of one run fail, the way a red job reports itself."""
+    """Make one job of one run fail, the way a red job reports itself.
+
+    A suite job's failure also publishes the artifact that job would have left under its
+    own run: the waiver path reads it to ask which suites failed, and an artifact left
+    green would make every waiver refuse for having nothing to waive.
+    """
+    from release_suites import KINDS
     for entry in api.checks:
         if entry["check_suite"]["id"] == suite and entry["name"] == name:
             entry.update(conclusion="failure")
+            if name in KINDS:
+                kind = KINDS[name]
+                run = next((r for r in api.runs if r.get("check_suite_id") == suite), {})
+                write_evidence(kind, failed=[DEFAULT_FAILURE[kind]], attempt=run.get("run_attempt", 1),
+                               run=run.get("id", CI_RUN), store=api.store)
             return
     raise AssertionError(f"no job {name!r} in suite {suite}")
 
@@ -288,6 +468,7 @@ def verdict(api, extra=()) -> tuple[int, str, str]:
     summary = TMP / f"summary-{next(SUMMARY_IDS)}"
     argv = ["--repo", REPO, "--sha", SHA, "--known-failures", "", "--wait-minutes", "0", *extra]
     with redirect_stdout(out), private_summary(summary):
+        use_world(api)
         code = gate_mod.main(argv, fetch=api)
     return code, out.getvalue(), summary.read_text() if summary.exists() else ""
 
@@ -425,6 +606,7 @@ def cli(api, extra=(), env=None, bare=False, cwd=None, api_env=False,
     """
     server, api_base = serve(api)
     summary = TMP / f"summary-{next(SUMMARY_IDS)}"
+    use_world(api)
     base = [] if api_env else ["--api-base", api_base]
     kf = [] if not known_failures else ["--known-failures", ""]
     cmd = ([sys.executable, str(ROOT / "scripts" / "release_ci_gate.py"),

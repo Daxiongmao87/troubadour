@@ -15,7 +15,6 @@ Or as part of the full journey matrix:
 """
 from __future__ import annotations
 
-import base64
 import json
 import os
 import sys
@@ -28,10 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tests.journey_kit import Env, edge, run  # noqa: E402
-
-PNG_1X1 = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
-)
+from tests._png import PNG_1X1  # noqa: E402
 
 
 def g(name):
@@ -642,7 +638,10 @@ def j05_e13(ctx):
 @edge("J05-E14", vps=("d", "m"))
 def j05_e14(ctx):
     # The theme belongs to the shell. Sandboxed frames cannot use storage.
-    pg = ctx.page(init="if (self === top) localStorage.setItem('tb-theme','dark')" if ctx.vp == "d" else "")
+    # No request interception here. Playwright's worker blocker reads
+    # navigator.serviceWorker in opaque frames (microsoft/playwright#43113).
+    pg = ctx.page(service_workers="allow", init=(
+        "if (self === top) localStorage.setItem('tb-theme','dark')" if ctx.vp == "d" else ""))
     go(ctx, pg, "settings")
     count = pg.get_by_role("checkbox", name="Show new Feed item count")
     track = count.locator("..").locator(".toggle")

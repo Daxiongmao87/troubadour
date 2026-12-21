@@ -58,8 +58,8 @@ again at every redirect: https only, or plain http to a loopback host
 
 The one escape hatch is the committed known-failures list (default
 `.github/release-known-failures.json`): it names a failing check exactly - the
-workflow it belongs to, the job inside it, a reason and a linked issue - and only
-lifts a job that reported `failure`. Nothing that is unfinished or unreported can be
+CI job, exact suite filenames, a reason, a linked issue and a last day at
+most 14 days ahead - and only lifts a job that reported `failure`. Nothing that is unfinished or unreported can be
 accepted, no key may be a wildcard and no key may be left out: an entry covers one
 job in one workflow, never a job name across all of them. `issue` must be `#123` or a
 github.com issue or pull request link, because it is the evidence that a human made
@@ -112,6 +112,12 @@ from release_gate_api import (  # noqa: F401
     api_root_problem, clean, excerpt, http_fetch, in_suite, md_escape,
     md_escape_keep_urls, paged, suite_id_of, throttle_wait,
 )
+import release_suites
+# The suite half and the journey half of "what did this commit actually run" read
+# the same way in: a file collected on the commit, refused before any waiver is
+# consulted. Kept as a module import (not a subprocess) so a malformed report
+# raises here and lands in the same refusal channel as a malformed suite report.
+import release_journeys
 from release_gate_list import (  # noqa: F401
     ENTRY_KEYS, ISSUE_RE, allowance_for, load_allowances, validate_allowances, waiver_verdicts)
 # The job-coverage reading half lives in its own module (the workflow file's own
@@ -229,7 +235,7 @@ def parse_workflows(spec: str) -> list[str]:
 
 
 def _classify_failing(bad: list[dict], workflow: str,
-                      allowances: list[dict], used: set, gate: "Gate"
+                      allowances: list[dict], used: set, gate: "Gate", fetch, repo, sha, run
                       ) -> list[tuple[str, list[dict]]]:
     """Split a run's jobs that did not pass into waived and still blocking.
 
@@ -241,14 +247,26 @@ def _classify_failing(bad: list[dict], workflow: str,
     """
     names = sorted({clean(c.get("name") or "(unnamed job)") for c in bad})
     left: list[tuple[str, list[dict]]] = []
-    for check_name in names:
+    # Neither aggregate can excuse the other. Verify the actual suites first.
+    waived_suite = False
+    for check_name in sorted(names, key=lambda n: n in release_suites.ROLLUPS):
         failing = [c for c in bad if clean(c.get("name") or "(unnamed job)") == check_name]
         reported_failure = all(c.get("status") == "completed"
                                and c.get("conclusion") == "failure" for c in failing)
         entry = allowance_for(allowances, workflow, check_name) if reported_failure else None
-        if entry is None:
+        rollup = check_name in release_suites.ROLLUPS and waived_suite and not left
+        if (workflow != "CI" or not reported_failure or len(failing) != 1
+                or not (rollup or (entry and entry.get("suites") and check_name in release_suites.KINDS))):
             left.append((check_name, failing))
-        else:
+            continue
+        try:
+            release_suites.verify(fetch, repo, sha, run, check_name, entry)
+        except (ValueError, OSError, ApiError) as exc:
+            gate.blocked.append(f"{check_name}: cannot verify suite waiver: {clean(str(exc))}")
+            left.append((check_name, failing))
+            continue
+        if entry is not None:
+            waived_suite = True
             used.add((workflow, check_name))
             gate.accepted.append(describe(entry, workflow, check_name))
     return left
@@ -262,9 +280,53 @@ def describe(entry: dict, workflow: str, check_name: str) -> str:
     summary each read their input, and a multi-line reason would split the audit
     line this module promises a human will read at release time.
     """
-    return (f'{workflow}: job "{clean(check_name)}" accepted as a known failure - '
-            f'{clean(entry["reason"])} ({clean(entry["issue"])}, listed in the '
-            f'known-failures file)')
+    return (f'{workflow}: job "{clean(check_name)}" accepted as a known failure - {", ".join(entry["suites"])} - '
+            f'{clean(entry["reason"])} ({clean(entry["issue"])}, until '
+            f'{clean(entry.get("expires"))}, listed in the known-failures file)')
+
+
+def green_suite_blockers(fetch, repo: str, sha: str, workflow: str, run: dict, jobs: list[dict],
+                         allowances: list[dict], used: set, gate: "Gate") -> list[str]:
+    """Ask each green suite job what ran inside itself, and refuse what it hid (#61).
+
+    A job that concluded success is the one case the roll-up cannot audit: GitHub says
+    nothing about a check skipped inside it or a suite that passed only on the retry
+    `RETRIES: "1"` allows, so the artifact that job's own attempt published is the only
+    record, and reading it is bound to that attempt for the same reason the failed path
+    binds there. A suite the known-failures file already carries stays excused, exactly
+    as on the failing path, and costs the same audit line.
+
+    A suite job that did not report, or reported anything but success, is left alone:
+    `job_gaps` names a job that never ran and `_classify_failing` reads the evidence of a
+    failed one, so asking here would refuse the same job twice with different words.
+    """
+    if workflow != "CI":
+        return []
+    run_id = clean(run.get("id"))
+    blockers = []
+    for check_name in sorted(release_suites.KINDS):
+        mine = [c for c in jobs if clean(c.get("name") or "(unnamed job)") == check_name]
+        if (len(mine) != 1 or mine[0].get("status") != "completed"
+                or mine[0].get("conclusion") != "success"):
+            continue
+        entry = allowance_for(allowances, workflow, check_name)
+        waived = set(entry["suites"]) if entry and entry.get("suites") else set()
+        try:
+            problems = release_suites.green_problems(fetch, repo, sha, run, check_name)
+        except (ValueError, OSError, ApiError) as exc:
+            blockers.append(f'{clean(check_name)}: concluded success (run {run_id}) but its own '
+                            f'suite evidence cannot be read: {clean(str(exc))}')
+            continue
+        held = {name: why for name, why in problems.items() if name not in waived}
+        if held:
+            blockers.append(f'{clean(check_name)}: concluded success (run {run_id}) although its '
+                            f'own evidence says ' + ", ".join(f"{n} {held[n]}" for n in sorted(held))
+                            + " - a skip or a retry-recovered suite inside a green job is a known "
+                              "failure like any other, and needs its own current committed entry")
+        if problems and not held and entry is not None:
+            used.add((workflow, check_name))
+            gate.accepted.append(describe(entry, workflow, check_name))
+    return blockers
 
 
 def evaluate(fetch, repo: str, sha: str, workflows: list[str],
@@ -486,10 +548,18 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             # the run concluding `success` with its own check run saying it did
             # not pass, and one line in a workflow would otherwise turn a red
             # Bandit run into a green release with nothing recorded anywhere.
+            #
+            # And what a green suite job ran inside itself is asked of its own
+            # artifact: `RETRIES: "1"` and a skipped check both leave the job
+            # concluding success while the run it produced says a suite failed
+            # once or never ran, and the roll-up cannot see either (#61).
+            green = green_suite_blockers(fetch, repo, sha, name, run, jobs, allowances, used, gate)
+            gate.blocked += green
             if not bad:
-                gate.lines.append(f"{clean(name)}: success (run {run_id}, {url})")
+                if not green:
+                    gate.lines.append(f"{clean(name)}: success (run {run_id}, {url})")
                 continue
-            left = _classify_failing(bad, name, allowances, used, gate)
+            left = _classify_failing(bad, name, allowances, used, gate, fetch, repo, sha, run)
             for check_name, failing in left:
                 states = sorted({job_state(c) for c in failing})
                 gate.blocked.append(f'{clean(name)}: job "{check_name}" {", ".join(states)} '
@@ -514,7 +584,7 @@ def evaluate(fetch, repo: str, sha: str, workflows: list[str],
             gate.blocked.append(f"{clean(name)}: run {run_id} concluded "
                                 f"{clean(run.get('conclusion'))} ({url}) {said}")
             continue
-        left = _classify_failing(bad, name, allowances, used, gate)
+        left = _classify_failing(bad, name, allowances, used, gate, fetch, repo, sha, run)
         for check_name, failing in left:
             states = sorted({job_state(c) for c in failing})
             gate.blocked.append(f'{clean(name)}: job "{check_name}" {", ".join(states)} '
@@ -630,6 +700,26 @@ def run_gate(fetch, repo: str, sha: str, workflows: list[str], allowances: list[
         sleep(pause)
 
 
+def journey_blockers(report_path: str, sha: str, granted: set[str]) -> list[str]:
+    """Every journey gap this commit cannot publish through, as gate blockers.
+
+    Green jobs say the suites passed; they do not say the documented journeys were
+    walked, and nothing else in the gate reads the journey log, so an edge no
+    browser ever opened would otherwise reach the updater inside a release whose
+    every check was true. A report that cannot be read blocks rather than passes -
+    absence of parseable evidence is not evidence of coverage - and the reason is
+    printed, because the fix is usually to re-run the suites on this commit
+    (release_journeys.collect refuses to invent a commit for rows that never had
+    one). The waivers have already been judged by the time this runs: an unreadable
+    waiver file is bad input and never reaches here.
+    """
+    try:
+        return release_journeys.blockers(sha, pathlib.Path(report_path), granted)
+    except (ValueError, OSError) as exc:
+        return [f"journey coverage: cannot be verified - {clean(str(exc))}; a report the "
+                f"gate cannot read is not evidence that the journeys ran"]
+
+
 def main(argv: list[str] | None = None, fetch=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""),
@@ -661,6 +751,18 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
                     help="API root; defaults to $GITHUB_API_URL")
     ap.add_argument("--lint-known-failures", metavar="PATH", nargs="?", const="", default=None,
                     help="check the known-failures file and exit without reading the API")
+    ap.add_argument("--journeys", metavar="REPORT", default=None,
+        help="a journey coverage report collected on --sha by scripts/release_journeys.py "
+             "--collect. Every documented edge it cannot show as a first-attempt pass "
+             "blocks the release, so journeys nobody exercised cannot ride into a publish "
+             "on top of green jobs that never opened them")
+    ap.add_argument("--journey-waivers", metavar="PATH", default=None,
+        help="accepted journey gaps for --journeys; each entry names one edge, the issue "
+             "that carries that decision, and a last day that has not passed")
+    ap.add_argument("--lint-journey-waivers", metavar="PATH", nargs="?", const="", default=None,
+        help="check the journey waiver file and exit without reading the API, so a waiver "
+             "that is expired, open-ended or tied to no issue is refused on the pull "
+             "request that adds it rather than at the tag that would have needed it")
     ap.add_argument("--lint-required", action="store_true",
                     help="resolve each --workflows name through this module's own workflow "
                          "lookup, print the resolved names one per line, and exit; the dry "
@@ -745,6 +847,25 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
                 "scope them to")
         return 0
 
+    if args.lint_journey_waivers is not None:
+        # The same bargain as --lint-known-failures, for the other list that can
+        # turn a missing test into a published release: an accepted journey gap is
+        # only ever as good as the entry that accepts it, and the day to find a
+        # typo is the pull request that adds it, not the tag that reads it. Read
+        # with no repository here, so an issue link is checked for shape and the
+        # gate path scopes it (release_journeys.waived takes the repo).
+        path = args.lint_journey_waivers or args.journey_waivers
+        try:
+            granted = release_journeys.waived(
+                pathlib.Path(path) if path else None, release_journeys.edge_inventory())
+        except (ValueError, OSError) as exc:
+            return bad_input(f"{path} is not a usable journey waiver file: {clean(str(exc))}")
+        print(f"{path}: {len(granted)} accepted journey gap(s)"
+              + ("" if granted else "; nothing is accepted, which is the default")
+              + "; each entry names one edge, and issue links are shape-checked only here - "
+                "this mode has no repository to scope them to")
+        return 0
+
     workflows = parse_workflows(args.workflows)
     if not workflows:
         return bad_input("--workflows names nothing; refusing without a gate")
@@ -813,6 +934,21 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         for one in problems:
             print(f"  - {one}")
         return bad_input("the known-failures file cannot be used; refusing to guess")
+    # An accepted journey gap is judged here, beside the accepted CI failures, and
+    # for the same reason: a waiver file the gate cannot read - or one holding an
+    # expiry that has passed - is a defect in the release's own inputs, so it is
+    # refused (exit 2) before the API is read rather than arriving as a journey gap
+    # the commit could then argue its way past. An unreadable *report* stays a
+    # blocker, because that one really is a claim about the commit.
+    journey_granted: frozenset[str] | set[str] = set()
+    if args.journeys and args.journey_waivers:
+        try:
+            journey_granted = release_journeys.waived(
+                pathlib.Path(args.journey_waivers), release_journeys.edge_inventory(),
+                args.repo)
+        except (ValueError, OSError) as exc:
+            return bad_input(f"--journey-waivers {args.journey_waivers} cannot be used: "
+                             f"{clean(str(exc))}")
     if fetch is None:
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
         fetch = http_fetch(args.api_base.rstrip("/"), token)
@@ -827,10 +963,16 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
     # with an empty job summary: it refuses like every unreadable input - exit 2,
     # an annotation, a summary row, nothing published (review round 12).
     try:
-        return report(run_gate(fetch, args.repo, args.sha, workflows, allowances,
-                               wait_minutes, interval_s, missing_minutes=missing_minutes,
-                               workflow_dir=WORKFLOWS_DIR),
-                      args.repo, args.sha, workflows)
+        gate = run_gate(fetch, args.repo, args.sha, workflows, allowances,
+                        wait_minutes, interval_s, missing_minutes=missing_minutes,
+                        workflow_dir=WORKFLOWS_DIR)
+        if args.journeys:
+            # Printed on the journey path only, beside the known-failures row above:
+            # a report that was never opened must not read as one that found nothing,
+            # and a report that was opened must say which file was believed.
+            print(f"journey coverage: {args.journeys} read for {args.sha}")
+            gate.blocked += journey_blockers(args.journeys, args.sha, journey_granted)
+        return report(gate, args.repo, args.sha, workflows)
     except Exception as exc:  # not SystemExit/KeyboardInterrupt: those propagate
         # The label supplies the subject ("the gate failed"), so the problem
         # starts at the verb: composing a full sentence here used to render the

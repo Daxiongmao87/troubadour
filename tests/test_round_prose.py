@@ -1,4 +1,5 @@
 """Exercise a real turn and replay the persisted provider rounds (#188)."""
+import itertools
 import json
 import sys
 import tempfile
@@ -38,7 +39,14 @@ def run(replies, stop_after_result=False):
         if stop_after_result and kind == "tool_result":
             stop.set()
 
-    with patch.object(client, "chat", chat), patch.object(tools, "execute", return_value=(False, "missing")):
+    # Distinct tool results keep this replay fixture from tripping the #248
+    # repeated-call progress steer; this test is about round prose/replay.
+    seq = itertools.count()
+
+    def tool_exec(*a, **k):
+        return False, f"missing-{next(seq)}"
+
+    with patch.object(client, "chat", chat), patch.object(tools, "execute", side_effect=tool_exec):
         try:
             loop.run_turn(uid, cid, "inspect", store=store, sandbox=Mock(get_takeover=lambda _: False),
                           cfg=dict(store.settings_get(uid), _stop=stop),

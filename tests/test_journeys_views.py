@@ -1,18 +1,13 @@
-"""Journeys J05-J12: Feed, ideas and goals, projects, sandbox, settings,
-shell navigation, hostile environments, data extremes.
-
-Same contract as test_journeys_core.py: one ``@edge`` per transition in
-docs/journeys/*.json, the expectation written there first, measured in
-real Chromium at 1280x800 (d) and 375x812 (m), a screenshot under
-shots/journeys/, NOTRUN with a reason for what is pinned elsewhere.
-
-Script-style: PASS/FAIL per edge, TOTAL n FAIL m, non-zero on any FAIL.
-"""
+"""J05-J12 at 1280x800 or 375x812. Screenshots in shots/journeys/. NOTRUN marks checks outside this suite."""
 from __future__ import annotations
 
 import json
 import time
+from playwright.sync_api import expect
 
+import _journey_crons as crons
+import _journey_settings as settings
+from _journey_tab_targets import check_tab_targets
 from journey_kit import Env, edge, not_run, run
 
 TAB_VIEWS = ["chat", "feed", "ideas", "goals", "library", "approvals", "projects"]
@@ -74,6 +69,8 @@ def seed_extremes(store, uid, anchor):
 
 
 def env_factory(group):
+    if group == "cron":
+        return Env(seed=lambda s, u, c: s.claim_greeting(u), steps=[{"role": "assistant", "content": "Done."}] * 4)
     if group == "empty":
         return Env(seed=None)
     if group == "extremes":
@@ -112,9 +109,15 @@ def drawer(ctx, pg):
 @g("empty")
 def j05_e01(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
-    ok = pg.locator(".empty").count() == 1 and pg.locator(".feed-prompt textarea").count() == 1
+    # The tab can still show its loading skeleton after go() returns.
+    pg.wait_for_selector(".feed-list", timeout=10000)
+    empty = pg.locator(".feed-list .empty")
+    prompt = pg.locator(".feed-prompt textarea")
+    copy = (empty.count() == 1 and empty.get_by_text("Nothing new yet", exact=True).is_visible()
+            and empty.get_by_text("Posts appear here as your agent finds news", exact=False).is_visible())
+    editor = prompt.count() == 1 and prompt.is_visible() and prompt.is_editable()
     ctx.shot(pg)
-    return ok, "empty copy + prompt editor"
+    return copy and editor, f"empty copy={copy}, prompt editor={editor}"
 
 
 @edge("J05-E02")
@@ -140,11 +143,12 @@ def j05_e03(ctx):
 @edge("J05-E04", vps=("d",))
 def j05_e04(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
-    h = pg.locator(".feed-react").first
-    h.click(); pg.wait_for_timeout(500)
-    now = h.text_content()
+    heart = pg.locator(".feed-react").first
+    heart.click()
+    expect(heart).to_have_text("♥")
     pg.reload(); go(ctx, pg, "feed")
-    return now == "♥" and pg.locator(".feed-react").first.text_content() == "♥", f"{now!r}"
+    expect(heart).to_have_text("♥")
+    return True, "heart filled and persisted after reload"
 
 
 @edge("J05-E05", vps=("d",))
@@ -257,11 +261,47 @@ def j05_e12(ctx):
 @edge("J06-E01")
 def j06_e01(ctx):
     pg = ctx.page(); go(ctx, pg, "ideas")
-    n0 = pg.locator(".idea-grid .card").count()
-    pg.fill(".create-row input >> nth=0", "fresh idea")
-    pg.press(".create-row input >> nth=0", "Enter"); pg.wait_for_timeout(1200)
-    n1 = pg.locator(".idea-grid .card").count()
-    return n1 == n0 + 1 and pg.input_value(".create-row input >> nth=0") == "", f"{n0} -> {n1}"
+    title = pg.get_by_placeholder("New idea…")
+    details = pg.get_by_placeholder("details (optional)")
+    title.wait_for()
+    cards = pg.locator(".idea-grid .card")
+    n0 = cards.count()
+    # Release a real list response after a newer render has mounted.
+    pg.evaluate("""() => {
+      const get = api, render = drawIdeas;
+      api = async (...args) => {
+        if (args[0] !== '/api/ideas') return get(...args);
+        api = get;
+        const data = await get(...args);
+        await new Promise(resolve => window.releaseList = resolve);
+        return data;
+      };
+      drawIdeas = root => { drawIdeas = render; return window.oldList = render(root); };
+      draw();
+    }""")
+    pg.wait_for_function("() => !!window.releaseList")
+    pg.evaluate("draw()")
+    title.first.wait_for()
+    pg.evaluate("() => { window.releaseList(); return window.oldList; }")
+    if title.count() != 1 or cards.count() != n0:
+        return False, "stale response duplicated the Ideas view"
+
+    title.fill("fresh idea")
+    details.fill("keep these details")
+    pg.route("**/api/ideas", lambda r: r.fulfill(status=503, json={"detail": "unavailable"})
+             if r.request.method == "POST" else r.continue_())
+    pg.click(".create-row .btn--primary")
+    pg.wait_for_selector(".toast--error[role=alert]")
+    pg.unroute("**/api/ideas")
+    if title.input_value() != "fresh idea" or details.input_value() != "keep these details":
+        return False, "failed Add discarded the draft"
+
+    title.press("Enter")
+    pg.wait_for_function("n => document.querySelectorAll('.idea-grid .card').length > n", arg=n0)
+    focused = title.evaluate("e => document.activeElement === e")
+    saved = cards.filter(has_text="fresh idea").filter(has_text="keep these details").count()
+    ok = cards.count() == n0 + 1 and focused and not title.input_value() and not details.input_value()
+    return ok and saved >= 1, f"{n0} -> {cards.count()}, focused={focused}"
 
 
 @edge("J06-E02")
@@ -283,12 +323,8 @@ def j06_e03(ctx):
 
 @edge("J06-E04", vps=("d",))
 def j06_e04(ctx):
-    pg = ctx.page(); go(ctx, pg, "ideas")
-    pg.locator(".card:has-text('Agent suggestion B') [data-action=snooze]").click(); pg.wait_for_timeout(900)
-    gone = pg.locator(".card:has-text('Agent suggestion B')").count()
-    pg.reload(); go(ctx, pg, "ideas")
-    sn = pg.locator(".section__title:text-is('Snoozed')").count()
-    return sn == 1, f"card count after snooze {gone}, Snoozed section={sn}"
+    from _journey_ideas import snooze_and_dismiss
+    return snooze_and_dismiss(ctx, go)
 
 
 @edge("J06-E05", vps=("d",))
@@ -335,17 +371,39 @@ def j06_e08(ctx):
 @edge("J06-E10", vps=("d",))
 def j06_e10(ctx):
     pg = ctx.page(); go(ctx, pg, "goals")
-    cb = pg.locator(".goal-row:has-text('Ship it') input")
-    cb.focus(); pg.keyboard.press("Space"); pg.wait_for_timeout(800)
-    on = pg.locator(".goal-row:has-text('Ship it').is-done").count()
+    cb = pg.locator(".goal-row:has-text('Ship it') input:not(:checked)")
+    done = pg.locator(".goal-row:has-text('Ship it').is-done input:checked")
+    with pg.expect_response(lambda r: "/api/goals/" in r.url and r.request.method == "POST") as saved:
+        cb.press("Space")
+    assert saved.value.ok, f"goal save returned HTTP {saved.value.status}"
+    expect(done).to_have_count(1)
     pg.reload(); go(ctx, pg, "goals")
-    return on == 1 and pg.locator(".goal-row:has-text('Ship it').is-done").count() == 1, "ticked by keyboard, persisted"
+    expect(done).to_have_count(1)
+    return True, "Space checked the goal and it stayed checked after reload"
 
 
-not_run({"J06-E09": "rename/detail edits pinned by tests/test_manage_wiring_pixel.py (19 checks)"})
+not_run({"J06-E09": "owned by tests/test_journeys_goals_events.py"})
 
 
 # --------------------------------------------------------------------- J07
+@edge("J07-E01")
+@g("cron")
+def j07_e01(ctx):
+    return crons.bad_schedule(ctx)
+
+
+@edge("J07-E02")
+@g("cron")
+def j07_e02(ctx):
+    return crons.run_now(ctx)
+
+
+@edge("J07-E03")
+@g("cron")
+def j07_e03(ctx):
+    return crons.pause_resume(ctx)
+
+
 @edge("J07-E04", vps=("d", "m"))
 @g("empty")
 def j07_e04(ctx):
@@ -357,10 +415,11 @@ def j07_e04(ctx):
 @edge("J07-E05")
 def j07_e05(ctx):
     pg = ctx.page(); go(ctx, pg, "projects")
-    m = pg.evaluate("""() => ({ groups: document.querySelectorAll('.group-title').length,
-      chips: [...document.querySelectorAll('.list-item')].map(r => r.querySelectorAll('.chip').length) })""")
+    expect(pg.locator(".group-title")).to_have_count(4)
+    labels = pg.locator(".list-item").evaluate_all("""rows => rows.map(row =>
+      [...row.querySelectorAll('.chip')].map(chip => chip.innerText))""")
     ctx.shot(pg)
-    return m["groups"] == 4 and all(c == 1 for c in m["chips"]), json.dumps(m)
+    return labels == [[""]] * 4, f"visible status text by row: {labels}"
 
 
 @edge("J07-E06", vps=("d",))
@@ -374,23 +433,32 @@ def j07_e06(ctx):
 @edge("J07-E07", vps=("d",))
 def j07_e07(ctx):
     pg = ctx.page(); go(ctx, pg, "projects")
-    pg.locator(".list-item:has-text('Run job') .btn:has-text('Stop')").click(); pg.wait_for_timeout(1500)
+    pg.locator(".list-item:has-text('Run job') .btn:has-text('Stop')").click()
     row = pg.locator(".list-item:has-text('Run job')")
-    return row.locator(".chip[data-status=cancelled]").count() == 1 and row.locator("text=Stop").count() == 0, "cancelled, Stop gone"
+    expect(row.locator(".chip[data-status=cancelled]")).to_have_count(1)
+    expect(row.locator("text=Stop")).to_have_count(0)
+    return True, "cancelled, Stop gone"
 
 
 @edge("J07-E08", vps=("m",))
 def j07_e08(ctx):
     pg = ctx.page(); go(ctx, pg, "projects")
-    h = pg.evaluate("Math.min(...[...document.querySelectorAll('.list-item .btn')].map(b => b.getBoundingClientRect().height))")
-    return h >= 36 and overflow(pg) <= 0, f"smallest button {h:.0f}px, overflow {overflow(pg)}"
+    cards = pg.locator(".project-card")
+    stops = cards.get_by_role("button", name="Stop", exact=True)
+    stops.first.wait_for()
+    boxes = stops.evaluate_all("""els => els.map(b => {
+      const {left, right, width, height} = b.getBoundingClientRect();
+      return [left, right, width, height];
+    })""")
+    stacked = cards.evaluate_all("""els => els.length > 1 && els.every((el, i) =>
+      !i || els[i-1].getBoundingClientRect().bottom <= el.getBoundingClientRect().top)""")
+    ctx.shot(pg)
+    ok = bool(boxes) and all(left >= 0 and right <= 375 and min(w, h) >= 44
+                             for left, right, w, h in boxes)
+    return ok and stacked and overflow(pg) <= 0, f"Stop {boxes}, stacked {stacked}, overflow {overflow(pg)}"
 
 
-not_run({"J07-E01": "cron form validation: tests/test_manage_wiring_pixel.py + test_cron_audit.py",
-         "J07-E02": "run-now/history: tests/test_cron_audit.py",
-         "J07-E14": "event task controls and status: tests/test_trigger_settings.py",
-         "J07-E13": "approval, CLI and notification verdicts: tests/test_trigger_cli.py",
-         "J07-E03": "pause/resume: tests/test_cron_audit.py"})
+not_run({eid: "owned by tests/test_journeys_goals_events.py" for eid in ("J07-E12", "J07-E13", "J07-E14")})
 
 
 # --------------------------------------------------------------------- J08
@@ -452,7 +520,10 @@ def j08_e07(ctx):
     return off == 1 and pg.locator("text=Paste access: on").count() == 1, "off by default, toggles"
 
 
-not_run({"J08-E05": "a stopped sandbox needs a controllable container; pinned by tests/test_takeover.py and test_lifecycle_pixel.py"})
+@edge("J08-E05")
+@g("empty")   # a running project would start its own desktop
+def j08_e05(ctx):
+    return settings.sandbox_stops(ctx)
 
 
 # --------------------------------------------------------------------- J09
@@ -531,7 +602,6 @@ def j09_e10(ctx):
 
 @edge("J09-E20", vps=("d", "m"))
 def j09_e20(ctx):
-    from playwright.sync_api import expect
     pg = ctx.page()
     node = dict(id=42, name="Test laptop", os="linux", arch="x86_64", online=True,
                 status="online", permissions={}, capabilities=dict(desktop=True, desktop_control=True))
@@ -596,35 +666,7 @@ def j09_e12(ctx):
 
 @edge("J09-E18", vps=("d", "m"))
 def j09_e18(ctx):
-    pg = ctx.page()
-    node = dict(id=42, name='Test laptop', os='linux', arch='x86_64', version='1.0.0',
-                status='online', online=True, permissions={}, capabilities={},
-                release=dict(state='available', version='1.1.0', notes='Improve reconnects.',
-                             target='a' * 64))
-    pg.context.route('**/api/nodes', lambda route: route.fulfill(json={'nodes': [node]}))
-    pg.context.route('**/api/nodes/42/release', lambda route: route.fulfill(json={
-        **node, 'update': dict(phase='installing', version='1.1.0')}))
-    go(ctx, pg, "settings")
-    panel = pg.locator(".node-release")
-    panel.locator("summary").click()
-    offered = panel.inner_text()
-    assert "automatically when idle" in pg.locator(".settings-nodes").inner_text()
-    assert panel.get_by_role("checkbox").is_enabled()
-    panel.locator("button").click()
-    panel.locator("progress").wait_for()
-    ctx.shot(pg)
-    ok = all(word in offered for word in ("1.0.0", "1.1.0", "Improve reconnects."))
-    for fields, label, retry in (
-        (dict(online=False, update_policy=dict(automatic=True, queued=True)), "queued", False),
-        (dict(online=False, status="offline"), "Offline", False),
-        (dict(release=dict(state="incompatible")), "incompatible", False),
-        (dict(update=dict(phase="failed", version="1.1.0")), "failed", True),
-        (dict(version="1.1.0", release=dict(state="current"),
-              update=dict(phase="installed", version="1.1.0")), "Verified", False),
-    ):
-        panel.evaluate("(p,n) => p.paint(n)", {**node, **fields})
-        ok = ok and label in panel.inner_text() and panel.locator("button").is_visible() == retry
-    return ok, "offer, progress, offline, incompatible, failed, verified"
+    return settings.node_release(ctx)
 
 
 @edge("J09-E13", vps=("d", "m"))
@@ -653,7 +695,8 @@ def j09_e13(ctx):
     pg.click(".interest-list__all"); pg.wait_for_timeout(200)
     all_rows = pg.locator(".settings-interests .interest-row").locator("visible=true").count()
     title = pg.locator(".settings-interests .interest-row__topic").nth(2).text_content()
-    pg.locator(".settings-interests .interest-row").nth(2).locator("text=Remove").click(); pg.wait_for_timeout(800)
+    rows.nth(2).locator("text=Remove").click()
+    expect(rows).to_have_count(total - 1, timeout=10000)
     left = pg.locator(".settings-interests .interest-row").count()
     api = ctx.env.session().get(f"{ctx.env.base}/api/interests", timeout=10).json()
     gone = title not in [r["topic"] for r in api]
@@ -664,11 +707,24 @@ def j09_e13(ctx):
                 f"all={all_rows}, left={left}, server-gone={gone}")
 
 
-not_run({"J09-E19": "owned by tests/test_extension_management.py"})
-not_run({"J09-E17": "owned by tests/test_extension_safe_ui.py"})
-not_run({"J09-E04": "memory save + mtime stamp pinned by tests/test_memory_dirty.py, test_persona_files.py",
-         "J09-E05": "quiet-hours validation pinned by tests/test_proactive_ui.py (45 checks)",
-         "J09-E21": "X11 attended desktop journey pinned by tests/desktop/test_attended_x11.py (J09-E21 PASS line; requires Xvfb + Tk outside Chromium)",
+@edge("J09-E04")
+def j09_e04(ctx):
+    return settings.memory_save(ctx)
+
+
+@edge("J09-E05")
+def j09_e05(ctx):
+    return settings.quiet_hours(ctx)
+
+
+@edge("J09-E16")
+def j09_e16(ctx):
+    return settings.project_route(ctx)
+
+
+not_run({"J09-E19": "owned by tests/test_extension_management.py",
+         "J09-E17": "owned by tests/test_extension_safe_ui.py",
+         "J09-E21": "owned by tests/test_journey_attended.py (needs Xvfb and Tk)",
          **{eid: "owned by tests/test_journeys_backlog.py" for eid in (
              "J05-E13", "J07-E09", "J07-E10", "J08-E08",
              "J09-E14", "J09-E15", "J10-E11",
@@ -692,10 +748,17 @@ def j10_e01(ctx):
 
 @edge("J10-E02")
 def j10_e02(ctx):
-    pg = ctx.page(); pg.wait_for_selector(".sidebar", state="attached"); drawer(ctx, pg)
+    pg = ctx.page(); pg.wait_for_selector(".sidebar", state="attached")
+    # The sidebar shell renders before the seeded conversations arrive.
+    pg.locator(".thread.is-active").first.wait_for(state="attached", timeout=10000)
+    drawer(ctx, pg)
     n0 = pg.locator(".thread").count()
-    pg.click(".sidebar__new"); pg.wait_for_timeout(1200)
-    return pg.locator(".thread").count() == n0 + 1 and pg.locator(".thread.is-active .thread__title").text_content() == "New chat", "new row, opened"
+    pg.click(".sidebar__new")
+    expect(pg.locator(".thread")).to_have_count(n0 + 1, timeout=10000)
+    title = pg.locator(".thread.is-active .thread__title")
+    expect(title).to_have_text("New chat", timeout=10000)
+    count, active = pg.locator(".thread").count(), title.text_content()
+    return count == n0 + 1 and active == "New chat", f"rows {n0} -> {count}, active={active!r}"
 
 
 @edge("J10-E03", vps=("d",))
@@ -845,39 +908,7 @@ def j11_e05(ctx):
 
 @edge("J11-E06")
 def j11_e06(ctx):
-    mobile = ctx.vp == "m"
-    minimum = 44 if mobile else 24
-    measurements = {}
-    ok = True
-    for dark in (False, True):
-        theme = "dark" if dark else "light"
-        pg = ctx.page(dark=dark)
-        pg.wait_for_selector(".composer__send")
-        pg.wait_for_function("dark => document.documentElement.classList.contains('dark') === dark",
-                             arg=dark)
-        m = pg.evaluate("""() => {
-          const tabs = [...document.querySelectorAll('.header__tabs .tab')];
-          const box = el => el.getBoundingClientRect();
-          const inside = (tab, y) =>
-            document.elementFromPoint(box(tab).left + box(tab).width / 2, y)
-              ?.closest('.tab') === tab;
-          return {count: tabs.length, send: box(document.querySelector('.composer__send')).height,
-            w: Math.min(...tabs.map(t => box(t).width)),
-            h: Math.min(...tabs.map(t => box(t).height)),
-            edges: tabs.every(t => inside(t, box(t).top + 1) &&
-                                  inside(t, box(t).bottom - 1))};
-        }""")
-        ctx.shot(pg, theme)
-        ok = ok and m["count"] == len(TAB_VIEWS) and min(m["w"], m["h"]) >= minimum
-        if mobile:
-            # Tap near the inside edge of the button, not on its icon or label.
-            feed = pg.locator(".header__tabs .tab[data-tab=feed]")
-            box = feed.bounding_box()
-            pg.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] - 2)
-            feed.and_(pg.locator(".is-active")).wait_for(timeout=5000)
-            ok = ok and m["edges"] and m["send"] >= 40
-        measurements[theme] = [round(m["w"], 1), round(m["h"], 1), m["edges"]]
-    return ok, f"min width, height, hit edges: {measurements}"
+    return check_tab_targets(ctx, len(TAB_VIEWS))
 
 
 @edge("J11-E07", vps=("d",))

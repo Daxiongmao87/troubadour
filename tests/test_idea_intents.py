@@ -420,10 +420,13 @@ def ui_part():
         pg.locator(".modal__card .field:has-text('Every') input").fill(
             "3600")
         pg.locator(".modal__card .btn--primary").click()
-        pg.wait_for_timeout(600)
+        # The server can commit the schedule before the browser receives
+        # the response and removes the card.
+        target = pg.locator(".card:has-text('69 spec target')")
+        target.wait_for(state="detached")
         crons2 = s.get(f"{base}/api/crons", timeout=10).json()
         check("confirming builds the schedule and clears the card",
-              pg.locator(".card:has-text('69 spec target')").count() == 0
+              target.count() == 0
               and any("69 spec target" in c["prompt"] for c in crons2),
               f"crons={[c['prompt'][:24] for c in crons2][:4]}")
     finally:

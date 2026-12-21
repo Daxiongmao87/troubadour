@@ -11,6 +11,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # A tag release walks the journey on the commit it is about to publish (#504).
+  workflow_call:
+    inputs:
+      commit:
+        description: The full commit id to check out.
+        required: true
+        type: string
+      force:
+        description: Walk the journey whatever changed.
+        required: true
+        type: boolean
 
 permissions:
   contents: read
@@ -26,6 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}   # empty outside a release: the event's own commit
           persist-credentials: false
           fetch-depth: 2   # on a pull request HEAD^1 is the base: HEAD is the PR's merge commit
       - name: Did anything the journey depends on change?
@@ -33,6 +45,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          FORCE: ${{ inputs.force }}
         run: |
           # A push compares with the commit main was at before it (one push can carry
           # several commits). Whenever the comparison cannot be made, walk the journey.
@@ -41,7 +54,7 @@ jobs:
             base="$BEFORE"
             git cat-file -e "$base^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$base" || base=""
           fi
-          if [ "$EVENT" = workflow_dispatch ] || [ -z "$base" ] \
+          if [ "$FORCE" = true ] || [ "$EVENT" = workflow_dispatch ] || [ -z "$base" ] \
              || ! changed=$(git diff --name-only "$base" HEAD); then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -192,6 +205,10 @@ jobs:
 
       - name: Verdicts
         if: always() && steps.changes.outputs.run == 'true'
+        env:
+          # A release needs every edge walked (#504). troubadour-ops signs only after a run
+          # started by hand, so that one is held to the same.
+          J13_COMPLETE: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
         run: python android/qa/j13_summary.py "$RUNNER_TEMP/j13" "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the verdicts and screenshots

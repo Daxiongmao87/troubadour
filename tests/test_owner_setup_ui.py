@@ -160,10 +160,5 @@ if __name__ == "__main__":
             for theme in ("light", "dark"):
                 with tempfile.TemporaryDirectory() as tmp:
                     journey(browser, f"http://127.0.0.1:{http.server_port}/v1", Path(tmp), width, theme)
-        coverage = ROOT / "shots" / "journeys" / "coverage.jsonl"
-        coverage.parent.mkdir(parents=True, exist_ok=True)
-        with coverage.open("a") as out:
-            out.write(json.dumps({"edge": "J01-E16", "verdict": "pass", "viewports": ["d", "m"],
-                                  "detail": "owner claim, provider validation, resume and optional profile"}) + "\n")
         browser.close()
         http.shutdown()

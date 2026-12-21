@@ -1,13 +1,5 @@
 {
- "_about": "Failures main already has (test_matrix_ui.py fails on main intermittently, issue #60). scripts/ci_gate.py reads this file from the pull request's base branch; remove an entry in the PR that fixes it. Empty means main is green.",
- "suites": {
-  "test_matrix_ui.py": {
-   "failed": [
-    "(exited non-zero)",
-    "suite ran without crash"
-   ],
-   "min_pass": 0
-  }
- },
+ "_about": "Failures main is allowed to have: none (#506). scripts/ci_gate.py reads this file from the pull request's base branch, so with both lists empty any failing suite or Bandit finding fails `CI no new failures`. Keep it empty: fix a failure on main, or accept it for a release under the dated policy in CONTRIBUTING.md.",
+ "suites": {},
  "bandit": {}
 }

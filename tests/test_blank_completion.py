@@ -392,18 +392,26 @@ def main() -> int:
                TROUBADOUR_DB_PATH=str(tmp / "d.db"),
                TROUBADOUR_SANDBOX_ROOT=str(tmp / "sandboxes"),
                TROUBADOUR_CRON_ENABLED="false",
+               # The nightly pass also calls the configured endpoint. Count only this chat.
+               TROUBADOUR_NIGHTLY_ENABLED="false",
                SANDBOX_STATUS_TTL_S="0")
     srv = subprocess.Popen([sys.executable, "-m", "server.main"],
                            env=env, cwd=str(ROOT),
                            stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
     try:
-        for _ in range(80):
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if srv.poll() is not None:
+                raise RuntimeError(f"test server exited during startup (rc={srv.returncode})")
             try:
-                if requests.get(f"{BASE}/", timeout=1).status_code < 500:
+                if requests.get(f"{BASE}/", timeout=1).ok:
                     break
-            except requests.ConnectionError:
-                time.sleep(0.25)
+            except (requests.ConnectionError, requests.Timeout):
+                pass
+            time.sleep(0.25)
+        else:
+            raise TimeoutError("test server did not become ready in 60 seconds")
         run_checks()
     finally:
         srv.terminate()
@@ -411,6 +419,7 @@ def main() -> int:
             srv.wait(timeout=10)
         except subprocess.TimeoutExpired:
             srv.kill()
+            srv.wait()
         fake.shutdown()
         novnc.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)

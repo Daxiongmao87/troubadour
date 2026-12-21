@@ -20,6 +20,8 @@ from .fit import _fit, _FIT_STATUS
 from .loop_images import _attach_image
 from .fold import _is_image, _maybe_compact, _replay
 from .loop_rounds import project_hooks
+from .repeat_guard import steer_repeats, tool_signature
+from .wait_status import once_wait_note
 from .loop_subagent import _fallback_eligible, subagent_cfg  # noqa: F401 - re-exported: server code imports subagent_cfg from agentcore.loop
 from .streaming import StreamRound
 from .summary import _summary_head
@@ -323,6 +325,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     partial_parts: list[str] = []
     # gh #45: rows attached during tool rounds ride the final emit.
     turn_atts: list = []
+    tool_seen: dict = {}
     # gh #58: the tool schemas ride every real request while
     # _context_chars only sees system + history; charge them with the
     # same number in the estimate and in the calibration sample.
@@ -338,6 +341,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
     fit_slack = 1.0
     # gh #62: report each kind of context loss once per turn.
     fit_told: set = set()
+    wait_notes: set = set()
     emit, begin, arm = project_hooks(emit, cfg, depth, messages)
 
     def check_stream_stop():
@@ -401,7 +405,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
         # the gate may make this call wait (the person's own turn, a busy
         # model); say so in the transcript, once per wait
         cfg["_chat_id"] = chat_id
-        cfg["_wait_note"] = lambda why: emit("status", {"text": why})
+        cfg["_wait_note"] = once_wait_note(emit, wait_notes)
         send_max_tokens = req_max_tokens
         if send_max_tokens is not None:
             win = _window(cfg)
@@ -747,6 +751,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                                                          else c["arguments"])}}
                              for c in calls]})
         recovered = None
+        round_sigs = []
         for index, c in enumerate(calls):
             prior_node, observed_node = observed_node, None
             name = c["name"]
@@ -872,6 +877,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
             except Exception as exc:  # noqa: BLE001
                 ok, out = False, f"no result: {exc!r}"
             raw_out = str(out)
+            round_sigs.append((name, tool_signature(name, args, raw, ok, raw_out)))
             result_pl = {"call_id": c["id"], "ok": bool(ok),
                          "output": raw_out}
             emit("tool_result", result_pl)
@@ -973,6 +979,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                         "[harness note] fs.read_image attached no image: "
                         f"{reason}. Do not claim to see it.")})
                     emit("status", {"text": f"image not attached — {reason}"})
+        steer_repeats(tool_seen, round_sigs, messages, emit)
         if recovered is not None and recovered[1] == shot_idx:
             shot_idx = chat_images.attach(messages, recovered[0], shot_idx)
             if shot_idx is not None and _has_img_parts([messages[shot_idx]]):

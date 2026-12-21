@@ -284,6 +284,7 @@ def web_search(query: str, limit: int = 8, news: bool = False) -> list[dict]:
     d = lib(timeout=config.RESEARCH_TIMEOUT_S)
     out: list[dict] = []
     failure = None
+    empty_returns = 0
     for kind in (("news",) if news else ("text", "news")):
         # Web pages first; news after when they came back thin. Measured
         # 2026-11-30: ddgs 9.16.1 ships Bing's web engine disabled, and the
@@ -298,10 +299,20 @@ def web_search(query: str, limit: int = 8, news: bool = False) -> list[dict]:
             if "no results" not in str(exc).lower():
                 failure = exc
             continue
+        if not rows:
+            # ddgs returns an empty list when its engines fail or are
+            # throttled, which is indistinguishable from a genuine miss at
+            # this layer. Keep counting these so the caller never reports a
+            # transient empty as a clean "no results" answer.
+            empty_returns += 1
         for r in rows or []:
             _add(out, r)
     if not out and failure is not None:
         raise failure
+    if not out and empty_returns:
+        raise RuntimeError(
+            "search engines returned empty results (this may be a transient "
+            "throttle); retry or rephrase")
     return out[:limit]
 
 

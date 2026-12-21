@@ -182,22 +182,19 @@ exact suite membership for each job, exit status, nonnegative counts and
 failure names. Focused local runs still work but cannot stand in for a
 complete CI group.
 
-**While main is red.** Main fails some suites and Bandit findings today (issue #77), so `CI ok`
-and `static analysis` cannot be required yet. The rule meanwhile is that a pull request may not
-add a failure: `CI no new failures` (`scripts/ci_gate.py`) compares each suite's FAIL names and
-each Bandit finding (test id, file and code line, not line number) with
-`.github/ci-baseline.json` as it stands on the base branch, so a pull request cannot widen it.
-If the base copy is missing, the job exits 2. Restore the file on the base branch before retrying.
-A suite main fails must also pass at least as many checks as it does on main, so a suite that
-stops early cannot hide failures. A pull request that fixes a failure removes its entry; the
-job prints what to remove. Once the file is empty, require `CI ok` and `static analysis` in
-`.github/rulesets/main.json` and drop this job. The release gate never reads this baseline and
-forms no second opinion about which suites failed: it publishes when the `CI` and `Security`
-runs for the tagged commit concluded `success` and every push job inside them reported - or
-when a committed known-failures entry covers the jobs that reported `failure` - so while `CI`
-is red on `main` for the quarantined suites a tag on such a commit is refused, and a
-quarantined failure that actually occurs still blocks, with a known-failures entry the only
-way through until `CI` is green again.
+**Main is always releasable (#506).** Every suite and Bandit finding is clean on main, so a merge
+never adds to a list of known breakage. `.github/ci-baseline.json` is empty and stays empty:
+`CI no new failures` (`scripts/ci_gate.py`) reads the copy on the base branch, so a pull request
+cannot widen it, and with nothing listed any failing suite or finding fails the job. If the base
+copy is missing, the job exits 2. Restore the file on the base branch before retrying.
+`.github/rulesets/main.json` also requires `CI ok` and `static analysis`, which cover the desktop
+suites the comparison does not read. `CI no new failures` can be dropped once the applied
+protection no longer names it; removing the job first would block every merge.
+There is no quarantine on main. When a suite fails for a reason that cannot be fixed at once, track
+it in an issue; a release past it needs a dated entry in the known-failures list described below.
+The release gate never reads the baseline: it publishes when the `CI` and `Security` runs for the
+tagged commit concluded `success` and every push job inside them reported, or when a current
+known-failures entry covers the jobs that reported `failure`.
 
 **What must be green to publish.** A `v*` tag is published only after `scripts/release_ci_gate.py`
 says the tagged commit may be released. It reads the workflow runs of that exact SHA - never a
@@ -233,7 +230,12 @@ describes.
 The release gate checks the full `CI` and `Security` workflow conclusions
 on the tagged commit. This is the scope of #76. Merge rules also require
 CodeQL analysis and the Android emulator journey. Both report on pushes
-to main, but their conclusions do not block publication. Pull-request-only
+to main, but those conclusions do not block publication. The Android one
+can be green without walking anything, because it skips commits that change
+no Android path. So the tag's own `Android journey on the tagged commit`
+job walks J13 on the gated commit whatever changed, and publication needs
+it to succeed (#504). No known-failures entry can lift it. If it fails on
+a flake, rerun the failed jobs of the tag's *Release* run. Pull-request-only
 checks such as conventional titles and dependency review have no push result.
 Changing one list is a decision about the other: a new workflow that must be
 green before a release goes into `REQUIRED_WORKFLOWS` in `.github/workflows/release.yml`, and the
@@ -344,14 +346,17 @@ raising a bound means a commit on `main` and a new tag. The bounds and
 their evidence are in [`docs/generation-caps.md`](docs/generation-caps.md).
 
 The only way past the gate is `.github/release-known-failures.json`: one entry per accepted
-failing check, and every entry carries all four keys - `check` (the job name exactly as its
+failing check, and every entry carries all six keys - `suites` (the list of exact failed test filenames, including `.py`), `check` (the job name exactly as its
 workflow reports it), `workflow` (the workflow that job belongs to), `reason` (why the failure is
-accepted) and `issue` (the issue or pull request that carries that decision, as `#123` or a
+accepted), `expires` (the last day it is accepted, as `YYYY-MM-DD`, at most 14 days ahead) and
+`issue` (the issue or pull request that carries that decision, as `#123` or a
 `https://github.com/OWNER/REPO/issues|pull/N` link - not free text, and not plain http, which is
 printed into the release job's summary as though it were the decision; at release time the gate
 scopes the link to the repository it is releasing, so a link to some other repository is a
 well-formed entry and nothing more, and the `--lint-known-failures` dry run has no repository to
-scope to and says that links are shape-checked only there). All four are required,
+scope to and says that links are shape-checked only there). The `lint` job reads the list on
+every run, so once an entry's last day (UTC) has passed, CI and the release gate both refuse it:
+fix the failure, or have a new decision reviewed. All six are required,
 because an entry without `workflow` would waive that job name in *every* required workflow at
 once: a wildcard smuggled in through a missing key, in the one mechanism the rule demands be
 explicit. It lifts a job that reported `failure` and nothing else - an unfinished, cancelled,
@@ -361,6 +366,17 @@ is printed in the release job's summary as one line: the gate collapses the whit
 at release time, and the rows it writes to the job summary are markdown-escaped, so a `reason`
 carrying a link or a heading of its own cannot render in the audit row as a decision the gate
 never made (the log and the `::warning::` annotations stay verbatim).
+
+Only `CI` jobs `tests (no browser)` and `tests (browser)` can have entries.
+The gate uses `gh run download` for the selected run, commit and attempt.
+It checks the full inventory against the checkout. Name every failing suite,
+including failures that passed on retry. A missing report, extra waiver,
+skipped check, timeout or failure outside the test step blocks publication.
+A failure of `CI ok` or `CI no new failures` can follow a verified suite
+waiver only when the aggregate comparison alone failed. The latter job
+must first validate both test reports and pass its separate Bandit check.
+Security checks cannot be waived.
+The release notes list each accepted suite, reason, issue and last valid day.
 
 The file is read from the tagged commit, so a tag cannot borrow an allowance added after it, and
 the release dry run (`python3 scripts/release_ci_gate.py --lint-known-failures`) refuses a
@@ -398,7 +414,9 @@ The `release waiver review` check compares the pull request author with the
 GitHub author of the last base-branch commit that touched
 `.github/release-known-failures.json`. Any edit to the file, including only its
 explanation, fails when those authors match or when the previous commit cannot
-be attributed. The workflow checks out the pull request head through
+be attributed. Duplicate events for the same pull request and head commit
+queue without cancelling the running check. GitHub allows up to 100 pending
+runs per group. The workflow checks out the pull request head through
 `refs/pull/<number>/head` with full history so fork pull requests and deleted
 head branches still have the commits the check needs, and it runs the policy
 script from the base revision once that revision contains it. If the last
@@ -482,7 +500,8 @@ pull request and push to `main`, and walks the journey only when one touches `an
 `docs/spikes/openui/`,
 `docs/journeys/J13-android-app.json`, `scripts/build_android.sh`, `scripts/android_stamp.py` or
 the workflow itself. OpenUI changes add a WebView preview check after J13.
-Other paths pass without a build. When selected, the job builds a
+Other paths pass without a build. A tag release calls the same workflow and
+always walks the journey. When selected, the job builds a
 test-only APK (WebView debugging on, a throwaway signing key that is never uploaded), boots an
 Android 14 emulator on the runner's KVM and walks every J13 edge with `android/qa/j13_check.py`.
 A failed edge fails the check, and so does an edge the harness never reached because a segment
@@ -524,6 +543,13 @@ Maintainers:
   attached. Before creating it, the job re-reads the tag's remote target and requires it to be
   the commit the gate accepted (`gh release create --target` then pins the release to that SHA),
   so a tag force-pushed while the gate waited is refused rather than published.
+  Before building, the job reads what GitHub already holds for the tag. Running it again
+  on an intact public release changes nothing; a damaged one is refused. The steps for every
+  failed or partial release are in [docs/release-recovery.md](docs/release-recovery.md).
+  The archive build and Android build check the packaged `index.html` against
+  the scripts and stylesheets actually included. Keep `settings-scheduled.js`
+  before `settings.js` and include new web files in the release commit. To
+  check an existing APK, run `python3 scripts/release_artifacts.py --check-apk FILE.apk`.
   The gated tag job also uses GitHub's signing identity to attest the checksum
   manifest. Only that job has `id-token: write` and `attestations: write`.
   The signed bundle is attached as `release.sigstore.json`. The draft stays
@@ -590,10 +616,12 @@ Maintainers:
   `.github/release-known-failures.json` is well-formed - and it
   publishes nothing and can write nothing.
 
-  The dry run then boots the verified archive twice with disposable storage
+  Both the dry run and the tag workflow boot the server archive twice with disposable storage
   (`scripts/release_smoke.py`), checking packaged assets, sign-in, session
-  expiry and private-endpoint defaults; it also runs weekly on the default
-  branch. Its bounds are in `docs/generation-caps.md` and the regression
+  expiry and private-endpoint defaults. The tag workflow uses a read-only
+  runner after the gate passes. The publisher checks that the archive has
+  the same SHA-256 digest before publishing anything. The dry run also runs
+  weekly on the default branch. Bounds are in `docs/generation-caps.md` and the regression
   record is [docs/release-gate-regressions.md](docs/release-gate-regressions.md).
 
 - When a release is published, move its released section to a versioned file under

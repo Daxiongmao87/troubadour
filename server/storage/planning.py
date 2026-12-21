@@ -21,7 +21,7 @@ class PlanningMixin:
     # -- goals / ideas ---------------------------------------------------------------
 
     @_rolls_back
-    def goal_add(self, user_id, title, subtitle="", section="goal"):
+    def goal_add(self, user_id, title, subtitle="", section="goal", done=False):
         _text(title, "goal title", MAX_TITLE, required=True)
         _text(subtitle or "", "goal subtitle", MAX_TEXT)
         if section not in ("goal", "tracking"):
@@ -29,8 +29,8 @@ class PlanningMixin:
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO goals (user_id, title, subtitle, section, "
-                "created_at) VALUES (?, ?, ?, ?, ?)",
-                (user_id, title, subtitle or "", section, self._now()))
+                "done, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, title, subtitle or "", section, int(bool(done)), self._now()))
             self._conn.commit()
             return cur.lastrowid
 
@@ -43,7 +43,7 @@ class PlanningMixin:
 
     @_rolls_back
     def goal_update(self, user_id, goal_id, done=None, subtitle=None,
-                    title=None):
+                    title=None, section=None):
         sets, vals = [], []
         if done is not None:
             sets.append("done = ?")
@@ -55,6 +55,11 @@ class PlanningMixin:
             sets.append("title = ?")
             vals.append(_text(title, "goal title", MAX_TITLE,
                               required=True))
+        if section is not None:
+            if section not in ("goal", "tracking"):
+                raise StoreError("invalid goal section")
+            sets.append("section = ?")
+            vals.append(section)
         if not sets:
             return
         with self._lock:

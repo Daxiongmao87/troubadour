@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +45,39 @@ def refused(**kwargs) -> bool:
     return False
 
 
+def web_checks(tmp: Path, repo: Path) -> None:
+    web = repo / "web"
+    (web / "css").mkdir(parents=True)
+    index = ('<link rel="stylesheet" href="css/site.css?v=2">'
+             '<script src="/settings-scheduled.js"></script>'
+             '<script src="./settings.js#main"></script>')
+    (web / "index.html").write_text(index)
+    (web / "settings.js").write_text("start()")
+    (web / "css/site.css").write_text("body {}")
+    git(repo, "add", "web")
+    git(repo, "commit", "-qm", "web")
+    (web / "settings-scheduled.js").write_text("schedule()")
+    check("a working copy cannot supply a script missing from the archived commit",
+          refused(out=tmp / "missing", version="1.2.3", commit=git(repo, "rev-parse", "HEAD"),
+                  repo=repo, env=ENV, components=COMPONENTS))
+
+    apk = tmp / "test.apk"
+    for label, missing, page, expected in (
+        ("complete", None, index, 0),
+        ("missing script", "settings-scheduled.js", index, 1),
+        ("missing stylesheet", "css/site.css", index, 1),
+        ("missing page", "index.html", index, 1),
+        ("reversed settings scripts", None,
+         '<script src="settings.js"></script><script src="settings-scheduled.js"></script>', 1),
+    ):
+        with zipfile.ZipFile(apk, "w") as bundle:
+            for path in web.rglob("*"):
+                name = path.relative_to(web).as_posix()
+                if path.is_file() and name != missing:
+                    bundle.writestr("assets/web/" + name, page if name == "index.html" else path.read_text())
+        check("APK " + label, ra.main(["--check-apk", str(apk)]) == expected)
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="tbrelart-"))
     repo = tmp / "repo"
@@ -52,7 +86,9 @@ def main() -> int:
     git(repo, "config", "user.email", "test@example.test")
     git(repo, "config", "user.name", "test")
     (repo / "app.py").write_text("print('hi')\n")
-    git(repo, "add", "app.py")
+    (repo / "web").mkdir()
+    (repo / "web/index.html").write_text("<title>Test</title>")
+    git(repo, "add", "app.py", "web")
     git(repo, "commit", "-qm", "first")
     commit = git(repo, "rev-parse", "HEAD")
     # Uncommitted work must not reach the archive.
@@ -69,7 +105,8 @@ def main() -> int:
         members = sorted(tar.getnames())
         body = tar.extractfile("troubadour-1.2.3/app.py").read().decode()
     check("archive holds the commit under troubadour-VERSION/",
-          members == ["troubadour-1.2.3", "troubadour-1.2.3/app.py"], repr(members))
+          members == ["troubadour-1.2.3", "troubadour-1.2.3/app.py",
+                      "troubadour-1.2.3/web", "troubadour-1.2.3/web/index.html"], repr(members))
     check("archive holds the committed file, not the working tree", body == "print('hi')\n",
           repr(body))
 
@@ -133,6 +170,7 @@ def main() -> int:
                   components=COMPONENTS))
     check("usage error without three arguments", ra.main([]) == 2)
 
+    web_checks(tmp, repo)
     failed = RESULTS.count(False)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")
     return 1 if failed else 0

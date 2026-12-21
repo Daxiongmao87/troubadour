@@ -121,6 +121,8 @@ def main():
         check("register", r.status_code == 201, r.text[:80])
         user = store.get_user_by_email(EMAIL)
         uid = user["id"]
+        # Keep the scheduler idle until the digest baseline is captured.
+        store.settings_set_nightly_last(uid, time.time())
         s.put(f"{BASE}/api/settings", json={
             "base_url": f"http://127.0.0.1:{FAKE_PORT}/v1",
             "api_key": "sk-fake", "model": "fake", "policy": "standard"}, timeout=10)
@@ -264,39 +266,30 @@ def main():
               str(agent_rows))
 
         # --- nightly test ---
-        # reset nightly_last=0, quiet off, not paused
-        store.settings_put(uid, {"nightly_last": 0, "proactive": "all",
-                                 "quiet_hours": {"on": False, "start": "01:00", "end": "05:00"}})
-        # ensure paused false
-        store.settings_put(uid, {"paused": False})
-        main_chat = store.assistant_chat(uid)
         # count feed digest before
         def digest_count():
             return len([x for x in store.feed_list(uid, after_id=0)
                         if x["kind"] == "digest" and x.get("important")])
         before = digest_count()
-        # wait for nightly fire
-        fired = False
-        for _ in range(40):
-            time.sleep(0.5)
-            if digest_count() > before:
-                fired = True
+        # reset nightly_last=0, quiet off, not paused
+        store.settings_put(uid, {"nightly_last": 0, "proactive": "all",
+                                 "quiet_hours": {"on": False, "start": "01:00", "end": "05:00"}})
+        # The digest and cadence timestamp are separate writes, in that order.
+        deadline = time.monotonic() + 20
+        while True:
+            count = digest_count()
+            st = store.settings_get(uid)
+            if count > before and float(st.get("nightly_last") or 0) > 0:
                 break
-            evs = store.events_after(main_chat, 0)
-            if any(e.get("type") == "assistant_message" for e in evs):
-                # maybe feed not yet? wait a bit
-                time.sleep(1.0)
-                if digest_count() > before:
-                    fired = True
-                    break
-        check("nightly fires (digest row appears)", fired,
-              f"before={before} after={digest_count()}")
-        # nightly_last advanced
-        st = store.settings_get(uid)
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.5)
+        check("nightly fires (digest row appears)", count == before + 1,
+              f"before={before} after={count}")
         check("nightly_last advances", float(st.get("nightly_last") or 0) > 0,
               str(st.get("nightly_last")))
         # cadence control: no second fire within 24h
-        dc = digest_count()
+        dc = count
         time.sleep(3.0)
         check("cadence control: no second fire", digest_count() == dc,
               f"{dc}->{digest_count()}")

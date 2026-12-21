@@ -169,7 +169,8 @@ def main():
             dpg.wait_for_selector(".actgroup[data-act-state='running']", timeout=8000)
             saw_running = dpg.locator(".actgroup[data-act-state='running']").count() >= 1
             dpg.get_by_text("Live turn finished.", exact=True).wait_for(timeout=15000)
-            dpg.wait_for_timeout(200)
+            from playwright.sync_api import expect
+            expect(dpg.locator(".actgroup").last).to_have_attribute("data-act-state", "done", timeout=10000)
             last_state = dpg.locator(".actgroup").last.get_attribute("data-act-state")
             check("#37 live turn shows animated running state then freezes to done",
                   saw_running and last_state == "done", f"saw_running={saw_running} last_state={last_state}")

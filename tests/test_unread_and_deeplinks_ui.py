@@ -23,6 +23,11 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'} {name}" + (f" [{detail[:160]}]" if detail else ""))
 
 
+def hold_in(held: list):
+    """A route handler that keeps the first request waiting until the test continues it."""
+    return lambda route: route.continue_() if held else held.append(route)
+
+
 def seed(store, uid, chat_id):
     store.claim_greeting(uid)
     IDS["main"] = chat_id
@@ -188,6 +193,38 @@ def verify_ui(env: Env) -> None:
                       "All systems green" in cold.evaluate("document.activeElement.innerText"))
                 cold.screenshot(path=str(SHOT_DIR / f"reply-{width}-{dark}.png"))
                 cold.close()
+
+        # 4. Android restores a killed app without the link in the address, then
+        # hands it over (MainActivity.onNewIntent) while the page is still starting.
+        targets = {
+            "feed": "state.view === 'feed'",
+            "approvals": "state.view === 'approvals'",
+            f"projects/{IDS['p_rev']}":
+                f"!!document.querySelector(\".list-item.project-target[data-id='{IDS['p_rev']}']\")",
+            f"chat/{IDS['side_unread']}":
+                f"!!document.querySelector(\".thread.is-active[data-chat-id='{IDS['side_unread']}']\")",
+        }
+        for link, opened in targets.items():
+            late = mctx.new_page()
+            held = []
+            late.route("**/api/me", hold_in(held))
+            late.goto(env.base, wait_until="load")
+            for _ in range(100):
+                if held:
+                    break
+                late.wait_for_timeout(50)
+            late.evaluate(f"applyDeepLink('{link}')")
+            for route in held[:1]:
+                route.continue_()
+            late.wait_for_selector(".app-shell .tab, .app-shell .thread", timeout=15000, state="attached")
+            for _ in range(50):
+                ok = late.evaluate(opened)
+                if ok:
+                    break
+                late.wait_for_timeout(100)
+            check(f"a link that arrives while the page starts opens {link.split('/')[0]}", ok and bool(held),
+                  late.evaluate("state.view + '/' + state.chatId"))
+            late.close()
         mctx.close()
         browser.close()
 

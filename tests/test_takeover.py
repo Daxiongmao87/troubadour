@@ -12,7 +12,7 @@ Mechanism pinned:
      "not live yet" title (gh #39 wording names the automatic
      start); running -> enabled.
 
-Runs against the live dev service on TB_BASE (default 8123) with a
+Runs against the private fixture server or an explicit TB_BASE with a
 throwaway account. The stopped phase is held by PAUSE: under #39's
 always-on default the app auto-starts an unpaused desktop the moment
 it polls status (app.js:1901), so Pause is the supported way to keep
@@ -21,6 +21,7 @@ endpoints with Playwright routes so the client cache provably
 disagrees with the stubbed truth (negative control asserts the
 disagreement).
 """
+import os
 import time
 
 import requests
@@ -36,10 +37,10 @@ def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'} {name}" + (f" [{detail}]" if detail else ""))
 
 
-def main():
+def main(url, inspection=None):
     ts = int(time.time())
     s = requests.Session()
-    r = s.post(f"{BASE}/api/register",
+    r = s.post(f"{url}/api/register",
                json={"email": f"tk{ts}@x.io", "password": "pass-123"}, timeout=10)
     # 201 is HEAD's committed contract (routes.py:30
     # status_code=201 since 9d89d28); older suites that assert 200
@@ -49,12 +50,15 @@ def main():
 
     # gh #39: hold the stopped state via Pause (paused chip suppresses
     # the auto-ensure, warm_start skips paused accounts).
-    pr = s.put(f"{BASE}/api/settings", json={"paused": True}, timeout=10)
+    pr = s.put(f"{url}/api/settings", json={"paused": True}, timeout=10)
     assert pr.status_code == 200, pr.text
 
     # precondition: this fresh account's sandbox is not running
-    st = s.get(f"{BASE}/api/sandbox", timeout=10).json()
-    if st.get("status") == "running":
+    st = s.get(f"{url}/api/sandbox", timeout=10).json()
+    if inspection is not None:
+        check("precondition sandbox not running",
+              inspection.exists() and st.get("status") == "missing", f"status={st.get('status')}")
+    elif st.get("status") == "running":
         # A paused, brand-new account has no desktop. "running" here means the
         # server is talking to a stubbed docker whose `inspect` always says
         # running (tests/run_all.py): the real state is not observable, and
@@ -71,11 +75,11 @@ def main():
         pg = b.new_page(bypass_csp=True, service_workers="block", viewport={"width": 1280, "height": 800})
 
         def inject(p):
-            p.goto(BASE, wait_until="domcontentloaded")
+            p.goto(url, wait_until="domcontentloaded")
             p.evaluate("c => document.cookie='tb_session='+c+'; path=/'", cookie)
 
         inject(pg)
-        pg.goto(BASE, wait_until="networkidle")
+        pg.goto(url, wait_until="networkidle")
         if not pg.evaluate("state.paneOpen"):  # tb-pane persists (app.js:10)
             pg.click(".header__toggle")
         pg.wait_for_selector("button:has-text('Take control')")
@@ -103,7 +107,7 @@ def main():
         pg.route("**/api/sandbox/takeover", handle_post)
         pg.route("**/api/sandbox", handle_get)
         inject(pg)
-        pg.goto(BASE, wait_until="networkidle")
+        pg.goto(url, wait_until="networkidle")
         if not pg.evaluate("state.paneOpen"):  # already open from section 1
             pg.click(".header__toggle")
         pg.wait_for_selector("button:has-text('Take control')")
@@ -140,4 +144,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "TB_FIXTURE_DOCKER" in os.environ:
+        from _desktop_fixture import missing_desktop
+        with missing_desktop(os.environ["TB_FIXTURE_DOCKER"]) as fixture:
+            main(*fixture)
+    else:
+        main(BASE)

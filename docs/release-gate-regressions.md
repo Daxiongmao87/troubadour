@@ -26,7 +26,7 @@ The publish rehearsal uses a local stand-in for the GitHub CLI. It runs the
 notes and publish blocks for stable and moved lightweight and annotated tags.
 It does not verify the transfer of outputs between jobs on a hosted runner.
 
-## Archive startup in the dry run (#153)
+## Archive startup in the dry run and tag workflow (#153, #501)
 
 After the shared build verifies the checksums and compares the archive with
 the Git commit, the read-only dry run uses the server dependency environment
@@ -68,5 +68,11 @@ release-path change it ran on, never about the commit a tag points at; booting
 the archive of a published tag remains with #153's open criterion "installs
 from published artifacts". The workflow also runs the same dry run weekly
 (`schedule`), so an archive that stops booting on the default branch is caught
-without waiting for a release-path pull request. The tag publisher does not
-execute the archive in its privileged job.
+without waiting for a release-path pull request.
+
+On a tag push, the separate read-only `archive-boot` job checks out the
+commit accepted by the gate and runs the same startup probes on its archive.
+It returns the archive digest only after both phases pass. Before pushing
+the desktop image or signing checksums, the publisher compares the rebuilt
+archive with that digest. A skipped or failed boot, missing digest or mismatch
+blocks publication. The privileged job never starts the packaged server.

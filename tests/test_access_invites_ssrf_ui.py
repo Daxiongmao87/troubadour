@@ -173,23 +173,22 @@ def main() -> int:
         cwd=str(ROOT), env=env,
         stdout=open(tmp / "server.log", "w"), stderr=subprocess.STDOUT,
     )
-    ready = False
-    for _ in range(100):
-        time.sleep(0.2)
-        try:
-            if requests.get(f"{base}/healthz", timeout=1).ok:
-                ready = True
-                break
-        except requests.RequestException:
-            pass
-    if not ready:
-        proc.terminate()
-        print((tmp / "server.log").read_text())
-        return 1
-
-    shots = ROOT / "shots" / "access_review"
-    shots.mkdir(parents=True, exist_ok=True)
     try:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError(f"test server exited during startup (rc={proc.returncode})")
+            try:
+                if requests.get(f"{base}/healthz", timeout=1).ok:
+                    break
+            except requests.RequestException:
+                pass
+            time.sleep(0.2)
+        else:
+            raise TimeoutError("test server did not become ready in 60 seconds")
+
+        shots = ROOT / "shots" / "access_review"
+        shots.mkdir(parents=True, exist_ok=True)
         owner = requests.Session()
         r = owner.post(f"{base}/api/register", json={"email": "owner@e.dev", "password": "password-123"}, timeout=10)
         check("1. first account registers and becomes owner", r.status_code in (200, 201), str(r.status_code))
@@ -371,6 +370,7 @@ def main() -> int:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
 
     failed = [n for n, ok, _ in RESULTS if not ok]
     print(f"TOTAL {len(RESULTS)} FAIL {len(failed)}")

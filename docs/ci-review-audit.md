@@ -5,6 +5,10 @@ the live GitHub API for `Daxiongmao87/troubadour`. Re-query before relying on
 a live value later: branch protection and the workflow set move independently
 of this document.
 
+For current release-gate coverage of Docker, CodeQL and OpenUI, see
+[release-ci-coverage.md](release-ci-coverage.md), which is checked against the
+workflow files and `.github/rulesets/main.json` by a dedicated test.
+
 ## 1. GitHub Actions Workflows
 
 Seven workflows exist in `.github/workflows/`:

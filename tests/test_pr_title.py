@@ -387,8 +387,12 @@ def test_the_titles_on_main_parse_too() -> None:
     The titles on main *are* the merged pull request titles, so if they stop parsing
     under the grammar the check uses, the grammar this suite mirrors is wrong.
     """
+    # Detached PR and tag checkouts have origin/main but no local main.
+    ref = "refs/heads/main"
+    if not git(ROOT, "rev-parse", "--verify", "--quiet", ref, required=False):
+        ref = "refs/remotes/origin/main"
     subjects = [s for s in git(ROOT, "log", "--format=%s", "--no-merges", "-n", "20",
-                               "main", required=False).splitlines() if s.strip()]
+                               ref, required=False).splitlines() if s.strip()]
     if len(subjects) < 10:      # a shallow or main-less checkout: an environment gap
         print("SKIP the last 20 titles on main parse [no main branch with 20 commits here]")
         return

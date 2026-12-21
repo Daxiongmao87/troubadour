@@ -129,7 +129,7 @@
    "from": "J06-V03",
    "to": "J06-V04",
    "trigger": "add a goal",
-   "expected_before_capture": "row appears; done checkbox works",
+   "expected_before_capture": "On mobile and desktop the controls are labelled. Done is saved on creation. Moving between Goals and Tracking persists.",
    "oracle": [
     "structural"
    ],
@@ -144,7 +144,7 @@
    "from": "J06-V04",
    "to": "J06-V05",
    "trigger": "delete from the row menu",
-   "expected_before_capture": "inline confirm, cannot be dismissed by the opening click",
+   "expected_before_capture": "Inline confirmation stays open. Deleting the last item restores guidance for that section.",
    "oracle": [
     "structural"
    ],
@@ -157,7 +157,7 @@
    "from": "J06-V04",
    "to": "J06-V04",
    "trigger": "rename / add detail",
-   "expected_before_capture": "edits persist after reload",
+   "expected_before_capture": "The checkbox name reflects the renamed goal and clearing details restores the date. Edits persist after reload.",
    "oracle": [
     "structural"
    ],

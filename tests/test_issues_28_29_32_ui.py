@@ -14,7 +14,6 @@
 """
 from __future__ import annotations
 
-import base64
 import json
 import sys
 import tempfile
@@ -27,10 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tests.journey_kit import Env  # noqa: E402
-
-PNG_1X1 = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
-)
+from tests._png import PNG_1X1  # noqa: E402
 RESULTS: list[tuple[str, bool, str]] = []
 
 
@@ -326,7 +322,12 @@ def main() -> int:
             box.fill("Please change your name to Lyra and use the avatar image.")
             box.press("Enter")
             page.get_by_text("I updated my name to Lyra", exact=False).wait_for(timeout=12000)
-            page.wait_for_function("() => document.querySelector('.avatar__name')?.textContent === 'Lyra'", timeout=8000)
+            # The name can repaint before the avatar request finishes. A broken
+            # image also completes, so keep checking its natural width below.
+            page.wait_for_function("""() =>
+                document.querySelector('.avatar__name')?.textContent === 'Lyra' &&
+                document.querySelector('.avatar__circle img')?.complete
+            """, timeout=8000)
             av_state = page.evaluate("""() => {
               const img = document.querySelector('.avatar__circle img');
               const c = document.querySelector('.avatar__circle');

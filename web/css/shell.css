@@ -14,7 +14,8 @@
   flex-direction: column;
   min-height: 0;
 }
-.sidebar__head { padding: var(--s4) var(--s4) var(--s3); }
+.sidebar__close { display: none; }
+.sidebar__head { display: flex; align-items: center; justify-content: space-between; padding: var(--s4) var(--s4) var(--s3); }
 
 .sidebar__new {
   margin: 0 var(--s3) var(--s3);
@@ -385,8 +386,11 @@ div.section__title, .section__title--sub {
   margin: 0 0 var(--s4); padding: var(--s2h) var(--s3); border-radius: var(--radius-sm);
   background: var(--danger-soft); color: var(--danger); font-size: var(--fs-md);
 }
+.auth__error span { min-width: 0; overflow-wrap: anywhere; }
+.auth__error svg { flex: none; }
 .auth__error--info { background: var(--primary-soft); color: var(--text); }
-.auth__toggle { margin: var(--s5) 0 0; text-align: center; color: var(--muted); font-size: var(--fs-md); }
+.auth .linkbtn { min-height: 44px; }
+.auth__toggle { margin: var(--s2) 0 0; text-align: center; color: var(--muted); font-size: var(--fs-md); }
 
 /* ---------------- Buttons ---------------- */
 
@@ -425,6 +429,13 @@ div.section__title, .section__title--sub {
   border-radius: var(--radius-sm); border: 1px solid var(--border-strong);
   background: var(--bg); color: var(--text); width: 100%;
 }
+.modal__card .field--check { flex-direction: row-reverse; align-items: center; gap: var(--s2); }
+.field--check input[type="checkbox"] {
+  width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--primary);
+}
+.field--check label { flex: 1; display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+.modal__card > .modal__row { flex-wrap: wrap; }
+.modal__card > .modal__row .btn { min-height: 44px; padding-inline: var(--s3); }
 .field textarea { line-height: 1.5; }
 /* a select is drawn, not the platform's: same box as the inputs, our chevron */
 .field select { appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: var(--s10);
@@ -507,5 +518,4 @@ html.dark .feed-ticker__glyph[data-tone="success"] { color: var(--glyph-success)
 .owner-setup .auth__card { margin: auto; min-width: 0; }
 .owner-setup form > .linkbtn { margin-bottom: var(--s4); }
 .owner-setup .field__hint { overflow-wrap: anywhere; }
-.owner-setup .linkbtn { min-height: 44px; }
 .owner-setup .auth__group input { min-width: 0; width: 100%; }

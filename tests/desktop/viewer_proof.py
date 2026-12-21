@@ -40,32 +40,34 @@ class ViewerEnv(Env):
 
 def capture(browser, env, baseline, phase, width, theme):
     page = browser.new_page(viewport={'width': width, 'height': 812}, service_workers='block')
-    page.context.add_cookies([dict(name='tb_session', value=env.cookie, url=env.base)])
-    page.add_init_script(f"localStorage.setItem('tb-theme','{theme}')")
-    if phase == 'before':
-        page.route('**/sandbox.js*', lambda r: r.fulfill(body=baseline, content_type='application/javascript'))
-    def trace(response):
-        if response.url.endswith(('/api/desktop/password', '/desktop/vnc.html', '/sandbox.js')):
-            print(phase, width, theme, response.url.split('/')[-1], response.status, flush=True)
-    page.on('response', trace)
-    page.on('websocket', lambda ws: print(phase, 'socket opened', flush=True))
-    page.goto(env.base)
-    page.locator('.header__toggle').click()
-    frame = page.frame_locator('.pane__frame')
-    if phase == 'before' and 'function signInDesktopViewer(' not in baseline:
-        frame.locator('#noVNC_credentials_dlg.noVNC_open').wait_for()
-    else:
-        try:
-            frame.locator('html.noVNC_connected').wait_for()
-        except Exception:
-            print('Viewer state', frame.locator('html').get_attribute('class'),
-                  'prompt visible', frame.locator('#noVNC_credentials_dlg.noVNC_open').is_visible())
-            raise
-        expect(frame.locator('#noVNC_status.noVNC_open')).to_be_hidden()
-    expect(frame.locator('#noVNC_password_input')).to_have_value('')
-    page.screenshot(animations='disabled', path=f'shots/viewer/{phase}-{width}-{theme}.png')
-    print('PASS', phase, width, theme)
-    page.close()
+    try:
+        page.context.add_cookies([dict(name='tb_session', value=env.cookie, url=env.base)])
+        page.add_init_script(f"localStorage.setItem('tb-theme','{theme}')")
+        if phase == 'before':
+            page.route('**/sandbox.js*', lambda r: r.fulfill(body=baseline, content_type='application/javascript'))
+        def trace(response):
+            if response.url.endswith(('/api/desktop/password', '/desktop/vnc.html', '/sandbox.js')):
+                print(phase, width, theme, response.url.split('/')[-1], response.status, flush=True)
+        page.on('response', trace)
+        page.on('websocket', lambda ws: print(phase, 'socket opened', flush=True))
+        page.goto(env.base)
+        page.locator('.header__toggle').click()
+        frame = page.frame_locator('.pane__frame')
+        if phase == 'before' and 'function signInDesktopViewer(' not in baseline:
+            frame.locator('#noVNC_credentials_dlg.noVNC_open').wait_for()
+        else:
+            try:
+                frame.locator('html.noVNC_connected').wait_for()
+            except Exception:
+                print('Viewer state', frame.locator('html').get_attribute('class'),
+                      'prompt visible', frame.locator('#noVNC_credentials_dlg.noVNC_open').is_visible())
+                raise
+            expect(frame.locator('#noVNC_status.noVNC_open')).to_be_hidden()
+        expect(frame.locator('#noVNC_password_input')).to_have_value('')
+        page.screenshot(animations='disabled', path=f'shots/viewer/{phase}-{width}-{theme}.png')
+        print('PASS', phase, width, theme)
+    finally:
+        page.close()
 
 
 def compare(baseline, image):
@@ -97,7 +99,17 @@ def compare(baseline, image):
                 env.start()
                 for width in (375, 1280):
                     for theme in ('light', 'dark'):
-                        capture(browser, env, baseline, phase, width, theme)
+                        # A hosted runner occasionally loses one /desktop asset
+                        # request and the viewer stays on noVNC_loading. Retry
+                        # the same assertions on a fresh page before failing.
+                        for attempt in range(1, 4):
+                            try:
+                                capture(browser, env, baseline, phase, width, theme)
+                                break
+                            except Exception:
+                                if attempt == 3:
+                                    raise
+                                print('retry', phase, width, theme, 'attempt', attempt, flush=True)
             finally:
                 try:
                     env.stop()
