@@ -166,15 +166,18 @@ def part_c(tmp: Path) -> None:
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
     try:
-        for _ in range(60):
-            time.sleep(0.25)
+        from scripts.release_smoke import STARTUP_POLL_S, STARTUP_WINDOW_S
+        started = time.monotonic()
+        while srv.poll() is None and time.monotonic() - started < STARTUP_WINDOW_S:
             try:
                 if requests.get(f"{BASE}/", timeout=1).status_code == 200:
                     break
             except requests.RequestException:
                 pass
+            time.sleep(STARTUP_POLL_S)
         else:
-            check("C0 server booted", False, "60 x 0.25s")
+            check("C0 server booted", False,
+                  f"elapsed={time.monotonic() - started:.2f}s rc={srv.poll()}")
             return
         s = requests.Session()
         r = s.post(f"{BASE}/api/register",
@@ -228,6 +231,7 @@ def part_c(tmp: Path) -> None:
             srv.wait(timeout=5)
         except subprocess.TimeoutExpired:
             srv.kill()
+            srv.wait()
 
 
 def main() -> None:

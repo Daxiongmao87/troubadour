@@ -139,6 +139,11 @@ def check(root):
     ok_v, err_v = cards.emit_card(uid, {"spec": {"version": 2, "components": [{"type": "divider"}]}},
                                   store, lambda t, p: None)
     assert not ok_v and "version" in err_v, err_v
+    ok_l, err_l = cards.emit_card(uid, {"spec": {"version": 1, "components": [
+        {"type": "checklist", "items": [{"text": "ok", "done": True, "detail": "x" * 383}]}]}},
+        store, lambda t, p: None)
+    assert not ok_l and "spec.components[0].items[0].detail" in err_l and "0..300" in err_l, err_l
+    assert "detail:str<=300" in cards.SCHEMA["function"]["description"], "catalog omits detail bound"
     print("PASS invalid card rejections name the exact bad value/field and allowed options")
 
     # Robustness: stringified JSON spec, unwrapped args, omitted version, numeric cells,

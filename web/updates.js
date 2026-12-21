@@ -883,7 +883,17 @@ function systemSettingsGroup() {
           pollOnce();
         } catch (err) {
           toast(String(err.message || err), { error: true });
-          updBtn.disabled = false;
+          if (err.status === 400) {
+            // The server may have withdrawn the offer during confirmation.
+            updBtn.remove();
+            refreshUpdateIndicators();
+            try {
+              const fresh = await api('/api/system/updates');
+              if (row.isConnected && !state.savedCopy) renderStatus(fresh);
+            } catch { /* Keep Check for updates available for a manual retry. */ }
+          } else {
+            updBtn.disabled = false;
+          }
         }
       });
       row.appendChild(updBtn);

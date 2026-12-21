@@ -108,6 +108,56 @@ for d in ("allow_once", "always", "deny"):
     told = answer(d)
     check(f"E-4 {d} reaches the turn as {d}", told == d, told)
 
+
+def immediate_answer():
+    """J04-E01: Approvals can see the row before approvals_create returns."""
+    db, user, engine, cid = build(TMP + "/immediate.db")
+    create = db.approvals_create
+    attempted = threading.Event()
+    answers = []
+
+    class ObservedLock:
+        def __init__(self):
+            self.lock = getattr(engine, "_approval_publication", threading.Lock())
+
+        def __enter__(self):
+            if threading.current_thread() is resolver:
+                attempted.set()
+            self.lock.acquire()
+
+        def __exit__(self, *exc):
+            self.lock.release()
+
+    def resolve():
+        try:
+            engine.resolve_approval(user, db.approvals_list(user)[0]["id"], "allow_once")
+        finally:
+            attempted.set()
+
+    resolver = threading.Thread(target=resolve, daemon=True)
+
+    def pause_after_commit(*args):
+        aid = create(*args)
+        resolver.start()
+        # Resume when resolution contends for publication or already finished.
+        assert until(attempted.is_set)
+        return aid
+
+    engine._approval_publication = ObservedLock()
+    db.approvals_create = pause_after_commit
+    turn = threading.Thread(target=lambda: answers.append(
+        engine.gate(user, cid, "shell", "write", {"cmd": "x"}, "p")), daemon=True)
+    turn.start()
+    assert until(lambda: resolver.ident is not None)
+    turn.join(3)
+    resolver.join(3)
+    check("E-4 immediate answer reaches the waiting turn", answers == ["allow_once"])
+    check("E-4 request precedes resolution", types_of(db, cid) ==
+          ["approval_request", "approval_resolved"])
+
+
+immediate_answer()
+
 # --- E-1: a failed start releases the claim ---------------------------------
 def quick_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit, gate,
                depth=0):

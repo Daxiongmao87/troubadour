@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "android_version.py"
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import release_apk as project  # noqa: E402
 import android_version as av  # noqa: E402
 
 RESULTS: list[bool] = []
@@ -42,6 +43,33 @@ def cli(*args: str) -> subprocess.CompletedProcess:
 
 
 def main() -> int:
+    code = project.project_code
+    check("stable APK code independent of clock", code("1.1.0") == 1639680)
+    check("project codes follow release ordering",
+          code("0.0.1") < code("1.0.0") < code("1.0.1279") < code("1.1.0")
+          < code("1.1279.1279") < code("2.0.0") < code("1279.1279.1279") <= av.MAX_CODE)
+    for bad in ("0.0.0", "1280.0.0", "1.1280.0", "1.0.1280", "1.00.0", "1.0.0-rc", "1.2"):
+        check("reject ambiguous or overflowing project version " + bad, refused(code, bad))
+    pin = "a" * 64
+    cert = "Signer #1 certificate SHA-256 digest: " + pin
+    badge = "package: name='org.troubadour.app' versionCode='1639680' versionName='1.1.0'"
+    stamp = {"webview_debug": False, "version": "1.1.0"}
+    project.check_identity("1.1.0", pin, cert, badge, stamp)
+    for label, signature, manifest, data in (
+            ("foreign", cert[:-1] + "b", badge, stamp),
+            ("multiple", cert + "\n" + cert, badge, stamp),
+            ("web debug", cert, badge, dict(stamp, webview_debug=True)),
+            ("app debug", cert, badge + "\napplication-debuggable", stamp),
+            ("other app", cert, badge.replace("org.", "com."), stamp),
+            ("wrong code", cert, badge.replace("1639680", "1"), stamp),
+            ("wrong name", cert, badge.replace("1.1.0", "1.2.0"), stamp),
+            ("stale stamp", cert, badge, dict(stamp, version="1.0.0"))):
+        try:
+            project.check_identity("1.1.0", pin, signature, manifest, data)
+        except ValueError:
+            check("reject " + label, True)
+        else:
+            check("reject " + label, False)
     tmp = Path(tempfile.mkdtemp(prefix="tbandver-"))
 
     out = tmp / "fresh"

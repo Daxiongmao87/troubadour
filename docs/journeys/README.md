@@ -19,8 +19,17 @@ The test plan for the web UI, written as data before the checks existed.
   register executable checks with `@edge(...)`. Each drives real Chromium at
   the viewport or viewports it names, using **1280×800** and **375×812**, and
   records a verdict. Captures go to `shots/journeys/` (git-ignored).
+- Focused checks for [sign-up](../../tests/test_auth_polish.py),
+  [chat history and composition](../../tests/test_chat_start.py),
+  [drawer navigation and Undo](../../tests/test_drawer_keyboard.py),
+  [empty and error states](../../tests/test_empty_polish.py),
+  [goal persistence](../../tests/test_goal_edits.py) and
+  [Settings](../../tests/test_settings_polish.py) run separately.
+  They do not add verdicts to the journey matrix.
 - `tests/journey_report.py` folds the recorded verdicts over these files and
-  prints the matrix.
+  prints the matrix. It lists inconclusive checks and missing edges separately.
+  A partial run does not establish full coverage. Malformed records stop the
+  report with exit code 2 and identify the file and line.
 - `J13-android-app.json` — the Android app (first-run address, connection
   errors, `http`, offline on both schemes, the outbox, notifications, updates,
   changing server, keyboard and TalkBack). Its checks run the real APK in an
@@ -121,14 +130,16 @@ chat, ticker, identity, card, and sandbox gaps above. See
 
 ### Reconcile existing edges
 
-- **J09-E12** lists seven Settings groups. The runner expects nine, including
-  Access & invites and Android app. Update the list and map both groups'
-  interactions.
-- **J04-E09** points to a resolved approval. Opening Feed leaves the approval
-  pending. Update the destination and assert the pending state explicitly.
+- **J09-E12** now matches the thirteen groups in the runner. Check the rail,
+  keyboard jumps and memory editor feedback with
+  [the Settings UI suite](../../tests/test_settings_polish.py).
+- **J04-E09** now returns to the pending state. The
+  [core suite](../../tests/test_journeys_core.py) checks the Feed, both badges
+  and the pending row in Approvals.
 - **J13-E16/E17** cover notification delivery and routing. The native check
-  uses an unlinked notice and verifies that Chat opens. Add Feed, Approvals,
-  chat, and project destinations with assertions for the exact target.
+  taps a Feed post, an approval, a project notice and a chat notice, each from
+  another view, and requires the exact destination
+  ([notice_targets.py](../../android/qa/notice_targets.py)).
   J13-E25 still needs a TalkBack announcement check.
 
 The web report reads browser evidence. Android verdicts come from the separate

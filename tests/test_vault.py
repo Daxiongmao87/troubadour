@@ -41,6 +41,9 @@ import requests
 import websockets
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from scripts.release_smoke import STARTUP_POLL_S, STARTUP_WINDOW_S  # noqa: E402
+
 PORT = os.environ.get("TB_PORT", "8166")
 BASE = f"http://127.0.0.1:{PORT}"
 NOVNC_PORT = int(os.environ.get("TB_NOVNC_PORT", "8197"))
@@ -326,12 +329,18 @@ def main() -> int:
                            cwd=str(ROOT), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
     try:
-        for _ in range(80):
+        started = time.monotonic()
+        while srv.poll() is None and time.monotonic() - started < STARTUP_WINDOW_S:
             try:
-                if requests.get(f"{BASE}/", timeout=1).status_code < 500:
+                if requests.get(f"{BASE}/healthz", timeout=1).status_code == 200:
                     break
-            except requests.ConnectionError:
-                time.sleep(0.25)
+            except requests.RequestException:
+                pass
+            time.sleep(STARTUP_POLL_S)
+        else:
+            check("Vault server ready", False,
+                  f"elapsed={time.monotonic() - started:.2f}s rc={srv.poll()}")
+            return 1
         run_checks(tmp, exec_log)
     finally:
         srv.terminate()

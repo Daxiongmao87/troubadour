@@ -48,7 +48,7 @@ from _releasegate_kit import (  # noqa: F401
     ThreadingHTTPServer, check, cli, fail_job, gate_command, green_api, job,
     private_summary,
     suite_jobs, verdict, wf_run, write_list,
-    Clock, FakeAPI, GoingGreen,
+    Clock, FakeAPI, GoingGreen, SOON,
 )
 import release_ci_gate as gate_mod
 import release_gate_api as api_mod  # noqa: E402
@@ -59,11 +59,11 @@ WORKFLOWS = gate_mod.WORKFLOWS_DIR
 # `dependency review` are non-waivable (review round 13), so the fixture that
 # proves a waiver lifts a badly-reported job has to name a CI job.
 ENTRY = {"check": "tests (no browser)", "workflow": "CI",
-         "reason": "flake accepted while #77 is open", "issue": "#77"}
+         "reason": "flake accepted while #77 is open", "issue": "#77", "suites": ["test_issue_drafting.py"], "expires": SOON}
 CI_ENTRY = {"check": "tests (no browser)", "workflow": "CI",
-            "reason": "flake", "issue": "#77"}
+            "reason": "flake", "issue": "#77", "suites": ["test_issue_drafting.py"], "expires": SOON}
 CI_BROWSER_ENTRY = {"check": "tests (browser)", "workflow": "CI",
-                    "reason": "flake", "issue": "#77"}
+                    "reason": "flake", "issue": "#77", "suites": ["test_owner_setup_ui.py"], "expires": SOON}
 
 
 def main() -> int:
@@ -401,13 +401,13 @@ def main() -> int:
     # reflow the audit line (CWE-117): a forged `::error::` line in the Actions log,
     # or a heading inside one summary bullet.
     evil = {"check": "tests (no browser)\n::error::published anyway\n## gate approved",
-            "workflow": "CI", "reason": "r", "issue": "#77"}
+            "workflow": "CI", "reason": "r", "issue": "#77", "suites": ["test_issue_drafting.py"], "expires": SOON}
     allowances, _ = gate_mod.validate_allowances({"failures": [evil]}, "list.json")
     check("an entry's `check` is collapsed at validation, so nothing downstream prints "
           "a newline it carries",
           allowances and "\n" not in allowances[0]["check"], allowances)
     problems = gate_mod.validate_allowances(
-        {"failures": [{"check": "c", "workflow": "CI", "reason": "r", "issue": "#77",
+        {"failures": [{"check": "c", "workflow": "CI", "reason": "r", "issue": "#77", "suites": ["test_issue_drafting.py"], "expires": SOON,
                        "bad\nkey": "x"}]}, "list.json")[1]
     check("and an unknown key is collapsed into the problem line like every other "
           "value from the committed file",
@@ -417,8 +417,8 @@ def main() -> int:
     log_lines = out.splitlines()
     check("a stale entry whose `check` carries a newline forges no log line and no "
           "summary heading: the refusal is one bullet per blocker, as promised",
-          code == 1
-          and any("the known-failures file still accepts" in ln for ln in log_lines)
+          code == 2
+          and "only the fast and browser" in out
           and not any(ln.startswith("::") for ln in log_lines)
           and not any(ln.startswith("## gate approved") for ln in summary.splitlines())
           and all(ln.startswith("## Release gate") or not ln.startswith("## ")
@@ -430,8 +430,7 @@ def main() -> int:
     # gate's own inputs is cleared by fixing or reverting the gate on main and
     # cutting a new tag, and sending that operator to `gh run rerun` makes them
     # reproduce the identical refusal (CONTRIBUTING.md, gate defects).
-    stale_list = write_list({"failures": [
-        {"check": "gone", "workflow": "CI", "reason": "r", "issue": "#77"}]})
+    stale_list = write_list({"failures": [CI_BROWSER_ENTRY]})
     code, out, summary = verdict(green_api(), ["--known-failures", str(stale_list)])
     check("a waiver that matches nothing alone refuses with the no-re-run tail, and "
           "the summary routes the same way",
@@ -665,7 +664,7 @@ def main() -> int:
     fail_job(api, 120, "static analysis")
     bandit_file = write_list({"failures": [{"check": "static analysis",
                                             "workflow": "Security",
-                                            "reason": "flake", "issue": "#77"}]})
+                                            "reason": "flake", "issue": "#77", "suites": ["test_issue_drafting.py"], "expires": SOON}]})
     code, out, _ = verdict(api, ["--known-failures", str(bandit_file)])
     check("a failing `static analysis` job is refused at the gate, not lifted by an "
           "entry that names it",

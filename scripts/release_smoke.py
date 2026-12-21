@@ -1,4 +1,4 @@
-"""Boot the already verified release archive twice in the read-only CI dry run."""
+"""Boot the server archive twice in disposable storage on a read-only runner."""
 import argparse
 import asyncio
 import contextlib

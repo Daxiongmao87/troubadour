@@ -281,7 +281,8 @@ def feat_feed(pg, s, uid, shots):
     # click still performs its action (unseen -> marks seen).
     unseen = row.locator(".unread-marker").count()
     row.click()
-    time.sleep(0.6)
+    from playwright.sync_api import expect
+    expect(row).to_have_attribute("data-seen", "true", timeout=10000)
     seen_now = row.locator(".unread-marker").count()
     check("feed: click marks seen (no ref_id control)",
           unseen >= 1 and seen_now == 0,

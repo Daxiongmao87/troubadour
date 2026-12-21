@@ -298,12 +298,18 @@ def main() -> int:
                            stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
     try:
-        for _ in range(80):
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if srv.poll() is not None:
+                raise RuntimeError(f"test server exited during startup (rc={srv.returncode})")
             try:
-                if requests.get(f"{BASE}/", timeout=1).status_code < 500:
+                if requests.get(f"{BASE}/", timeout=1).ok:
                     break
-            except requests.ConnectionError:
-                time.sleep(0.25)
+            except (requests.ConnectionError, requests.Timeout):
+                pass
+            time.sleep(0.25)
+        else:
+            raise TimeoutError("test server did not become ready in 60 seconds")
         run_checks()
     finally:
         srv.terminate()

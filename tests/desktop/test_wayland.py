@@ -1,4 +1,5 @@
 """Simulated portal grants with a real GStreamer test pattern. No login bus required."""
+import json
 from pathlib import Path
 import sys
 from unittest.mock import Mock, patch
@@ -83,6 +84,38 @@ with patch.object(w, "unlocked", return_value=True), patch.object(w, "available"
         session.pointer_button.assert_not_called()
         session.close.assert_called_once()
         print("PASS", case)
+
+# KWin keeps a combined stream even if one logical output changes size.
+def kde_outputs(scale):
+    return Mock(stdout=json.dumps({"outputs": [
+        dict(name="Virtual-1", enabled=True, connected=True, rotation=1,
+             currentModeId="0", pos=dict(x=0, y=0),
+             size=dict(width=128, height=72), scale=scale)]}))
+
+
+with patch.dict(w.os.environ, XDG_CURRENT_DESKTOP="KDE"), \
+        patch.object(w, "unlocked", return_value=True), patch.object(w, "available", return_value=3), \
+        patch.object(w, "select") as select, patch.object(w, "snapshot", pattern), \
+        patch.object(w.shutil, "which", return_value="/usr/bin/kscreen-doctor") as doctor, \
+        patch.object(w.subprocess, "run") as query:
+    for changed in (kde_outputs(1.25), Mock(stdout="{}"), OSError("unavailable")):
+        session = select.return_value = grant()
+        query.side_effect = [kde_outputs(1), kde_outputs(1), changed]
+        view = request("screenshot", {})
+        reject(request, "input", dict(action="click", screen=view["screen"], x=8, y=9))
+        session.pointer_position.assert_not_called()
+        session.pointer_button.assert_not_called()
+        session.close.assert_called_once()
+    session = select.return_value = grant()
+    query.side_effect = [kde_outputs(1), kde_outputs(1.25)]
+    reject(request, "screenshot", {})
+    session.close.assert_called_once()
+    doctor.return_value = None
+    assert not backend.capabilities()["desktop_control"]
+    session = select.return_value = grant()
+    assert request("screenshot", {})["width"] == 160
+    session.close.assert_called_once()
+    print("PASS stale or unreadable KDE layout rejects input, missing tool allows view only")
 
 # Fractional scaling rounds pixel dimensions; allow integer rounding but reject
 # real nonuniform transforms.
@@ -231,3 +264,45 @@ print("PASS degraded wayland backend refuses without locking")
 '''
 subprocess.run([sys.executable, "-c", check_missing,
                 str(Path(__file__).resolve().parents[2] / "nodes")], check=True)
+
+
+# Regression for #44: libportal's xdp_session_get_streams returns a borrowed
+# GVariant while the GI typelib marks it transfer-full; PyGObject unrefs a
+# borrowed pointer on collection and the third query aborts. stream_info()
+# must suppress only that wrapper's unref (when the typelib claims caller
+# ownership), keep no variants/sentinel on the session, and still notice a
+# stream change on the next query.
+class _Session:
+    def __init__(self, variants):
+        self.variants = list(variants)
+        self.queries = 0
+
+    def get_session_state(self):
+        return w.Xdp.SessionState.ACTIVE
+
+    def get_streams(self):
+        self.queries += 1
+        return self.variants[(self.queries - 1) % len(self.variants)]
+
+
+if w.GLib is not None:
+    assert hasattr(w, "_streams_variant"), "stream_info must guard borrowed variant ownership"
+    def streams_variant(stream, size):
+        return w.GLib.Variant("a(ua{sv})", [(stream, {
+            "source_type": w.GLib.Variant("u", 1),
+            "size": w.GLib.Variant("(ii)", size),
+        })])
+    one = streams_variant(51, (128, 72))
+    two = streams_variant(52, (640, 360))
+    sess = _Session([one, two])
+    first = w.stream_info(sess)
+    assert first == (51, (128, 72)), first
+    if w._STREAMS_CALLER_OWNS == 2:
+        assert not hasattr(one.unref, "__self__"), "borrowed unref was not suppressed"
+    second = w.stream_info(sess)
+    assert second == (52, (640, 360)), second
+    assert sess.queries == 2
+    assert not hasattr(sess, "_tb_stream_variants"), "session must not retain variants"
+    print("PASS borrowed portal variant unref is suppressed only by ownership metadata and stream changes are observed")
+else:
+    print("PASS borrowed portal variant regression skipped: GI/Xdp unavailable")

@@ -89,7 +89,21 @@ function paintAgentIdentity(name, avatarId) {
 const TAB_ICONS = { chat: 'chat', feed: 'feed', ideas: 'bulb', goals: 'target',
   library: 'folder', approvals: 'shield', projects: 'layers' };
 
-async function renderShell() {
+const drawerLayout = matchMedia('(max-width: 1023px)');
+function closeChatDrawer() {
+  const side = $('.sidebar');
+  if (!side) return;
+  const wasOpen = side.classList.contains('open');
+  side.classList.remove('open');
+  side.toggleAttribute('inert', drawerLayout.matches);
+  $('.sidebar__scrim')?.remove();
+  const burger = $('.hamburger');
+  burger.setAttribute('aria-expanded', 'false');
+  if (wasOpen && drawerLayout.matches) burger.focus({ preventScroll: true });
+}
+drawerLayout.addEventListener('change', closeChatDrawer);
+
+async function renderShell(draft = null) {
   const app = $('#app');
   app.textContent = '';
   const shell = el('div', 'app-shell' + (state.paneOpen ? ' has-pane' : ''));
@@ -156,17 +170,38 @@ async function renderShell() {
   const burger = el('button', 'hamburger');
   burger.appendChild(icon('menu', { size: 20 }));
   burger.setAttribute('aria-label', 'Open the chat list');
-  const closeSide = () => {
-    side.classList.remove('open');
-    const s = side.nextElementSibling;
-    if (s && s.classList.contains('sidebar__scrim')) s.remove();
-  };
+  side.id = 'chat-list';
+  if (!('inert' in side)) side.classList.add('sidebar--legacy');
+  side.toggleAttribute('inert', drawerLayout.matches);
+  burger.setAttribute('aria-controls', side.id);
+  burger.setAttribute('aria-expanded', 'false');
+  const dismiss = el('button', 'sidebar__close');
+  dismiss.setAttribute('aria-label', 'Close the chat list');
+  dismiss.appendChild(icon('x', { size: 20 }));
+  dismiss.onclick = closeChatDrawer;
+  sHead.appendChild(dismiss);
   burger.onclick = () => {
-    if (side.classList.contains('open')) { closeSide(); return; }
+    if (side.classList.contains('open')) return closeChatDrawer();
+    side.removeAttribute('inert');
     side.classList.add('open');
+    burger.setAttribute('aria-expanded', 'true');
     const scrim = el('div', 'sidebar__scrim');
-    scrim.onclick = closeSide;
+    scrim.onclick = closeChatDrawer;
     side.after(scrim);
+    newBtn.focus({ preventScroll: true });
+  };
+  side.onkeydown = (e) => {
+    if (!side.classList.contains('open')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeChatDrawer();
+    } else if (e.key === 'Tab' && e.shiftKey && e.target === dismiss) {
+      e.preventDefault();
+      outBtn.focus();
+    } else if (e.key === 'Tab' && !e.shiftKey && e.target === outBtn) {
+      e.preventDefault();
+      dismiss.focus();
+    }
   };
   const tabs = el('nav', 'header__tabs');
   tabs.setAttribute('aria-label', 'Sections');
@@ -370,6 +405,12 @@ async function renderShell() {
     mountShellBanner(connEl, 'conn--floating');
   }
   draw._list = list; draw._inner = inner;
+  if (state.view === 'chat' && inAndroidApp()) {
+    const loading = drawSkeleton();
+    loading.setAttribute('role', 'status');
+    loading.setAttribute('aria-label', 'Loading chats');
+    inner.appendChild(loading);
+  }
   /* gh #4: first-run gate — is a model endpoint configured at all? */
   try {
     const set = await api('/api/settings');
@@ -383,6 +424,9 @@ async function renderShell() {
       ? set.image_turns : null;
   } catch (e) { state.llmSet = false; }
   await loadChats();
+  if (draft && state.view === 'chat' && !state.chatId && !state.pendingChatId) {
+    state.pendingChatId = draft.chatId;
+  }
   if (state.pendingChatId) {
     const wanted = state.chats.find((c) => c.id === state.pendingChatId);
     state.pendingChatId = null;
@@ -402,6 +446,13 @@ async function renderShell() {
   maybeGreet(); /* gh #48: chatId exists only from here */
   connectWs();
   draw();
+  if (draft && draft.who === state.user?.email && state.chatId === draft.chatId) {
+    const box = inner.querySelector('.composer__ta');
+    if (box && !box.value) {
+      box.value = draft.text;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
   refreshSandbox();
 }
 
@@ -466,6 +517,10 @@ function syncUnreadChrome() {
   if (chatTab) chatTab.classList.toggle('has-unread', anyUnread && state.view !== 'chat');
 }
 
+// A refresh during the five-second Undo window still includes the row
+// on the server. Keep it out of the list until Undo or a failed delete.
+const pendingChatDeletes = new Set();
+
 function threadRow(c, anchored) {
   const activeFocused = state.view === 'chat' && c.id === state.chatId && !document.hidden;
   const unread = !!c.unread && !activeFocused;
@@ -491,12 +546,7 @@ function threadRow(c, anchored) {
     if (state.view === 'chat' && state.chatId === c.id) {
       /* Already on this chat: close mobile drawer, jump to bottom without
          tearing down or re-fetching the whole transcript. */
-      const sb = document.querySelector('.sidebar');
-      if (sb) {
-        sb.classList.remove('open');
-        const sc = sb.nextElementSibling;
-        if (sc && sc.classList.contains('sidebar__scrim')) sc.remove();
-      }
+      closeChatDrawer();
       markChatRead(c.id);
       const scroller = $('.content');
       if (scroller) {
@@ -524,24 +574,40 @@ function threadRow(c, anchored) {
   del.onclick = () => {
     memGuard(async () => {
       const id = c.id;
+      const shell = row.closest('.app-shell');
+      if (!shell || pendingChatDeletes.has(id)) return;
+      pendingChatDeletes.add(id);
       state.chats = state.chats.filter((x) => x.id !== id);
       if (state.chatId === id) {
         const nxt = state.chats.find(
           (x) => state.showAgent || state.agentOpen || x.kind !== 'agent');
         state.chatId = nxt ? nxt.id : null;
+        connectWs();
+        if (state.view === 'chat') draw();
       }
-      loadChats(); draw();
-      let undone = false;
+      const refresh = () => {
+        if (shell.isConnected) loadChats().catch(e => toast(e.message, { error: true }));
+      };
+      refresh();
+      const undoMs = 5000;
+      const timer = setTimeout(async () => {
+        try {
+          if (shell.isConnected) await api(`/api/chats/${id}`, { method: 'DELETE' });
+        } catch (e) {
+          if (shell.isConnected) toast(`Could not delete chat. ${e.message}`, { error: true });
+        } finally {
+          pendingChatDeletes.delete(id);
+          refresh();
+        }
+      }, undoMs);
       toast('Chat deleted', {
-        ms: 5200,
-        action: { label: 'Undo', fn: () => { undone = true; loadChats(); } },
+        ms: undoMs,
+        action: { label: 'Undo', fn: () => {
+          clearTimeout(timer);
+          pendingChatDeletes.delete(id);
+          refresh();
+        } },
       });
-      setTimeout(async () => {
-        if (undone) return;
-        await api(`/api/chats/${id}`, { method: 'DELETE' });
-        if (state.chatId === id) { state.chatId = null; connectWs(); }
-        loadChats();
-      }, 5000);
     });
   };
   const ren = el('button', 'thread__del');
@@ -588,7 +654,7 @@ function updateChatTitleInSidebar(chatId, newTitle) {
 
 async function loadChats() {
   const before = new Map(busyFrames);
-  state.chats = await api('/api/chats');
+  state.chats = (await api('/api/chats')).filter(c => !pendingChatDeletes.has(c.id));
   // A newer live frame wins over the older snapshot for that chat only.
   for (const c of state.chats) {
     if (before.get(c.id) !== busyFrames.get(c.id)) c.busy = !!state.busy[c.id];
@@ -642,12 +708,7 @@ async function loadChats() {
 }
 
 function draw() {
-  const sb = document.querySelector('.sidebar');
-  if (sb) {
-    sb.classList.remove('open');
-    const sc = sb.nextElementSibling;
-    if (sc && sc.classList.contains('sidebar__scrim')) sc.remove();
-  }
+  closeChatDrawer();
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   const inner = draw._inner;
   if (!inner) return;

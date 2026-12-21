@@ -43,6 +43,9 @@ entered, release = Event(), Event()
 def run(user_id, cmd, stdin):
     assert user_id == uid and base64.b64decode(stdin) == path.read_bytes()
     assert "transcribe.py" in cmd and path.name not in cmd
+    check("guest bounds the transcription pipeline before the host deadline",
+          cmd.startswith("exec /usr/bin/timeout --kill-after=2s 115s bash -o pipefail -c ")
+          and "base64 -d |" in cmd)
     entered.set()
     assert release.wait(10)
     return {"rc": 0, "out": '{"text":"Please read."}'}

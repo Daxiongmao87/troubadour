@@ -11,6 +11,7 @@ Every assertion is read off current source, not intent:
   routes         server/routes.py /crons (+ gh #74 PUT-answers-row)
 """
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -47,7 +48,7 @@ def store_part():
     from server.db import Store, StoreError
     db = f"/tmp/tb_cronaudit_{os.getpid()}.db"
     st = Store(db)
-    uid = st.create_user("ca@x.io", "pass-123")
+    uid = st.create_user("ca@x.io", secrets.token_urlsafe(18))
 
     nr = st._next_run("1800")
     check("grammar: integer seconds -> now+1800", abs(nr - time.time() - 1800) < 2)
@@ -139,6 +140,7 @@ class FakeStore:
         self.events = events or []
         self.runs, self.finished = [], []
         self.completed = threading.Event()
+        self.watcher = None
 
     def crons_due(self, now=None):
         return [dict(self.row)]
@@ -167,6 +169,7 @@ class FakeStore:
 
     def cron_complete(self, cron, run_id, status, tick, unsafe):
         self.finished.append((run_id, status))
+        self.watcher = threading.current_thread()
         self.completed.set()
 
     def settings_get(self, uid):
@@ -185,7 +188,29 @@ def loop_engine(store, busy):
     return eng
 
 
-def run_one_pass(eng, stop_after=2.5):
+def wait_completed(fs, timeout=30):
+    # Under CPU contention the loop or watcher thread can be scheduled late;
+    # wait for the completion event instead of a short fixed sleep. The
+    # watcher closes the run row before it may post a digest, so join the
+    # watcher too: a "nothing was posted" check must observe the whole
+    # watcher, not just the close. Fail closed if the event never arrives,
+    # no watcher was recorded, or the watcher is still alive after the join.
+    deadline = time.time() + timeout
+    if not fs.completed.wait(timeout):
+        raise AssertionError(
+            f"cron run did not complete within {timeout}s: finished={fs.finished}")
+    watcher = getattr(fs, "watcher", None)
+    if watcher is None:
+        raise AssertionError("cron completion occurred without a recorded watcher thread")
+    if watcher is not threading.current_thread():
+        watcher.join(max(0.0, deadline - time.time()))
+        if watcher.is_alive():
+            raise AssertionError(
+                f"cron watcher still running after {timeout}s join: finished={fs.finished}")
+    return True
+
+
+def run_one_pass(eng, stop_after=30):
     from server import config
     config.CRON_ENABLED = True
     config.CRON_TICK_S = 1
@@ -196,7 +221,7 @@ def run_one_pass(eng, stop_after=2.5):
     while time.time() - t0 < stop_after and not eng.store.marked:
         time.sleep(0.05)
     stop.set()
-    t.join(3)
+    t.join(stop_after)
 
 
 def loop_part():
@@ -205,6 +230,28 @@ def loop_part():
     real_post = engine.feed_post
     engine.feed_post = lambda *a, **kw: posts.append((a, kw))
     try:
+        # The helper must fail closed instead of letting an assertion run
+        # against a watcher that has not finished.
+        helper_ok = True
+        idle = FakeStore()
+        try:
+            wait_completed(idle, timeout=0.05)
+            helper_ok = False
+        except AssertionError:
+            pass
+        live = FakeStore()
+        live.completed.set()
+        live.watcher = threading.Thread(target=time.sleep, args=(0.5,), daemon=True)
+        live.watcher.start()
+        try:
+            wait_completed(live, timeout=0.05)
+            helper_ok = False
+        except AssertionError:
+            pass
+        finally:
+            live.watcher.join(2)
+        check("wait_completed fails on missing completion or live watcher", helper_ok)
+
         # #39: a paused user's occurrence still advances, and fires nothing
         fs = FakeStore(paused=True)
         run_one_pass(loop_engine(fs, busy=False))
@@ -218,10 +265,10 @@ def loop_part():
         fs_s = FakeStore(events=[{"type": "assistant_message",
                                   "payload": {"text": "routine check ok"}}])
         run_one_pass(loop_engine(fs_s, busy=False))
-        fs_s.completed.wait(10)
+        wait_completed(fs_s)
         check("#38 routine cron without [notify:] posts no Feed card",
               posts == [] and fs_s.finished == [(1, "ok")],
-              f"posts={posts} finished={fs_s.finished}")
+              f"posts={posts} finished={fs_s.finished} marked={fs_s.marked}")
 
         # routing + explicit escalation: the turn is engine-sourced and
         # explicit [notify: feed] posts one unimportant digest
@@ -235,7 +282,8 @@ def loop_part():
         check("cron fires as an engine turn into its channel",
               fired and fs.marked == [7], f"submits={fs.submits}")
 
-        deadline = time.time() + 3
+        wait_completed(fs)
+        deadline = time.time() + 15
         while time.time() < deadline and not posts:
             time.sleep(0.05)
         ok = (len(posts) == 1 and posts[0][1].get("chat_id") == 42
@@ -264,7 +312,7 @@ def loop_part():
         fs = FakeStore(events=[{"type": "assistant_message",
                                 "payload": {"text": "   "}}])
         run_one_pass(loop_engine(fs, busy=False))
-        time.sleep(1.2)
+        wait_completed(fs)
         check("#43 blank answer: no digest row", posts == [],
               f"posts={posts}")
         check("a blank turn finalizes as silent (gh #69)",
@@ -276,9 +324,7 @@ def loop_part():
         fs = FakeStore(events=[{"type": "error",
                                 "payload": {"text": "boom"}}])
         run_one_pass(loop_engine(fs, busy=False))
-        deadline = time.time() + 3
-        while time.time() < deadline and not fs.finished:
-            time.sleep(0.05)
+        wait_completed(fs)
         check("an error turn finalizes as error and posts no digest",
               posts == [] and fs.finished == [(1, "error")],
               f"posts={posts} finished={fs.finished}")
@@ -305,7 +351,7 @@ def start_server(port, db, cron_enabled):
 
 def login(s, base, email):
     r = s.post(f"{base}/api/register",
-               json={"email": email, "password": "pass-123"}, timeout=10)
+               json={"email": email, "password": secrets.token_urlsafe(18)}, timeout=10)
     assert r.status_code == 201, r.text
     _with_model(s, base)
 
@@ -486,7 +532,7 @@ def ui_part():
         s = requests.Session()
         r = s.post(f"{base}/api/register",
                    json={"email": f"c69ui{int(time.time())}@x.io",
-                         "password": "pass-123"}, timeout=10)
+                         "password": secrets.token_urlsafe(18)}, timeout=10)
         assert r.status_code == 201, r.text
         _with_model(s, base)
         cookie = s.cookies.get("tb_session")
@@ -562,12 +608,229 @@ def ui_part():
         srv.wait(timeout=10)
 
 
+def pause_part():
+    """J07-E03 in the browser: a paused task hides its next-run text and
+    title after save, edit and reload; resuming shows the server's fresh
+    next_run; a refused save keeps the previous display.
+
+    Runs at desktop 1280x900 and phone 390x844. Screenshots are written to
+    TB_CRON_SHOTS (default /tmp) with tb29_ names.
+    """
+    import json
+    import requests
+    from playwright.sync_api import sync_playwright
+
+    port = int(os.environ.get("TB_PAUSE_PORT",
+                              os.environ.get("TB_UI_PORT", "8562")))
+    _free(port)
+    base = f"http://127.0.0.1:{port}"
+    db = f"/tmp/tb_cronpause_{os.getpid()}.db"
+    shots = os.environ.get("TB_CRON_SHOTS", "/tmp")
+    os.makedirs(shots, exist_ok=True)
+    srv = start_server(port, db, False)
+    pr = None
+    try:
+        wait_up(base)
+        s = requests.Session()
+        r = s.post(f"{base}/api/register",
+                   json={"email": f"c29ui{int(time.time())}@x.io",
+                         "password": secrets.token_urlsafe(18)}, timeout=10)
+        assert r.status_code == 201, r.text
+        _with_model(s, base)
+        cookie = s.cookies.get("tb_session")
+        cid = s.post(f"{base}/api/crons", timeout=10,
+                     json={"prompt": "PAUSE29 task", "cron": "3600",
+                           "active": True}).json()["id"]
+
+        def api_row():
+            rows = s.get(f"{base}/api/crons", timeout=10).json()
+            return [x for x in rows if x["id"] == cid][0]
+
+        def row_state(row):
+            sub = row.locator(".g__sub")
+            return (sub.inner_text().strip(), sub.get_attribute("title"),
+                    row.get_by_role("checkbox").is_checked())
+
+        assert api_row()["active"] == 1 and api_row()["next_run"] > time.time()
+        pr = sync_playwright().start()
+        b = pr.chromium.launch()
+        for label, viewport in (("desktop", {"width": 1280, "height": 900}),
+                                ("phone", {"width": 390, "height": 844})):
+            ctx = b.new_context(bypass_csp=True, viewport=viewport)
+            pg = ctx.new_page()
+            pg.goto(base, wait_until="domcontentloaded")
+            pg.evaluate("c => document.cookie='tb_session='+c+'; path=/'",
+                        cookie)
+            pg.goto(base, wait_until="networkidle")
+            pg.evaluate("() => nav('settings')")
+            pg.wait_for_selector(".cron-row:has-text('PAUSE29 task')",
+                                 timeout=8000)
+            row = pg.locator(".cron-row:has-text('PAUSE29 task')").first
+            row.scroll_into_view_if_needed()
+            txt, title, checked = row_state(row)
+            expected_title = pg.evaluate(
+                "(nr) => new Date(nr * 1000).toLocaleString()",
+                api_row()["next_run"])
+            check(f"J07-E03 {label}: active shows next-run text and title",
+                  checked and "next" in txt.lower()
+                  and title == expected_title,
+                  f"txt={txt!r} title={title!r} want={expected_title!r}")
+
+            # Refused save: the previous next-run display must return.
+            def refuse(route):
+                if route.request.method == "PUT":
+                    route.fulfill(status=500, content_type="application/json",
+                                  body=json.dumps({"detail": "refused"}))
+                else:
+                    route.continue_()
+            pg.route(f"**/api/crons/{cid}", refuse)
+            row.get_by_role("checkbox").click()
+            pg.wait_for_selector(".toast--error", timeout=5000)
+            pg.wait_for_timeout(150)
+            txt2, title2, checked2 = row_state(row)
+            check(f"J07-E03 {label}: refused save restores previous display",
+                  checked2 and txt2 == txt and title2 == title,
+                  f"before=({txt!r},{title!r},{checked}) "
+                  f"after=({txt2!r},{title2!r},{checked2})")
+            pg.unroute(f"**/api/crons/{cid}", refuse)
+            pg.evaluate("() => document.querySelectorAll"
+                        "('.toast--error').forEach(t => t.remove())")
+
+            # Pause: no next-run text or title remains.
+            with pg.expect_response(
+                    lambda r: r.url.endswith(f"/api/crons/{cid}")
+                    and r.request.method == "PUT") as resp:
+                row.get_by_role("checkbox").click()
+            pg.wait_for_timeout(200)
+            txt3, title3, checked3 = row_state(row)
+            check(f"J07-E03 {label}: pause hides next-run text and title",
+                  resp.value.ok and api_row()["active"] == 0
+                  and not checked3 and "next" not in txt3.lower()
+                  and title3 in (None, "") and "paused" in txt3.lower(),
+                  f"txt={txt3!r} title={title3!r} checked={checked3} "
+                  f"api={api_row()}")
+            pg.screenshot(path=os.path.join(shots,
+                                            f"tb29_paused_{label}.png"))
+
+            # Reload: still paused and still hiding next run.
+            pg.reload(wait_until="networkidle")
+            pg.evaluate("() => nav('settings')")
+            pg.wait_for_selector(".cron-row:has-text('PAUSE29 task')",
+                                 timeout=8000)
+            row = pg.locator(".cron-row:has-text('PAUSE29 task')").first
+            row.scroll_into_view_if_needed()
+            txt4, title4, checked4 = row_state(row)
+            check(f"J07-E03 {label}: paused hides next-run after reload",
+                  not checked4 and "next" not in txt4.lower()
+                  and title4 in (None, "") and "paused" in txt4.lower(),
+                  f"txt={txt4!r} title={title4!r} checked={checked4}")
+
+            # Edit while paused: saving keeps next-run hidden.
+            row.locator("[data-action=edit]").click()
+            pg.wait_for_selector(".modal__card", timeout=4000)
+            dlg = pg.locator(".modal__card")
+            dlg.locator("input").first.fill("PAUSE29 task edited")
+            dlg.locator("button.btn--primary").click()
+            pg.wait_for_selector(".modal__card", state="detached",
+                                 timeout=5000)
+            pg.wait_for_timeout(150)
+            row = pg.locator(".cron-row:has-text('PAUSE29 task')").first
+            row.scroll_into_view_if_needed()
+            txt5, title5, checked5 = row_state(row)
+            check(f"J07-E03 {label}: edited paused task keeps next-run hidden",
+                  not checked5 and "next" not in txt5.lower()
+                  and title5 in (None, "")
+                  and api_row()["prompt"] == "PAUSE29 task edited"
+                  and api_row()["active"] == 0,
+                  f"txt={txt5!r} title={title5!r} checked={checked5} "
+                  f"api={api_row()}")
+            pg.screenshot(path=os.path.join(
+                shots, f"tb29_paused_edited_{label}.png"))
+
+            # Resume: shows the fresh server-provided next_run again.
+            with pg.expect_response(
+                    lambda r: r.url.endswith(f"/api/crons/{cid}")
+                    and r.request.method == "PUT") as resp:
+                row.get_by_role("checkbox").click()
+            pg.wait_for_timeout(200)
+            fresh = api_row()
+            expected_title = pg.evaluate(
+                "(nr) => new Date(nr * 1000).toLocaleString()",
+                fresh["next_run"])
+            txt6, title6, checked6 = row_state(row)
+            check(f"J07-E03 {label}: resume restores server next_run",
+                  resp.value.ok and fresh["active"] == 1
+                  and fresh["next_run"] > time.time() and checked6
+                  and "next" in txt6.lower() and "paused" not in txt6.lower()
+                  and title6 == expected_title,
+                  f"txt={txt6!r} title={title6!r} want={expected_title!r} "
+                  f"api_active={fresh['active']}")
+            # Delayed first response: the toggle locks while saving, so no
+            # later click can race it and leave server and UI disagreeing.
+            pg.evaluate("""() => {
+              let n = 0;
+              window.__realFetch = window.fetch.bind(window);
+              window.fetch = async (...args) => {
+                const reply = await window.__realFetch(...args);
+                if (reply.url.includes('/api/crons/')
+                    && args[1] && args[1].method === 'PUT' && ++n === 1) {
+                  await new Promise(r => { window.releasePause = r; });
+                }
+                return reply;
+              };
+            }""")
+            row.get_by_role("checkbox").click()
+            pg.wait_for_function("!!window.releasePause", timeout=6000)
+            locked = row.get_by_role("checkbox").is_disabled()
+            check(f"J07-E03 {label}: toggle locked while save is pending",
+                  locked and api_row()["active"] == 0,
+                  f"disabled={locked} api={api_row()}")
+            pg.evaluate("window.releasePause()")
+            pg.wait_for_function(
+                "() => { const c = document.querySelector"
+                "('.cron-row [role=checkbox], .cron-row input[type=checkbox]');"
+                " return c && !c.disabled; }", timeout=5000)
+            pg.wait_for_timeout(100)
+            txt7, title7, checked7 = row_state(row)
+            check(f"J07-E03 {label}: delayed pause settles UI and server",
+                  not checked7 and api_row()["active"] == 0
+                  and "paused" in txt7.lower() and title7 in (None, ""),
+                  f"txt={txt7!r} title={title7!r} checked={checked7} "
+                  f"api={api_row()['active']}")
+            pg.evaluate("() => { window.fetch = window.__realFetch; }")
+            with pg.expect_response(
+                    lambda r: r.url.endswith(f"/api/crons/{cid}")
+                    and r.request.method == "PUT"):
+                row.get_by_role("checkbox").click()
+            pg.wait_for_timeout(150)
+            check(f"J07-E03 {label}: resume after delayed save",
+                  api_row()["active"] == 1
+                  and row.get_by_role("checkbox").is_checked(),
+                  f"api={api_row()['active']} "
+                  f"checked={row.get_by_role('checkbox').is_checked()}")
+            if label == "phone":
+                overflow = pg.evaluate(
+                    "document.scrollingElement.scrollWidth - window.innerWidth")
+                check("J07-E03 phone: no horizontal overflow", int(overflow) <= 1,
+                      f"overflow={overflow}px")
+            pg.screenshot(path=os.path.join(shots,
+                                            f"tb29_resumed_{label}.png"))
+            ctx.close()
+        b.close()
+    finally:
+        if pr is not None:
+            pr.stop()
+        srv.terminate()
+        srv.wait(timeout=10)
+
+
 def main():
     store_part()
     loop_part()
     routes_part()
     scheduler_part()
     ui_part()
+    pause_part()
     bad = results.count(False)
     print(f"cron audit: {len(results) - bad}/{len(results)} passed")
     return 1 if bad else 0

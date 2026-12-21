@@ -4,6 +4,88 @@ All notable changes to Troubadour. The project follows [Semantic Versioning](htt
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
+
+## [1.1.0] - 2026-12-17
+
+### Desktop and transcription fixes (patch)
+- On KDE Wayland, pointer control now requires `kscreen-doctor` to detect
+  display changes. Without it, sharing is view-only.
+- Stop the transcription worker and decoder inside the sandbox before the
+  host timeout so the next recording can use the transcription lock.
+
+### Android (patch)
+
+- Keep unsent chat text when the Android app reloads a newer server interface.
+  Show a loading indicator while the initial chat list opens.
+- Require a project-signed Android APK and verify its certificate and version
+  for every GitHub release. Server builds keep their independent signing keys.
+
+### Release verification (patch)
+- Tell TalkBack why Android setup failed when focus returns to the server
+  address field.
+- The Android walk taps a Feed post, an approval, a project notice and a chat
+  notice and requires each exact destination (J13-E17), and closes the app before
+  checking that an unsent message is kept (J13-E11).
+- Check that saved extension results still show their source after pausing
+  extensions and reloading chat (J03-E28).
+- On Android, show the unreachable server address, Retry and Change server
+  when the app opens offline with no saved data (J13-E13).
+- Reject server archives and Android packages missing a script or stylesheet
+  referenced by the web entry page.
+- Stop a timed-out test suite's process group on POSIX, keep every attempt's
+  log and report the exit status and counts from the same attempt.
+- Keep the Wayland remote-desktop node alive after repeated portal stream
+  queries on libportal 0.7.x and notice display changes.
+- Wait for activity groups to update before checking their layout on slow systems.
+- Require the tagged server archive to boot and restart before publication.
+  A different archive digest blocks the release (#501).
+- Walk the Android journey on the tagged commit before publication, even when
+  no Android file changed, and refuse a walk with any edge not run (#504).
+- Keep the Android browser check from tapping the tab bar instead of the link
+  behind it, and close the keyboard before looking for the app offer (#493).
+- Give every accepted release failure a last day, at most 14 days ahead, and check
+  the list on every CI run (#505).
+- Excuse no failing suite on main, and ask for the complete CI result and static
+  analysis before a merge (#506).
+- Check what GitHub already holds before a release job builds or pushes. Running
+  it again leaves an intact release alone and refuses a damaged one (#508).
+- Wait for a desktop that Docker restarted with the host before giving out its
+  address. Opening it in the first seconds after a reboot could fail.
+- Walk the Android app's https connection, its checking state and its refusal of
+  an untrusted certificate, and check that changing servers also changes whose
+  notifications arrive.
+
+### Web usability (patch)
+- Recheck the latest stable version before starting a server update. Remove
+  stale offers when the release is withdrawn or the check fails.
+- Keep the Ideas draft after a failed save and prevent late responses from
+  drawing a second form or replacing another view.
+- Load scheduled tasks on demand when an upgrade leaves an older page cached.
+- Open the project, chat, approval or Feed named by a notification when the
+  Android app was closed in the background before the tap.
+- Make the three chat approval choices and project actions at least 44 px tall
+  on phones.
+- Deliver immediate approval decisions to the waiting turn and show the
+  request before its resolution in the transcript.
+- Show how to start an empty chat and retry a failed history load without losing
+  a draft. Let Enter confirm input method selections without sending.
+- Keep sign-up fields and focus intact while checking an invitation. Wrap long
+  invite names and show progress while signing in or creating an account.
+- Keep keyboard focus inside the mobile chat list, return it on dismissal and
+  make its controls easier to tap. When deleting the active chat, switch the
+  connection too and keep the row hidden during Undo.
+- Keep the offline notice in place when a background check reads a saved copy.
+- Say when the desktop stopped while its pane is open, disable Take control and
+  offer Start. An always-on desktop starts again by itself.
+- Connect dialog labels to their fields.
+- Save completed goals and moves to Tracking. Keep goal menus in view, offer
+  a starting point in empty Projects and Library views, and show a retry
+  action when Approvals cannot load.
+- Move focus to the selected Settings section, flag unsaved memory edits and
+  keep the current file selected if another file fails to load.
+- Hide the next-run time while a scheduled task is paused, and restore the
+  server's fresh time when it is resumed.
+
 ### Card tests
 - **Android preview comparison (#178).** Check progressive cards, local
   input and touch targets in a debug WebView. Test only. No version change.
@@ -644,6 +726,8 @@ fix bumps the patch.
 - **Desktop journey check.** Wait for the session label to reflect the
   selected project before reading it. Test only, no version bump.
 ### Contributor checks
+- Duplicate waiver reviews for the same pull request and head commit now
+  queue without cancelling the running check (#574). CI only. No version change.
 - **Pull request evidence (#182).** CI checks the issue links and evidence
   block on edits and pushes. The hook installer adds conventional subject
   checks for local commits. Minor.
@@ -681,6 +765,7 @@ fix bumps the patch.
 - **Signed event webhooks (#165).** Register an external sender without
   a running sandbox listener. A signed delivery receives a durable run ID
   and retries keep that ID. Minor.
+
 ## [1.0.0] - 2026-12-02
 
 [Read the 1.0.0 release notes](docs/changelog/1.0.0.md).

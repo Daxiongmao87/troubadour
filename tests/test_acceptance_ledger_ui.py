@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from journey_kit import Env  # noqa: E402
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 MARKER = "audit-output: all 40 records imported"
 
@@ -91,15 +91,12 @@ def run():
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             Path("shots").mkdir(exist_ok=True)
-            # The API half marked one acceptance overclaimed; each
-            # iteration marks the newest row good, so the rate moves
-            # from 1-of-1 to 1-of-2 on the first pass and stays there.
-            marked, overclaimed = 1, 1
+            # Reset the second row so each theme and viewport must change the rate.
+            second_id = again["acceptances"][0]["id"]
             for width in (1280, 375):
                 for theme in ("light", "dark"):
-                    pct = round(overclaimed / marked * 100)
-                    expected = (f"Overclaim rate: {overclaimed} of {marked} "
-                                f"marked ({pct}%)")
+                    env.store.project_acceptance_mark(env.uid, second_id, "overclaimed")
+                    expected = "Overclaim rate: 2 of 2 marked (100%)"
                     ctx = browser.new_context(
                         viewport={"width": width, "height": 900},
                         service_workers="block")
@@ -141,11 +138,13 @@ def run():
                           good.count() == 1
                           and good.first.get_attribute("aria-label")
                           == "Good: Second import")
-                    check(f"{width} {theme}: marking good updates the rate line",
-                          good.count() == 1)
-                    if good.count():
-                        good.press("Enter")
-                        page.wait_for_timeout(500)
+                    good.press("Enter")
+                    try:
+                        expect(good).to_have_attribute("aria-pressed", "true", timeout=10000)
+                        settled = True
+                    except AssertionError:
+                        settled = False
+                    check(f"{width} {theme}: Good becomes pressed", settled)
                     # gh #93 review-o-tron: the active mark used to share
                     # the inactive button's border and a ~1.06:1 background,
                     # so bold was its only cue. Pin the computed styles apart.
@@ -153,10 +152,10 @@ def run():
                       const row = document.querySelector(
                         '.acceptance-ledger__row');
                       const active = row.querySelector(
-                        '.acceptance-mark--active');
+                        '.acceptance-mark--active[aria-pressed=true]');
                       const inactive = row.querySelector(
                         '.btn--ghost:not(.acceptance-mark--active)');
-                      if (!active || !inactive) return null;
+                      if (row.querySelectorAll('.acceptance-mark--active').length !== 1 || !active || !inactive) return null;
                       const a = getComputedStyle(active);
                       const b = getComputedStyle(inactive);
                       return { activeBorder: a.borderTopColor,
@@ -170,10 +169,7 @@ def run():
                           and styles["activeBorder"]
                           != styles["inactiveBorder"]
                           and styles["activeBg"] != styles["inactiveBg"])
-                    marked = 2
-                    pct = round(overclaimed / marked * 100)
-                    expected = (f"Overclaim rate: {overclaimed} of {marked} "
-                                f"marked ({pct}%)")
+                    expected = "Overclaim rate: 1 of 2 marked (50%)"
                     check(f"{width} {theme}: two marked, one overclaimed is a 50% rate",
                           expected in ledger_el.inner_text())
                     page.screenshot(

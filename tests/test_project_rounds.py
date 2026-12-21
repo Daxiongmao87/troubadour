@@ -17,6 +17,10 @@ from server.engine import Engine  # noqa: E402
 from server.project_periodic import PeriodicReviewer  # noqa: E402
 
 
+# Bound synchronization on loaded runners without slowing a ready worker.
+WAIT_SECONDS = 30
+
+
 class Hub:
     def publish(self, *args):
         pass
@@ -54,7 +58,7 @@ def main():
         def execute(uid, name, args, store, sandbox, cfg, chat_id):
             if args.get("limit") == 7:
                 third_tool_started.set()
-                release_third_tool.wait(5)
+                release_third_tool.wait(WAIT_SECONDS)
                 return True, "third-round-tool-marker"
             return original_execute(uid, name, args, store, sandbox, cfg, chat_id)
 
@@ -66,7 +70,7 @@ def main():
             n = len(requests)
             if n == 4:
                 fourth_request.set()
-                release_fourth_request.wait(5)
+                release_fourth_request.wait(WAIT_SECONDS)
             if n <= 6 and n != 4 and n != 6:
                 return {"tool_calls": [
                     {"id": f"call-{n}-{i}", "name": "chat.list", "arguments": f'{{"limit":{n*2+i}}}'}
@@ -77,18 +81,18 @@ def main():
         tools.execute = execute
         try:
             engine._project_tick(row)
-            assert third_tool_started.wait(5), "worker did not reach third tool round"
+            assert third_tool_started.wait(WAIT_SECONDS), "worker did not reach third tool round"
             reviewer = PeriodicReviewer(engine)
             reviewer.tick(threading.Event())
             assert not reviewer.threads, "review started before threshold tool output persisted"
             release_third_tool.set()
-            assert fourth_request.wait(5), "worker did not advance to the next request"
+            assert fourth_request.wait(WAIT_SECONDS), "worker did not advance to the next request"
             reviewer.tick(threading.Event())
             assert reviewer.threads, "review was not ready at the next inference"
-            for thread in list(reviewer.threads.values()): thread.join(5)
+            for thread in list(reviewer.threads.values()): thread.join(WAIT_SECONDS)
             assert len(review_prompts) == 1 and "third-round-tool-marker" in review_prompts[0]
             release_fourth_request.set()
-            end = time.monotonic() + 5
+            end = time.monotonic() + WAIT_SECONDS
             while pid in engine._project_live and time.monotonic() < end:
                 time.sleep(.01)
             assert len(requests) == 4, len(requests)
@@ -97,7 +101,7 @@ def main():
             assert got["pending_round"] is None and got["reviewed_round"] == 3, got
             assert got["reviewed_after_seq"] > 0, got
             engine._project_tick(store.project_get(pid))
-            end = time.monotonic() + 5
+            end = time.monotonic() + WAIT_SECONDS
             while pid in engine._project_live and time.monotonic() < end:
                 time.sleep(.01)
             assert len(requests) == 6, len(requests)

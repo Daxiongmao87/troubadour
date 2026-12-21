@@ -306,7 +306,7 @@ def main():
             check("in-chat verbosity control exists (gh #73)", False)
         else:
             sel.select_option("off")
-            pg.wait_for_timeout(400)
+            pg.wait_for_function("() => !document.querySelector('.think')")
             off = pg.evaluate("""() => ({
                 alive: window.__noReload === 1,
                 think: document.querySelectorAll(
@@ -317,7 +317,7 @@ def main():
                   "(flag alive, thinking rows gone)",
                   off["alive"] and off["anyThink"] == 0, str(off))
             sel.select_option("expanded")
-            pg.wait_for_timeout(400)
+            pg.wait_for_function("() => document.querySelector('.actgroup[open] .think[open]')")
             exp = pg.evaluate("""() => ({
                 alive: window.__noReload === 1,
                 gopen: document.querySelector('.actgroup').open,
@@ -330,7 +330,7 @@ def main():
                   exp["alive"] and exp["gopen"] and exp["topen"]
                   and exp["has"] == 1, str(exp))
             sel.select_option("collapsed")
-            pg.wait_for_timeout(400)
+            pg.wait_for_function("() => document.querySelector('.actgroup:not([open])')")
             col = pg.evaluate("""() => ({
                 alive: window.__noReload === 1,
                 gopen: document.querySelector('.actgroup').open})""")

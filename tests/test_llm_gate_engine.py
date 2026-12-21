@@ -73,13 +73,17 @@ tools.SUBAGENT_ENABLED = True
 
 LOG: list[tuple[str, str, float]] = []      # (who, "start"/"end", t)
 USER_HOLD = {"s": 0.9}
+release_user = threading.Event()
 
 
 def fake(cfg, messages, tools=None, on_delta=None, max_tokens=None):
     last = next((str(m.get("content")) for m in reversed(messages) if m.get("role") == "user"), "")
     who = "user" if "hello from the person" in last else ("worker" if "Supervision check" in last else "other")
     LOG.append((who, "start", time.monotonic()))
-    time.sleep(USER_HOLD["s"] if who == "user" else 0.05)
+    if who == "user" and not release_user.is_set():
+        release_user.wait(15)
+    else:
+        time.sleep(USER_HOLD["s"] if who == "user" else 0.05)
     LOG.append((who, "end", time.monotonic()))
     text = "done. [project: continue]" if who == "worker" else "ok. [notify: none]"
     return {"content": text, "reasoning": None, "tool_calls": [], "usage": {}}
@@ -107,9 +111,17 @@ t_end = time.time() + 5
 while not when("user", "start") and time.time() < t_end:
     time.sleep(0.02)
 eng._project_tick(store.project_get(p["id"]))
-time.sleep(0.5)
-snap = llm_gate.snapshot()
-waiting_why = {w["chat_id"]: w["why"] for w in snap["waiting"]}
+# Keep the first fake request in flight until the worker actually queues.
+try:
+    deadline = time.monotonic() + 10
+    while True:
+        snap = llm_gate.snapshot()
+        waiting_why = {w["chat_id"]: w["why"] for w in snap["waiting"]}
+        if waiting_why.get(p["chat_id"]) == "pause" or time.monotonic() >= deadline:
+            break
+        time.sleep(0.02)
+finally:
+    release_user.set()
 idle(main, p["chat_id"])
 time.sleep(0.5)
 idle(main, p["chat_id"])
@@ -137,15 +149,24 @@ check("3. an engine-started turn waits for the person's turn too", os_ is not No
 # 4: setting off
 store.settings_put(uid, {"user_first": "off"})
 LOG.clear()
-eng.submit_user_message(uid, main, "hello from the person", source="user")
-t_end = time.time() + 5
-while not when("user", "start") and time.time() < t_end:
-    time.sleep(0.02)
-q = store.project_add(uid, "free worker", "do it", time.time(), manager_chat_id=main)
-eng._project_tick(store.project_get(q["id"]))
-time.sleep(0.5)
-ws, ue = when("worker", "start"), when("user", "end")
-check("4. with 'your chat comes first' off the worker does not wait", ws is not None and (ue is None or ws < ue), f"{ws} {ue}")
+# Keep the simulated chat open while the worker starts, even on a busy host.
+release_user.clear()
+try:
+    eng.submit_user_message(uid, main, "hello from the person", source="user")
+    t_end = time.time() + 5
+    while not when("user", "start") and time.time() < t_end:
+        time.sleep(0.02)
+    q = store.project_add(uid, "free worker", "do it", time.time(), manager_chat_id=main)
+    eng._project_tick(store.project_get(q["id"]))
+    deadline = time.monotonic() + 10
+    while not when("worker", "start") and time.monotonic() < deadline:
+        time.sleep(0.02)
+    us, ws, ue = when("user", "start"), when("worker", "start"), when("user", "end")
+    check("4. with 'your chat comes first' off the worker does not wait",
+          us is not None and ws is not None and us <= ws and (ue is None or ws < ue),
+          f"user start {us} worker start {ws} user end {ue}")
+finally:
+    release_user.set()
 idle(main, q["chat_id"])
 
 from agentcore.loop import subagent_cfg  # noqa: E402
