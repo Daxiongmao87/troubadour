@@ -5,6 +5,8 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-21
+
 ### Release verification (patch)
 - File or update one expiring quarantine issue when a suite passes only after a
   CI retry; only the main-push quarantine job may write issues.
