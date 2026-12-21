@@ -803,9 +803,12 @@ function handleEvent(ev) {
   if (!handleEvent.pause && ev.type === 'user_message')
     liveBusy(ev.chat_id, true);
   /* gh #24: the drain echoes the queued text with its qid; the real
-     user bubble replaces the pending row. */
-  if (ev.type === 'user_message' && ev.payload && ev.payload.qid != null)
-    queueDel(ev.payload.qid);
+     user bubble replaces the pending row. gh #114: while history is
+     still loading/filling the row stays until the bubble is painted. */
+  if (ev.type === 'user_message' && ev.payload && ev.payload.qid != null) {
+    if (typeof queueEcho === 'function') queueEcho(ev.payload.qid);
+    else queueDel(ev.payload.qid);
+  }
   if (!handleEvent.pause && (ev.type === 'assistant_message'
       || ev.type === 'error' || ev.type === 'interrupted'))
     liveBusy(ev.chat_id, false);

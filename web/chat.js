@@ -405,6 +405,9 @@ function renderChat(done) {
   const gen = ++fillGen;
   groupReset();
   filling = true;
+  /* gh #114: a send during a slow history load keeps its pending row
+     painted; fill events insert above it and settle it at fill end. */
+  renderQueued();
   const evs = state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
   let i = 0;
@@ -413,11 +416,11 @@ function renderChat(done) {
     const t0 = performance.now();
     while (i < evs.length) {
       try {
-        if (!ingestRun(evs[i], (node) => inner.appendChild(node))) {
+        if (!ingestRun(evs[i], (node) => insertAboveQueued(inner, node))) {
           const node = renderEvent(evs[i]);
           if (node) {
             node.dataset.eventSeq = evs[i].seq;
-            inner.appendChild(node);
+            insertAboveQueued(inner, node);
             recordExchangeRow(evs[i], node);
           }
         }
@@ -438,6 +441,7 @@ function renderChat(done) {
     if (wasBottom) pinOrPill(sc, true);
     filling = false;
     renderStreamBlocks();
+    queueSettled();
     renderQueued();
     pinOrPill(sc, wasBottom);
     markStalePictures();
@@ -539,6 +543,28 @@ function queueDel(qid) {
   if (state.queued.length !== n) renderQueued();
 }
 
+/* gh #114: while history is loading (fetch paused) or filling, the echo
+   must not retire the local row — the bubble is not painted yet. The
+   history paint owns the transition and queueSettled retires the row in
+   the same frame its bubble lands. */
+function queueEcho(qid) {
+  if (handleEvent.pause || filling) return;
+  queueDel(qid);
+}
+
+/* gh #114: a persisted user_message carrying the client qid is now on
+   screen; drop its pending row so the message is painted once. */
+function queueSettled() {
+  if (!state.queued.length) return;
+  const ids = new Set();
+  for (const ev of state.events) {
+    if (ev.chat_id === state.chatId && ev.type === 'user_message'
+        && ev.payload && ev.payload.qid != null) ids.add(ev.payload.qid);
+  }
+  if (!ids.size) return;
+  state.queued = state.queued.filter((i) => !ids.has(i.qid));
+}
+
 /* gh #74: the local pending row. The frame carries a client qid so the
    echo — the direct user_message or the busy queued frame — retires
    this exact row; if neither lands inside the window, the row says
@@ -582,7 +608,6 @@ function waitSocket(ms) {
 function renderQueued() {
   const inner = $('.chat__inner');
   if (!inner) return;
-  if (filling) return;   /* fill end paints the queued rows, in order */
   inner.querySelectorAll('.queued-row').forEach((n) => n.remove());
   /* gh #74: a row that lands below the fold is a message the user
      cannot see they sent. Chase the bottom only when the view was
