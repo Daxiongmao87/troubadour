@@ -593,7 +593,9 @@ function bindAddRow(t, addFn) {
 }
 
 async function drawIdeas(root) {
+  const generation = draw.gen;
   const ideas = await api('/api/ideas');
+  if (generation !== draw.gen) return;
   const all = ideas || [];
   /* gh #69: 'accepted' is read, not inert — a Do'd suggestion has
      graduated into the chat turn, so it leaves the working grids. */
@@ -624,11 +626,21 @@ async function drawIdeas(root) {
   details.placeholder = 'details (optional)';
   const add = el('button', 'btn btn--sm btn--primary', 'Add');
   const row = bindAddRow(t, async (v) => {
+    if (add.disabled) return;
+    const body = details.value.trim();
+    add.disabled = t.readOnly = details.readOnly = true;
     try {
-      await api('/api/ideas', { body: { title: v, body: details.value.trim() } });
-      details.value = '';
-    } catch (e) { toast(String(e.message || e), { error: true }); }
-    draw();
+      const { id } = await api('/api/ideas', { body: { title: v, body } });
+      if (generation !== draw.gen) return;
+      userGrid.querySelector('.empty--section')?.remove();
+      userGrid.prepend(ideaCard({ id, title: v, body, source: 'user', created_at: Date.now() / 1000 }));
+      t.value = details.value = '';
+      t.focus();
+    } catch (e) {
+      toast(String(e.message || e), { error: true });
+    } finally {
+      add.disabled = t.readOnly = details.readOnly = false;
+    }
   });
   add.onclick = row.add;
   create.append(t, details, add, row.hint);

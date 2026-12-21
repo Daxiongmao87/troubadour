@@ -47,9 +47,16 @@ PASSWORD = "ui-upl-pass-1"
 EVID = Path("/tmp/evidence_upl45ui")
 RESULTS: list[tuple[str, bool, str]] = []
 LLM_DELAY = [0.0]  # mutable knob: set >0 to hold a turn busy
-PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00"
-       b"\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc"
-       b"\x00\x01\x00\x01\x05\x18\x0b\x80\x00\x00\x00\x00IEND\xaeB`\x82")
+from _png import PNG_1X1  # noqa: E402
+
+PNG = PNG_1X1
+
+
+def decoded_width(image):
+    # The bubble can render before the attachment request completes.
+    return image.evaluate(
+        "async i => { try { await i.decode(); } catch { return 0; } "
+        "return i.naturalWidth; }")
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
@@ -208,14 +215,11 @@ def run_ui(pg, s):
         pg.wait_for_selector(
             ".bubble--user .b__attach img[src*='/api/attachments/']",
             timeout=10000)
-        loaded = pg.evaluate(
-            "() => { const i = document.querySelector"
-            "('.bubble--user .b__attach img');"
-            " return i ? i.naturalWidth : 0; }")
+        image = pg.locator(".bubble--user .b__attach img").first
+        loaded = decoded_width(image)
         check("bubble strip image loaded (not a 404 src)", loaded >= 1,
               f"naturalWidth={loaded}")
-        src = pg.locator(".bubble--user .b__attach img").first.get_attribute(
-            "src") or ""
+        src = image.get_attribute("src") or ""
         check("strip img served by raw route inline",
               "inline=1" in src, src[:90])
         pg.screenshot(path=str(EVID / "s3_bubble.png"))
@@ -274,8 +278,9 @@ def run_ui(pg, s):
             pg.locator(".thread__title").nth(i).click()
             pg.wait_for_selector(".composer__ta", timeout=8000)
             time.sleep(0.6)  # drawChat fills bubbles from the event fetch
-            if pg.locator(".bubble--user .b__attach img").count() >= 1:
-                found = True
+            images = pg.locator(".bubble--user .b__attach img")
+            if images.count():
+                found = decoded_width(images.first) >= 1
                 break
         check("strip survives reload in reopened chat", found, f"rows={n}")
     except Exception as exc:

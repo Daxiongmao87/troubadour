@@ -21,9 +21,9 @@ function paintTakeover(on) {
 }
 
 /* The flag is server-side, so a control taken in another tab or from
-   the phone has to reach this view. Read-only: unlike refreshSandbox
-   this never asks the server to ensure a desktop and never rebuilds the
-   pane, so it is safe on the shared poll. */
+   the phone has to reach this view. So does a desktop that stopped or
+   started: the pane then repaints once. An elastic desktop stopped to
+   save resources, so watching it never starts it again. */
 async function syncTakeover() {
   let s;
   try {
@@ -33,6 +33,7 @@ async function syncTakeover() {
   }
   state.takeover = !!s.takeover;
   paintTakeover(state.takeover);
+  if (s.status !== state.sandboxStatus && !state.sbEnsuring) refreshSandbox(true);
 }
 
 async function refreshDesktopSessions() {
@@ -81,8 +82,22 @@ async function refreshDesktopSessions() {
   } catch (e) { /* desktop sessions optional when signed out */ }
 }
 
-/* The packaged noVNC client opens its credentials dialog on the RFB
-   challenge. A frame load alone does not mean it can accept a password. */
+/* Conceal the viewer before navigation. Its credentials dialog may paint
+   before load, and the RFB challenge may also arrive much later. */
+function desktopHint(frame, message, retry) {
+  const hint = $('.pane__hint');
+  frame.style.display = message ? 'none' : '';
+  hint.style.display = message ? '' : 'none';
+  hint.textContent = message;
+  if (retry) {
+    const button = document.createElement('button');
+    button.className = 'btn btn--sm';
+    button.textContent = 'Retry';
+    button.onclick = retry;
+    hint.append(button);
+  }
+}
+
 function signInDesktopViewer(frame, target, sid) {
   const doc = frame.contentDocument;
   const current = () => frame.isConnected && frame.contentDocument === doc
@@ -92,23 +107,59 @@ function signInDesktopViewer(frame, target, sid) {
   const dialog = doc.getElementById('noVNC_credentials_dlg');
   const input = doc.getElementById('noVNC_password_input');
   const send = doc.getElementById('noVNC_credentials_button');
-  if (!dialog || !input || !send) return;
+  const status = doc.getElementById('noVNC_status');
   const open = () => dialog.classList.contains('noVNC_open')
     && input.isConnected && send.isConnected && !input.value;
-  const observer = new MutationObserver(submit);
-  async function submit() {
-    if (!current() || !open()) return;
+  let timeout, pending = false;
+  const observer = new MutationObserver(update);
+  function cancel() {
     observer.disconnect();
+    clearTimeout(timeout);
+    frame.cancelViewer = null;
+  }
+  const active = () => frame.cancelViewer === cancel && current();
+  function failed() {
+    if (!active()) return;
+    cancel();
+    desktopHint(frame, 'Could not connect to the desktop. ', () => {
+      if (current()) loadDesktopSessionFrame(true);
+    });
+  }
+  async function update() {
+    if (!active()) return;
+    if (!open() && doc.documentElement.classList.contains('noVNC_connected')) {
+      clearTimeout(timeout);
+      timeout = null;
+      desktopHint(frame, '');
+      return;
+    }
+    if (status.matches('.noVNC_open.noVNC_status_error')) return failed();
+    desktopHint(frame, 'Connecting to the desktop…');
+    timeout ??= setTimeout(failed, 30000);
+    if (pending || !open()) return;
+    pending = true;
     try {
       const result = await api('/api/desktop/password');
-      if (!current() || !open() || !result.password) return;
+      if (!active() || !open()) return;
+      if (!result.password) return failed();
+      // Dismiss the challenge warning before showing a connected desktop.
+      if (status.matches('.noVNC_open.noVNC_status_warn')) status.click();
       input.value = result.password;
       try { send.click(); } finally { input.value = ''; }
-    } catch (e) { /* Leave the viewer's own form available. */ }
+    } catch (e) { failed(); }
+    finally { pending = false; }
   }
-  doc.defaultView.addEventListener('pagehide', () => observer.disconnect(), { once: true });
-  observer.observe(dialog, { attributes: true, attributeFilter: ['class'] });
-  submit();
+  frame.cancelViewer = cancel;
+  doc.defaultView.addEventListener('pagehide', () => {
+    if (frame.cancelViewer !== cancel) return;
+    cancel();
+    frame.style.display = 'none';
+  }, { once: true });
+  if (!dialog || !input || !send || !status) return failed();
+  for (const node of [dialog, doc.documentElement, status]) {
+    observer.observe(node, { attributeFilter: ['class'] });
+  }
+  update();
 }
 
 function loadDesktopSessionFrame(forceReload) {
@@ -120,40 +171,60 @@ function loadDesktopSessionFrame(forceReload) {
   const viewerUrl = '/' + base + '/vnc.html';
   const target = `${viewerUrl}?autoconnect=true&resize=scale&path=${encodeURIComponent(base + '/websockify')}`;
   if (!forceReload && frame.dataset.sessionSrc === target) return;
-  fetch(viewerUrl)
+  frame.cancelViewer?.();
+  delete frame.dataset.sessionSrc;
+  desktopHint(frame, 'Connecting to the desktop…');
+  const probe = new AbortController();
+  const deadline = setTimeout(unavailable, 30000);
+  frame.cancelViewer = () => {
+    clearTimeout(deadline);
+    probe.abort();
+  };
+  const current = () => !probe.signal.aborted && frame.isConnected
+    && (state.desktopSession || 'primary') === sid && state.sandboxStatus === 'running';
+  function unavailable() {
+    if (!current()) return;
+    frame.cancelViewer();
+    desktopHint(frame, 'Could not reach the desktop. ', () => loadDesktopSessionFrame(true));
+    setTimeout(refreshSandbox, 5000);
+  }
+  fetch(viewerUrl, { signal: probe.signal })
     .then((r) => {
-      if (!frame.isConnected || (state.desktopSession || 'primary') !== sid) return;
-      if (r.ok) {
-        frame.dataset.sessionSrc = target;
-        frame.onload = () => signInDesktopViewer(frame, target, sid);
-        frame.src = target;
-      } else {
-        setTimeout(refreshSandbox, 5000);
-      }
+      if (!current()) return;
+      if (!r.ok) throw Error();
+      frame.dataset.sessionSrc = target;
+      frame.onload = () => {
+        if (!current()) return;
+        clearTimeout(deadline);
+        signInDesktopViewer(frame, target, sid);
+      };
+      frame.src = target;
     })
-    .catch(() => setTimeout(refreshSandbox, 5000));
+    .catch(unavailable);
 }
 
-async function refreshSandbox() {
+async function refreshSandbox(watching = false) {
   try {
     const s = await api('/api/sandbox');
     state.sandboxStatus = s.status; state.takeover = !!s.takeover;
     state.sbPaused = !!s.paused;
     if (s.status === 'running') state.sbFailed = null;
+    state.sbStopped = watching && s.mode !== 'always-on' && s.status !== 'running';
     const chip = sandboxChip(s);
     paintTakeover(state.takeover);
     const tkEl = $('.pane__takeover');
     if (tkEl) {
       const live = chip === 'live';
       tkEl.disabled = !live;
-      tkEl.title = !live ? TK_NOT_LIVE
+      tkEl.title = chip === 'stopped' ? SB_STOPPED
+        : !live ? TK_NOT_LIVE
         : state.takeover ? 'Hand the desktop back to the agent'
           : 'Hold the desktop; the agent pauses while you do';
     }
     const statusEl = $('.pane__status');
     if (statusEl) {
       /* gh #39 chip vocabulary: connecting | live | paused by you |
-         failed (+Retry). Raw docker states never render here. */
+         failed (+Retry) | stopped (+Start). Raw docker states never render here. */
       statusEl.textContent = '';
       const label = chip === 'paused-by-you' ? 'paused by you' : chip;
       const c = el('span', 'pane__chip', label);
@@ -175,6 +246,11 @@ async function refreshSandbox() {
         };
         statusEl.append(retry);
       }
+      if (chip === 'stopped') {
+        const start = el('button', 'btn btn--sm btn--ghost pane__retry', 'Start');
+        start.onclick = () => { start.disabled = true; refreshSandbox(); };
+        statusEl.append(start);
+      }
     }
     /* Connecting: ask the server to ensure the desktop (always-on, or
        the user opened the pane in elastic mode). One request at a time. */
@@ -187,17 +263,16 @@ async function refreshSandbox() {
     }
     const frame = $('.pane__frame'), hint = $('.pane__hint');
     await refreshDesktopSessions();
-    if (frame) {
-      frame.style.display = s.status === 'running' ? '' : 'none';
-      if (s.status === 'running') {
-        loadDesktopSessionFrame(false);
-      }
-    }
-    if (hint) {
-      hint.style.display = s.status === 'running' ? 'none' : '';
+    if (s.status === 'running') {
+      loadDesktopSessionFrame(false);
+    } else if (frame && hint) {
+      frame.cancelViewer?.();
+      frame.style.display = 'none';
+      delete frame.dataset.sessionSrc;
+      hint.style.display = '';
       hint.textContent = state.sbPaused
         ? 'Agent paused — turn Paused off in Settings › Agent to resume.'
-        : 'The desktop appears here once it is live.';
+        : state.sbStopped ? SB_STOPPED : 'The desktop appears here once it is live.';
     }
   } catch (e) { /* auth races */ }
 }
@@ -206,12 +281,14 @@ async function refreshSandbox() {
    (gh #27 pins the word "start" in this tooltip). */
 const TK_NOT_LIVE = 'the desktop is not live yet — it starts automatically';
 
+const SB_STOPPED = 'The desktop stopped. Press Start to open it again.';
+
 /* gh #39: map server state to the chip vocabulary. */
 function sandboxChip(s) {
   if (s.paused) return 'paused-by-you';
   if (s.status === 'running') return 'live';
   if (state.sbFailed) return 'failed';
-  return 'connecting';
+  return state.sbStopped ? 'stopped' : 'connecting';
 }
 
 function dot(ok) {
@@ -341,30 +418,36 @@ function startShellPollers() {
 (async function boot() {
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   registerOffline();
-  const linked = parseDeepLink(location.hash);
+  const address = parseDeepLink(location.hash);
+  const draft = takeReloadDraft();
   try {
     state.user = await api('/api/me');
     if (state.user.setup_step) return renderOwnerSetup(state.user.setup_step);
     const saved = localStorage.getItem('tb-view');
     if (saved && (TABS.includes(saved) || saved === 'settings')) state.view = saved;
-    /* a notification (or any #projects/<id> / #chat/<id> link) names where to open */
+    /* A notification (or any #projects/<id> / #chat/<id> link) names where to open.
+       One tapped while this page was starting waits in pendingLink and is newer. */
+    const linked = state.pendingLink || address;
+    state.pendingLink = null;
     if (linked) {
       state.view = linked.view;
       if (linked.chatId) state.pendingChatId = linked.chatId;
       if (linked.eventId) state.replyTarget = linked;
       if (linked.projectId) state.focusProjectId = linked.projectId;
       if (linked.enrollCode) state.pendingEnrollCode = linked.enrollCode;
+      if (linked.section) state.pendingSettingsSection = linked.section;
     }
     clearHash();
-    renderShell();
+    renderShell(!linked && draft?.who === state.user.email ? draft : null);
     startShellPollers();
   } catch (e) {
     /* No answer at all (and no saved copy): that is a connection problem,
        not a signed-out user, so say so and come back when the network does. */
     if (/can't reach the server/.test(String(e.message))) {
+      window.addEventListener('online', () => location.reload(), { once: true });
+      if (inAndroidApp()) return showUnreachableServer();
       renderAuth('Can\u2019t reach your Troubadour server right now. This '
         + 'page reconnects by itself when your connection returns.');
-      window.addEventListener('online', () => location.reload(), { once: true });
     } else {
       renderAuth();
     }

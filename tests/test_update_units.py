@@ -392,7 +392,77 @@ def test_review_guards() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_release_withdrawal() -> None:
+    """Never launch from stale metadata, even when feed responses cross."""
+    from unittest.mock import Mock, patch
+
+    offer = Mock(status_code=200)
+    offer.json.return_value = {"tag_name": "v1.1.0", "draft": False, "prerelease": False}
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        patch.dict(os.environ, {"TROUBADOUR_UPDATE_DIR": tmp}),
+        patch.object(updater, "installed_version", return_value="1.0.0"),
+        patch.object(updater, "detect_install_method", return_value={"supported": True}),
+        patch.object(updater.requests, "get") as fetch,
+        patch.object(updater.subprocess, "Popen", side_effect=AssertionError("stale launch")),
+    ):
+        updater.reset_cache()
+        try:
+            for status in (404, 503):
+                fetch.return_value = offer
+                assert updater.check_latest_release(force=True)["update_available"]
+                fetch.return_value = Mock(status_code=status)
+                try:
+                    updater.start_update(target_version="1.1.0")
+                except updater.UpdateError as exc:
+                    check(f"HTTP {status} blocks cached launch and reports a failed check",
+                          exc.code == "check_failed")
+                else:
+                    raise AssertionError("withdrawn offer accepted")
+                updater.reset_cache()
+                cached = updater.check_latest_release()
+                check(f"HTTP {status} retains metadata without offering installation",
+                      cached["release"]["version"] == "1.1.0" and not cached["update_available"])
+
+            fetch.side_effect = updater.requests.ConnectionError("private connection details")
+            try:
+                updater.start_update(target_version="1.1.0")
+            except updater.UpdateError as exc:
+                check("offline install reports only a safe retry message",
+                      exc.code == "check_failed" and updater.public_error_message(exc.code)
+                      == "Could not confirm the latest release. Try again.")
+            else:
+                raise AssertionError("offline launch accepted")
+
+            current = Mock(status_code=200)
+            current.json.return_value = {"tag_name": "v1.0.0", "draft": False, "prerelease": False}
+            fetch.side_effect = None
+            fetch.return_value = current
+            try:
+                updater.start_update(target_version="1.1.0")
+            except updater.UpdateError as exc:
+                check("a successful check with no newer version reports no update", exc.code == "no_update")
+            else:
+                raise AssertionError("same version accepted")
+
+            def delayed_response(*args, **kwargs):
+                # Complete a later request before the older response returns.
+                fetch.side_effect = None
+                fetch.return_value = Mock(status_code=404)
+                updater.check_latest_release(force=True)
+                return offer
+
+            fetch.side_effect = delayed_response
+            delayed = updater.check_latest_release(force=True)
+            updater.reset_cache()
+            check("late response cannot restore a withdrawn offer in memory or on disk",
+                  not delayed["update_available"] and not updater.check_latest_release()["update_available"])
+        finally:
+            updater.reset_cache()
+
+
 def main() -> int:
+    test_release_withdrawal()
     test_unit_helpers()
     test_android_native_contract()
     test_launch_pid_handoff()

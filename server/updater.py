@@ -55,10 +55,13 @@ _SECRET_PATTERNS = (
 _CACHE_LOCK = threading.Lock()
 _START_LOCK = threading.Lock()
 _release_cache: dict | None = None
+_latest_check: object | None = None
+_completed_check: object | None = None
 
 _SAFE_ERROR_CODES = {
     "conflict": "An update is already in progress.",
     "unsupported": "Automated self-update is not supported for this installation; see manual guidance.",
+    "check_failed": "Could not confirm the latest release. Try again.",
     "no_update": "No newer stable release is available to install.",
     "version_mismatch": "Requested version does not match the latest verified stable release.",
     "launch_failed": "Could not start the detached updater process.",
@@ -292,11 +295,20 @@ def _parse_release_payload(data: dict | list) -> dict | None:
 
 def check_latest_release(*, force: bool = False, root: Path | None = None) -> dict:
     """Check canonical GitHub Releases for a newer stable release, with caching."""
-    global _release_cache
+    global _release_cache, _latest_check, _completed_check
     now = time.time()
     ttl = max(60, int(os.environ.get("TROUBADOUR_UPDATE_CHECK_TTL_S",
                                      str(config.UPDATE_CHECK_TTL_S))))
     cur_ver = installed_version(root)
+
+    def for_installed_version(cached):
+        out = dict(cached)
+        out["installed_version"] = cur_ver
+        rel = out.get("release")
+        out["update_available"] = bool(
+            not out.get("error") and rel and is_newer_version(rel.get("version"), cur_ver)
+        )
+        return out
 
     with _CACHE_LOCK:
         cached = _release_cache
@@ -307,11 +319,8 @@ def check_latest_release(*, force: bool = False, root: Path | None = None) -> di
             except (OSError, ValueError):
                 cached = None
         if not force and cached and (now - float(cached.get("checked_at") or 0)) < ttl:
-            out = dict(cached)
-            out["installed_version"] = cur_ver
-            rel = out.get("release")
-            out["update_available"] = bool(rel and is_newer_version(rel.get("version"), cur_ver))
-            return out
+            return for_installed_version(cached)
+        _latest_check = request = object()
 
     url = _release_api_url()
     rel = None
@@ -347,18 +356,24 @@ def check_latest_release(*, force: bool = False, root: Path | None = None) -> di
     result = {
         "installed_version": cur_ver,
         "release": rel,
-        "update_available": bool(rel and is_newer_version(rel.get("version"), cur_ver)),
+        "update_available": bool(not err and rel and is_newer_version(rel.get("version"), cur_ver)),
         "checked_at": now,
         "error": err or None,
     }
     with _CACHE_LOCK:
+        # A newer check may have discovered a withdrawal while we waited.
+        if request is not _latest_check:
+            if _release_cache is not None and _completed_check is _latest_check:
+                return for_installed_version(_release_cache)
+            return dict(result, update_available=False, error="Newer release check pending.")
+        _completed_check = request
         _release_cache = dict(result)
-    try:
-        tmp = cache_path().with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(result, indent=2), encoding="utf-8")
-        os.replace(tmp, cache_path())
-    except OSError:
-        pass
+        try:
+            tmp = cache_path().with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(result, indent=2), encoding="utf-8")
+            os.replace(tmp, cache_path())
+        except OSError:
+            pass
     return result
 
 
@@ -726,7 +741,9 @@ def start_update(*, target_version: str | None = None, root: Path | None = None)
     if not compat["supported"]:
         raise UpdateError(compat["reason"], code="unsupported")
 
-    rel_info = check_latest_release(force=False, root=base)
+    rel_info = check_latest_release(force=True, root=base)
+    if rel_info.get("error"):
+        raise UpdateError(public_error_message("check_failed"), code="check_failed")
     rel = rel_info.get("release")
     if not rel or not rel_info.get("update_available"):
         raise UpdateError("No newer stable release is available to install.", code="no_update")

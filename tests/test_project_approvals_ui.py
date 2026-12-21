@@ -40,7 +40,7 @@ def check(name, ok, detail=""):
 
 
 def main():
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
     env = Env(seed=seed).start()
     env.store.approvals_create(env.uid, env.chat, "fs.write", "write", {},
                                "ordinary write")
@@ -66,9 +66,14 @@ def main():
                       ob == ["Deny", "Allow", "Allow always"], ob)
                 ctx.shot(pg, "tab")
                 proj.locator(".btn--primary").click()
-                pg.wait_for_timeout(900)
+                # The server saves the grant before the UI updates the chip.
+                try:
+                    proj.locator(".chip--always").wait_for(state="visible", timeout=10000)
+                    settled = True
+                except PlaywrightTimeoutError:
+                    settled = False
                 check(f"{vp}: Allow always settles the row",
-                      proj.locator(".chip--always").count() == 1,
+                      settled and proj.locator(".chip--always").count() == 1,
                       proj.locator(".chip").all_text_contents())
                 if vp == "d":
                     check("the grant is stored",

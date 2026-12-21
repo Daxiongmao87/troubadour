@@ -24,7 +24,6 @@ Chromium against a real server with a scripted LLM (tests/journey_kit).
 """
 from __future__ import annotations
 
-import base64
 import json
 import os
 import sys
@@ -36,10 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tests.journey_kit import Env  # noqa: E402
-
-PNG_1X1 = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
-)
+from tests._png import PNG_1X1  # noqa: E402
 NEW_NAME = "Vigil"
 # Env boots a private database, so the seeded avatar is attachment 1 in
 # it. Asserted below rather than trusted.
@@ -326,7 +322,21 @@ def main() -> int:
             check("gh #65: a SAVED copy of /api/me never repaints the header"
                   " back to the old identity", st_e["name"] == NEW_NAME,
                   str(st_e))
+            # A saved copy is not recovery. Only a fresh answer may clear the
+            # offline line, or the next socket retry says "reconnecting".
+            offline_state = """async () => {
+              await refreshAgentIdentity();
+              return [!!state.savedCopy,
+                      document.getElementById('conn-banner')?.textContent || ''];
+            }"""
+            page_e.evaluate("api('/api/me')")
+            held = page_e.evaluate(offline_state)
+            check("a SAVED identity poll leaves the offline line in place",
+                  held == [True, "offline \u2014 showing what was saved"], str(held))
             page_e.route("**/api/me", lambda route: route.continue_())
+            cleared = page_e.evaluate(offline_state)
+            check("control: a fresh identity poll clears the offline line",
+                  cleared == [False, ""], str(cleared))
             ctx_e.close()
 
             # A client that starts AFTER the change: the owner's literal

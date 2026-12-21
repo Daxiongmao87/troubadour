@@ -525,22 +525,23 @@ def test_live_api_and_ui() -> None:
     srv = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "server.app:app",
          "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
-        cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=str(ROOT), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
     )
     try:
-        # Wait for /healthz
-        ready = False
-        for _ in range(60):
+        from scripts.release_smoke import STARTUP_POLL_S, STARTUP_WINDOW_S
+        started = time.monotonic()
+        while srv.poll() is None and time.monotonic() - started < STARTUP_WINDOW_S:
             try:
                 if requests.get(f"{base}/healthz", timeout=2).status_code == 200:
-                    ready = True
                     break
-            except Exception:
+            except requests.RequestException:
                 pass
-            time.sleep(0.25)
-        check("live server boots cleanly", ready)
-        if not ready:
+            time.sleep(STARTUP_POLL_S)
+        else:
+            check("live server boots cleanly", False,
+                  f"elapsed={time.monotonic() - started:.2f}s rc={srv.poll()}")
             return
+        check("live server boots cleanly", True, f"elapsed={time.monotonic() - started:.2f}s")
 
         # Unauthenticated requests rejected
         check("unauthenticated /api/updates/indicators -> 401",
@@ -590,7 +591,9 @@ def test_live_api_and_ui() -> None:
                            timeout=10).status_code == 400)
 
         # Owner /api/system/updates returns release notes & compatibility
-        sys_o = owner_s.get(f"{base}/api/system/updates", timeout=10).json()
+        # Status may run a release lookup and two Git probes, each bounded at 10 s.
+        status_timeout = 35
+        sys_o = owner_s.get(f"{base}/api/system/updates", timeout=status_timeout).json()
         check("owner GET /api/system/updates returns versions & release notes",
               sys_o.get("update_available") is True
               and (sys_o.get("release") or {}).get("version") == latest
@@ -599,12 +602,12 @@ def test_live_api_and_ui() -> None:
 
         # Graceful network failure on forced check
         gh_box["fail"] = True
-        chk_fail = owner_s.post(f"{base}/api/system/updates/check", json={}, timeout=10)
+        chk_fail = owner_s.post(f"{base}/api/system/updates/check", json={}, timeout=status_timeout)
         check("graceful network failure on check returns 200 with check_error",
               chk_fail.status_code == 200 and bool(chk_fail.json().get("check_error")),
               str(chk_fail.json().get("check_error")))
         gh_box["fail"] = False
-        owner_s.post(f"{base}/api/system/updates/check", json={}, timeout=10)
+        owner_s.post(f"{base}/api/system/updates/check", json={}, timeout=status_timeout)
 
         # /api/android includes version_code, app_build, signer, sha256
         a_info = owner_s.get(f"{base}/api/android", timeout=10).json()
@@ -615,6 +618,8 @@ def test_live_api_and_ui() -> None:
         # --- Playwright UI + Behavior Matrix + Responsive Visual QA ---
         owner_cookie = owner_s.cookies.get("tb_session")
         member_cookie = member_s.cookies.get("tb_session")
+
+        from _update_offer import check_withdrawal, revisit_system
 
         def open_ctx(browser, *, cookie, ua, viewport, dark=False, init_js=None):
             ctx = browser.new_context(
@@ -630,9 +635,10 @@ def test_live_api_and_ui() -> None:
                 page.add_init_script("localStorage.setItem('tb-theme', 'dark');")
             else:
                 page.add_init_script("localStorage.setItem('tb-theme', 'light');")
-            page.goto(base, wait_until="networkidle")
+            page.goto(base, wait_until="domcontentloaded")
             page.wait_for_selector(".header", timeout=10000)
-            page.wait_for_timeout(400)
+            # Hidden controls alone cannot distinguish a negative result from a pending request.
+            page.wait_for_function("() => !!(_updState.serverInfo && _updState.androidInfo?.available)")
             return ctx, page
 
         def check_layout(page, label):
@@ -729,9 +735,7 @@ def test_live_api_and_ui() -> None:
                 # and silently leaves the real response in place - measured
                 # 2026-12-04, alert count 0 vs 1.
                 c1.route("**/api/system/updates", _unsigned_status)
-                p1.goto(f"{base}/#chat", wait_until="networkidle")
-                p1.goto(f"{base}/#settings/system", wait_until="networkidle")
-                p1.wait_for_selector(".sys-update__versions", timeout=8000)
+                revisit_system(p1, base)
                 warn = p1.locator(".sys-update__insecure")
                 warn_txt = warn.inner_text() if warn.count() else ""
                 warn_box = warn.bounding_box() if warn.count() else None
@@ -742,11 +746,10 @@ def test_live_api_and_ui() -> None:
                 p1.screenshot(path=str(SHOTS / "02b-desktop-settings-system-unsigned.png"))
                 # Negative control: with the field true the alert must not render.
                 c1.unroute("**/api/system/updates")
-                p1.goto(f"{base}/#chat", wait_until="networkidle")
-                p1.goto(f"{base}/#settings/system", wait_until="networkidle")
-                p1.wait_for_selector(".sys-update__versions", timeout=8000)
+                revisit_system(p1, base)
                 check("desktop 1280: no alert when signature verification is on",
                       p1.locator(".sys-update__insecure").count() == 0)
+                check_withdrawal(c1, p1, base, latest, check)
                 c1.close()
 
                 # 1b. The signature-OFF alert at phone width in dark mode: the
@@ -760,7 +763,7 @@ def test_live_api_and_ui() -> None:
                     route.fulfill(status=200, json=payload)
 
                 c1b.route("**/api/system/updates", _unsigned)
-                p1b.goto(f"{base}/#settings/system", wait_until="networkidle")
+                p1b.goto(f"{base}/#settings/system", wait_until="domcontentloaded")
                 p1b.wait_for_selector(".sys-update__versions", timeout=8000)
                 w = p1b.locator(".sys-update__insecure")
                 box = w.bounding_box() if w.count() else None
@@ -782,8 +785,8 @@ def test_live_api_and_ui() -> None:
                 c2, p2 = open_ctx(browser, cookie=member_cookie, ua=desktop_ua, viewport={"width": 1280, "height": 820})
                 wrap_hidden = p2.evaluate("() => { const w = document.querySelector('.header__updates'); return !w || w.hidden || w.getBoundingClientRect().width === 0; }")
                 check("non-owner desktop (no-update state): zero update glyphs & zero reserved space", wrap_hidden)
-                p2.goto(f"{base}/#settings/system", wait_until="networkidle")
-                p2.wait_for_timeout(300)
+                p2.goto(f"{base}/#settings/system", wait_until="domcontentloaded")
+                p2.wait_for_selector(".settings-body")
                 check("non-owner cannot see Settings -> System panel",
                       p2.locator(".settings-system").count() == 0)
                 c2.close()
@@ -935,26 +938,25 @@ def test_live_api_and_ui() -> None:
 
                 # New tab (fresh sessionStorage) -> promo returns; tap Never show again -> persists across reload!
                 p7b = c7.new_page()
-                p7b.goto(base, wait_until="networkidle")
-                p7b.wait_for_timeout(400)
+                p7b.goto(base, wait_until="domcontentloaded")
+                p7b.wait_for_selector('.header__update-btn[data-update-kind="app"]')
                 check("browser promo reappears in new session after session Dismiss",
                       p7b.locator('.header__update-btn[data-update-kind="app"]').is_visible())
                 p7b.locator('.header__update-btn[data-update-kind="app"]').click()
                 p7b.wait_for_selector(".update-modal", timeout=4000)
                 p7b.locator(".update-modal button:has-text('Never show again')").click()
-                p7b.wait_for_timeout(200)
-                p7b.reload(wait_until="networkidle")
-                p7b.wait_for_timeout(400)
-                check("Never show again persists across reload",
-                      not p7b.locator('.header__update-btn[data-update-kind="app"]').is_visible())
+                # The owner server glyph is rendered alongside the promo after both
+                # indicator requests settle. Unrelated traffic may never go idle.
+                p7b.reload(wait_until="domcontentloaded")
+                p7b.locator('.header__update-btn[data-update-kind="server"]').wait_for(state="visible")
+                promo = p7b.locator('.header__update-btn[data-update-kind="app"]')
+                check("Never show again persists across reload", not promo.is_visible())
 
-                # Reset in Settings -> Android app restores promo glyph!
-                p7b.goto(f"{base}/#settings", wait_until="networkidle")
-                p7b.wait_for_selector("button:has-text('Show mobile app prompt again')", timeout=6000)
+                # Settings offers a reset only for a persistent dismissal.
+                p7b.goto(f"{base}/#settings", wait_until="domcontentloaded")
                 p7b.locator("button:has-text('Show mobile app prompt again')").click()
-                p7b.wait_for_timeout(400)
-                check("Settings reset button restores Android browser promo glyph",
-                      p7b.locator('.header__update-btn[data-update-kind="app"]').is_visible())
+                promo.wait_for(state="visible")
+                check("Settings reset button restores Android browser promo glyph", promo.is_visible())
                 c7.close()
 
                 # 8. Unsupported mobile platform (iOS Safari): NO Android promo glyph!
@@ -970,6 +972,7 @@ def test_live_api_and_ui() -> None:
             srv.wait(timeout=10)
         except subprocess.TimeoutExpired:
             srv.kill()
+            srv.wait()
         gh_srv.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
 

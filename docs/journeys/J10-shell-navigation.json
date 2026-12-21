@@ -78,7 +78,7 @@
    "from": "J10-V01",
    "to": "J10-V01",
    "trigger": "delete a chat",
-   "expected_before_capture": "undo toast for 5 s; undone chat returns",
+   "expected_before_capture": "The selected chat and its connection switch together. A refresh keeps the deleted row hidden during the 5 s Undo window. Undo restores it.",
    "oracle": [
     "structural"
    ],
@@ -92,7 +92,7 @@
    "from": "J10-V01",
    "to": "J10-V02",
    "trigger": "hamburger at 375",
-   "expected_before_capture": "sidebar slides over scrim; tapping scrim closes",
+   "expected_before_capture": "Focus moves to New chat and stays inside. Escape, Close or tapping the scrim restores the opener. Closed controls are skipped. Docking removes the scrim.",
    "oracle": [
     "structural",
     "pixel"

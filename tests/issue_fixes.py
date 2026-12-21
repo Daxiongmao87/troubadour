@@ -123,6 +123,32 @@ def test_clear_fields() -> None:
 
 def test_vnc_auth() -> None:
     """#1: x11vnc must advertise VNC auth only (security type 2, no 1)."""
+    src = """import socket
+with socket.create_connection(('127.0.0.1', 5900), timeout=3) as sock:
+    stream = sock.makefile('rb')
+    assert stream.read(12).startswith(b'RFB ')
+    sock.sendall(b'RFB 003.008\\n')
+    count = stream.read(1)[0]
+    types = stream.read(count)
+    assert len(types) == count
+    print(types.hex())
+"""
+    if "TB_FIXTURE_CONTAINER" in os.environ:
+        # Wait for the disposable desktop to listen within the suite timeout.
+        # Never repeat a security negotiation that returned an unexpected result.
+        wait = """import time, socket
+while True:
+    try:
+        with socket.create_connection(('127.0.0.1', 5900), timeout=3):
+            break
+    except ConnectionRefusedError:
+        time.sleep(0.1)
+"""
+        types = subprocess.check_output(
+            [os.environ["TB_FIXTURE_DOCKER"], "exec", os.environ["TB_FIXTURE_CONTAINER"],
+             "python3", "-c", wait + src], text=True).strip()
+        check("#1 x11vnc requires VNC auth", types == "02", f"types={types}")
+        return
     sys.path.insert(0, os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
     from sandboxctl.manager import SandboxManager
@@ -141,12 +167,6 @@ def test_vnc_auth() -> None:
         print(f"SKIP #1 x11vnc requires VNC auth [no running sandbox for uid "
               f"{uid}; set TB_VNC_UID to an account with a live desktop]")
         return
-    src = ("import socket\n"
-           "s = socket.create_connection(('127.0.0.1', 5900), timeout=3)\n"
-           "print(s.recv(16).decode().strip())\n"
-           "s.sendall(b'RFB 003.008\\n')\n"
-           "n = s.recv(1)[0]\n"
-           "print(s.recv(n).hex())\n")
     b64 = base64.b64encode(src.encode()).decode()
     out = mgr.run(uid, f"echo {b64} | base64 -d | python3 -")["out"]
     types = out.split()[-1] if out.split() else ""

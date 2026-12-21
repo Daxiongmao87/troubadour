@@ -383,7 +383,7 @@ def goal_add(body: dict, request: Request):
     user = user_from_request(request)
     return {"id": store.goal_add(user["id"], body.get("title", ""),
                                  body.get("subtitle", ""),
-                                 body.get("section", "goal"))}
+                                 body.get("section", "goal"), done=body.get("done", False))}
 
 
 @router.post("/goals/{goal_id}")
@@ -396,11 +396,18 @@ def goal_patch(goal_id: int, body: dict, request: Request):
     user = user_from_request(request)
     try:
         store.goal_update(user["id"], goal_id, done=body.get("done"),
-                          subtitle=body.get("subtitle"),
-                          title=body.get("title") if "title" in body
-                          else None)
-    except Exception as exc:
-        return _err_or_raise(exc, 404)
+                          subtitle=body.get("subtitle"), title=body.get("title"),
+                          section=body.get("section"))
+    except StoreError as exc:
+        if str(exc) == "goal not found":
+            return _err(404, "goal not found")
+        if str(exc) == "invalid goal section":
+            return _err(400, "invalid goal section")
+        return _err(400, "invalid goal title or subtitle")
+    except WriteFencedError:
+        raise
+    except Exception:
+        return _err(404, "could not update goal")
     return {"ok": True}
 
 
@@ -690,10 +697,11 @@ def skill_add(body: dict, request: Request):
     try:
         skills_mod.write_skill(config.SANDBOX_ROOT, user["id"],
                                (body.get("skill_id") or "").strip(),
-                               body.get("description"), body.get("body"))
+                               body.get("description"), body.get("body"),
+                               sandbox=manager)
     except ValueError as exc:
         return _err(400, f"invalid skill: {exc}")
-    skills_mod.sync(store, config.SANDBOX_ROOT, user["id"])
+    skills_mod.sync(store, config.SANDBOX_ROOT, user["id"], sandbox=manager)
     return {"ok": True}
 
 

@@ -203,11 +203,20 @@ def run(tmp):
                 ok, final = request("desktop.screenshot", dict(display=display), step="independent_verification")
                 assert ok and color(final)[1] > 240, final
                 assert len(prompts) == 6 and all(t is main_thread for t in prompt_threads), (len(prompts), prompt_threads)
+                # Each local question names the server, the action and the display,
+                # and refuses by default. The second one is the click refused above.
+                view, click = "Share a screenshot", "Click at (610, 400) and share the resulting screenshot"
+                asked = [f"127.0.0.1\n{action} on {display} with the configured model provider?"
+                         for action in (view, click, view, view, click, view)]
+                assert [p[1] for p in prompts] == asked, prompts
+                assert all(p[0] == "Troubadour • One request" and p[2]["default"] == "no" for p in prompts), prompts
                 print("PASS denied/panel click, approved XTEST click, new frame and green verification")
                 ok, typed_frame = request("desktop.input", dict(action="type", text="abc",
                                           frame_id=final.screen["frame_id"]), final, step="type")
                 assert ok and entered.wait(5), (typed_frame, typed)
                 assert typed_frame.screen["frame_id"] != final.screen["frame_id"]
+                assert prompts[6][1] == ("127.0.0.1\nType 3 characters 'abc' into the focused window and share the "
+                                         f"resulting screenshot on {display} with the configured model provider?"), prompts[6]
                 print("PASS typed text into the observed test window")
                 from agentcore import client, loop
                 from unittest.mock import Mock, patch

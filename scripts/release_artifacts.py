@@ -2,6 +2,7 @@
 """Build the files a Troubadour release publishes (troubadour-ops#7, step four).
 
     python3 scripts/release_artifacts.py OUTDIR VERSION COMMIT
+    python3 scripts/release_artifacts.py --check-apk APK
 
 Standard library only. From the exact, already verified COMMIT it writes, into
 OUTDIR (which must be empty or missing):
@@ -37,8 +38,12 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import uuid
+import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote, urljoin, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -67,6 +72,44 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+class WebPage(HTMLParser):
+    """Local scripts and stylesheets in load order, relative to web/index.html."""
+
+    def __init__(self):
+        super().__init__()
+        self.scripts = []
+        self.styles = []
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == "script":
+            target, dest = fields.get("src"), self.scripts
+        elif tag == "link" and "stylesheet" in (fields.get("rel") or "").lower().split():
+            target, dest = fields.get("href"), self.styles
+        else:
+            return
+        if target:
+            url = urlsplit(urljoin("/index.html", target))
+            if not url.scheme and not url.netloc:
+                dest.append(unquote(url.path.lstrip("/")))
+
+
+def check_web(files: set[str], read, prefix: str) -> None:
+    """Check packaged bytes only. A working tree can hide an omitted file."""
+    index = prefix + "index.html"
+    if index not in files:
+        raise ArtifactError(f"missing {index}")
+    page = WebPage()
+    page.feed(read(index).decode("utf-8"))
+    page.close()
+    for name in page.scripts + page.styles:
+        if prefix + name not in files:
+            raise ArtifactError(f"{index} references missing {prefix}{name}")
+    if "settings.js" in page.scripts:
+        if "settings-scheduled.js" not in page.scripts[:page.scripts.index("settings.js")]:
+            raise ArtifactError(f"{index} must load settings-scheduled.js before settings.js")
+
+
 def source_archive(repo: Path, version: str, commit: str, out: Path) -> Path:
     """`git archive` of `commit` as troubadour-VERSION.tar.gz in `out`."""
     resolved = _git(repo, "rev-parse", "--verify", f"{commit}^{{commit}}").strip()
@@ -75,6 +118,9 @@ def source_archive(repo: Path, version: str, commit: str, out: Path) -> Path:
     path = out / f"troubadour-{version}.tar.gz"
     _git(repo, "archive", "--format=tar.gz", f"--prefix=troubadour-{version}/",
          "-o", str(path), commit)
+    with tarfile.open(path) as archive:
+        check_web({m.name for m in archive if m.isfile()},
+                  lambda name: archive.extractfile(name).read(), f"troubadour-{version}/web/")
     return path
 
 
@@ -187,6 +233,14 @@ def build(out: Path, version: str, commit: str, repo: Path = ROOT,
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] == "--check-apk":
+        try:
+            with zipfile.ZipFile(argv[1]) as apk:
+                check_web(set(apk.namelist()), apk.read, "assets/web/")
+        except (ArtifactError, OSError, zipfile.BadZipFile, ValueError) as error:
+            print(f"APK web assets: {error}", file=sys.stderr)
+            return 1
+        return 0
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
         return 2

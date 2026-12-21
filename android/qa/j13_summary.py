@@ -13,13 +13,16 @@ $GITHUB_STEP_SUMMARY). Exit status:
 * 1 when an edge has any verdict other than pass, fail or not-run;
 * 0 otherwise. An edge the harness reports as not-run on purpose (something
   the emulator cannot show, with the reason) is listed, never counted as a
-  pass, and does not fail the job by itself.
+  pass, and does not fail the job by itself;
+* with J13_COMPLETE=true (a release or a run started by hand, #504) any edge
+  that was not run exits 1.
 
 Standard library only.
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -61,7 +64,8 @@ def main() -> int:
     skipped = [(e, d) for e, (v, d) in rows if v == "not-run"]
     harness = [e for e, d in skipped if broken(d)]
     odd = [e for e, (v, _) in rows if v not in ("pass", "fail", "not-run")]
-    bad = bool(failed or harness or odd)
+    complete = os.environ.get("J13_COMPLETE") == "true"
+    bad = bool(failed or harness or odd or (complete and skipped))
 
     head = (f"{len(passed)} pass, {len(failed)} fail, {len(skipped)} not run"
             + (f", {len(odd)} unknown" if odd else "") + f" (of {len(rows)} edges)")
@@ -80,7 +84,8 @@ def main() -> int:
             out += [f"Not run because the harness broke (fails the job): "
                     f"{', '.join(harness)}.", ""]
         if skipped and len(skipped) > len(harness):
-            out += ["Not run on purpose (listed, not counted as passes): "
+            out += ["Not run on purpose ("
+                    + ("fails a release" if complete else "listed, not counted as passes") + "): "
                     + ", ".join(e for e, d in skipped if not broken(d)) + ".", ""]
         out += ["| Edge | Verdict | Step | Detail |", "|---|---|---|---|"]
         mark = {"pass": "pass", "fail": "**fail**", "not-run": "_not run_"}

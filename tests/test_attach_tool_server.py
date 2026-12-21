@@ -311,9 +311,11 @@ def main() -> int:
                          {"content": "sandbox down"}]
             turn(dbs, s1, chat, "attach while down")
             tr = last_payload(dbs, chat, "tool_result")
-            check("dead sandbox attach errors with container message",
+            check("dead sandbox attach errors clearly without raw Docker daemon text",
                   tr.get("ok") is False
-                  and "No such container" in str(tr.get("output", "")),
+                  and "sandbox" in str(tr.get("output", "")).lower()
+                  and "No such container" not in str(tr.get("output", ""))
+                  and "Error response from daemon" not in str(tr.get("output", "")),
                   f"tr={tr}")
             check("dead sandbox stored nothing", upl_files(tmp) == n0)
             (tmp / "down").unlink(missing_ok=True)

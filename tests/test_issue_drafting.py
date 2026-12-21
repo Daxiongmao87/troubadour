@@ -56,6 +56,34 @@ contracts = {
 }
 for label, terms in contracts.items():
     check(label, all(all(word in prompt.lower() for word in terms) for prompt in seen))
+for i, prompt in enumerate(seen):
+    private, boundary, ordinary = prompt.partition("Only for ordinary bugs and enhancements")
+    check(f"private reporting precedes public search in payload {i}",
+          boundary and "data visible across accounts" in private
+          and "Do not search the web, visit public pages or use any external lookup" in private
+          and "SECURITY.md" in private and "No public issue link, offer or draft" in private
+          and "Search open and closed issues" in ordinary)
+    check(f"exact draft and query-free fallback in payload {i}",
+          "URL-encode the exact displayed title and Markdown body" in ordinary
+          and "directly in your reply without tools or files" in ordinary
+          and "Title: <exact issue title>" in ordinary and "Exclude the Title: prefix" in ordinary
+          and "Never use shell commands for issue reporting" in ordinary
+          and "Use only the built-in web search and reader for the tracker" in ordinary
+          and "duplicate check disclosure outside the draft" in ordinary
+          and "%28 and %29 for parentheses" in ordinary
+          and "Keep safe public reproduction examples verbatim" in ordinary
+          and "one brief fragment per bullet" in ordinary and "State each fact once" in ordinary
+          and "Describe redactions by category only" in ordinary
+          and "bare prefilled URL alone on a line" in ordinary
+          and "trailing period as %2E" in ordinary
+          and "one fenced Markdown list" in ordinary
+          and "```markdown\n- Description: ...\n- Impact: ..." in ordinary
+          and "- Acceptance criteria: ...\n```" in ordinary
+          and "body=-%20Description%3A%20" in ordinary
+          and "no blank lines" in ordinary and "one %0A between lines" in ordinary
+          and "repeat the full copyable Markdown" in ordinary
+          and "without query parameters" in ordinary
+          and f"{tracker}/new" in ordinary.split())
 check("unavailable web is explicit", not web_tools.execute("web.search", {"query": "public"}, None)[0])
 
 # A scripted completion cannot prove how an actual model redacts or obtains

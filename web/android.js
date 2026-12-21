@@ -49,7 +49,36 @@ function registerOffline() {
   });
 }
 
+/* A newer server UI can replace the bundled page while someone is typing.
+   Carry only unsent text, in this origin and WebView, for one reload. */
+const RELOAD_DRAFT = 'tb-reload-draft';
+if (inAndroidApp()) window.addEventListener('pagehide', () => {
+  const text = document.querySelector('.composer__ta')?.value;
+  try {
+    sessionStorage.removeItem(RELOAD_DRAFT);
+    if (text && state.view === 'chat' && state.chatId && state.user?.email) {
+      sessionStorage.setItem(RELOAD_DRAFT, JSON.stringify({
+        who: state.user.email, chatId: state.chatId, text,
+      }));
+    }
+  } catch (e) { /* storage unavailable */ }
+});
+
+function takeReloadDraft() {
+  if (!inAndroidApp()) return null;
+  try {
+    const raw = sessionStorage.getItem(RELOAD_DRAFT);
+    sessionStorage.removeItem(RELOAD_DRAFT);
+    if (raw && performance.getEntriesByType('navigation')[0]?.type === 'reload') {
+      const draft = JSON.parse(raw);
+      if (typeof draft?.text === 'string' && Number.isSafeInteger(draft.chatId)) return draft;
+    }
+  } catch (e) { /* unavailable or invalid */ }
+  return null;
+}
+
 async function forgetLocal() {
+  try { sessionStorage.removeItem(RELOAD_DRAFT); } catch (e) { /* private mode */ }
   try { localStorage.removeItem(OUTBOX_KEY); } catch (e) { /* private mode */ }
   try {
     const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
@@ -171,6 +200,27 @@ function appAuthExtras(card) {
   const a = el('a', 'auth__alt', `Connected to ${location.host} · Change server`);
   a.href = 'troubadour://setup';
   card.appendChild(a);
+}
+
+/* The bundle loaded but /api/me has no saved answer (J13-E13). */
+function showUnreachableServer() {
+  const wrap = el('div', 'auth');
+  const card = el('div', 'auth__card');
+  const head = el('div', 'auth__head');
+  head.appendChild(el('h1', null, 'Offline'));
+  const message = el('div', 'auth__error');
+  message.setAttribute('role', 'alert');
+  message.appendChild(el('span', null, `Can’t reach your Troubadour server at ${location.origin}.`));
+  const retry = el('button', 'btn btn--primary', 'Retry');
+  retry.onclick = () => location.reload();
+  const change = el('a', 'auth__toggle linkbtn', 'Change server');
+  change.href = 'troubadour://setup';
+  const actions = el('div', 'auth__group');
+  actions.append(retry, change);
+  card.append(head, message, actions);
+  wrap.appendChild(card);
+  $('#app').replaceChildren(wrap);
+  retry.focus();
 }
 
 /* Settings -> Android app. */

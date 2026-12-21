@@ -368,16 +368,19 @@ def test_http_edge() -> None:
         stderr=subprocess.STDOUT,
     )
     try:
+        from scripts.release_smoke import STARTUP_POLL_S, STARTUP_WINDOW_S
+        started = time.monotonic()
         ready = False
-        for _ in range(60):
+        while srv.poll() is None and time.monotonic() - started < STARTUP_WINDOW_S:
             try:
                 if requests.get(f"{base}/healthz", timeout=2).status_code == 200:
                     ready = True
                     break
-            except Exception:
+            except requests.RequestException:
                 pass
-            time.sleep(0.25)
-        check("live server boots cleanly", ready)
+            time.sleep(STARTUP_POLL_S)
+        check("live server boots cleanly", ready,
+              f"elapsed={time.monotonic() - started:.2f}s rc={srv.poll()}")
         if not ready:
             return
         owner_s = requests.Session()

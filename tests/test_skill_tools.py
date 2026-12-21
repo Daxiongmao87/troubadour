@@ -49,6 +49,7 @@ def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'} {name} {str(detail)[:200]}")
 
 
+check("reject trailing newline in skill ID", not skills.valid_id("ok-id\n"))
 tmp = Path(tempfile.mkdtemp(prefix="tbsk-"))
 sand = tmp / "sand"
 store = Store(str(tmp / "d.db"))
@@ -69,6 +70,24 @@ unprov = not (sand / str(other)).exists()
 skills.sync(store, str(sand), uid)
 check("1. a provisioned sandbox gets the skills folder; an unprovisioned one is untouched",
       root.is_dir() and unprov)
+
+# Neither a linked folder nor a linked document may redirect the host write.
+if os.name == "posix":
+    target = tmp / "outside"
+    target.mkdir()
+    linked = root / "linked"
+    for link, destination in ((linked, target), (linked / "SKILL.md", target / "file")):
+        link.symlink_to(destination)
+        try:
+            skills.write_skill(str(sand), uid, "linked", "test", "instructions")
+        except ValueError:
+            check("skill write rejects " + link.name, not list(target.iterdir()))
+        else:
+            check("skill write rejects " + link.name, False)
+        finally:
+            link.unlink()
+        linked.mkdir(exist_ok=True)
+    linked.rmdir()
 
 # 2
 ok, out = run("skill.list")
