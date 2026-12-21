@@ -39,6 +39,14 @@ from .project_periodic import PeriodicReviewer
 
 log = logging.getLogger("troubadour.engine")
 
+
+def _stop_notice(reason: str) -> str:
+    """Manager-stopped project notice with exactly one terminal period."""
+    why = str(reason or "").strip()[:600].rstrip(".").rstrip()
+    return ("Your agent stopped this project"
+            + (f": {why}" if why else " (it gave no reason)") + ".")
+
+
 #: gh #72: the machine verdict line a project supervision turn ends on.
 _VERDICT = re.compile(r"\[project:\s*(done|needs-input|continue)\]")
 
@@ -870,11 +878,9 @@ class ProjectSupervisor:
             broker.release_project(row["user_id"], row["id"], sandbox=self.manager)
         self.stop(row["user_id"], row["chat_id"])
         if by != "user":
-            why = str(reason or "").strip()[:600]
             self._announce_transition(
                 row, "stopped",
-                "Your agent stopped this project"
-                + (f": {why}" if why else " (it gave no reason)") + ".")
+                _stop_notice(reason))
         return True, f"project {row['id']} stopped"
 
     def _tell_project(self, proj: dict, row: dict, decision: str) -> None:

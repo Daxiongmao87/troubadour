@@ -20,18 +20,25 @@ status and the log, not asserted about.
 * `RELEASE_GATE_INTERVAL_SECONDS` reaches the poll loop: the waiting line the
   gate prints reads the value, not `DEFAULT_INTERVAL_S`.
 
+It also holds the two rules that keep accepted failures short-lived: every
+known-failures entry has a last day (#505) and main excuses nothing (#506).
+
 Standard library only, no network: the same local stand-in as the other gate
 suites. The ambient `RELEASE_*` scrub lives in `tests/_releasegate_kit.py`, so
 what a check sets here is what the command reads.
 """
 from __future__ import annotations
 
+import datetime
+import json
+import subprocess
 import sys
 
 from _releasegate_kit import (  # noqa: F401
-    RESULTS, check, check_expectations_pinned, cli, fail_job, green_api,
-    suite_jobs, wf_run, write_list, GoingGreen,
+    ROOT, RESULTS, gate_mod, check, check_expectations_pinned, cli, fail_job, green_api,
+    suite_jobs, wf_run, write_list, GoingGreen, SOON,
 )
+from release_gate_list import MAX_WAIVER_DAYS, expiry_problem, validate_allowances  # noqa: E402
 
 
 def main() -> int:
@@ -42,7 +49,7 @@ def main() -> int:
     # only input that can name a file; the entry waives the one job the
     # stand-in fails, exactly as the committed-list path would.
     entry = {"check": "tests (no browser)", "workflow": "CI",
-             "reason": "flake accepted while #77 is open", "issue": "#77"}
+             "reason": "flake accepted while #77 is open", "issue": "#77", "suites": ["test_issue_drafting.py"], "expires": SOON}
     api = green_api()
     fail_job(api, 110, "tests (no browser)")
     code, out, _summary = cli(api, known_failures=False, bare=True,
@@ -83,6 +90,37 @@ def main() -> int:
           "line reads 7s, not the 20 s default",
           code == 0 and "re-reading every 7s" in out and "20s" not in out,
           out.strip()[-200:])
+
+    # --- an accepted failure has a last day (#505) ---------------------------
+    day = datetime.date(2026, 12, 17)
+    for value, wanted in (("2026-12-17", ""), ("2026-12-31", ""), ("2027-01-01", "more than 14 days"),
+                          ("2026-12-16", "expired on"), (None, "must be the last day"),
+                          ("2026-12-32", "must be the last day"), ("20261220", "must be the last day"),
+                          ("soon", "must be the last day"), (20261220, "must be the last day")):
+        why = expiry_problem(value, day)
+        check(f"on 2026-12-17 an entry with expires={value!r} is "
+              + (f"refused: {wanted}" if wanted else "accepted"),
+              wanted in why if wanted else not why, why)
+    check("the limit is the policy's 14 days", MAX_WAIVER_DAYS == 14)
+    undated = {k: v for k, v in entry.items() if k != "expires"}
+    gone = {**entry, "expires": "2026-01-01"}
+    for name, one in (("without a last day", undated), ("past its last day", gone)):
+        api = green_api()
+        fail_job(api, 110, "tests (no browser)")
+        path = str(write_list({"failures": [one]}))
+        code, out, _summary = cli(api, known_failures=False, bare=True, env={"RELEASE_KNOWN_FAILURES": path})
+        check(f"the gate refuses an entry {name} as bad input", code == 2 and "expire" in out, out.strip()[-200:])
+        lint = subprocess.run([sys.executable, str(ROOT / "scripts/release_ci_gate.py"),
+                               "--lint-known-failures", path], capture_output=True, text=True)
+        check(f"and so does the check CI runs, {name}", lint.returncode == 2, lint.stdout[-200:])
+    check("a live entry is accepted and its audit line names the last day",
+          not validate_allowances({"failures": [entry]}, "x.json")[1]
+          and f"until {SOON}" in gate_mod.describe(entry, "CI", entry["check"]))
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    check("every CI run checks the committed list",
+          "scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json" in ci)
+    baseline = json.loads((ROOT / ".github/ci-baseline.json").read_text())
+    check("main excuses no failing suite or finding (#506)", not baseline["suites"] and not baseline["bandit"])
 
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

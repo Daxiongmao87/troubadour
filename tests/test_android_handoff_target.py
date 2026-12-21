@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "android" / "qa"))
-from browser_tap import reset_setup, setup_ready, tap_point  # noqa: E402
+from browser_tap import hide_keyboard, reset_setup, setup_ready, tap_point  # noqa: E402
 
 
 def check(label, value):
@@ -27,6 +27,28 @@ check("reject toolbar coordinates", tap_point(link, area, root) is None)
 link.set("bounds", "[0,0][0,0]")
 check("reject hidden links", tap_point(link, area, root) is None)
 check("a tab never blocks itself", tap_point(goal, area, root) == (541, 2268))
+# gh #493: the fixed bar starts above its buttons. Chrome gives a tap in that
+# strip to the nearest tab, so the whole bar covers a link (bounds as dumped).
+bar = ET.SubElement(root, "node", text="Sections", bounds="[0,2186][1080,2339]")
+bar.set("class", "android.view.View")
+link.set("bounds", "[410,2140][780,2260]")
+check("the strip above the tabs covers a link too", tap_point(link, area, root) is None)
+link.set("bounds", "[410,2050][780,2170]")
+check("a link just above the bar is tappable", tap_point(link, area, root) == (595, 2110))
+check("the bar never blocks its own tabs", tap_point(goal, area, root) == (541, 2268))
+
+# gh #493: a keyboard left open after sign-in pans the navbar off the screen.
+for shown, expect in (("true", True), ("false", False)):
+    sent = []
+
+    def keyboard_adb(*args, state=shown, log=sent):
+        log.append(args)
+        return f"  mShowRequested=true mInputShown={state}\n" if "dumpsys" in args else ""
+
+    hidden = hide_keyboard(keyboard_adb)
+    check(f"keyboard shown={shown}: Escape is sent only to close it, never Back",
+          hidden is expect and (("shell", "input", "keyevent", "111") in sent) is expect
+          and ("shell", "input", "keyevent", "4") not in sent)
 
 pkg = "org.troubadour.app"
 check("launcher cannot receive setup input",

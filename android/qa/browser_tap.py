@@ -15,12 +15,25 @@ def tap_point(target, area, root):
     label = target.get("text") or target.get("content-desc") or ""
     if root is not None and label.strip().lower() == "open the app":
         for node in root.iter("node"):
-            if node is target or node.get("class") != "android.widget.Button":
+            # The bar named Sections starts above its buttons, and Chrome gives
+            # a tap in that strip to the nearest one (gh #493).
+            name = node.get("text") or node.get("content-desc")
+            if node is target or (node.get("class") != "android.widget.Button" and name != "Sections"):
                 continue
             left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
             if left <= x < right and top <= y < bottom:
                 return None
     return x, y
+
+
+def hide_keyboard(adb):
+    """Close the soft keyboard: it pans the navbar off the screen (gh #493).
+    Escape, not Back: the keyboard can close by itself after the check, and
+    then Back leaves the page (measured) while Escape does nothing."""
+    if "mInputShown=true" not in adb("shell", "dumpsys", "input_method"):
+        return False
+    adb("shell", "input", "keyevent", "111")
+    return True
 
 
 def setup_ready(package, activity, on_setup):

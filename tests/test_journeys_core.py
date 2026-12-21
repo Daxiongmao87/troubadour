@@ -6,8 +6,8 @@ check existed (``expected_before_capture``); the check measures it in a
 real Chromium at 1280x800 (``d``) and 375x812 (``m``) and saves a
 screenshot under shots/journeys/. Edges with no check print NOTRUN with
 a reason - never a silent pass. Pinned elsewhere: server close codes and
-backoff (test_ws_contract, test_ws_reconnect), restart-mid-turn
-(test_busy_replay), tool-payload expand (test_tool_expand).
+backoff (test_ws_contract, test_ws_reconnect). Edges that need their own
+account, provider or state bring it up privately inside their check.
 
 Script-style: PASS/FAIL per edge, TOTAL n FAIL m, non-zero on any FAIL.
 """
@@ -20,6 +20,9 @@ import time
 import requests
 
 from journey_kit import Env, edge, not_run, run
+from playwright.sync_api import TimeoutError as PlaywrightTimeout  # noqa: E402
+from _png import PNG_1X1
+import _journey_core_extra as extra
 
 LONGURL = "https://example.com/" + "a" * 220
 MD = ("Intro\n\n| Name | Size |\n|---|---|\n| alpha | 1 GB |\n| beta | 2 GB |"
@@ -63,7 +66,8 @@ def seed(store, uid, anchor):
         store.events_append(c, "assistant_message", {"text": f"row {i} " + "word " * 30})
     c = chat("huge-chat")
     for i in range(1000):
-        store.events_append(c, "assistant_message" if i % 2 else "user_message", {"text": f"event {i}"})
+        store.events_append(c, "assistant_message" if i % 2 else "user_message", {"text": f"event {i}"}, _commit=False)
+    store._conn.commit()
     c = chat("expired-chat")
     aid = store.approvals_create(uid, c, "shell", "write", {"cmd": "rm x"}, "remove x")
     store.events_append(c, "approval_request", {"approval_id": aid, "tool": "shell",
@@ -88,6 +92,8 @@ def env_factory(group):
                    stream_delay=0.25, chunk=4)
     if group == "greet":
         return Env(seed=None, steps=[{"role": "assistant", "content": "Hello, I am your agent."}] * 3)
+    if group == "isolated":
+        return Env()
     if group == "dead":
         e = Env(seed=seed)
         e.store.settings_put(e.uid, {"base_url": "http://127.0.0.1:9/v1"})
@@ -291,6 +297,12 @@ def j01_e10(ctx):
     return n1 == 1 and n2 == 1, f"before reload {n1}, after {n2}"
 
 
+@edge("J01-E16", vps=("d", "m"))
+@g("isolated")
+def j01_e16(ctx):
+    return extra.onboarding(ctx)
+
+
 # --------------------------------------------------------------------- J02
 def attempts(pg):
     return pg.evaluate("window.__ws.attempts")
@@ -433,19 +445,37 @@ def j02_e11(ctx):
     return "Welcome back" not in body and "md-chat" not in body, "no trace of the first account"
 
 
-not_run({"J02-E10": "restart mid-turn needs a killable server under a running turn; pinned by tests/test_busy_replay.py (C1/C2)"})
+
+
+@edge("J02-E10", vps=("d", "m"))
+@g("isolated")
+def j02_e10(ctx):
+    return extra.restart_mid_turn(ctx)
 
 
 # --------------------------------------------------------------------- J03
 @edge("J03-E01")
 def j03_e01(ctx):
-    pg = ctx.page(); pg.wait_for_selector(".composer__ta")
-    t0 = time.time(); send(pg, "journey hello")
-    pg.wait_for_selector(".bubble--user", timeout=2000)
+    pg = ctx.page(); ta = pg.locator(".composer__ta")
+    # The composer is drawn before the socket opens and the history loads. A
+    # message sent earlier is kept and delivered, but this times a ready chat.
+    pg.wait_for_function("""() => state.ws?.readyState === 1 && !filling
+        && document.querySelector('.chat-start, .chat__inner > *')""", timeout=30000)
+    text = f"journey hello {ctx.vp}"    # both sizes share a chat: only this one's message counts
+    mine = pg.locator(".bubble--user", has_text=text)
+    ta.fill(text)
+    ta.dispatch_event("keydown", {"key": "Enter", "isComposing": True})
+    composing = ta.input_value() == text and mine.count() == 0
+    t0 = time.time(); ta.press("Enter")
+    try:
+        mine.wait_for(timeout=2000)
+    except PlaywrightTimeout:
+        return False, f"no bubble for this message in 2 s, draft kept while composing={composing}"
     dt = time.time() - t0
-    cleared = pg.input_value(".composer__ta") == ""
+    cleared = ta.input_value() == ""
     ctx.shot(pg)
-    return cleared and dt < 1.0, f"bubble in {dt*1000:.0f} ms, composer cleared={cleared}"
+    return (composing and cleared and mine.count() == 1 and dt < 1.0,
+            f"own bubble in {dt*1000:.0f} ms, composer cleared={cleared}, draft kept while composing={composing}")
 
 
 @edge("J03-E02", vps=("d",))
@@ -627,21 +657,21 @@ def j03_e18(ctx):
     return (not ran) and injected == 0 and "<img" in shown, f"ran={ran} injected={injected}"
 
 
-@edge("J03-E11", vps=("d",))
+@edge("J03-E11", vps=("d", "m"))
 def j03_e11(ctx):
     pg = ctx.page(); pg.wait_for_selector(".composer__ta")
-    png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cfc0000003010100c9fe92ef0000000049454e44ae426082")
+    png = PNG_1X1
     pg.set_input_files(".composer__file", files=[{"name": "dot.png", "mimeType": "image/png", "buffer": png}])
     pg.wait_for_selector(".attach-chip:has-text('dot.png')", timeout=12000)
     ctx.shot(pg)
     return pg.locator(".attach-chip__x").count() == 1, "chip with name and remove control"
 
 
-@edge("J03-E12", vps=("d",))
+@edge("J03-E12", vps=("d", "m"))
 def j03_e12(ctx):
     ctx.env.reset_llm()
     pg = ctx.page(); pg.wait_for_selector(".composer__ta")
-    png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cfc0000003010100c9fe92ef0000000049454e44ae426082")
+    png = PNG_1X1
     pg.set_input_files(".composer__file", files=[{"name": "dot.png", "mimeType": "image/png", "buffer": png}])
     pg.wait_for_selector(".attach-chip:has-text('dot.png')", timeout=12000)
     send(pg, "see attached")
@@ -653,7 +683,12 @@ def j03_e12(ctx):
     return left == 0, f"lightbox after Esc: {left}"
 
 
-not_run({"J03-E07": "tool-payload expand pinned by tests/test_tool_expand.py (9 checks)"})
+
+
+@edge("J03-E07", vps=("d", "m"))
+@g("isolated")
+def j03_e07(ctx):
+    return extra.tool_expand(ctx)
 
 
 # --------------------------------------------------------------------- J04
@@ -742,10 +777,23 @@ def j04_e05(ctx):
     pg.wait_for_selector(".sidebar")
     pg.click(".tab[data-tab='approvals']"); pg.wait_for_selector(".list-item")
     first = pg.locator(".list-item").first
-    pending_first = first.locator(".chip--pending").count() == 1
-    first.locator(".btn--primary").click(); pg.wait_for_timeout(700)
+    pending = [a for a in ctx.env.store.approvals_list(ctx.env.uid) if a["status"] == "pending"]
+    if not pending or not first.locator(".chip--pending").is_visible():
+        return False, "first row is not pending"
+    target = max(pending, key=lambda a: a["id"])
+    first.locator(".btn--primary").click()
+    first.locator(".chip--allow").wait_for(state="visible", timeout=10000)
+    ctx.shot(pg, "history")
+    saved = next(a for a in ctx.env.store.approvals_list(ctx.env.uid) if a["id"] == target["id"])
+    history = (saved["status"] == "resolved" and saved["decision"] == "allow_once"
+               and first.locator(".chip--allow").inner_text() == "allowed"
+               and first.locator(".approval__actions").count() == 0)
+    pg.locator(f'.thread[data-chat-id="{target["chat_id"]}"] .thread__title').click(timeout=10000)
+    card = pg.locator(f'.approval--resolved[data-approval-id="{target["id"]}"]')
+    card.locator(".chip--allow").wait_for(state="visible", timeout=10000)
     ctx.shot(pg)
-    return pending_first and first.locator(".chip--allow").count() == 1, f"pending listed first={pending_first}"
+    settled = card.locator(".chip--allow").inner_text() == "allowed" and not card.locator("button").count()
+    return history and settled, f"pending first, history={history}, chat resolved={settled}"
 
 
 @edge("J04-E06", vps=("d",))
@@ -787,10 +835,16 @@ def j04_e08(ctx):
 @g("approve")
 def j04_e10(ctx):
     pg = ctx.page(); ask(ctx, pg, "phone approval")
-    m = pg.evaluate("""() => [...document.querySelectorAll('.approval:not(.approval--resolved) .btn')]
-       .map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.height), Math.round(r.right)]; })""")
+    buttons = pg.locator(".approval:not(.approval--resolved) .btn")
+    boxes = buttons.evaluate_all("""els => els.map(b => {
+      const {left, right, width, height} = b.getBoundingClientRect();
+      return [left, right, width, height];
+    })""")
     ctx.shot(pg)
-    return len(m) == 3 and all(h >= 36 and r <= 375 for h, r in m), str(m)
+    ok = len(boxes) == 3 and all(
+        buttons.nth(i).is_visible() and left >= 0 and right <= 375 and min(w, h) >= 44
+        for i, (left, right, w, h) in enumerate(boxes))
+    return ok and pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), str(boxes)
 
 
 @edge("J04-E11", vps=("d",))
@@ -823,12 +877,29 @@ def j04_e09(ctx):
         f"feed needs_you rows={in_feed} feed badge={feed_badge} approvals badge={appr_badge!r} pending={still_pending}"
 
 
+@edge("J03-E25", vps=("d",))
+@g("isolated")
+def j03_e25(ctx):
+    return extra.image_replay(ctx)
+
+
+@edge("J03-E26", vps=("d", "m"))
+@g("isolated")
+def j03_e26(ctx):
+    return extra.progress_copy(ctx)
+
+
+@edge("J03-E27", vps=("d", "m"))
+@g("isolated")
+def j03_e27(ctx):
+    return extra.frame_pixels(ctx)
+
+
 not_run({eid: "owned by tests/test_journeys_backlog.py" for eid in (
     "J01-E13", "J01-E14", "J01-E15",
     "J02-E12", "J02-E13",
     "J03-E19", "J03-E20", "J03-E21", "J03-E22", "J03-E23",
 )})
-not_run({"J01-E16": "owned by tests/test_owner_setup_ui.py"})
 not_run({"J03-E24": "owned by tests/test_external_links_ui.py"})
 not_run({"J03-E29": "owned by tests/test_extension_management.py"})
 not_run({"J03-E28": "owned by tests/test_extension_safe_ui.py"})

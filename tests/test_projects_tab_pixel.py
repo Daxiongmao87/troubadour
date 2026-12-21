@@ -1,6 +1,6 @@
 """Projects-tab pixel suite for gh #72: renders at desktop and phone.
 
-Mechanism: drawProjects (web/app.js) lists every project grouped in
+Mechanism: drawProjects (web/views.js) lists every project grouped in
 PROJECT_ORDER; projectRow shows the title, the first report line
 truncated at PROJECT_REPORT_MAX=160, worker and manager totals, a
 status chip, a Transcript button always, a Stop button only while
@@ -12,7 +12,7 @@ sideways and must keep the Stop target tappable.
 Expected values (written before measuring):
   1280x800: heading "Projects"; four seeded rows grouped review
     -> running -> waiting -> failed; chips carry data-status and the
-    review one reads "needs your agent" under a "Needs your agent" group with
+    review icon is named "needs your agent" under a "Needs your agent" group with
     a line naming the stall; exactly three Stop buttons (none on
     failed); four Transcript buttons; the running row shows
     three model rounds, one failed tool call, pending review and
@@ -143,7 +143,10 @@ try:
               statuses == ["review", "running", "waiting", "failed"],
               str(statuses))
         labels = pg.eval_on_selector_all(
-            ".chip[data-status]", "es => es.map(e => e.textContent)")
+            ".chip[data-status]", "es => es.map(e => e.getAttribute('aria-label'))")
+        for row, label in zip(pg.locator(".project-card").all(), labels):
+            status = row.get_by_role("img", name=label, exact=True)
+            check(f"visible status icon {label}", status.locator("svg").is_visible())
         titles = pg.locator(".group-title").all_text_contents()
         check("review_names_the_agent_and_waiting_names_the_owner",
               labels[0] == "needs your agent" and labels[2] == "waiting on you"

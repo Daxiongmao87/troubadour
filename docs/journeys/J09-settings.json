@@ -100,8 +100,8 @@
    "id": "J09-E03",
    "from": "J09-V01",
    "to": "J09-V02",
-   "trigger": "type in a memory file",
-   "expected_before_capture": "dirty marker; leaving asks to discard",
+   "trigger": "choose Edit checks under Proactive, then type in the HEARTBEAT file",
+   "expected_before_capture": "the focused editor shows HEARTBEAT and the rail highlights Memory files. Typing shows Unsaved changes and leaving asks to discard.",
    "oracle": [
     "structural"
    ],
@@ -114,7 +114,7 @@
    "from": "J09-V02",
    "to": "J09-V03",
    "trigger": "Save",
-   "expected_before_capture": "marker clears; mtime stamp updates",
+   "expected_before_capture": "the saved revision clears its marker and updates its edit stamp. A failed switch to another file announces the failure and preserves the previous selection and text.",
    "oracle": [
     "structural"
    ],
@@ -181,8 +181,8 @@
    "id": "J09-E09",
    "from": "J09-V01",
    "to": "J09-V01",
-   "trigger": "tab through every field",
-   "expected_before_capture": "every control has a visible focus ring and an accessible name",
+   "trigger": "activate a section in the rail with Enter, then tab through the fields",
+   "expected_before_capture": "the selected section is current and its heading receives focus. Tab reaches the section controls, each with a visible focus ring and an accessible name.",
    "oracle": [
     "structural"
    ],

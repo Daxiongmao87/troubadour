@@ -170,7 +170,7 @@
    "from": "J04-V01",
    "to": "J04-V01",
    "trigger": "view a card at 375 px",
-   "expected_before_capture": "three buttons visible, each >= 44 px, no overflow",
+   "expected_before_capture": "Deny, Allow and Allow always visible, each at least 44 px wide and tall, no overflow",
    "oracle": [
     "pixel"
    ],

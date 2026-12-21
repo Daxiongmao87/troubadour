@@ -63,6 +63,7 @@ function drawChat(root) {
   const box = el('div', 'composer__box');
   const ta = el('textarea', 'composer__ta');
   ta.placeholder = 'Message your agent…';
+  ta.setAttribute('aria-label', 'Message your agent');
   ta.rows = 1;
   const send = el('button', 'composer__send', '➤');
   /* gh #45: paperclip picks files. Non-audio files upload immediately to
@@ -202,7 +203,11 @@ function drawChat(root) {
     renderTray();
     grow();
   };
-  ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } };
+  ta.onkeydown = (e) => {
+    // Enter confirms an input-method candidate before it can send a message.
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+  };
   send.onclick = () => {
     if (send.classList.contains('composer__stop')) {
       /* gh #65: Stop answers for what it did. Discarding the response
@@ -240,45 +245,71 @@ function drawChat(root) {
   state.replyTarget = null;
   const evidenceSeq = state.evidenceSeq;
   state.evidenceSeq = null;
-  Promise.all([fetchEvents(),
-    api(`/api/chats/${qcid}/queued`).catch(() => [])])
-    .then(([fetchInfo, q]) => {
-      if (state.chatId !== qcid) return;
-      /* gh #24 reload parity: live engine queue paints the same rows;
-         gh #74: unsent local rows are kept and paint on their chat. */
-      state.queued = (Array.isArray(q) ? q : []).concat(state.queued);
-      const jumpBottom = !!(fetchInfo && fetchInfo.hadNew) || !!state.chatForceBottom[qcid];
-      delete state.chatForceBottom[qcid];
-      if (jumpBottom) {
-        delete state.chatScroll[qcid];
-        try { sessionStorage.removeItem('tb-cs-' + qcid); } catch (e) { /* ignore */ }
+  // Retry only the history read. Remounting the composer would discard
+  // typed text, attachments and any recording the user is reviewing.
+  async function loadHistory() {
+    let fetchInfo, q;
+    try {
+      [fetchInfo, q] = await Promise.all([fetchEvents(),
+        api(`/api/chats/${qcid}/queued`).catch(() => [])]);
+    } catch (error) {
+      if (!here()) return;
+      const retry = el('button', 'btn btn--primary', 'Try again');
+      const notice = emptyState('alert', "Couldn’t load chat history",
+        'Check your connection and try again. Your draft will stay in place.', retry);
+      notice.setAttribute('role', 'alert');
+      retry.onclick = () => {
+        notice.remove();
+        ta.focus({ preventScroll: true });
+        loadHistory();
+      };
+      scroll.prepend(notice);
+      return;
+    }
+    if (!here()) return;
+    /* gh #24 reload parity: live engine queue paints the same rows;
+       gh #74: unsent local rows are kept and paint on their chat. */
+    state.queued = (Array.isArray(q) ? q : []).concat(state.queued);
+    const jumpBottom = !!(fetchInfo && fetchInfo.hadNew) || !!state.chatForceBottom[qcid];
+    delete state.chatForceBottom[qcid];
+    if (jumpBottom) {
+      delete state.chatScroll[qcid];
+      try { sessionStorage.removeItem('tb-cs-' + qcid); } catch (e) { /* ignore */ }
+    }
+    renderChat(() => {
+      if (state.llmSet && !inner.childElementCount && !state.busy[qcid]) {
+        const intro = emptyState('chat', 'Start a conversation',
+          'Ask a question or describe a task. Use the paperclip to add a file.');
+        intro.classList.add('chat-start');
+        scroll.appendChild(intro);
+        if (document.activeElement === document.body) ta.focus({ preventScroll: true });
       }
-      renderChat(() => {
-        const replySeq = reply?.chatId === qcid && state.events.find(
-          e => e.chat_id === qcid && e.id === reply.eventId && e.type === 'assistant_message')?.seq;
-        const seq = replySeq || evidenceSeq;
-        const target = seq && inner.querySelector(`[data-event-seq="${seq}"]`);
-        if (target) {
-          target.scrollIntoView({ block: 'center' });
-          target.tabIndex = -1;
-          target.focus({ preventScroll: true });
-          pillSync();
-          return;
-        }
-        const sc = $('.content');
-        if (!sc) return;
-        if (jumpBottom) {
-          sc.scrollTop = sc.scrollHeight;
-          pillSync();
-          return;
-        }
-        let saved = state.chatScroll[state.chatId];
-        const mem = sessionStorage.getItem('tb-cs-' + state.chatId);
-        if (saved == null && mem != null) saved = Number(mem);
-        sc.scrollTop = saved != null ? saved : sc.scrollHeight;
+      const replySeq = reply?.chatId === qcid && state.events.find(
+        e => e.chat_id === qcid && e.id === reply.eventId && e.type === 'assistant_message')?.seq;
+      const seq = replySeq || evidenceSeq;
+      const target = seq && inner.querySelector(`[data-event-seq="${seq}"]`);
+      if (target) {
+        target.scrollIntoView({ block: 'center' });
+        target.tabIndex = -1;
+        target.focus({ preventScroll: true });
         pillSync();
-      });
+        return;
+      }
+      const sc = $('.content');
+      if (!sc) return;
+      if (jumpBottom) {
+        sc.scrollTop = sc.scrollHeight;
+        pillSync();
+        return;
+      }
+      let saved = state.chatScroll[state.chatId];
+      const mem = sessionStorage.getItem('tb-cs-' + state.chatId);
+      if (saved == null && mem != null) saved = Number(mem);
+      sc.scrollTop = saved != null ? saved : sc.scrollHeight;
+      pillSync();
     });
+  }
+  loadHistory();
 }
 
 async function fetchEvents(opts = {}) {
@@ -374,6 +405,9 @@ function renderChat(done) {
   const gen = ++fillGen;
   groupReset();
   filling = true;
+  /* gh #114: a send during a slow history load keeps its pending row
+     painted; fill events insert above it and settle it at fill end. */
+  renderQueued();
   const evs = state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
   let i = 0;
@@ -382,11 +416,11 @@ function renderChat(done) {
     const t0 = performance.now();
     while (i < evs.length) {
       try {
-        if (!ingestRun(evs[i], (node) => inner.appendChild(node))) {
+        if (!ingestRun(evs[i], (node) => insertAboveQueued(inner, node))) {
           const node = renderEvent(evs[i]);
           if (node) {
             node.dataset.eventSeq = evs[i].seq;
-            inner.appendChild(node);
+            insertAboveQueued(inner, node);
             recordExchangeRow(evs[i], node);
           }
         }
@@ -407,6 +441,7 @@ function renderChat(done) {
     if (wasBottom) pinOrPill(sc, true);
     filling = false;
     renderStreamBlocks();
+    queueSettled();
     renderQueued();
     pinOrPill(sc, wasBottom);
     markStalePictures();
@@ -508,6 +543,28 @@ function queueDel(qid) {
   if (state.queued.length !== n) renderQueued();
 }
 
+/* gh #114: while history is loading (fetch paused) or filling, the echo
+   must not retire the local row — the bubble is not painted yet. The
+   history paint owns the transition and queueSettled retires the row in
+   the same frame its bubble lands. */
+function queueEcho(qid) {
+  if (handleEvent.pause || filling) return;
+  queueDel(qid);
+}
+
+/* gh #114: a persisted user_message carrying the client qid is now on
+   screen; drop its pending row so the message is painted once. */
+function queueSettled() {
+  if (!state.queued.length) return;
+  const ids = new Set();
+  for (const ev of state.events) {
+    if (ev.chat_id === state.chatId && ev.type === 'user_message'
+        && ev.payload && ev.payload.qid != null) ids.add(ev.payload.qid);
+  }
+  if (!ids.size) return;
+  state.queued = state.queued.filter((i) => !ids.has(i.qid));
+}
+
 /* gh #74: the local pending row. The frame carries a client qid so the
    echo — the direct user_message or the busy queued frame — retires
    this exact row; if neither lands inside the window, the row says
@@ -551,7 +608,6 @@ function waitSocket(ms) {
 function renderQueued() {
   const inner = $('.chat__inner');
   if (!inner) return;
-  if (filling) return;   /* fill end paints the queued rows, in order */
   inner.querySelectorAll('.queued-row').forEach((n) => n.remove());
   /* gh #74: a row that lands below the fold is a message the user
      cannot see they sent. Chase the bottom only when the view was

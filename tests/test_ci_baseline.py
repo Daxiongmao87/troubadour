@@ -12,8 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-    step = workflow.split("      - name: No failure that main does not have\n", 1)[1]
-    script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      - ", 1)[0])
+    def command(name):
+        step = workflow.split(f"      - name: {name}\n", 1)[1]
+        return textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      - ", 1)[0])
+    validate = command("Validate reports and check Bandit")
+    script = validate + "\n" + command("No failure that main does not have")
     sha = "a" * 40
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -53,6 +56,17 @@ def main():
                        FAST=report("fast", failing), BROWSER=report("browser", False))
             result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=tmp,
                                     env=env, capture_output=True, text=True)
+            assert result.returncode == expected, (label, result.stdout, result.stderr)
+            print("PASS", label)
+        base.write_text(json.dumps(clean))
+        for label, bandit, browser, expected in (
+            ("suite failure reaches comparison", {"results": []}, report("browser", False), 0),
+            ("Bandit blocks before comparison", {"results": [{"test_id": "B001"}]}, report("browser", False), 1),
+            ("invalid report blocks before comparison", {"results": []}, "{}", 2),
+        ):
+            (work / "bandit.json").write_text(json.dumps(bandit))
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", validate], cwd=tmp,
+                                    env=dict(env, BROWSER=browser), capture_output=True, text=True)
             assert result.returncode == expected, (label, result.stdout, result.stderr)
             print("PASS", label)
 

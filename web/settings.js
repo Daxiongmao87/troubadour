@@ -317,22 +317,53 @@ async function drawSettings(root) {
   ta.setAttribute('aria-label', 'Memory file MEMORY');
   memField.append(memLab, ta);
   const saveMem = el('button', 'btn btn--sm btn--primary settings-save', 'Save MEMORY');
-  const load = async (name) => {
+  const dirty = el('span', 'memory-dirty');
+  dirty.setAttribute('role', 'status');
+  memLab.appendChild(dirty);
+  ta.oninput = () => {
+    const message = ta.value !== state.memBase ? 'Unsaved changes' : '';
+    if (dirty.textContent !== message) dirty.textContent = message;
+  };
+  const stamp = el('span', 'mem-stamp');
+  let fileRequest = 0;
+  state.memBase = null;
+  const load = async (name, edit = false) => {
+    // Keep file name, text and save destination together, even on failed or late reads.
+    const request = ++fileRequest;
+    ta.readOnly = saveMem.disabled = true;
+    let m;
+    try {
+      m = await api(`/api/memory/${name}`);
+    } catch (e) {
+      if (request === fileRequest && g3.isConnected) {
+        ta.readOnly = saveMem.disabled = state.memBase === null;
+        toast(`Could not open ${name}. ${e.message}`, { error: true });
+      }
+      return;
+    }
+    if (request !== fileRequest || !g3.isConnected) return;
+    ta.readOnly = saveMem.disabled = false;
     state.memName = name;
-    tabs.querySelectorAll('button').forEach((b) =>
-      b.classList.toggle('is-active', b.textContent === name));
-    const m = await api(`/api/memory/${name}`);
+    tabs.querySelectorAll('button').forEach((b) => {
+      const active = b.textContent === name;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
     ta.value = m.text || '';
     state.memBase = ta.value;
-    memLab.textContent = 'Text of ' + name;
+    dirty.textContent = '';
+    memLab.replaceChildren('Text of ' + name, dirty);
     ta.setAttribute('aria-label', 'Memory file ' + name);
     saveMem.textContent = 'Save ' + name;
     memNote.textContent = (MEM_NOTE[name] || '') + ' The agent '
       + 're-reads this file at the start of every conversation, so '
       + 'edits take effect next conversation; it can be out of date. ';
-    const stamp = el('span', 'mem-stamp');
     stamp.textContent = m.mtime ? 'edited ' + ago(m.mtime) : '';
     memNote.append(stamp);
+    if (edit) {
+      ta.focus({ preventScroll: true });
+      ta.scrollIntoView({ block: 'center' });
+    }
   };
   ['MEMORY', 'SOUL', 'IDENTITY', 'AGENTS', 'TOOLS', 'USER',
    'PROACTIVE_PREFERENCES', 'HEARTBEAT']
@@ -342,10 +373,21 @@ async function drawSettings(root) {
     tabs.appendChild(b);
   });
   saveMem.onclick = async () => {
-    await api(`/api/memory/${state.memName}`,
-      { method: 'PUT', body: { text: ta.value } });
-    state.memBase = ta.value;
-    toast('memory saved');
+    const request = fileRequest;
+    const text = ta.value;
+    saveMem.disabled = true;
+    try {
+      await api(`/api/memory/${state.memName}`, { method: 'PUT', body: { text } });
+      if (request !== fileRequest || !g3.isConnected) return;
+      state.memBase = text;
+      ta.oninput();
+      stamp.textContent = 'edited just now';
+      toast('memory saved');
+    } catch (e) {
+      if (g3.isConnected) toast(e.message, { error: true });
+    } finally {
+      if (request === fileRequest) saveMem.disabled = false;
+    }
   };
   const redoBtn = el('button', 'btn btn--sm btn--ghost', 'Regenerate persona…');
   redoBtn.title = 'Re-run the persona interview in your Main Chat';
@@ -609,133 +651,25 @@ async function drawSettings(root) {
     'Erase and delete', '/api/sandbox/delete', { confirm: true }, 'desktop deleted');
   danger.appendChild(adminRow);
   gag.appendChild(danger);
-  /* Scheduled (crons) subsection inside Agent group */
-  const sched = el('div', 'settings-scheduled');
-  sched.appendChild(el('h4', null, 'Scheduled'));
-  const cronList = el('div', 'cron-list');
-  const renderCrons = async () => {
-    cronList.textContent = '';
-    let crons = [];
-    try { crons = await api('/api/crons'); } catch (e) { crons = []; }
-    if (!(crons || []).length) {
-      cronList.appendChild(el('div', 'empty--section',
-        'Nothing scheduled yet.'));
-      return;
+  /* During an upgrade the service worker can serve an older index.html
+     alongside a fresh settings.js. Load the missing classic script on demand. */
+  if (typeof buildScheduledSection !== 'function') {
+    if (!drawSettings.scheduled) {
+      drawSettings.scheduled = new Promise((resolve) => {
+        const script = el('script');
+        script.src = 'settings-scheduled.js';
+        script.onload = script.onerror = () => { script.remove(); resolve(); };
+        document.head.appendChild(script);
+      }).finally(() => { drawSettings.scheduled = null; });
     }
-    (crons || []).forEach((c) => {
-      const row = el('div', 'cron-row');
-      const mainEl = el('div', 'g__main');
-      const abs = c.next_run ? new Date(c.next_run * 1000).toLocaleString() : '';
-      const next = c.next_run ? relFuture(c.next_run) : '';
-      const sub = el('div', 'g__sub', `${c.once ? 'once, after' : 'every'} ${c.cron} · next ${next}`);
-      if (c.next_run) sub.title = abs;
-      const titleEl = el('div', 'g__title', c.prompt);
-      mainEl.append(titleEl, sub);
-      /* gh #12: a failing task says so here, not only in its history */
-      if (c.failures > 0) {
-        mainEl.appendChild(el('div', 'cron-failing', !c.active
-          ? `Turned off after ${c.failures} failures in a row (last: ${c.last_status}). Fix the cause, then turn it back on.`
-          : c.recovery === 'recovery' ? 'Schedule paused for background recovery.'
-          : c.recovery === 'retry' ? 'The last run failed. A quiet retry is pending.'
-          : `Failing: ${c.failures} in a row (last: ${c.last_status}).`));
-      }
-      const toggle = el('input'); toggle.type = 'checkbox';
-      toggle.setAttribute('aria-label', `Run this task: ${c.prompt}`.slice(0, 120));
-      toggle.checked = (c.active !== 0);
-      toggle.onchange = () => {
-        const want = toggle.checked;
-        optimistic(() => { c.active = want; },
-          () => api(`/api/crons/${c.id}`, { method: 'PUT',
-                                           body: { active: want } }),
-          () => { c.active = !want; toggle.checked = !want; });
-      };
-      const edit = el('button', 'btn btn--sm btn--ghost', 'Edit');
-      edit.dataset.action = 'edit';
-      edit.onclick = () => {
-        modalForm('Edit scheduled task', [
-          { key: 'prompt', label: 'Prompt', value: c.prompt },
-          { key: 'cron', label: 'Every (seconds, or HH:MM daily)', value: c.cron },
-          { key: 'active', label: 'Active', type: 'checkbox', value: (c.active !== 0) },
-        ], async (vals) => {
-          const body = { prompt: vals.prompt, cron: vals.cron,
-                         active: !!vals.active };
-          /* gh #74: the PUT answers with the stored row, whose next_run
-             is server truth, so the row patches in place — no list
-             refetch and no settings redraw. */
-          const fresh = await api(`/api/crons/${c.id}`,
-            { method: 'PUT', body });
-          Object.assign(c, fresh && fresh.id ? fresh : body);
-          titleEl.textContent = c.prompt;
-          const nx = c.next_run ? relFuture(c.next_run) : '';
-          sub.textContent = `every ${c.cron} · next ${nx}`;
-          if (c.next_run) {
-            sub.title = new Date(c.next_run * 1000).toLocaleString();
-          }
-          toggle.checked = (c.active !== 0);
-        });
-      };
-      const del = el('button', 'btn btn--sm btn--danger-ghost', 'Delete');
-      del.dataset.action = 'delete';
-      del.onclick = () => {
-        confirmModal('Delete this scheduled task?', 'Delete', async () => {
-          await api(`/api/crons/${c.id}`, { method: 'DELETE' });
-          renderCrons();
-        }, 'Cancel');
-      };
-      const runNow = el('button', 'btn btn--sm btn--ghost', 'Run now');
-      runNow.onclick = async () => {
-        try { await api(`/api/crons/${c.id}/run`, { method: 'POST' }); toast('triggered'); }
-        catch (e) { toast(String(e.message||e), {error:true}); }
-      };
-      row.append(toggle, mainEl, edit, del, runNow);
-      cronList.appendChild(row);
-      /* gh #69: one cron's run history, fetched on first open —
-         each closed run as status · trigger · time, newest first. */
-      const hist = el('details', 'cron-history');
-      hist.appendChild(el('summary', null, 'Run history'));
-      const histBody = el('div', 'cron-history__body');
-      hist.appendChild(histBody);
-      hist.ontoggle = async () => {
-        if (!hist.open || hist.dataset.loaded) return;
-        hist.dataset.loaded = '1';
-        try {
-          const runs = (await api(`/api/crons/${c.id}/runs`)).items || [];
-          if (!runs.length) {
-            histBody.appendChild(el('div', 'cron-history__empty',
-              'No runs yet.'));
-            return;
-          }
-          runs.forEach((r) => {
-            const when = new Date(r.started_at * 1000).toLocaleString();
-            histBody.appendChild(el('div', 'cron-history__row',
-              `${r.status} · ${r.triggered_by} · ${when}`));
-          });
-        } catch (e) {
-          hist.dataset.loaded = '';
-          histBody.appendChild(el('div', 'cron-history__empty',
-            'Could not load runs.'));
-        }
-      };
-      cronList.appendChild(hist);
-    });
-  };
-  const cronAdd = el('button', 'btn btn--sm btn--primary', 'Add');
-  cronAdd.id = 'cron-add';
-  cronAdd.onclick = () => {
-    modalForm('New scheduled task', [
-      { key: 'prompt', label: 'Prompt', value: '' },
-      { key: 'cron', label: 'Every (seconds, or HH:MM daily)', value: '' },
-      { key: 'active', label: 'Active', type: 'checkbox', value: true },
-    ], async (vals) => {
-      if (!vals.prompt || !vals.prompt.trim()) throw new Error('prompt required');
-      await api('/api/crons', { body: { prompt: vals.prompt.trim(), cron: vals.cron, active: !!vals.active } });
-      renderCrons();
-    });
-  };
-  sched.append(cronAdd, cronList);
-  gag.appendChild(sched);
-  renderCrons();
-  drawEventTasks(sched);
+    await drawSettings.scheduled;
+    if (gen !== draw.gen) return;
+  }
+  if (typeof buildScheduledSection === 'function') {
+    gag.appendChild(buildScheduledSection());
+  } else {
+    gag.appendChild(el('p', 'field__hint', 'Scheduled tasks unavailable. Reopen Settings when connected.'));
+  }
 
   /* Proactive sub-section */
   const gpro = el('div', 'settings-group settings-proactive');
@@ -837,7 +771,7 @@ async function drawSettings(root) {
   const hbText = el('span', 'settings-heartbeat__status',
                    'Heartbeat: loading…');
   const hbEdit = el('button', 'btn btn--sm btn--ghost', 'Edit checks…');
-  hbEdit.onclick = () => memGuard(() => load('HEARTBEAT'));
+  hbEdit.onclick = () => memGuard(() => load('HEARTBEAT', true));
   hbRow.append(hbText, hbEdit);
   gpro.appendChild(hbRow);
   const tickMin = Math.round(Number(s.heartbeat_tick_s || 1800) / 60);
@@ -903,12 +837,27 @@ async function drawSettings(root) {
   rail.setAttribute('aria-label', 'Settings sections');
   const body = el('div', 'settings-body');
   const railBtns = new Map();
+  function activate(group) {
+    railBtns.forEach((b, g) => {
+      b.classList.toggle('is-active', group === g);
+      if (group === g) b.setAttribute('aria-current', 'location');
+      else b.removeAttribute('aria-current');
+    });
+  }
+  function jump(g) {
+    g.querySelector('h3').focus({ preventScroll: true });
+    g.scrollIntoView({ block: 'start' });
+    activate(g);
+  }
   groups.forEach((g) => {
-    const label = g.querySelector('h3').textContent;
+    const heading = g.querySelector('h3');
+    heading.tabIndex = -1;
+    const label = heading.textContent;
     g.id = 'settings-' + label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const b = el('button', null, label);
     b.type = 'button';
-    b.onclick = () => g.scrollIntoView({ block: 'start' });
+    b.setAttribute('aria-controls', g.id);
+    b.onclick = () => jump(g);
     rail.appendChild(b);
     railBtns.set(g, b);
     body.appendChild(g);
@@ -917,25 +866,28 @@ async function drawSettings(root) {
   root.append(pageHead('Settings',
     'Connect a model, shape your agent, and decide what it may do.'), layout);
   if (draw._io) draw._io.disconnect();
+  const scroller = $('.content');
+  // Short sections near the end cannot scroll to the top. Follow focus there.
+  body.addEventListener('focusin', e => activate(e.target.closest('.settings-group')));
   draw._io = new IntersectionObserver((entries) => {
-    entries.forEach((en) => {
-      if (en.isIntersecting) {
-        railBtns.forEach((btn) => btn.classList.remove('is-active'));
-        railBtns.get(en.target).classList.add('is-active');
-      }
-    });
-  }, { root: $('.content'), rootMargin: '-8% 0px -75% 0px' });
+    const focus = document.activeElement;
+    if (body.contains(focus)) {
+      const box = focus.getBoundingClientRect(), view = scroller.getBoundingClientRect();
+      if (box.bottom > view.top && box.top < view.bottom) return;
+    }
+    for (const en of entries) if (en.isIntersecting) activate(en.target);
+  }, { root: scroller, rootMargin: '-8% 0px -75% 0px' });
   groups.forEach((g) => draw._io.observe(g));
-  railBtns.get(g1).classList.add('is-active');
+  activate(g1);
   if (state.pendingSettingsSection) {
-    const secId = `settings-${state.pendingSettingsSection}`;
+    const section = document.getElementById(`settings-${state.pendingSettingsSection}`);
     state.pendingSettingsSection = null;
-    const secEl = document.getElementById(secId);
-    if (secEl) {
-      secEl.scrollIntoView({ block: 'start' });
-      railBtns.forEach((btn) => btn.classList.remove('is-active'));
-      const rb = railBtns.get(secEl);
-      if (rb) rb.classList.add('is-active');
+    if (railBtns.has(section)) {
+      const align = () => { if (section.isConnected && state.view === 'settings') jump(section); };
+      requestAnimationFrame(align);
+      /* Content above the target can grow after the first paint (async
+         groups), clamping the first scroll short; land again once settled. */
+      setTimeout(align, 500);
     }
   }
   load('MEMORY');

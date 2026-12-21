@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -52,6 +53,19 @@ public class SetupActivity extends Activity {
         String start = handedAddress(getIntent());
         if (start == null) start = Instance.server(this);
         if (start != null) address.setText(start);
+
+        // TalkBack can interrupt the live region when focus returns to the editor.
+        // Include the error on the focused node, without marking the HTTP warning invalid.
+        address.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                if (pending == null && message.length() > 0) {
+                    info.setContentInvalid(true);
+                    info.setError(message.getText());
+                }
+            }
+        });
 
         connect.setOnClickListener(v -> check());
         address.setOnEditorActionListener((v, action, e) -> {
@@ -184,7 +198,7 @@ public class SetupActivity extends Activity {
         finish();
     }
 
-    /** The message line is a polite live region: TalkBack reads each change once. */
+    /** Keep the visible message in a polite live region. */
     private void say(String text) {
         message.setText(text);
     }

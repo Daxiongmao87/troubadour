@@ -6,7 +6,7 @@
 The gate (scripts/release_ci_gate.py) is the deciding half of #76: it asks GitHub
 and it refuses. This module is the one untrusted input the refusal can be lifted
 by, so it lives apart and every entry is held to the same standard - a check
-named exactly, in one named workflow, with a reason and a linked issue.
+named exactly, in one named workflow, with a reason, a linked issue and a last day.
 
 An entry's `issue` is the only free text the gate prints, and the link is the
 evidence that a human made the decision. `#123`, or an issue or pull request on
@@ -18,12 +18,17 @@ shape and says so; the gate runs with `--repo` and scopes the link to it.
 import json
 import os
 import re
+from datetime import date, datetime, timedelta, timezone
 
 from release_gate_api import clean, in_suite
+from release_suites import KINDS, suite_names
 
-# The four keys an entry may carry; anything else in a committed file that can
+# The six keys an entry may carry; anything else in a committed file that can
 # turn a failing job into a published release is a typo, not an extension.
-ENTRY_KEYS = {"check", "workflow", "reason", "issue"}
+ENTRY_KEYS = {"check", "workflow", "reason", "issue", "expires", "suites"}
+# An accepted failure is a short loan (#505): the last day an entry counts may be
+# at most this many days ahead of the day it is checked, so none can be open-ended.
+MAX_WAIVER_DAYS = 14
 
 # The jobs whose failure means a leaked secret or a known-vulnerable dependency
 # (review round 13). No known-failures entry may lift one: the escape hatch
@@ -31,9 +36,8 @@ ENTRY_KEYS = {"check", "workflow", "reason", "issue"}
 # where "accepted failure" would mean publishing a known secret leak or a
 # vulnerable dependency into the updater's latest stable (#43). `validate_-
 # allowances` refuses an entry naming one as bad input (exit 2), on the pull
-# request that would have needed it, because `.github/rulesets/main.json`
-# requires no approving review, so no control behind the file would otherwise
-# stop such an entry reaching main.
+# request that would have needed it. The review `.github/rulesets/main.json` asks
+# for counts only once the ruleset is applied, so the file itself refuses them.
 NON_WAIVABLE = {"secrets", "dependencies", "static analysis", "dependency review"}
 ISSUE_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/(issues|pull)/\d+$")
 
@@ -88,7 +92,8 @@ def validate_allowances(body: object, path: str, repo: str = "") -> tuple[list[d
     for i, entry in enumerate(entries):
         where = f"{path}: entry {i}"
         if not isinstance(entry, dict):
-            problems.append(f"{where}: expected an object with check, workflow, reason and issue")
+            problems.append(f"{where}: expected an object with check, workflow, "
+                            f"reason, issue and expires")
             continue
         for key in entry:
             if key not in ENTRY_KEYS:
@@ -119,7 +124,7 @@ def validate_allowances(body: object, path: str, repo: str = "") -> tuple[list[d
                             f"job in every required workflow")
         if any(c in workflow for c in "*?"):
             problems.append(f"{where}: `{workflow}` uses a wildcard; name one workflow exactly")
-        if not str(entry.get("reason") or "").strip():
+        if not isinstance(entry.get("reason"), str) or not clean(entry["reason"]):
             problems.append(f"{where}: `reason` must say why this failure is accepted")
         issue = clean(entry.get("issue"))
         if not issue:
@@ -134,6 +139,17 @@ def validate_allowances(body: object, path: str, repo: str = "") -> tuple[list[d
                             + f", got {issue!r}; free text, plain http"
                             + ("" if repo else " and any other repository")
                             + " are not a decision anyone can check")
+        kind = KINDS.get(name)
+        suites = entry.get("suites")
+        if workflow != "CI" or not kind:
+            problems.append(f"{where}: only the fast and browser CI jobs have waivable suites")
+        elif (not isinstance(suites, list) or not suites
+              or not all(isinstance(item, str) for item in suites)
+              or len(set(suites)) != len(suites) or not set(suites) <= set(suite_names(kind))):
+            problems.append(f"{where}: `suites` must list distinct {kind} suite filenames")
+        late = expiry_problem(entry.get("expires"))
+        if late:
+            problems.append(f"{where}: {late}")
         if name and workflow:
             if (workflow, name) in seen:
                 problems.append(f"{where}: `{workflow}` / `{name}` is listed twice")
@@ -141,6 +157,27 @@ def validate_allowances(body: object, path: str, repo: str = "") -> tuple[list[d
         out.append({**entry, "check": name, "workflow": workflow, "issue": issue,
                     "reason": clean(entry.get("reason"))})
     return out, problems
+
+
+def expiry_problem(value: object, today: date | None = None) -> str:
+    """Why `expires` does not limit an entry, or "" when it does.
+
+    Judged on the day the file is read, in UTC like the runners: the same entry is
+    fine on its pull request and refused once its last day has passed.
+    """
+    today = today or datetime.now(timezone.utc).date()
+    text = clean(value)
+    try:
+        last = date.fromisoformat(text) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text) else None
+    except ValueError:
+        last = None
+    if last is None:
+        return f"`expires` must be the last day this failure is accepted, as YYYY-MM-DD, got {text!r}"
+    if last < today:
+        return f"expired on {text}: fix the failure, or have a new decision reviewed"
+    if last > today + timedelta(days=MAX_WAIVER_DAYS):
+        return f"`expires` {text} is more than {MAX_WAIVER_DAYS} days away"
+    return ""
 
 
 def allowance_for(allowances: list[dict], workflow: str, check_name: str) -> dict | None:

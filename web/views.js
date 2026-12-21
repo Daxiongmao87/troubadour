@@ -7,51 +7,49 @@
 function goalMenu(anchor, x) {
   document.querySelectorAll('.menu').forEach((m) => m.remove());
   const m = el('div', 'menu');
+  const row = anchor.closest('.goal-row');
   const done = el('button', null, x.done ? 'Reopen' : 'Complete');
   done.onclick = () => {
     m.remove();
-    const row = anchor.closest('.goal-row');
-    const want = !x.done;
-    const paint = (v) => {
-      x.done = v;
-      row.classList.toggle('is-done', v);
-      const c = row.querySelector('input');
-      if (c) c.checked = v;
-    };
-    optimistic(() => paint(want),
-      () => api(`/api/goals/${x.id}`, { body: { done: want } }),
-      () => paint(!want));
+    row.querySelector('input').click();
+    anchor.focus();
   };
   const mv = el('button', null,
     x.section === 'goal' ? 'Move to Tracking' : 'Move to Goals');
   mv.onclick = async () => {
     m.remove();
     const to = x.section === 'goal' ? 'tracking' : 'goal';
-    await api(`/api/goals/${x.id}`, { body: { section: to } });
-    draw();
+    try { await api(`/api/goals/${x.id}`, { body: { section: to } }); }
+    catch (e) { anchor.focus(); toast(e.message, { error: true }); return; }
+    if (state.view === 'goals') draw();
   };
   const rename = el('button', null, 'Rename…');
   rename.onclick = () => {
     m.remove();
-    const row = anchor.closest('.goal-row');
+    anchor.focus();
     promptModal('Rename goal', x.title, async (t) => {
       if (!t || !t.trim()) return;
-      const titleEl = row.querySelector('.g__title');
+      const paint = (title) => {
+        x.title = title;
+        row.querySelector('.g__title').textContent = title;
+        row.querySelector('input').setAttribute('aria-label', `Done: ${title}`);
+        anchor.setAttribute('aria-label', `Goal actions: ${title}`);
+      };
       const old = x.title;
-      optimistic(() => { x.title = t.trim(); titleEl.textContent = x.title; },
+      optimistic(() => paint(t.trim()),
         () => api(`/api/goals/${x.id}`, { body: { title: x.title } }),
-        () => { x.title = old; titleEl.textContent = old; });
+        () => paint(old));
     });
   };
   const detail = el('button', null, 'Add detail…');
   detail.onclick = () => {
     m.remove();
-    const row = anchor.closest('.goal-row');
+    anchor.focus();
     promptModal('Add detail', x.subtitle || '', async (v) => {
       const subEl = row.querySelector('.g__sub');
       const oldText = subEl.textContent;
       const old = x.subtitle;
-      optimistic(() => { x.subtitle = v || ''; subEl.textContent = v || oldText; },
+      optimistic(() => { x.subtitle = v || ''; subEl.textContent = goalDetail(x); },
         () => api(`/api/goals/${x.id}`, { body: { subtitle: v || '' } }),
         () => { x.subtitle = old; subEl.textContent = oldText; });
     });
@@ -60,11 +58,18 @@ function goalMenu(anchor, x) {
   del.onclick = () => {
     if (del.dataset.c) {
       m.remove();
-      const row = anchor.closest('.goal-row');
-      const holder = row.parentElement; const next = row.nextElementSibling;
-      optimistic(() => row.remove(),
-        () => api(`/api/goals/${x.id}`, { method: 'DELETE' }),
-        () => holder.insertBefore(row, next));
+      const holder = row.parentElement;
+      const next = row.nextElementSibling;
+      optimistic(() => {
+        row.remove();
+        if (!holder.querySelector('.goal-row')) holder.appendChild(emptyGoals(x.section));
+        const target = next || holder.querySelector('.goal-row');
+        (target ? target.querySelector('.goal__del')
+          : holder.parentElement.querySelector('.page-head__actions button')).focus();
+      }, () => api(`/api/goals/${x.id}`, { method: 'DELETE' }), () => {
+        holder.querySelector('.empty--section')?.remove();
+        holder.insertBefore(row, next && holder.contains(next) ? next : null);
+      });
     } else {
       del.dataset.c = '1'; del.textContent = 'Confirm delete?';
     }
@@ -72,16 +77,11 @@ function goalMenu(anchor, x) {
   m.append(done, rename, detail, mv, del);
   anchor.parentElement.appendChild(m);
   menuDismiss(m, anchor);
+  m.scrollIntoView({ block: 'nearest' });
 }
 
-/* Shared menu dismissal, factored out of goalMenu for the Feed menu in
-   gh #61 and unchanged in behaviour (gh #25): the old { once: true }
-   listener fired on the bubbled first Delete click and destroyed the
-   menu before the inline confirm could run. Dismiss only on clicks
-   outside the menu; Escape always closes. Registered synchronously: the
-   opening click is stopped at the "⋯" button, and a deferred register
-   raced real keypresses (live probe — Escape landed before the next
-   macrotask and hit no listener). */
+/* Goals and Feed (#25, #61): register synchronously to catch immediate
+   Escape. Only outside clicks dismiss, so inline Delete can confirm. */
 function menuDismiss(m, anchor) {
   const dismiss = () => {
     m.remove();
@@ -89,9 +89,10 @@ function menuDismiss(m, anchor) {
     document.removeEventListener('keydown', esc);
   };
   const off = (e) => {
-    if (!m.contains(e.target)) dismiss();
+    if (!m.isConnected || !m.contains(e.target)) dismiss();
   };
   const esc = (e) => {
+    if (!m.isConnected) return dismiss();
     if (e.key === 'Escape') {
       dismiss();
       /* the control that opened it gets focus back, or a keyboard user
@@ -106,8 +107,20 @@ function menuDismiss(m, anchor) {
   if (first) first.focus();
 }
 
+function goalDetail(x) {
+  return x.subtitle || new Date(x.created_at * 1000).toLocaleDateString();
+}
+
+function emptyGoals(section) {
+  return el('div', 'empty--section', section === 'tracking'
+    ? 'To track something, choose Add and set Section to Tracking.'
+    : 'Choose Add to set your first goal.');
+}
+
 async function drawGoals(root) {
+  const generation = draw.gen;
   const goals = await api('/api/goals');
+  if (generation !== draw.gen) return;
   const sec = el('section', 'section');
   const add = el('button', 'btn btn--primary');
   add.append(icon('plus', { size: 16 }), el('span', null, 'Add'));
@@ -119,7 +132,7 @@ async function drawGoals(root) {
         options: [{label:'Goals', value:'goal'}, {label:'Tracking', value:'tracking'}] },
       { key: 'done', label: 'Done', type: 'checkbox', value: false },
     ], async (vals) => {
-      if (!vals.title || !vals.title.trim()) throw new Error('title required');
+      if (!vals.title || !vals.title.trim()) throw new Error('Enter a title for your goal.');
       await api('/api/goals', { body: { title: vals.title.trim(),
         subtitle: vals.subtitle || '', section: vals.section || 'goal',
         done: !!vals.done } });
@@ -140,7 +153,7 @@ async function drawGoals(root) {
         const r = el('div', 'goal-row' + (x.done ? ' is-done' : ''));
         const lab = el('label');
         const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!x.done;
-        cb.setAttribute('aria-label', `Done: ${x.title}`.slice(0, 120));
+        cb.setAttribute('aria-label', `Done: ${x.title}`);
         cb.onchange = () => {
           /* gh #74: the row answers the click, not the network. */
           const want = cb.checked;
@@ -156,17 +169,15 @@ async function drawGoals(root) {
         lab.appendChild(cb);
         const mainEl = el('div', 'g__main');
         mainEl.append(el('div', 'g__title', x.title),
-          el('div', 'g__sub', x.subtitle || new Date(x.created_at * 1000)
-            .toLocaleDateString()));
+          el('div', 'g__sub', goalDetail(x)));
         const dots = el('button', 'goal__del', '⋯');
-        dots.title = dots.ariaLabel = 'Goal actions';
+        dots.title = 'Goal actions';
+        dots.setAttribute('aria-label', `Goal actions: ${x.title}`);
         dots.onclick = (e) => { e.stopPropagation(); goalMenu(dots, x); };
         r.append(lab, mainEl, dots);
         g.appendChild(r);
       });
-      if (!rows.length) {
-        g.appendChild(el('div', 'empty--section', 'Nothing here yet.'));
-      }
+      if (!rows.length) g.appendChild(emptyGoals(key));
       sec.appendChild(g);
     });
   root.appendChild(sec);
@@ -375,7 +386,7 @@ function projectRoutingSelect(current, defaultLabel) {
   return select;
 }
 
-function projectRow(p) {
+function projectRow(p, grouped = false) {
   const item = el('div', 'list-item project-card');
   item.dataset.id = String(p.id);
   const mainEl = el('div', 'list-item__main');
@@ -387,8 +398,7 @@ function projectRow(p) {
   else reportEl.textContent = report;
   reportEl.title = p.last_report || '';
   const topRow = el('div', 'project-card__top');
-  const chip = el('span', 'chip', (PROJECT_LABEL[p.status] || p.status).toLowerCase());
-  chip.dataset.status = p.status;
+  const chip = projectStatusChip(p.status, grouped);
   topRow.append(el('div', 'list-item__tool', p.title), chip);
   mainEl.append(topRow, reportEl);
   if (p.supervision) appendSupervision(mainEl, p);
@@ -643,6 +653,12 @@ function appendAcceptanceLedger(sec, data) {
   sec.appendChild(wrap);
 }
 
+function openChatButton() {
+  const button = el('button', 'btn btn--primary', 'Open chat');
+  button.onclick = () => nav('chat');
+  return button;
+}
+
 async function drawProjects(root) {
   const generation = draw.gen;
   const [projects, led, archive, accLedger] = await Promise.all([
@@ -657,7 +673,8 @@ async function drawProjects(root) {
     'Long-running work your agent supervises on its own.'));
   if (!rows.length && !archivedRows.length) {
     sec.appendChild(emptyState('layers', 'No projects yet',
-      'Ask your agent to take on something big and it will run as a project you can follow here.'));
+      'Ask your agent in chat to start a project. Follow its progress and review the work here.',
+      openChatButton()));
   }
   if (led && (led.manager_review || led.awaiting || led.accepted || led.needed_changes)) {
     const counts = [];
@@ -677,7 +694,7 @@ async function drawProjects(root) {
       || status[0].toUpperCase() + status.slice(1));
     gt.appendChild(el('span', 'group-title__count', String(group.length)));
     sec.appendChild(gt);
-    group.forEach((p) => sec.appendChild(projectRow(p)));
+    group.forEach((p) => sec.appendChild(projectRow(p, true)));
   });
   /* archived projects are one click away, never gone */
   const focusId = state.focusProjectId ? Number(state.focusProjectId) : null;
@@ -706,14 +723,16 @@ async function drawProjects(root) {
 }
 
 async function drawLibrary(root) {
+  const generation = draw.gen;
   const arts = await api('/api/artifacts');
+  if (generation !== draw.gen) return;
   const sec = el('section', 'section');
   sec.appendChild(pageHead('Library',
     'Files your agent has kept for you.'));
   const grid = el('div', 'lib-grid');
   if (!(arts || []).length) {
-    sec.appendChild(emptyState('folder', 'Nothing created yet',
-      'Files your agent produces land here automatically.'));
+    sec.appendChild(emptyState('folder', 'No files saved yet',
+      'Ask your agent in chat to save a file to your Library.', openChatButton()));
   }
   (arts || []).forEach((a) => {
     const card = el('a', 'lib-card');
@@ -770,10 +789,10 @@ async function drawLibrary(root) {
 
 async function drawApprovals(root) {
   const sec = el('section', 'section');
-  sec.appendChild(pageHead('Approvals',
-    'Your agent asks here before it changes anything.'));
-  let approvals = [];
-  try { approvals = await api('/api/approvals'); } catch (e) { approvals = []; }
+  sec.appendChild(pageHead('Approvals', 'Review requests from your agent and past decisions.'));
+  const generation = draw.gen;
+  const approvals = await api('/api/approvals');
+  if (generation !== draw.gen) return;
   /* pending first (these are waiting on you), then history, each newest
      first; the list used to be oldest-first, burying a pending request
      under every decision ever made */
@@ -840,7 +859,7 @@ async function drawApprovals(root) {
   });
   if (!(approvals || []).length) {
     sec.appendChild(emptyState('shield', 'Nothing to approve',
-      'Your agent asks here before it acts. Decisions you make stay listed.'));
+      'When your agent needs permission, you can respond here or in chat.'));
   }
   root.appendChild(sec);
 }

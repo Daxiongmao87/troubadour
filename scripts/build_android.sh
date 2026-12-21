@@ -88,6 +88,8 @@ docker run --rm --network host "${AS_ME[@]}" \
 APK="$WORK/app/build/outputs/apk/release/app-release.apk"
 [ -f "$APK" ] || { echo "the build produced no APK" >&2; exit 1; }
 
+python3 "$ROOT/scripts/release_artifacts.py" --check-apk "$APK"
+
 echo "== verifying the signature"
 CERTS=$(docker run --rm --network none "${AS_ME[@]}" -v "$WORK:/src" "$IMAGE" \
   apksigner verify --print-certs /src/app/build/outputs/apk/release/app-release.apk)

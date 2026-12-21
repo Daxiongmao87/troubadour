@@ -84,7 +84,7 @@
    "from": "J01-V01",
    "to": "J01-V02",
    "trigger": "click 'Sign up'",
-   "expected_before_capture": "same card, heading 'Create account', 6+ characters hint",
+   "expected_before_capture": "same card, heading 'Create account', password linked to its 6+ characters hint",
    "oracle": [
     "structural"
    ],
@@ -131,7 +131,7 @@
    "from": "J01-V01",
    "to": "J01-V03",
    "trigger": "submit a wrong password",
-   "expected_before_capture": "'invalid email or password' visible and announced (role=alert)",
+   "expected_before_capture": "Signing in shown while waiting, retry enabled after failure, 'invalid email or password' visible and announced (role=alert)",
    "oracle": [
     "structural",
     "pixel"
@@ -237,7 +237,7 @@
    "from": "J01-V01",
    "to": "J01-V01",
    "trigger": "load at 375 px",
-   "expected_before_capture": "card fits, no horizontal scroll, inputs >= 44 px tall",
+   "expected_before_capture": "card fits, no horizontal scroll, inputs and sign-up switch >= 44 px tall",
    "oracle": [
     "pixel",
     "structural"
@@ -251,7 +251,7 @@
    "from": "J01-V01",
    "to": "J01-V09",
    "trigger": "owner switches registration to invite-owner, generates an invite link, and a second user opens /#invite=<token> and registers",
-   "expected_before_capture": "invitee signs up cleanly through the invite URL and enters their own signed-in shell while direct open registration without a token is refused",
+   "expected_before_capture": "late invite checks preserve typed values and focus, long invite labels wrap, invitee signs up cleanly through the invite URL and enters their own signed-in shell while direct open registration without a token is refused",
    "oracle": [
     "structural",
     "pixel"

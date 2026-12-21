@@ -96,14 +96,16 @@ html.dark .chip--agent { color: var(--accent-ink); }
 .goal-row, .idea-row, .cron-row { position: relative; display: flex; align-items: flex-start; gap: var(--s3);
   padding: var(--s3) var(--s4); background: var(--card); border: 1px solid var(--border);
   border-radius: var(--radius-sm); margin-bottom: var(--s2); box-shadow: var(--shadow-1); }
-.goal-row label { flex: 0 0 auto; display: flex; align-items: center; padding-top: var(--s0); }
+.goal-row { align-items: center; }
+.goal-row label { flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; cursor: pointer; }
 .goal-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer; }
-.goal-row .g__main { flex: 1 1 auto; min-width: 0; }
+.goal-row .g__main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .goal-row .g__title { font-weight: 600; }
 .goal-row .g__sub { color: var(--muted); font-size: var(--fs-sm); }
 .goal-row.is-done .g__title { text-decoration: line-through; color: var(--muted); }
 .goal__del { flex: 0 0 auto; border: none; background: transparent; color: var(--muted); cursor: pointer;
-  width: 30px; height: 28px; border-radius: var(--radius-xs); font-size: var(--fs-lg); line-height: 1; }
+  width: 44px; height: 44px; border-radius: var(--radius-xs); font-size: var(--fs-lg); line-height: 1; }
 .goal__del:hover { color: var(--text); background: var(--surface-2); }
 h3.section__title { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-md);
   font-weight: 650; margin: var(--s2) 0 var(--s3); }
@@ -263,6 +265,7 @@ html.dark .settings-nav button.is-active { color: var(--accent-ink); }
 .settings-save { margin-top: var(--s2); }
 .interest-add { margin-bottom: var(--s4); }
 .interest-add input { flex: 1 1 auto; min-width: 0; }
+.settings-actions .settings-save { margin-top: 0; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
 .settings-quiet { gap: var(--s2); }
 .settings-quiet__times { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2);
@@ -332,6 +335,7 @@ html.dark .settings-nav button.is-active { color: var(--accent-ink); }
 .switch input:checked + .toggle { background: var(--primary); }
 .switch input:checked + .toggle:after { left: 21px; }
 .switch input:focus-visible + .toggle { outline: var(--focus); outline-offset: 2px; }
+.memory-dirty:not(:empty) { color: var(--warn); margin-left: var(--s2); }
 .memory-tabs { display: flex; gap: var(--s1h); margin-bottom: var(--s3); flex-wrap: wrap; }
 .memory-tabs button { height: 32px; padding: 0 var(--s3); border-radius: var(--pill); border: 1px solid var(--border-strong);
   background: var(--bg); color: var(--muted); cursor: pointer; font-size: var(--fs-sm); font-weight: 550; }
@@ -519,3 +523,10 @@ html.dark .card__more { color: var(--accent-ink); }
 .event-task__info { font-size: var(--fs-sm); color: var(--muted); }
 .event-task__actions { flex-wrap: wrap; }
 .event-task__actions .btn { min-height: 44px; }
+
+.cron-row { flex-wrap: wrap; }
+.cron-row .g__main { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .cron-row .g__main { flex-basis: calc(100% - 44px); }
+  .cron-row > button.btn { height: 44px; min-height: 44px; }
+}

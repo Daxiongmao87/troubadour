@@ -11,10 +11,13 @@ committed baseline is well-formed.
 """
 from __future__ import annotations
 
+import errno
 import io
 import json
+import socket
 import sys
 import tempfile
+import time
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -180,6 +183,50 @@ def test_evidence():
             **complete, first: dict(suite(1, 0, ["same"]), fail=2)}}, 1)
 
 
+def test_runner() -> None:
+    timeout = run_all.attempt_result("TIMEOUT", (1, 0, 0))
+    fail = run_all.attempt_result(7, (0, 2, 0))
+    silent = run_all.attempt_result(0, (0, 0, 0))
+    skipped = run_all.attempt_result(0, (0, 0, 1))
+    passed = run_all.attempt_result(0, (1, 0, 0))
+    check("a failed retry supplies its own exit and counts", run_all.reported_attempt([timeout, fail]) == 1)
+    check("empty retries preserve the last failure", run_all.reported_attempt([timeout, fail, skipped, silent]) == 1)
+    check("a real pass supersedes a timeout", run_all.reported_attempt([timeout, passed]) == 1)
+    if sys.platform == "win32":
+        return
+    # The fixture child holds a port even if only its parent is killed.
+    script = TMP / "listener.py"
+    script.write_text("""import socket, subprocess, sys, time
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen()
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"], pass_fds=(s.fileno(),))
+print(s.getsockname()[1], flush=True)
+time.sleep(10)
+""")
+    with (TMP / "listener.log").open("w+") as log:
+        rc = run_all.run_suite(script, None, log, 2)
+        log.seek(0)
+        port = int(log.readline())
+    # wait() reaps the parent. A child killed by the same signal can
+    # still be closing its copy of the listening socket. Allow a short
+    # cleanup window, well below the child's ten-second lifetime.
+    deadline = time.monotonic() + 1
+    with socket.socket() as retry:
+        while True:
+            try:
+                retry.bind(("127.0.0.1", port))
+                break
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE:
+                    raise
+                if time.monotonic() >= deadline:
+                    check("timeout releases the fixture port for retry", False, exc)
+                    return
+                time.sleep(0.01)
+        check("timeout releases the fixture port for retry", rc == "TIMEOUT")
+
+
 def test_committed_baseline() -> None:
     data = json.loads((ROOT / ".github" / "ci-baseline.json").read_text())
     shape = (isinstance(data.get("suites"), dict) and isinstance(data.get("bandit"), dict)
@@ -191,7 +238,7 @@ def test_committed_baseline() -> None:
 
 if __name__ == "__main__":
     for fn in (test_main_failures_pass, test_values_after_a_name_are_not_new,
-               test_new_failures_fail, test_bandit, test_inputs, test_evidence, test_committed_baseline):
+               test_new_failures_fail, test_bandit, test_inputs, test_evidence, test_runner, test_committed_baseline):
         fn()
     failed = sum(1 for _, ok in RESULTS if not ok)
     print(f"TOTAL {len(RESULTS)} FAIL {failed}")

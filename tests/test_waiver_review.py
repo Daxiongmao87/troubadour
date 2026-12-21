@@ -65,6 +65,12 @@ with tempfile.TemporaryDirectory() as tmp:
                          git, Mock(side_effect=AssertionError)))
 
 workflow = (ROOT / ".github/workflows/waiver-review.yml").read_text()
+concurrency = workflow.partition("\nconcurrency:\n")[2].partition("\njobs:")[0]
+check("duplicate waiver reviews queue for the same PR head",
+      "  group: waiver-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}"
+      in concurrency.splitlines()
+      and "  queue: max" in concurrency.splitlines()
+      and "cancel-in-progress" not in concurrency)
 check("workflow fetches the PR head ref explicitly for fork/review events",
       "ref: refs/pull/${{ github.event.pull_request.number }}/head" in workflow
       and "fetch-depth: 0" in workflow)

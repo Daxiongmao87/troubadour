@@ -150,15 +150,30 @@ def start_server() -> tuple[subprocess.Popen, str]:
                             env=env, cwd=root,
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
-    for _ in range(80):
-        time.sleep(0.25)
+    return proc, tmp
+
+
+def wait_ready(proc: subprocess.Popen) -> None:
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"hermetic server exited during startup (rc={proc.returncode})")
         try:
             if requests.get(f"{BASE}/", timeout=1).status_code == 200:
-                return proc, tmp
+                return
         except requests.RequestException:
             pass
+        time.sleep(0.25)
+    raise TimeoutError("hermetic server did not become ready in 60 seconds")
+
+
+def stop_process(proc: subprocess.Popen) -> None:
     proc.terminate()
-    raise RuntimeError("hermetic server did not boot")
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
 
 
 def main() -> int:
@@ -168,20 +183,17 @@ def main() -> int:
         [sys.executable, "-m", "uvicorn", "scripts.fake_llm:app",
          "--port", str(FAKE_PORT), "--log-level", "warning"],
         env=env, cwd=root)
-    wait_up(FAKE_PORT)
     srv = tmp = None
-    if not _TB:
-        srv, tmp = start_server()
     try:
+        wait_up(FAKE_PORT)
+        if not _TB:
+            srv, tmp = start_server()
+            wait_ready(srv)
         run_drive()
     finally:
-        proc.terminate()
+        stop_process(proc)
         if srv is not None:
-            srv.terminate()
-            try:
-                srv.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                srv.kill()
+            stop_process(srv)
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
     bad = [r for r in RESULTS if not r[1]]

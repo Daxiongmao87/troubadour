@@ -192,6 +192,10 @@ and appsink, and the Python GI bindings for Xdp and Gst. Run as the local
 unlocked desktop user with the panel visible. Do not start a second
 X11 helper through XWayland.
 
+On KDE Wayland, install `kscreen-doctor` for pointer control. The node runs
+`kscreen-doctor -j` to detect changes in display layout or scale before
+clicking. Without this tool, sharing is view-only.
+
 Choose `portal` as the display and pick one monitor locally. The node asks
 for the pointer only when both grants allow control. If the portal lacks
 RemoteDesktop, use view-only sharing. The node accepts a click in the

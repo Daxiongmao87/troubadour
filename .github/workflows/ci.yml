@@ -32,6 +32,9 @@ jobs:
         run: python -m compileall -q server agentcore sandboxctl scripts tests docs/spikes/html
       - name: JavaScript syntax
         run: for f in web/*.js; do node --check "$f"; done
+      # On every run, not only when the file changes: an entry expires by itself (#505).
+      - name: Accepted release failures are well formed and not expired
+        run: python scripts/release_ci_gate.py --lint-known-failures .github/release-known-failures.json
 
   # Documentation matches the code (CONTRIBUTING.md, definition of done): links,
   # named paths, the docs skill's files, .env.example against the settings the
@@ -75,12 +78,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # test_pr_title checks the last 20 non-merge subjects on main.
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
+      - name: Install FFmpeg and FFprobe for the media tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Build the disposable VNC fixture
+        run: |
+          docker build --iidfile "$RUNNER_TEMP/desktop.id" -f scripts/Dockerfile.sandbox scripts/
+          echo "TB_TEST_DESKTOP_IMAGE=$(cat "$RUNNER_TEMP/desktop.id")" >> "$GITHUB_ENV"
       - name: Run the suites that need no browser
         env:
           J: "4"
@@ -129,10 +142,11 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
       # The pixel suites measure text, so they need the font the layouts were drawn with.
-      - name: Install Noto Sans
+      - name: Install Noto Sans and the attended journey dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends fonts-noto-core
+          sudo apt-get install -y --no-install-recommends fonts-noto-core xvfb xauth openssl python3-tk
+          xvfb-run -a python -c 'import tkinter; window = tkinter.Tk(); window.update(); window.destroy()'
       - name: Compare desktop sign-in with the PR base
         if: github.event_name == 'pull_request'
         run: |
@@ -151,6 +165,7 @@ jobs:
           retention-days: 14
       - name: Run the browser suites (pixel and journey checks)
         env:
+          TB_TEST_MISSING_DESKTOP: "1"
           J: "4"
           RETRIES: "1"
         run: python tests/run_all.py --browser "$RUNNER_TEMP/run-browser"
@@ -167,7 +182,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evidence-browser-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/run-browser/evidence.json
+          path: |
+            ${{ runner.temp }}/run-browser/evidence.json
+            ${{ runner.temp }}/run-browser/journeys.json
           if-no-files-found: error
       - name: Keep the logs when something failed
         if: failure()
@@ -246,6 +263,46 @@ jobs:
           test "${{ needs.tests-browser.result }}" = success
           test "${{ needs.desktop.result }}" = success
 
+  # Flaky suites that passed only after a retry get one expiring quarantine
+  # issue (app #528; parent #507). This job is READ-ONLY dry-run pending
+  # owner activation of issue writes: it prints the plan and fails on an expired open
+  # quarantine, but never passes the apply flag and has no issues:write permission.
+  # Runs on main pushes only so PR merge commits are not reported as main
+  # quarantine state.
+  quarantine:
+    name: Quarantine flaky suites
+    needs: [tests-fast, tests-browser]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the suite evidence from both test jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/quarantine/fast" "$RUNNER_TEMP/quarantine/browser"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "evidence-fast-${GITHUB_SHA}-${GITHUB_RUN_ATTEMPT}" \
+            --dir "$RUNNER_TEMP/quarantine/fast"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "evidence-browser-${GITHUB_SHA}-${GITHUB_RUN_ATTEMPT}" \
+            --dir "$RUNNER_TEMP/quarantine/browser"
+      - name: Plan expiring quarantine issues (dry run, read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/quarantine_issues.py \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --evidence "fast=$RUNNER_TEMP/quarantine/fast/evidence.json" \
+            --evidence "browser=$RUNNER_TEMP/quarantine/browser/evidence.json"
+
   # The merge gate while main is red (issue #83): fails on any failure main does
   # not already have. .github/ci-baseline.json is read from the pull request's
   # base, never from the pull request, so a pull request cannot widen it. Once
@@ -281,7 +338,7 @@ jobs:
         run: |
           pip install bandit==1.9.4
           bandit -q -r server agentcore sandboxctl scripts -ll -f json -o "$RUNNER_TEMP/bandit.json" || true
-      - name: No failure that main does not have
+      - name: Validate reports and check Bandit
         env:
           FAST: ${{ needs.tests-fast.outputs.results }}
           BROWSER: ${{ needs.tests-browser.outputs.results }}
@@ -293,6 +350,10 @@ jobs:
           fi
           [ -z "$FAST" ] || printf '%s' "$FAST" > "$RUNNER_TEMP/fast.json"
           [ -z "$BROWSER" ] || printf '%s' "$BROWSER" > "$RUNNER_TEMP/browser.json"
-          python scripts/ci_gate.py "$baseline" --sha "$GITHUB_SHA" \
-            --fast "$RUNNER_TEMP/fast.json" --browser "$RUNNER_TEMP/browser.json" \
-            --bandit "$RUNNER_TEMP/bandit.json"
+          python scripts/ci_gate.py "$baseline" --bandit "$RUNNER_TEMP/bandit.json"
+          python scripts/ci_gate.py --observed --sha "$GITHUB_SHA" \
+            --fast "$RUNNER_TEMP/fast.json" --browser "$RUNNER_TEMP/browser.json" > /dev/null
+      - name: No failure that main does not have
+        run: |
+          python scripts/ci_gate.py base/.github/ci-baseline.json --sha "$GITHUB_SHA" \
+            --fast "$RUNNER_TEMP/fast.json" --browser "$RUNNER_TEMP/browser.json"

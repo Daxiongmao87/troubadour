@@ -258,15 +258,49 @@ def main() -> int:
                     aid = next(iter(eng._pending))
                     break
         check("approval pending observed", aid is not None, str(aid))
+        # The engine registers _pending before it publishes the Feed row and
+        # the approval_request event (#34). Wait (bounded) for the published
+        # request, then assert the persisted row and its ref_id independently.
+        published = False
+        deadline = time.time() + 10
+        while aid is not None and time.time() < deadline:
+            if any(e.get("type") == "approval_request"
+                   and (e.get("payload") or {}).get("approval_id") == aid
+                   for e in store.events_after(chat, 0)):
+                published = True
+                break
+            time.sleep(0.05)
+        check("approval request published before asserts", published, str(aid))
         ny = [x for x in feed_rows(store, uid, "needs_you")][-1:]
         check("needs_you row exists", len(ny) == 1, str(ny)[:120])
         check("needs_you carries ref_id",
               len(ny) == 1 and ny[0].get("ref_id") == aid,
               str(ny[0].get("ref_id")) if ny else "no row")
+        row = next((x for x in ny if x.get("ref_id") == aid), None)
+        row_id = row["id"] if row is not None else None
+        # Negative controls: a missing or wrong ref must not mark it seen.
+        check("missing ref marks nothing",
+              store.feed_mark_seen_ref(uid, None) is False)
+        check("wrong ref marks nothing",
+              store.feed_mark_seen_ref(uid, aid + 999) is False)
+        # Re-query the row after the bad calls: ny above is a snapshot of dicts.
+        fresh = [x for x in feed_rows(store, uid, "needs_you")
+                 if x.get("id") == row_id]
+        check("matching row still unread after bad refs",
+              len(fresh) == 1 and fresh[0].get("seen_at") is None,
+              f"matching rows={len(fresh)} seen={[x.get('seen_at') for x in fresh]}")
         if aid is not None:
             eng.resolve_approval(uid, aid, "deny")
         th.join(timeout=5)
         check("gate resolved deny", gate_out == ["deny"], str(gate_out))
+        approval = store.approvals_get(aid) if aid is not None else None
+        check("approval persisted resolved",
+              bool(approval) and approval.get("status") == "resolved"
+              and approval.get("decision") == "deny", str(approval)[:160])
+        ny_after = feed_rows(store, uid, "needs_you")
+        check("needs_you row resolved (seen)",
+              bool(ny_after) and ny_after[-1].get("seen_at") is not None,
+              str(ny_after[-1])[:120] if ny_after else "no row")
 
         # --- 4. absence-driven work_done surfacing ------------------
         c2 = s.post(f"{BASE}/api/chats",

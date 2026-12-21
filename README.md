@@ -328,7 +328,10 @@ monitor or a reverse proxy health check.
 
 ### The Android app
 
-Build the app on the server (Docker required):
+Choose the project APK from GitHub Releases or build the app on your server
+with Docker. Keep the same signer for updates. Read the
+[update channel instructions](android/README.md#choose-an-update-channel)
+before switching. For a server build, run
 
 ```bash
 scripts/build_android.sh

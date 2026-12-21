@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import requests  # noqa: E402
 from journey_kit import Env  # noqa: E402
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 from server.android import NOTIFICATION_CHANNELS, classify_notification  # noqa: E402
 from server.db import Store  # noqa: E402
@@ -212,17 +213,26 @@ def test_http_and_ui():
 
             # Toggle feed_items off via UI and verify persistence + Android bridge sync
             feed_cb = pg.locator(".settings-notifications input[data-notify-category='feed_items']")
+            # The bridge receives the updated categories only after the PUT completes.
+            pg.evaluate("window.__androidCalls.length = 0")
             feed_cb.uncheck()
-            pg.wait_for_timeout(300)
+            try:
+                pg.wait_for_function("""keys => window.__androidCalls.some(([kind, raw]) => {
+                    if (kind !== 'sync') return false;
+                    const prefs = JSON.parse(raw);
+                    return prefs.enabled === true && keys.every(key =>
+                        prefs.categories?.[key] === (key !== 'feed_items'));
+                })""", arg=list(NOTIFICATION_CATEGORIES), timeout=10000)
+                synced = True
+            except PlaywrightTimeoutError:
+                synced = False
             os_btn.click()
-            pg.locator(".settings-notifications .notify-category button").first.click()
-            pg.wait_for_timeout(150)
+            feed_cb.locator("xpath=..").get_by_role("button", name="Channel").click()
             calls = pg.evaluate("() => window.__androidCalls")
+            targets = [value for kind, value in calls if kind == "open"]
             check("#40 UI calls Android bridge syncPreferences and openSystemSettings",
-                  any(c[0] == "sync" and '"feed_items":false' in c[1] for c in calls)
-                  and any(c == ["open", ""] for c in calls)
-                  and any(c[0] == "open" and c[1].startswith("tb_") for c in calls),
-                  str(calls[-3:]))
+                  synced and targets == ["", "tb_feed_items"],
+                  f"synced={synced}, settings={targets}")
 
             pg.locator(".settings-notifications").scroll_into_view_if_needed()
             pg.wait_for_timeout(120)
