@@ -1,6 +1,6 @@
 """Synthetic flaky suite for the hosted quarantine-issue rehearsal (#528/#507).
 
-Temporary fixture: removed after the hosted rehearsal on main. Attempt 1 fails
+Temporary fixture (expired-refusal step): removed after the hosted rehearsal on main. Attempt 1 fails
 on purpose so the runner retries and records the suite as flaky; attempt 2
 passes so CI stays green.
 """
