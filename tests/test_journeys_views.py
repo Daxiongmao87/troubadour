@@ -859,12 +859,9 @@ def j11_e01(ctx):
             and "btn" in order[2] and order[3] == "linkbtn"), str(seen)
 
 
-@edge("J11-E02", vps=("d",))
+@edge("J11-E02")
 def j11_e02(ctx):
-    pg = ctx.page(reduced=True); go(ctx, pg, "settings")
-    d = pg.evaluate("parseFloat(getComputedStyle(document.querySelector('.toggle')).transitionDuration)")
-    return d < 0.01, f"toggle transition {d}s"
-
+    return settings.reduce_motion(ctx)
 
 @edge("J11-E03", vps=("d",))
 def j11_e03(ctx):

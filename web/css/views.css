@@ -393,6 +393,7 @@ button.interest-quote:hover { background: var(--surface-2); text-decoration: non
   background-size: 200% 100%; animation: sk-shimmer 1.3s ease-in-out infinite; }
 .skeleton__row:nth-child(2) { width: 72%; }
 .skeleton__row:nth-child(3) { width: 48%; }
+html.reduce-motion .skeleton__row { animation: none; }
 @keyframes sk-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
 /* long suggestion text: six lines, then a Show more toggle (the agent

@@ -1,4 +1,4 @@
-"""Browser steps for the J08 stop and J09 settings journeys."""
+"""Browser steps for the settings and accessibility journeys."""
 import json
 import re
 import threading
@@ -277,3 +277,58 @@ def node_release(ctx):
         panel.evaluate("(p,n) => p.paint(n)", {**node, **fields})
         ok = ok and label in panel.inner_text() and panel.locator("button").is_visible() == retry
     return ok, "offer, progress, offline, incompatible, failed, verified"
+
+
+def reduce_motion(ctx):
+    for dark in (False, True):
+        pg = ctx.page(reduced=True, dark=dark)
+        def appearance():
+            if ctx.vp == "m":
+                pg.get_by_role("button", name="Open the chat list").click()
+            pg.get_by_role("button", name="Settings", exact=True).click()
+            select = pg.get_by_label("Reduce motion", exact=True)
+            select.wait_for(state="attached", timeout=3000)
+            return select
+        def assert_motion(reduced):
+            pg.wait_for_function(
+                "reduced => document.documentElement.classList.contains('reduce-motion') === reduced",
+                arg=reduced)
+            duration, caret, shimmer, content = pg.evaluate("""() => {
+              const bubble = el('div', 'bubble--stream');
+              const body = el('div', 'b__body', 'Generating');
+              const skeleton = el('div', 'skeleton__row');
+              bubble.append(body);
+              document.body.append(bubble, skeleton);
+              const after = getComputedStyle(body, '::after');
+              const out = [parseFloat(getComputedStyle(document.querySelector('.toggle')).transitionDuration),
+                after.animationName, getComputedStyle(skeleton).animationName, after.content];
+              bubble.remove();
+              skeleton.remove();
+              return out;
+            }""")
+            assert (duration == 0 and caret == shimmer == "none") if reduced else (
+                duration > 0 and caret == "stream-caret" and shimmer == "sk-shimmer")
+            assert content not in ("none", "normal", '""')
+
+        select = appearance()
+        assert select.input_value() == "system"
+        assert_motion(True)
+        select.select_option("off")
+        assert_motion(False)
+        pg.reload()
+        select = appearance()
+        assert select.input_value() == "off"
+        assert_motion(False)
+        select.select_option("system")
+        assert_motion(True)
+        pg.emulate_media(reduced_motion="no-preference")
+        assert_motion(False)
+        select.select_option("on")
+        assert_motion(True)
+        select.scroll_into_view_if_needed()
+        ctx.shot(pg, "dark" if dark else "light")
+        pg.reload()
+        assert appearance().input_value() == "on"
+        assert_motion(True)
+        assert not pg.errors, pg.errors
+    return True, "system changes live; On/Off override and persist; caret stays visible without blinking"

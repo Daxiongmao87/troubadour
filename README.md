@@ -122,6 +122,10 @@ network except the calls you configure.
   of a time-limited ticker. Pending requests remain visible. Older posts
   keep their unread state in the Feed. Overflowing headlines loop until
   paused, hovered or focused. Reduced motion keeps the list still.
+- **Reduce motion.** Go to **Settings → Appearance → Reduce motion**.
+  **Follow system** (the default) responds to your device's setting. **On**
+  stops decorative motion such as blinking and shimmer; **Off** allows it
+  even if the device requests less motion. Your choice stays in this browser.
 - **Memory you can read and edit.** `MEMORY`, `SOUL`, `IDENTITY`, `AGENTS`,
   `TOOLS`, `USER`, `PROACTIVE_PREFERENCES` and `HEARTBEAT` are plain files the
   agent reads at the start of every conversation.

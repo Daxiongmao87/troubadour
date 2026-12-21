@@ -348,6 +348,34 @@ function setTheme(dark) {
   });
 }
 
+/* Keep CSS and script-driven motion on the same effective preference. */
+const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+const motionChoices = ['system', 'on', 'off'];
+let motionMode = localStorage.getItem('tb-motion');
+if (!motionChoices.includes(motionMode)) motionMode = 'system';
+
+function reduceMotion() {
+  return motionMode === 'on' || (motionMode === 'system' && motionQuery.matches);
+}
+
+function applyMotion() {
+  const reduced = reduceMotion();
+  const root = document.documentElement;
+  if (root.classList.contains('reduce-motion') === reduced) return;
+  root.classList.toggle('reduce-motion', reduced);
+  document.dispatchEvent(new Event('tb-motion-change'));
+}
+
+function setMotion(mode) {
+  motionMode = mode;
+  localStorage.setItem('tb-motion', mode);
+  applyMotion();
+}
+
+if (motionQuery.addEventListener) motionQuery.addEventListener('change', applyMotion);
+else motionQuery.addListener(applyMotion);
+applyMotion();
+
 /* ---------------- auth ---------------- */
 
 /* `notice` is a one-line reason shown above the form: a session that

@@ -143,9 +143,7 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
 .actgroup__state--error { color: var(--danger); }
 .actgroup__state--cancelled { color: var(--muted); }
 @keyframes act-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .actgroup__state--running .icon { animation: none; }
-}
+html.reduce-motion .actgroup__state--running .icon { animation: none; }
 .actgroup__drawer { border-top: 1px solid var(--border); padding-top: var(--s2); margin-top: var(--s0); }
 .actgroup__bar { display: flex; align-items: center; justify-content: space-between;
   gap: var(--s2); margin-bottom: var(--s1h); font-size: var(--fs-xs); color: var(--muted); }
@@ -263,6 +261,7 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
 .bubble--stream .b__body { white-space: pre-wrap; }
 .bubble--stream .b__body::after { content: '\258D'; margin-left: var(--s0);
   color: var(--primary); animation: stream-caret 1s steps(2, start) infinite; }
+html.reduce-motion .bubble--stream .b__body::after { animation: none; }
 @keyframes stream-caret { 50% { opacity: 0; } }
 
 /* ---------------- Approval cards ---------------- */

@@ -716,7 +716,7 @@ async function drawProjects(root) {
     const hit = sec.querySelector(`.list-item[data-id="${focusId}"]`);
     if (hit) {
       hit.classList.add('project-target');
-      hit.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      hit.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'center' });
       setTimeout(() => hit.classList.remove('project-target'), 2400);
     }
   }

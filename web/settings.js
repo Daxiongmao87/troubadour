@@ -199,6 +199,20 @@ async function drawSettings(root) {
   cb.onchange = () => setTheme(cb.checked);
   sw.append(cb, el('span', 'toggle'), el('span', 'switch__label', 'Dark mode'));
   g2.appendChild(sw);
+  const motionField = el('div', 'field');
+  const motionLabel = el('label', null, 'Reduce motion');
+  const motion = el('select');
+  motion.id = motionLabel.htmlFor = 'settings-motion';
+  ['Follow system', 'On', 'Off'].forEach((label, i) => {
+    const option = el('option', null, label);
+    option.value = motionChoices[i];
+    motion.appendChild(option);
+  });
+  motion.value = motionMode;
+  motion.onchange = () => setMotion(motion.value);
+  motionField.append(motionLabel, motion, el('div', 'field__hint',
+    'On reduces transitions and keeps loading effects and headlines still.'));
+  g2.appendChild(motionField);
   /* gh #1: host-side secret vault. The API exposes names only, and
      this UI follows: values are typed into password fields, sent once,
      and never re-rendered. Rotate replaces the value; delete revokes. */

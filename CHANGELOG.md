@@ -5,6 +5,11 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Accessibility
+- **Reduce motion (#359).** Choose Follow system, On, or Off in Appearance.
+  The browser remembers the choice and keeps the caret, loading placeholders,
+  and scrolling headlines still when motion is reduced. Minor.
+
 ## [1.1.0] - 2026-12-17
 
 ### Desktop and transcription fixes (patch)
