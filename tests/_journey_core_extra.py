@@ -24,7 +24,7 @@ import requests
 from PIL import Image
 from playwright.sync_api import expect
 
-from journey_kit import Env, free_port
+from journey_kit import Env, free_port, install_journey_docker_stub
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -680,8 +680,11 @@ def image_replay(ctx):
                 cookie = store.new_session(uid)
             port = free_port()
             base = f"http://127.0.0.1:{port}"
+            # This journey checks stored photos, not Docker or a live desktop.
+            bin_dir = install_journey_docker_stub(tmp)
             env = dict(
-                os.environ, TROUBADOUR_PORT=str(port),
+                os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}",
+                TROUBADOUR_PORT=str(port),
                 TROUBADOUR_BIND="127.0.0.1", TROUBADOUR_DB_PATH=str(db),
                 TROUBADOUR_UPLOAD_ROOT=str(upl),
                 TROUBADOUR_SANDBOX_ROOT=str(tmp / "sand"),
