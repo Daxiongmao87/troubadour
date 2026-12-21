@@ -652,7 +652,12 @@ alone does not start a sandbox or keep one alive.
     calls stay hidden. Throttling and server errors keep the existing
     background retry policy.
 - **The nightly review** distils interests from recent chats, writes Feed posts
-  and tidies memory.
+  and tidies memory. For non-watch interests, evidence from two UTC days
+  can make an interest active on the first or a later pass. If a burst of
+  recent messages would otherwise erase all evidence of a second day, the
+  keeper retains its newest citation from that other day within the existing
+  evidence limit. Expiry follows the newest message, not the review time.
+  An explicit watch still uses the existing source rules.
 - **Idle automatic chat naming (`server/chat_titles.py`):** an asynchronous
   background chore identifies visible side chats with default or
   first-message-derived titles (`title_source IN ('default', 'first_message')`)
