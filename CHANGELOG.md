@@ -5,6 +5,11 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Feed
+- **Interest evidence across days (#596).** A burst of messages on one day no
+  longer erases the only citation from another day. Repeated non-watch
+  interests can become active on the first pass. Patch.
+
 ### Release verification (patch)
 - File or update one expiring quarantine issue when a suite passes only after a
   CI retry; only the main-push quarantine job may write issues.
