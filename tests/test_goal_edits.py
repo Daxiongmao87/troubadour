@@ -49,6 +49,12 @@ with tempfile.TemporaryDirectory() as tmp:
     move = client.patch(url, json={"section": "goal", "done": False})
     check("Move to Goals and reopen", move.is_success and goal()["section"] == "goal"
           and goal()["done"] == 0)
+    from unittest.mock import patch
+    for error in (routes.StoreError("private detail"), RuntimeError("private detail")):
+        with patch.object(store, "goal_update", side_effect=error):
+            response = client.patch(url, json={"done": True})
+            check("goal errors keep internal details private",
+                  response.status_code in (400, 404) and "private detail" not in response.text)
     client.close()
 
 sys.exit(0 if all(results) else 1)

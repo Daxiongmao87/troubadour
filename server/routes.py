@@ -399,9 +399,15 @@ def goal_patch(goal_id: int, body: dict, request: Request):
                           subtitle=body.get("subtitle"), title=body.get("title"),
                           section=body.get("section"))
     except StoreError as exc:
-        return _err(404 if str(exc) == "goal not found" else 400, str(exc))
-    except Exception as exc:
-        return _err_or_raise(exc, 404)
+        if str(exc) == "goal not found":
+            return _err(404, "goal not found")
+        if str(exc) == "invalid goal section":
+            return _err(400, "invalid goal section")
+        return _err(400, "invalid goal title or subtitle")
+    except WriteFencedError:
+        raise
+    except Exception:
+        return _err(404, "could not update goal")
     return {"ok": True}
 
 

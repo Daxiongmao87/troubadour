@@ -11,6 +11,7 @@ Every assertion is read off current source, not intent:
   routes         server/routes.py /crons (+ gh #74 PUT-answers-row)
 """
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -47,7 +48,7 @@ def store_part():
     from server.db import Store, StoreError
     db = f"/tmp/tb_cronaudit_{os.getpid()}.db"
     st = Store(db)
-    uid = st.create_user("ca@x.io", "pass-123")
+    uid = st.create_user("ca@x.io", secrets.token_urlsafe(18))
 
     nr = st._next_run("1800")
     check("grammar: integer seconds -> now+1800", abs(nr - time.time() - 1800) < 2)
@@ -350,7 +351,7 @@ def start_server(port, db, cron_enabled):
 
 def login(s, base, email):
     r = s.post(f"{base}/api/register",
-               json={"email": email, "password": "pass-123"}, timeout=10)
+               json={"email": email, "password": secrets.token_urlsafe(18)}, timeout=10)
     assert r.status_code == 201, r.text
     _with_model(s, base)
 
@@ -531,7 +532,7 @@ def ui_part():
         s = requests.Session()
         r = s.post(f"{base}/api/register",
                    json={"email": f"c69ui{int(time.time())}@x.io",
-                         "password": "pass-123"}, timeout=10)
+                         "password": secrets.token_urlsafe(18)}, timeout=10)
         assert r.status_code == 201, r.text
         _with_model(s, base)
         cookie = s.cookies.get("tb_session")
@@ -633,7 +634,7 @@ def pause_part():
         s = requests.Session()
         r = s.post(f"{base}/api/register",
                    json={"email": f"c29ui{int(time.time())}@x.io",
-                         "password": "pass-123"}, timeout=10)
+                         "password": secrets.token_urlsafe(18)}, timeout=10)
         assert r.status_code == 201, r.text
         _with_model(s, base)
         cookie = s.cookies.get("tb_session")

@@ -44,7 +44,7 @@ def _skills_dir(sandbox_root, user_id):
 
 def valid_id(skill_id) -> bool:
     """A folder name: letters, digits, - and _, up to 64, no dots or slashes."""
-    return bool(_ID.match(skill_id or ""))
+    return isinstance(skill_id, str) and _ID.fullmatch(skill_id) is not None
 
 
 def folder(skill_id) -> str:
@@ -144,7 +144,10 @@ def write_skill(sandbox_root, user_id, skill_id, description, body, sandbox=None
         raise ValueError("give a description: one line saying when to use the skill")
     if not text:
         raise ValueError("give the skill's instructions")
-    d = _skills_dir(sandbox_root, user_id) / skill_id
+    root = _skills_dir(sandbox_root, user_id).resolve()
+    d = (root / skill_id).resolve()
+    if d.parent != root or d.name != skill_id or (d / "SKILL.md").is_symlink():
+        raise ValueError("skill files must stay in their own folder")
     content = f"---\nname: {skill_id}\ndescription: {desc}\n---\n{text}\n"
     try:
         d.mkdir(parents=True, exist_ok=True)
