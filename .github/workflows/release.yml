@@ -29,6 +29,7 @@ on:
       - android/**
       - scripts/release_smoke.py
       - scripts/release_state.py
+      - scripts/release_walk.py
       - scripts/Dockerfile.sandbox
       - scripts/speech/**
       - scripts/troubadour

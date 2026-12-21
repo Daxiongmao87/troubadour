@@ -198,6 +198,15 @@ The release gate never reads the baseline: it publishes when the `CI` and `Secur
 tagged commit concluded `success` and every push job inside them reported, or when a current
 known-failures entry covers the jobs that reported `failure`.
 
+**Release commit walk.** When a release pull request merges, `main` receives a
+`chore(release): prepare X.Y.Z` commit. The signed-tag gate in troubadour-ops
+requires a `workflow_dispatch` Android walk on that exact commit, and a push run
+skips the emulator because the release commit changes no Android path.
+`.github/workflows/release-walk.yml` runs `scripts/release_walk.py` on pushes to
+`main` and dispatches `android.yml` with `workflow_dispatch` while `main` still
+points at that release commit. It publishes nothing; the release cadence in
+troubadour-ops waits for the walk before dispatching signing.
+
 **What must be green to publish.** A `v*` tag is published only after `scripts/release_ci_gate.py`
 says the tagged commit may be released. It reads the workflow runs of that exact SHA - never a
 branch head, never a later commit, and it refuses a tag whose commit id it was not given whole -
