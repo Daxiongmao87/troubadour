@@ -225,12 +225,14 @@ while cancellation is in progress. After an unconfirmed cancellation,
 choose **Retry** to read the status and **Check progress** while a worker
 is active.
 
-Use **Pause extensions** below the chat box or in **Settings → Extensions**.
+Use **Pause extensions** in **Settings → Extensions**. Chat shows the current pause
+status without a control. Returning to the same chat keeps your draft text and
+already selected attachments in the current page.
 The switch belongs to the application. It works without a model response.
 Use **Check progress** if a worker is still stopping. A network error leaves
 the status unknown. Reconnect and retry before assuming suspension succeeded.
-Choose **Manage** from paused chat to reach Settings. **Resume extensions**
-requires a fresh status and cannot override an administrator.
+**Resume extensions** in Settings requires a fresh status and cannot override
+an administrator.
 
 While paused, tool schemas and grant controls are withdrawn. The account
 keeps its grants. Resumption makes them available to subsequent requests.

@@ -323,14 +323,12 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
 .composer__send:disabled { opacity: 0.4; cursor: not-allowed; }
 .composer__send.composer__stop { background: var(--danger); }
 .composer__hint { font-size: var(--fs-xs); color: var(--muted-2); margin: var(--s1h) 0 0; text-align: center; }
-/* Core Safe Mode control stays reachable while a response streams. */
+/* Extension management is in Settings; chat only reports account state. */
 .extension-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
-.composer__footer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; column-gap: var(--s3); }
-.composer__footer .composer__hint { margin: 0; }
-.extension-quick .extension-actions { justify-content: center; }
 @media (max-width: 600px) {
-  .composer__footer .composer__hint { display: none; }
+  .composer__hint { display: none; }
 }
+.extension-chat-status { text-align: center; margin: var(--s1h) 0 0; }
 .extension-status { color: var(--muted); font-size: var(--fs-sm); }
 .extension-item { border-top: 1px solid var(--border); padding-block: var(--s3); overflow-wrap: anywhere; }
 .extension-item .extension-actions button { margin-inline-start: auto; }

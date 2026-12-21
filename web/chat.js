@@ -34,6 +34,10 @@ function drawChat(root) {
       'New chat in the sidebar — your agent answers through it.'));
     return;
   }
+  const savedDraft = state.settingsChatDraft;
+  state.settingsChatDraft = null;
+  const draft = savedDraft?.chatId === state.chatId && savedDraft.who === state.user?.email
+    ? savedDraft : null;
   const chat = el('section', 'chat');
   if (!state.llmSet) chat.appendChild(setupBanner());
   chat.appendChild(chatbar());
@@ -65,6 +69,7 @@ function drawChat(root) {
   ta.placeholder = 'Message your agent…';
   ta.setAttribute('aria-label', 'Message your agent');
   ta.rows = 1;
+  if (draft) ta.value = draft.text;
   const send = el('button', 'composer__send', '➤');
   /* gh #45: paperclip picks files. Non-audio files upload immediately to
      POST /api/uploads (extension allow-list + size cap are server-side)
@@ -83,7 +88,7 @@ function drawChat(root) {
                    ...mediaExtensions].join(',');
   const tray = el('div', 'attach-tray');
   tray.hidden = true;
-  const pending = [];
+  const pending = draft?.attachments || [];
   const mic = el('button', 'composer__clip composer__mic');
   mic.title = 'Record audio';
   mic.setAttribute('aria-label', mic.title);
@@ -92,6 +97,8 @@ function drawChat(root) {
   panel.hidden = true;
   const recording = recordingPanel(mic, panel, () => refreshSend());
   const chatId = state.chatId;
+  const who = state.user?.email;
+  comp.captureSettingsDraft = () => ({ chatId, who, text: ta.value, attachments: [...pending] });
   let uploading = false;
   let picking = false;
   const here = () => box.isConnected && chatId === state.chatId;
@@ -229,14 +236,13 @@ function drawChat(root) {
   box.append(clip, mic, ta, send, fileIn);
   ta.oninput = () => { grow(); refreshSend(); };
   refreshSend();
-  cInner.append(tray, panel, box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'));
+  cInner.append(tray, panel, box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'),
+    extensionChatStatus());
   comp.appendChild(cInner);
-  const footer = el('div', 'composer__footer');
-  footer.append(cInner.querySelector('.composer__hint'), extensionControl(false));
-  cInner.appendChild(footer);
   chat.append(scroll, pill, comp);
   root.textContent = '';
   root.appendChild(chat);
+  if (draft) { grow(); renderTray(); }
   /* gh #74: rows the server has never seen ride across redraws; the
      engine's queue is refetched below and owns the rest. */
   state.queued = state.queued.filter((e) => e.sending || e.failed || e.offline);

@@ -5,6 +5,11 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Web usability
+- **Extension Safe Mode (#613).** Pause or resume extensions in Settings.
+  Chat reports account-wide status without a button and keeps your draft when
+  you return from Settings. Patch.
+
 ## [1.1.1] - 2026-12-21
 
 ### Release verification (patch)
