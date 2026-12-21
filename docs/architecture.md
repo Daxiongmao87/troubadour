@@ -825,7 +825,10 @@ checks, verified tag fetch/checkout, dependency sync, a consistent `sqlite3`
 backup taken just before migrations, migrations, conditional Android APK rebuild preserving signing keys,
 service restart, `/healthz` verification, and automatic git + database rollback
 on failure with redacted state/logs. Unsupported installations receive safe
-manual update instructions instead of attempting an in-place mutation.
+manual update instructions instead of attempting an in-place mutation. When a
+newer stable release exists on such an installation, the owner indicator is
+labelled **manual server update required** and opens the Settings → System
+manual guidance instead of presenting an apply action.
 
 Write fence (#97): before the backup, the updater sets a fence
 (`<update_dir>/write-fence.json`: job id, start, bound, child pid) and drains

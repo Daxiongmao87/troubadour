@@ -286,8 +286,16 @@ function _applyIndicatorDom() {
   srvBtn.hidden = !showServer;
   if (showServer) {
     const ver = srv.available_version ? ` (v${srv.available_version})` : '';
-    srvBtn.title = `Server update available${ver} — open System settings`;
-    srvBtn.setAttribute('aria-label', `Server update available${ver}`);
+    /* An installation that cannot self-update must not look like a one-click
+       offer: label the indicator as a manual update and let it open the
+       Settings -> System manual guidance (owner report on message #11). */
+    if (srv.server_update_supported === false) {
+      srvBtn.title = `Manual server update required${ver} — open System settings for steps`;
+      srvBtn.setAttribute('aria-label', `Manual server update required${ver}`);
+    } else {
+      srvBtn.title = `Server update available${ver} — open System settings`;
+      srvBtn.setAttribute('aria-label', `Server update available${ver}`);
+    }
   }
 
   const aInfo = _updState.androidInfo;

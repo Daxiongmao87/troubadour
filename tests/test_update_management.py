@@ -519,6 +519,7 @@ def test_live_api_and_ui() -> None:
         "TROUBADOUR_UPDATE_DIR": str(tmp / "updates"),
         "TROUBADOUR_UPDATE_API_URL": gh_tpl,
         "TROUBADOUR_UPDATE_CHECK_TTL_S": "3600",
+        "TROUBADOUR_UPDATE_DISABLE_SELF_UPDATE": "1",
         "TROUBADOUR_REGISTRATION": "open",
         "TROUBADOUR_CRON_ENABLED": "false",
     })
@@ -571,6 +572,7 @@ def test_live_api_and_ui() -> None:
         check("owner /api/updates/indicators reports the next stable release (ignores rc) and caches",
               ind_o.get("server_update_available") is True
               and ind_o.get("available_version") == latest
+              and ind_o.get("server_update_supported") is False
               and ind_o2.get("available_version") == latest
               and gh_box["hits"] == hits_after_1,
               f"ind={ind_o} hits={hits_after_1}->{gh_box['hits']}")
@@ -578,7 +580,9 @@ def test_live_api_and_ui() -> None:
         # Member NEVER sees server update indicator and gets 403 on all system update APIs
         ind_m = member_s.get(f"{base}/api/updates/indicators", timeout=10).json()
         check("member /api/updates/indicators hides server update",
-              ind_m.get("server_update_available") is False and ind_m.get("available_version") is None,
+              ind_m.get("server_update_available") is False
+              and ind_m.get("server_update_supported") is False
+              and ind_m.get("available_version") is None,
               str(ind_m))
         check("member GET /api/system/updates -> 403",
               member_s.get(f"{base}/api/system/updates", timeout=10).status_code == 403)
@@ -619,7 +623,8 @@ def test_live_api_and_ui() -> None:
         owner_cookie = owner_s.cookies.get("tb_session")
         member_cookie = member_s.cookies.get("tb_session")
 
-        from _update_offer import check_withdrawal, revisit_system
+        from _update_offer import (check_manual_update_indicator, check_manual_update_system,
+                                   check_withdrawal, revisit_system)
 
         def open_ctx(browser, *, cookie, ua, viewport, dark=False, init_js=None):
             ctx = browser.new_context(
@@ -704,9 +709,7 @@ def test_live_api_and_ui() -> None:
                 app_btn = p1.locator('.header__update-btn[data-update-kind="app"]')
                 check("owner desktop: server glyph visible, app glyph hidden",
                       srv_btn.is_visible() and not app_btn.is_visible())
-                check("owner desktop: accessible aria-label & title on server glyph",
-                      "Server update available" in (srv_btn.get_attribute("aria-label") or "")
-                      and "System" in (srv_btn.get_attribute("title") or ""))
+                check_manual_update_indicator(c1, p1, base, srv_btn, check)
                 check_layout(p1, "owner-desktop-1280-light")
                 p1.screenshot(path=str(SHOTS / "01-desktop-owner-header-light.png"))
 
@@ -719,6 +722,7 @@ def test_live_api_and_ui() -> None:
                 check("server glyph deep-links to Settings -> System with versions & release notes",
                       f"Installed: v{installed}\n" in sys_txt and f"Latest stable: v{latest}" in sys_txt
                       and "Integrated update management" in sys_txt, sys_txt[:180])
+                check_manual_update_system(p1, sys_txt, check)
                 p1.screenshot(path=str(SHOTS / "02-desktop-settings-system-light.png"))
 
                 # Signature gate OFF must be stated on this same screen. The

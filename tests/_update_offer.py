@@ -48,3 +48,33 @@ def check_withdrawal(context, page, base, latest, check):
     page.locator(".sys-update__check").click()
     install.wait_for(timeout=5000)
     check("a successful manual check restores the offer", not rejected and install.is_enabled())
+
+
+def check_manual_update_indicator(context, page, base, srv_btn, check):
+    """Unsupported installs label the indicator manual; supported ones offer the update."""
+    check("owner desktop: unsupported self-update glyph says manual update required",
+          "Manual server update required" in (srv_btn.get_attribute("aria-label") or "")
+          and "Server update available" not in (srv_btn.get_attribute("aria-label") or "")
+          and "System" in (srv_btn.get_attribute("title") or ""))
+
+    def supported(route):
+        payload = route.fetch().json()
+        payload["server_update_supported"] = True
+        route.fulfill(status=200, json=payload)
+
+    context.route("**/api/updates/indicators", supported)
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("() => !!(_updState.serverInfo && _updState.androidInfo?.available)")
+    check("owner desktop: supported self-update glyph says Server update available",
+          "Server update available" in (srv_btn.get_attribute("aria-label") or "")
+          and "Manual" not in (srv_btn.get_attribute("aria-label") or ""))
+    context.unroute("**/api/updates/indicators")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("() => !!(_updState.serverInfo && _updState.androidInfo?.available)")
+
+
+def check_manual_update_system(page, sys_txt, check):
+    """An unsupported install shows manual guidance, never a dead apply action."""
+    check("unsupported self-update shows manual guidance and no Update server button",
+          "Manual update required for this installation" in sys_txt
+          and page.get_by_role("button", name="Update server", exact=True).count() == 0)

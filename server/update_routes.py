@@ -28,14 +28,17 @@ def update_indicators(request: Request):
         return {
             "is_owner": False,
             "server_update_available": False,
+            "server_update_supported": False,
             "installed_version": updater.installed_version(),
             "available_version": None,
         }
     info = updater.check_latest_release(force=False)
     rel = info.get("release") or {}
+    compat = updater.detect_install_method()
     return {
         "is_owner": True,
         "server_update_available": bool(info.get("update_available")),
+        "server_update_supported": bool(compat.get("supported")),
         "installed_version": info.get("installed_version"),
         "available_version": rel.get("version") if info.get("update_available") else None,
         "job_status": updater.read_state().get("status", "idle"),
