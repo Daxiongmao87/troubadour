@@ -1,0 +1,34 @@
+name: Release walk
+
+# A merged release pull request lands a `chore(release): prepare X.Y.Z` commit on
+# main. The signed-tag gate in troubadour-ops requires a workflow_dispatch
+# Android walk on that exact commit, and a push run skips the emulator because
+# the release commit changes no Android path. Dispatch that walk with the
+# repository's own token so the release cadence can sign the commit once the
+# walk passes. Policy: docs/RELEASE-CADENCE.md in troubadour-ops.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  walk:
+    name: Dispatch Android walk on a release commit
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dispatch the Android walk when main head is a release commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          python3 scripts/release_walk.py --repo "$GITHUB_REPOSITORY" \
+            --sha "$GITHUB_SHA" --checkout .

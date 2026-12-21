@@ -119,8 +119,10 @@ the suites report skipped checks even when the job succeeds.
   and push runs do not rebuild or compare it. Docker-dependent paths beyond
   the fixtures described above remain scoped out and tracked by #507.
 - Android main pushes skip the emulator when no Android-dependent path changed;
-  only the release tag forces the J13 walk (and `.github/workflows/release.yml`
-  requires that job before publication).
+  a merged release commit gets a dispatched `workflow_dispatch` Android walk from
+  `.github/workflows/release-walk.yml` for the ops signing gate, and the release
+  tag forces the J13 walk itself (`.github/workflows/release.yml` requires that
+  job before publication).
 - CodeQL (public repositories only) and OpenUI are not release-gate blockers,
   and the live ruleset has not yet been reconciled with `.github/rulesets/main.json`
   (owner action tracked by #502; the rationale requested by #507 is documented
