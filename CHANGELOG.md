@@ -9,6 +9,11 @@ fix bumps the patch.
 - File or update one expiring quarantine issue when a suite passes only after a
   CI retry; only the main-push quarantine job may write issues.
 
+### Web usability (patch)
+- Label the owner server update indicator as manual-update-required when the
+  installation cannot self-update, instead of offering an update with no apply
+  action.
+
 ## [1.1.0] - 2026-12-17
 
 ### Desktop and transcription fixes (patch)
