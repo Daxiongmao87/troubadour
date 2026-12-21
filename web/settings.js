@@ -868,9 +868,13 @@ async function drawSettings(root) {
   if (state.pendingSettingsSection) {
     const section = document.getElementById(`settings-${state.pendingSettingsSection}`);
     state.pendingSettingsSection = null;
-    if (railBtns.has(section)) requestAnimationFrame(() => {
-      if (section.isConnected) jump(section);
-    });
+    if (railBtns.has(section)) {
+      const align = () => { if (section.isConnected && state.view === 'settings') jump(section); };
+      requestAnimationFrame(align);
+      /* Content above the target can grow after the first paint (async
+         groups), clamping the first scroll short; land again once settled. */
+      setTimeout(align, 500);
+    }
   }
   load('MEMORY');
 }

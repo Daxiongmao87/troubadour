@@ -435,6 +435,7 @@ function startShellPollers() {
       if (linked.eventId) state.replyTarget = linked;
       if (linked.projectId) state.focusProjectId = linked.projectId;
       if (linked.enrollCode) state.pendingEnrollCode = linked.enrollCode;
+      if (linked.section) state.pendingSettingsSection = linked.section;
     }
     clearHash();
     renderShell(!linked && draft?.who === state.user.email ? draft : null);
