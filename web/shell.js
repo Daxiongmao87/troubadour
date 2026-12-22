@@ -269,6 +269,10 @@ async function renderShell(draft = null) {
   const banners = el('div', 'shell-banners');
   main.appendChild(banners);
   const content = el('div', 'content');
+  content.id = 'main-content';
+  content.tabIndex = -1;
+  content.setAttribute('role', 'region');
+  content.setAttribute('aria-label', 'Main content');
   const inner = el('div', 'content__inner');
   content.appendChild(inner);
   /* gh #18: .content is the real scroller; remember per-chat position.
@@ -297,7 +301,18 @@ async function renderShell(draft = null) {
     pillSync();
   });
   main.appendChild(content);
-  shell.append(side, main);
+  /* WCAG 2.2 SC 2.4.1: the first Tab stop bypasses the repeated sidebar,
+     header tabs and chat chrome and lands on the view content instead. */
+  const skip = el('a', 'skip-link', 'Skip to content');
+  skip.href = '#main-content';
+  skip.onclick = (e) => {
+    e.preventDefault();
+    const target = $('#main-content');
+    if (!target) return;
+    target.scrollTop = 0;
+    target.focus({ preventScroll: true });
+  };
+  shell.append(skip, side, main);
   /* pane */
   const pane = el('aside', 'pane');
   if (state.paneOpen) pane.classList.add('open');

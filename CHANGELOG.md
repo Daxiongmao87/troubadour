@@ -19,6 +19,8 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Add a first-focusable "Skip to content" link so keyboard users can bypass
+  the repeated sidebar, header and tab navigation.
 - Give chat disclosure summaries (activity group, thinking, show more,
   compaction summary) usable pointer targets on desktop and mobile.
 - Darken the light-theme success and warning status colors so status

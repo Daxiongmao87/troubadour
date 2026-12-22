@@ -9,6 +9,18 @@
    AA target floor; custom summaries may still be taller. Mobile raises
    this to the 44px mobile touch floor in responsive.css. */
 summary { min-height: var(--s6); }
+/* First focusable control in the shell: hidden off-screen until keyboard
+   focus, so it adds no layout or visual chrome to the page. */
+.skip-link {
+  position: fixed; top: var(--s2); left: var(--s2); z-index: 70;
+  display: inline-flex; align-items: center; min-height: 44px;
+  padding: 0 var(--s4); border-radius: var(--radius-sm);
+  background: var(--primary); color: var(--primary-ink);
+  font-size: var(--fs-md); font-weight: 600; text-decoration: none;
+  box-shadow: var(--shadow-2);
+  transform: translateY(calc(-100% - var(--s6)));
+}
+.skip-link:focus { transform: none; }
 
 .sidebar {
   width: var(--sidebar-w);
@@ -309,6 +321,7 @@ html.dark .header__toggle[aria-pressed="true"] { color: var(--accent-ink); }
 /* ---------------- Content ---------------- */
 
 .content { flex: 1 1 auto; overflow-y: auto; padding: var(--s6) var(--s6) var(--s8); min-height: 0; }
+.content:focus, .content:focus-visible { outline: none; }
 .content__inner { max-width: var(--content-w); margin: 0 auto; }
 
 /* gh #21: with a chat open the composer stays pinned at the scroller
