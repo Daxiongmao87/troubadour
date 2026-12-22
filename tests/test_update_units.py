@@ -109,6 +109,11 @@ def test_unit_helpers() -> None:
         check("unsupported non-git install returns safe manual guidance",
               c_ng["supported"] is False and len(c_ng.get("manual_guidance") or []) >= 2,
               str(c_ng))
+        guidance_first = (c_ng.get("manual_guidance") or [""])[0]
+        check("manual backup guidance names the configurable Android directory (#620)",
+              "TROUBADOUR_ANDROID_DIR" in guidance_first
+              and "data/android/release.jks" in guidance_first,
+              guidance_first)
 
         git_dir = tmp / "dirty"
         git_dir.mkdir()
