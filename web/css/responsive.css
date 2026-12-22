@@ -97,10 +97,12 @@
   .chatbar__sel { min-height: 44px; }
   .chatbar__help { min-width: 44px; min-height: 44px; }
   /* Text-entry controls get the same 44px mobile floor as action buttons;
-     checkboxes, radios, hidden and file inputs keep their label rows. */
+     checkboxes, radios, hidden and file inputs keep their label rows.
+     iOS Safari zooms into focused fields under 16px text, so keep phone
+     form controls at that threshold while desktop stays compact. */
   input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
   select:not([multiple]),
-  textarea:not([readonly]) { min-height: 44px; }
+  textarea:not([readonly]) { min-height: 44px; font-size: var(--fs-input-mobile); }
   .header__toggle { width: 44px; height: 44px; }
   .avatar { min-width: 44px; min-height: 44px; height: 44px; }
   .pane__close { width: 44px; height: 44px; }
