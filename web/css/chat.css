@@ -226,7 +226,7 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
   white-space: pre-wrap; max-height: 220px; overflow: auto; }
 .tool__more { padding: 0 var(--s3) var(--s2); }
 .tool__more summary { cursor: pointer; color: var(--muted); font-size: var(--fs-xs);
-  user-select: none; font-weight: 600; }
+  user-select: none; font-weight: 600; padding: var(--s0) 0; min-height: var(--s6); }
 .tool__more pre { max-height: 340px; overflow: auto; margin: var(--s1h) 0 0; white-space: pre-wrap;
   word-break: break-word; color: var(--muted); font: var(--fs-sm)/1.55 var(--mono); }
 
@@ -240,7 +240,7 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
   background: var(--surface); }
 .think[open]:hover { background: var(--surface); }
 .think > summary { cursor: pointer; list-style: none; user-select: none; display: flex;
-  align-items: center; gap: var(--s2); font-weight: 550; line-height: 1.4; }
+  align-items: center; gap: var(--s2); font-weight: 550; line-height: 1.4; min-height: var(--s6); }
 .think > summary::-webkit-details-marker { display: none; }
 .think > summary::before { content: ""; width: 5px; height: 5px; flex: 0 0 auto;
   border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
