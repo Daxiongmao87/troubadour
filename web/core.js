@@ -311,23 +311,24 @@ function modalForm(title, fields, onSave) {
     applyVisibility();
   }
   const err = el('div', 'field__error', '');
-  err.setAttribute('role', 'alert');
-  card.appendChild(err);
+  err.setAttribute('role', 'alert'); card.appendChild(err);
   const row = el('div', 'modal__row');
   const cancel = el('button', 'btn btn--ghost btn--sm', 'Cancel');
   const save = el('button', 'btn btn--primary btn--sm', 'Save');
   cancel.onclick = () => ov.remove();
-  save.onclick = async () => {
-    const vals = readValues();
-    try {
-      await onSave(vals, err);
-      ov.remove();
-    } catch (e) {
-      err.textContent = String(e.message || e);
-    }
+  let saving = false; save.onclick = async () => {
+    if (saving) return; saving = true;
+    try { await onSave(readValues(), err); ov.remove(); }
+    catch (e) { err.textContent = String(e.message || e); }
+    finally { saving = false; }
   };
-  row.append(cancel, save);
-  card.appendChild(row);
+  card.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey
+        || e.metaKey || e.shiftKey || e.repeat || !(e.target instanceof HTMLInputElement)
+        || !/^(text|search|url|email|password|number|tel)$/.test(e.target.type)) return;
+    e.preventDefault(); save.click();
+  });
+  row.append(cancel, save); card.appendChild(row);
   ov.appendChild(card);
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
   const firstShown = Object.values(inputs).find((n) => !n.closest('.field').hidden);

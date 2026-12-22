@@ -16,6 +16,8 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Pressing Enter in a modal form's text field now submits it through
+  Save, matching standard forms, without duplicate saves.
 - Keep switches, active navigation, active chat rows and selected card
   choices visible in Windows High Contrast / forced-colors mode.
 - Give the mobile sidebar agent-chat toggle and the Feed Change action
