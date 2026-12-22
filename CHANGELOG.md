@@ -19,6 +19,8 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Raise all mobile text-entry, select and textarea controls to the 44 px
+  touch floor used by buttons and disclosures.
 - Add a first-focusable "Skip to content" link so keyboard users can bypass
   the repeated sidebar, header and tab navigation.
 - Give chat disclosure summaries (activity group, thinking, show more,
