@@ -764,6 +764,7 @@ async function loadChats() {
       head.title = "Show or hide the agent's own transcripts";
       head.onclick = () => {
         const next = !open;
+        const hadFocus = document.activeElement === head;
         state.agentOpen = next;
         try { localStorage.setItem('tb-agent-open', next ? '1' : '0'); } catch (e) { /* ignore */ }
         if (!next && state.showAgent) {
@@ -776,7 +777,13 @@ async function loadChats() {
             if (sp) sp.textContent = 'agent chats: hidden';
           }
         }
-        loadChats();
+        loadChats().then(() => {
+          /* The rebuild removes the focused button; keep keyboard focus on
+             the new toggle (and inside the mobile drawer, so Escape works). */
+          if (!hadFocus || document.activeElement !== document.body) return;
+          const again = list.querySelector('.thread-group:not(.is-static)');
+          if (again) again.focus({ preventScroll: true });
+        });
       };
       list.appendChild(head);
       if (!open) continue;

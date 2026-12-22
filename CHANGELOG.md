@@ -19,6 +19,8 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Keep keyboard focus on the sidebar Agent chats toggle after it
+  expands or collapses, so Escape still closes the mobile drawer.
 - Use 16 px text in mobile form controls so iOS Safari does not zoom
   the page when a field is focused.
 - Raise all mobile text-entry, select and textarea controls to the 44 px
