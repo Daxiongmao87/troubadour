@@ -9,6 +9,8 @@ fix bumps the patch.
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 ### Web usability (patch)
+- Give the Ideas create-row fields explicit accessible names ("Idea title" and
+  "Idea details (optional)") instead of relying on placeholder text.
 - Raise the tertiary text and placeholder color (`--muted-2`) to WCAG AA
   4.5:1 contrast on every light and dark surface.
 - Show the full "Unlimited" placeholder on the Feed ticker's recency input at

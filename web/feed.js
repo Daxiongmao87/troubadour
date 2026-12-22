@@ -623,8 +623,10 @@ async function drawIdeas(root) {
   userSec.appendChild(el('h2', 'section__title', 'Your ideas'));
   const create = el('div', 'create-row');
   const t = el('input'); t.type = 'text'; t.placeholder = 'New idea…';
+  t.setAttribute('aria-label', 'Idea title');
   const details = el('input'); details.type = 'text';
   details.placeholder = 'details (optional)';
+  details.setAttribute('aria-label', 'Idea details (optional)');
   const add = el('button', 'btn btn--sm btn--primary', 'Add');
   const row = bindAddRow(t, async (v) => {
     if (add.disabled) return;
