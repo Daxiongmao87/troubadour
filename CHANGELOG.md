@@ -13,6 +13,8 @@ fix bumps the patch.
   4.5:1 contrast on every light and dark surface.
 - Show the full "Unlimited" placeholder on the Feed ticker's recency input at
   every viewport width instead of clipping it.
+- Keep the Account creation select labels readable on narrow screens and
+  associate the policy hint with the select for assistive technology.
 
 ## [1.1.1] - 2026-12-21
 

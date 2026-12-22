@@ -4,10 +4,10 @@
 'use strict';
 
 const REG_MODE_OPTIONS = [
-  ['open', 'Open — anyone who reaches this server can sign up'],
-  ['invite-owner', 'Owner invites only — only invite links you create work'],
-  ['invite-user', 'Member invites — any signed-in user can create invite links'],
-  ['closed', 'Closed — accounts can only be added from the server CLI'],
+  ['open', 'Open'],
+  ['invite-owner', 'Owner invites only'],
+  ['invite-user', 'Member invites'],
+  ['closed', 'Closed'],
 ];
 
 const REG_MODE_HINT = {
@@ -50,6 +50,8 @@ function accessSettingsGroup() {
         mSel.appendChild(o);
       });
       const mHint = el('div', 'field__hint', REG_MODE_HINT[cfg.registration_mode] || '');
+      mHint.id = 'set-reg-mode-hint';
+      mSel.setAttribute('aria-describedby', mHint.id);
       mSel.onchange = async () => {
         mSel.disabled = true;
         try {
