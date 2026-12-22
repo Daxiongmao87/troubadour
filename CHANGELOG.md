@@ -11,6 +11,8 @@ fix bumps the patch.
 ### Web usability (patch)
 - Raise the tertiary text and placeholder color (`--muted-2`) to WCAG AA
   4.5:1 contrast on every light and dark surface.
+- Show the full "Unlimited" placeholder on the Feed ticker's recency input at
+  every viewport width instead of clipping it.
 
 ## [1.1.1] - 2026-12-21
 
