@@ -16,6 +16,8 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Give each view a descriptive browser tab title ("Feed · Troubadour" and
+  so on) while keeping the pending-approval count prefix.
 - Give every remaining disclosure summary at least the 24 px AA pointer
   target on desktop and the 44 px touch target on mobile.
 - Return the Settings section rail to the first section when the page is

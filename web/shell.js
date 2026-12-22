@@ -709,6 +709,7 @@ async function loadChats() {
 
 function draw() {
   closeChatDrawer();
+  paintTitle();
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   const inner = draw._inner;
   if (!inner) return;

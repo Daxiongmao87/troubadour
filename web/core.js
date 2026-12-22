@@ -378,6 +378,8 @@ function inviteFromHash() {
 function renderAuth(notice = '') {
   disconnectWs();
   document.body.classList.remove('has-composer');
+  approvalTitleCount = 0;
+  document.title = APP_TITLE;
   state.user = null;
   state.events = [];
   state.chatLoaded = {};
@@ -871,8 +873,14 @@ function setStatus(kind, text) {
    the Approvals tab and the count in the document title. The socket
    only covers the active chat, so a poll keeps other chats' counts
    honest; ws events refresh it instantly for the chat we are on. */
-const TITLE_BASE = document.title;
+const APP_TITLE = 'Troubadour';
+let approvalTitleCount = 0;
 const APPROVAL_POLL_MS = 8000;
+function paintTitle() {
+  const view = String((typeof state !== 'undefined' && state.view) || 'chat');
+  const base = `${view.charAt(0).toUpperCase() + view.slice(1)} · ${APP_TITLE}`;
+  document.title = approvalTitleCount > 0 ? `(${approvalTitleCount}) ${base}` : base;
+}
 function setApprovalBadge(n) {
   const tab = document.querySelector('[data-tab="approvals"]');
   if (tab) {
@@ -881,7 +889,8 @@ function setApprovalBadge(n) {
     b.textContent = String(n);
     b.hidden = n <= 0;
   }
-  document.title = n > 0 ? `(${n}) ${TITLE_BASE}` : TITLE_BASE;
+  approvalTitleCount = n;
+  paintTitle();
 }
 async function refreshApprovalBadge() {
   if (!state.user) return;
