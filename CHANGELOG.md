@@ -16,6 +16,8 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Keep the Chat Reasoning label and select at AA text contrast while the
+  chatbar is at rest (no opacity dimming).
 - Pressing Enter in a modal form's text field now submits it through
   Save, matching standard forms, without duplicate saves.
 - Keep switches, active navigation, active chat rows and selected card

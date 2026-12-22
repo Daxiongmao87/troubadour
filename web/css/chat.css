@@ -104,9 +104,7 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
    low-visual-weight pill above user-facing outputs; expanding reveals the
    step log in a slim indented drawer without boxy nested clutter. */
 .chatbar { display: flex; align-items: center; justify-content: flex-end; gap: var(--s2);
-  padding: var(--s0) 0 0; font-size: var(--fs-xs); color: var(--muted-2);
-  opacity: 0.78; transition: opacity 0.15s; }
-.chatbar:hover, .chatbar:focus-within { opacity: 1; }
+  padding: var(--s0) 0 0; font-size: var(--fs-xs); color: var(--muted-2); }
 .chatbar__sel { font-size: var(--fs-xs); min-height: 26px; border-radius: var(--pill);
   border: 1px solid var(--border); background: var(--surface); color: var(--muted);
   padding: var(--s0) var(--s2h); cursor: pointer; }
