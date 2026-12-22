@@ -87,8 +87,17 @@
   .feed-row { grid-template-columns: 40px minmax(0, 1fr); column-gap: var(--s3); padding: var(--s3); }
   .feed-tile { width: 40px; height: 40px; border-radius: var(--radius-sm); }
   .list-item { padding: var(--s3); }
-  .btn, .tab { min-height: 40px; }
-  .btn--sm { min-height: 36px; }
+  .btn, .btn--sm { min-height: 44px; }
+  .tab { min-height: 40px; }
+  .btn--icon, .btn--sm.btn--icon { min-width: 44px; }
+  .feed-react, .feed__more { min-width: 44px; min-height: 44px; }
+  .chatbar__sel { min-height: 44px; }
+  .chatbar__help { min-width: 44px; min-height: 44px; }
+  .header__toggle { width: 44px; height: 44px; }
+  .avatar { min-width: 44px; min-height: 44px; height: 44px; }
+  .pane__close { width: 44px; height: 44px; }
+  .pane__session-select { min-height: 44px; }
+  .settings-nav button, .memory-tabs button, .settings-body .btn { min-height: 44px; }
   .approval .approval__actions .btn, .project-card > .approval__actions .btn { min-height: 44px; }
   .sidebar__new { min-height: 48px; height: auto; padding: var(--s3) var(--s4); font-size: var(--fs-md); }
   .modal__card { padding: var(--s4); }

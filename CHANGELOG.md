@@ -9,6 +9,9 @@ fix bumps the patch.
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 ### Web usability (patch)
+- Finish the 44 px mobile touch target floor for action buttons, icon
+  buttons, Feed card actions, chatbar and sandbox pane controls, and
+  Settings navigation.
 - Give the Ideas create-row fields explicit accessible names ("Idea title" and
   "Idea details (optional)") instead of relying on placeholder text.
 - Raise the tertiary text and placeholder color (`--muted-2`) to WCAG AA
