@@ -109,6 +109,8 @@
   summary { min-height: calc(var(--s10) + var(--s1)); }
   .approval .approval__actions .btn, .project-card > .approval__actions .btn { min-height: 44px; }
   .sidebar__new { min-height: 48px; height: auto; padding: var(--s3) var(--s4); font-size: var(--fs-md); }
+  .thread-group:not(.is-static) { min-height: 44px; padding-top: 0; padding-bottom: 0; }
+  .feed-about .linkbtn { display: inline-flex; align-items: center; min-height: 44px; }
   .modal__card { padding: var(--s4); }
   .modal__card.proj-modal { width: calc(100vw - 16px); max-width: calc(100vw - 16px);
     max-height: calc(100dvh - 16px); border-radius: var(--radius); }

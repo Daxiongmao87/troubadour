@@ -16,6 +16,8 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Give the mobile sidebar agent-chat toggle and the Feed Change action
+  44 px touch targets.
 - Raise the remaining chat, card, attachment, queued-message and preview
   controls to usable pointer targets on mobile and the 24 px floor for
   desktop Copy buttons.
