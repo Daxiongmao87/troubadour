@@ -16,6 +16,9 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Raise the remaining chat, card, attachment, queued-message and preview
+  controls to usable pointer targets on mobile and the 24 px floor for
+  desktop Copy buttons.
 - Give each view a descriptive browser tab title ("Feed · Troubadour" and
   so on) while keeping the pending-approval count prefix.
 - Give every remaining disclosure summary at least the 24 px AA pointer

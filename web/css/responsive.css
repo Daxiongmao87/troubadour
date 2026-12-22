@@ -102,6 +102,10 @@
   .pane__session-select { min-height: 44px; }
   .settings-nav button, .memory-tabs button, .settings-body .btn { min-height: 44px; }
   .cron-history summary { padding: var(--s3h) 0; min-height: 44px; }
+  .codeblock__copy, .queued-row__btn { height: auto; min-width: 44px; min-height: 44px; }
+  .card__choice-opt, .card__checkbox { min-height: 44px; }
+  .file-card__dl, a.b__attach__dlbtn, .lightbox a.b__attach__dlbtn { width: 44px; height: 44px; }
+  .fprev__close, .copybtn { min-width: 44px; }
   summary { min-height: calc(var(--s10) + var(--s1)); }
   .approval .approval__actions .btn, .project-card > .approval__actions .btn { min-height: 44px; }
   .sidebar__new { min-height: 48px; height: auto; padding: var(--s3) var(--s4); font-size: var(--fs-md); }
