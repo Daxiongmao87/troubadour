@@ -50,6 +50,7 @@
 .panel__time { font-size: var(--fs-xs); color: var(--muted-2); white-space: nowrap; min-width: 52px; }
 .panel__text { font-size: var(--fs-sm); }
 .panel__text code { color: var(--primary); }
+html.dark .panel__text code { color: var(--accent-ink); }
 
 /* ---------------- Shell banners, toasts, and connection status ---------------- */
 

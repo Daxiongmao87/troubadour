@@ -235,6 +235,7 @@ html.dark .acceptance-mark--active { border-color: var(--accent-ink); }
 .group-title__count { background: var(--surface-2); border-radius: var(--pill); padding: 0 var(--s2);
   font-size: var(--fs-2xs); line-height: var(--lh-xs); color: var(--muted); }
 .chip[data-status="running"], .chip[data-status="review"] { background: var(--primary-soft); color: var(--primary); }
+html.dark .chip[data-status="running"], html.dark .chip[data-status="review"] { color: var(--accent-ink); }
 .chip[data-status="waiting"], .chip[data-status="queued"] { background: var(--warn-soft); color: var(--warn); }
 .chip[data-status="done"] { background: var(--success-soft); color: var(--success); }
 .chip[data-status="failed"], .chip[data-status="cancelled"] { background: var(--danger-soft); color: var(--danger); }
@@ -446,6 +447,7 @@ html.dark .card__more { color: var(--accent-ink); }
 .cycle-crit { margin: 0; padding-left: var(--s4); display: flex; flex-direction: column; gap: var(--s1); }
 .cycle-crit__item { font-size: var(--fs-sm); }
 .cycle-crit__origin { font-size: var(--fs-2xs); font-weight: 600; color: var(--primary); margin-right: var(--s1); }
+html.dark .cycle-crit__origin { color: var(--accent-ink); }
 .cycle-val { padding: var(--s1h) var(--s2); border-radius: var(--radius-xs); background: var(--surface);
   border: 1px solid var(--border); margin-bottom: var(--s1); }
 .cycle-val__head { display: flex; align-items: center; gap: var(--s1h); flex-wrap: wrap; }

@@ -369,6 +369,8 @@ a.b__attach__dlbtn { display: inline-flex; align-items: center; justify-content:
   border: 1px solid var(--border); border-radius: var(--pill); color: var(--muted);
   text-decoration: none; font-size: var(--fs-sm); }
 a.b__attach__dlbtn:hover, a.b__attach__open:hover { color: var(--primary); border-color: var(--primary); }
+html.dark a.b__attach__dlbtn:hover, html.dark a.b__attach__open:hover {
+  color: var(--accent-ink); border-color: var(--accent-ink); }
 a.b__attach__open { display: inline-flex; align-items: center; gap: var(--s1); background: var(--surface-2);
   border: 1px solid var(--border); border-radius: var(--pill); color: var(--muted);
   padding: var(--s0) var(--s2); font-size: var(--fs-xs); text-decoration: none; }
