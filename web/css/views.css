@@ -383,7 +383,7 @@ button.interest-quote:hover { background: var(--surface-2); text-decoration: non
 .interest-list__all { margin-top: var(--s3); }
 .cron-failing { color: var(--danger); font-size: var(--fs-sm); margin-top: var(--s0); }
 .cron-history { margin: calc(-1 * var(--s0)) 0 var(--s3) var(--s6); font-size: var(--fs-xs); color: var(--muted); }
-.cron-history summary { cursor: pointer; }
+.cron-history summary { cursor: pointer; padding: var(--s0) 0; min-height: var(--s6); }
 .cron-history__row { padding: var(--s0) 0; }
 .cron-history__empty { padding: var(--s0) 0; font-style: italic; }
 

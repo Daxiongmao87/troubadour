@@ -101,6 +101,7 @@
   .pane__close { width: 44px; height: 44px; }
   .pane__session-select { min-height: 44px; }
   .settings-nav button, .memory-tabs button, .settings-body .btn { min-height: 44px; }
+  .cron-history summary { padding: var(--s3h) 0; min-height: 44px; }
   .approval .approval__actions .btn, .project-card > .approval__actions .btn { min-height: 44px; }
   .sidebar__new { min-height: 48px; height: auto; padding: var(--s3) var(--s4); font-size: var(--fs-md); }
   .modal__card { padding: var(--s4); }

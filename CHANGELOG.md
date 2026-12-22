@@ -9,6 +9,8 @@ fix bumps the patch.
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 ### Web usability (patch)
+- Give the scheduled-task "Run history" disclosure a 24 px target on
+  desktop and a 44 px touch target on mobile.
 - Pin the Settings section rail to the top on narrow screens so sections stay
   reachable while scrolling, and keep the active shortcut visible in the rail.
 - Separate the Feed hint's "Change" action from the preceding sentence by a
