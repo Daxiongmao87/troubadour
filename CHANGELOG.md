@@ -5,6 +5,11 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Server updates (patch)
+- The manual-update backup guidance now names the Android signing key by the
+  configured Android directory (`TROUBADOUR_ANDROID_DIR`, default
+  `data/android/release.jks`) instead of only the hardcoded default path.
+
 ## [1.1.1] - 2026-12-21
 
 ### Release verification (patch)
