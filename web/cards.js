@@ -109,7 +109,7 @@ function cardIndicator(component, tag) {
 }
 
 const CARD_RENDERERS = {
-  text: c => cardLinked(c.style === 'heading' ? 'h4' : 'p', `card__text card__text--${c.style || 'body'}`, c.text),
+  text: c => cardLinked(c.style === 'heading' ? 'h3' : 'p', `card__text card__text--${c.style || 'body'}`, c.text),
   stat(c) {
     const stat = el('div', 'card__stat');
     stat.append(el('span', 'card__label', c.label), el('strong', null, c.value));
@@ -674,7 +674,7 @@ function renderCard(spec, meta = null, seq = null) {
     const source = meta.extension;
     root.appendChild(el('div', 'card__meta', `Saved extension output · ${source.id} ${source.version}`));
   }
-  if (spec.title) root.appendChild(el('h3', null, spec.title));
+  if (spec.title) root.appendChild(el('h2', null, spec.title));
   spec.components.forEach(component => root.appendChild(renderComponent(component, 0, {})));
   const bits = [];
   if (meta?.source) bits.push(`Source: ${meta.source}`);

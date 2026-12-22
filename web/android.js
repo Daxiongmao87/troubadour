@@ -226,7 +226,7 @@ function showUnreachableServer() {
 /* Settings -> Android app. */
 function androidSettingsGroup() {
   const g = el('div', 'settings-group settings-android');
-  g.appendChild(el('h3', null, 'Android app'));
+  g.appendChild(el('h2', null, 'Android app'));
   g.appendChild(groupLede('An Android app for this server: the same interface, '
     + 'opening at once even offline, with notifications from your Feed. It is '
     + 'downloaded from here, not from a store, and works with any address you '

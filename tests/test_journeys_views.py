@@ -652,7 +652,7 @@ def j09_e12(ctx):
       const next = document.querySelector('.settings-skills').getBoundingClientRect();
       const key = document.querySelector('.field__toggle');
       const row = key.closest('.field__row');
-      return { order: groups.map(g => g.querySelector('h3').textContent), rail,
+      return { order: groups.map(g => g.querySelector('h2').textContent), rail,
                ledes: groups.every(g => (g.querySelector('.settings-group__lede') || {}).textContent),
                gap: next.top - save.bottom,
                sameRow: Math.abs(key.getBoundingClientRect().top - row.querySelector('input').getBoundingClientRect().top) < 4,

@@ -8,7 +8,7 @@ function drawEventTasks(parent) {
   let version = 0;
   async function refresh() {
     const request = ++version;
-    const title = el('h4', null, 'Event tasks');
+    const title = el('h3', null, 'Event tasks');
     const reload = el('button', 'btn btn--sm btn--ghost', 'Refresh');
     reload.onclick = refresh;
     const head = el('div', 'event-tasks__head');

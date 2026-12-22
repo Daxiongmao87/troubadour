@@ -29,7 +29,7 @@ const NODE_PRESENCE_POLL_MS = 15000;
 
 function nodesSettingsGroup() {
   const g = el('div', 'settings-group settings-nodes');
-  g.appendChild(el('h3', null, 'Nodes'));
+  g.appendChild(el('h2', null, 'Nodes'));
   g.appendChild(groupLede(
     'Connect your own Windows, macOS, or Linux machines without SSH, inbound '
     + 'ports, or a VPN. Downloaded packages already know this server’s address '

@@ -76,7 +76,7 @@ def state(page, label, tag, pinned=True, max_gap=100):
 
 def heading_below_rail(page, label, tag, group_id, mobile):
     info = page.evaluate("""(id) => {
-      const h = document.querySelector('#' + id + ' h3');
+      const h = document.querySelector('#' + id + ' h2');
       const rail = document.querySelector('.settings-nav');
       if (!h) return {error: 'missing heading for ' + id};
       const hr = h.getBoundingClientRect();

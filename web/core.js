@@ -34,7 +34,7 @@ function el(tag, cls, text) {
 function pageHead(title, sub, ...actions) {
   const head = el('div', 'page-head');
   const text = el('div', 'page-head__text');
-  text.appendChild(el('h2', 'section__title', title));
+  text.appendChild(el('h1', 'section__title', title));
   if (sub) text.appendChild(el('p', 'page-sub', sub));
   head.appendChild(text);
   if (actions.length) {

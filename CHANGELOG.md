@@ -16,6 +16,8 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Give every view a single level-one page heading and keep the section
+  and settings heading levels nested beneath it.
 - Keep the Chat Reasoning label and select at AA text contrast while the
   chatbar is at rest (no opacity dimming).
 - Pressing Enter in a modal form's text field now submits it through

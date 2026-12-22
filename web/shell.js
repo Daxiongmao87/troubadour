@@ -299,7 +299,7 @@ async function renderShell(draft = null) {
   const pane = el('aside', 'pane');
   if (state.paneOpen) pane.classList.add('open');
   const pHead = el('div', 'pane__head');
-  pHead.appendChild(el('h3', null, 'Sandbox desktop'));
+  pHead.appendChild(el('h2', null, 'Sandbox desktop'));
   const pClose = el('button', 'pane__close');
   pClose.appendChild(icon('x', { size: 18 }));
   pClose.title = pClose.ariaLabel = 'Close the sandbox pane';
