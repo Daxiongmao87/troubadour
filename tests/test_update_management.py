@@ -33,6 +33,7 @@ import requests  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from server import updater  # noqa: E402
+from _update_local_files import INCOMING, LOCAL_BYTES, check_local_file_guards  # noqa: E402
 
 RESULTS: list[tuple[str, bool, str]] = []
 SHOTS = ROOT / "shots" / "issue43"
@@ -190,6 +191,7 @@ def test_out_of_process_updater() -> None:
         # Prepare v1.1.0 (clean upgrade + web change -> triggers android rebuild)
         (work / "pyproject.toml").write_text('[project]\nname = "troubadour"\nversion = "1.1.0"\n')
         (work / "web" / "app.js").write_text("// v1.1.0\n")
+        (work / INCOMING).write_text("new release file\n")
         git(work, "add", ".")
         git(work, "commit", "-m", "v1.1.0")
         git(work, "tag", "v1.1.0")
@@ -212,7 +214,7 @@ def test_out_of_process_updater() -> None:
         # Reset working checkout to v1.0.0
         git(work, "checkout", "--detach", rev_v100)
 
-        base_env = dict(os.environ)
+        base_env = {k: v for k, v in os.environ.items() if k != "TROUBADOUR_UPDATE_ALLOW_DIRTY"}
         base_env.update({
             # This fixture creates UNSIGNED local tags, and release-tag
             # signature verification is required by default (#52 review: the
@@ -282,17 +284,18 @@ def test_out_of_process_updater() -> None:
               r_fetch_fail.returncode == 1 and db_path.stat().st_ino == db_ino_before,
               f"rc={r_fetch_fail.returncode} ino={db_ino_before}->{db_path.stat().st_ino}")
 
-        # 1. Successful update v1.0.0 -> v1.1.0
+        scratch = check_local_file_guards(work, upd_dir / "state.json", base_env, git, check)
         r_ok = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
              "--repo", str(work), "--tag", "v1.1.0", "--job-id", "job-ok"],
             env=base_env, capture_output=True, text=True, timeout=60,
         )
         st_ok = json.loads((upd_dir / "state.json").read_text())
-        check("out-of-process update v1.0.0 -> v1.1.0 succeeds",
+        check("out-of-process update v1.0.0 -> v1.1.0 succeeds without altering a scratch file",
               r_ok.returncode == 0 and st_ok.get("status") == "succeeded"
-              and updater.installed_version(work) == "1.1.0",
+              and updater.installed_version(work) == "1.1.0" and scratch.read_bytes() == LOCAL_BYTES,
               f"rc={r_ok.returncode} status={st_ok.get('status')} ver={updater.installed_version(work)}")
+        scratch.unlink()
         check("successful update creates DB backup & triggers APK rebuild preserving signing key",
               bool(st_ok.get("backup_path")) and Path(st_ok["backup_path"]).is_file()
               and android_marker.is_file()

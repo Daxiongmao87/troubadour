@@ -301,6 +301,12 @@ system tools directly. Review journal output for private data before
 sharing it. This wrapper manages the systemd unit only; backup, restore,
 uninstall, update and Compose support are tracked separately (`#350`).
 
+For eligible Git installations, use **Settings → System** to apply a server
+update. Staged or unstaged edits to tracked files block self-update by default.
+Ordinary untracked files can stay in place. If the new release would overwrite
+a local file, the update stops at checkout; move that file somewhere safe before
+retrying. See [Server updates](docs/architecture.md#server-updates).
+
 A minimal systemd unit:
 
 ```ini
