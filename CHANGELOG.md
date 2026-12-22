@@ -9,6 +9,8 @@ fix bumps the patch.
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 ### Web usability (patch)
+- Give every remaining disclosure summary at least the 24 px AA pointer
+  target on desktop and the 44 px touch target on mobile.
 - Return the Settings section rail to the first section when the page is
   scrolled back to the top.
 - Give the scheduled-task "Run history" disclosure a 24 px target on

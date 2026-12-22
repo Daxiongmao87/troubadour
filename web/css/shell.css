@@ -5,6 +5,11 @@
 
 .app-shell { display: flex; height: 100dvh; overflow: hidden; }
 
+/* WCAG 2.2 SC 2.5.8: every disclosure summary gets at least the 24px
+   AA target floor; custom summaries may still be taller. Mobile raises
+   this to the 44px mobile touch floor in responsive.css. */
+summary { min-height: var(--s6); }
+
 .sidebar {
   width: var(--sidebar-w);
   flex: 0 0 var(--sidebar-w);
