@@ -9,6 +9,8 @@ fix bumps the patch.
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 ### Web usability (patch)
+- Return the Settings section rail to the first section when the page is
+  scrolled back to the top.
 - Give the scheduled-task "Run history" disclosure a 24 px target on
   desktop and a 44 px touch target on mobile.
 - Pin the Settings section rail to the top on narrow screens so sections stay

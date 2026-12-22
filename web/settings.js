@@ -869,7 +869,13 @@ async function drawSettings(root) {
       const box = focus.getBoundingClientRect(), view = scroller.getBoundingClientRect();
       if (box.bottom > view.top && box.top < view.bottom) return;
     }
-    for (const en of entries) if (en.isIntersecting) activate(en.target);
+    /* At the top of Settings the first section sits below the narrow
+       activation band, so scrolling back to scrollTop 0 produces no
+       intersecting entry and the last deeper section stayed highlighted. */
+    let hit = null;
+    for (const en of entries) if (en.isIntersecting) hit = en.target;
+    if (hit) activate(hit);
+    else if (scroller.scrollTop <= 0) activate(g1);
   }, { root: scroller, rootMargin: '-8% 0px -75% 0px' });
   groups.forEach((g) => draw._io.observe(g));
   activate(g1);
