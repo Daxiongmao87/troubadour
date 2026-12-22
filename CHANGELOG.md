@@ -16,6 +16,8 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Keep switches, active navigation, active chat rows and selected card
+  choices visible in Windows High Contrast / forced-colors mode.
 - Give the mobile sidebar agent-chat toggle and the Feed Change action
   44 px touch targets.
 - Raise the remaining chat, card, attachment, queued-message and preview

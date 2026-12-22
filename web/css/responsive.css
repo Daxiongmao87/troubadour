@@ -142,3 +142,27 @@
   .composer__send, .composer__clip { width: 44px; height: 44px; }
   .brand__name { font-size: var(--fs-lg); }
 }
+
+/* Windows High Contrast / forced-colors: author tints are flattened at
+   paint time, so switches and current/selected states need system colors. */
+@media (forced-colors: active) {
+  .toggle { background: Canvas; border: 1px solid ButtonText; }
+  .toggle:after { background: ButtonText; }
+  .switch input:checked + .toggle { background: Highlight; border-color: Highlight; }
+  .switch input:checked + .toggle:after { background: HighlightText; }
+  .switch input:focus-visible + .toggle { outline: 2px solid Highlight; outline-offset: 2px; }
+  .tab.is-active,
+  .settings-nav button.is-active,
+  .memory-tabs button.is-active,
+  .thread.is-active {
+    background: Canvas; color: CanvasText;
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .thread.is-active .thread__title,
+  .thread.is-active .thread__del { color: CanvasText; }
+  .thread.is-active .thread__title { background: Canvas; }
+  .thread.is-active::before { background: Highlight; }
+  .header__toggle[aria-pressed="true"],
+  .sidebar__toggle[aria-pressed="true"] { border: 2px solid Highlight; }
+  .card__choice-opt:has(input:checked) { border: 2px solid Highlight; }
+}
