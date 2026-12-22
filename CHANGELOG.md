@@ -9,6 +9,8 @@ fix bumps the patch.
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 ### Web usability (patch)
+- Pin the Settings section rail to the top on narrow screens so sections stay
+  reachable while scrolling, and keep the active shortcut visible in the rail.
 - Separate the Feed hint's "Change" action from the preceding sentence by a
   normal word space.
 - Finish the 44 px mobile touch target floor for action buttons, icon

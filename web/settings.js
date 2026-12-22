@@ -829,6 +829,14 @@ async function drawSettings(root) {
       if (group === g) b.setAttribute('aria-current', 'location');
       else b.removeAttribute('aria-current');
     });
+    const active = railBtns.get(group);
+    if (active && rail.scrollWidth > rail.clientWidth + 1) {
+      const br = active.getBoundingClientRect();
+      const rr = rail.getBoundingClientRect();
+      if (br.left < rr.left || br.right > rr.right) {
+        active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
   }
   function jump(g) {
     g.querySelector('h3').focus({ preventScroll: true });
