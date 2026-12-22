@@ -8,6 +8,9 @@ fix bumps the patch.
 ### Dependency audit (patch)
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
+### Web usability (patch)
+- Raise the tertiary text and placeholder color (`--muted-2`) to WCAG AA
+  4.5:1 contrast on every light and dark surface.
 
 ## [1.1.1] - 2026-12-21
 
