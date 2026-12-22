@@ -39,13 +39,13 @@ async function drawFeed(root) {
       if (item.new) sp.dataset.new = 'true';
       about.appendChild(sp);
     });
-    about.appendChild(document.createTextNode('. '));
+    about.appendChild(document.createTextNode('.'));
   }
   if (!(data && data.research === false)) {
     const change = el('button', 'linkbtn', 'Change');
     change.type = 'button';
     change.onclick = () => nav('settings');
-    about.appendChild(change);
+    about.append(' ', change);
   }
   sec.appendChild(about);
   if (topicItems.some((item) => item.new)) {
