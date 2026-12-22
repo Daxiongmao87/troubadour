@@ -5,6 +5,16 @@
 
 /* ---------------- chat ---------------- */
 
+/* Narrow phones cannot fit the full composer hint beside the three
+   action buttons: a short hint keeps the placeholder on one line. */
+const compactComposer = matchMedia('(max-width: 374px)');
+const composerHint = () => compactComposer.matches ? 'Message…' : 'Message your agent…';
+function paintComposerPlaceholder() {
+  const ta = document.querySelector('.composer__ta');
+  if (ta) ta.placeholder = composerHint();
+}
+compactComposer.addEventListener('change', paintComposerPlaceholder);
+
 /* A fresh account has an anchor chat but no model, so the "No model
    configured" empty state (which needs NO chat) could never show: the
    first thing a new user met was an empty composer that answered with an
@@ -63,7 +73,7 @@ function drawChat(root) {
   const cInner = el('div', 'composer__inner');
   const box = el('div', 'composer__box');
   const ta = el('textarea', 'composer__ta');
-  ta.placeholder = 'Message your agent…';
+  ta.placeholder = composerHint();
   ta.setAttribute('aria-label', 'Message your agent');
   ta.rows = 1;
   const send = el('button', 'composer__send', '➤');
