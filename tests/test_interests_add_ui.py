@@ -22,6 +22,17 @@ from playwright.sync_api import sync_playwright
 
 RESULTS: list[tuple[str, bool]] = []
 
+# The add-topic example must stay readable at phone width instead of being
+# cut off by the fixed row beside the Add button.
+PLACEHOLDER_FIT_JS = """el => {
+  const cs = getComputedStyle(el);
+  const canvas = document.createElement('canvas').getContext('2d');
+  canvas.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const text = canvas.measureText(el.placeholder).width;
+  const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  return { placeholder: el.placeholder, text: +text.toFixed(2), room: +room.toFixed(2), fits: text <= room };
+}"""
+
 
 def check(name, ok, detail=""):
     RESULTS.append((name, bool(ok)))
@@ -64,6 +75,10 @@ try:
             box = page.locator(".interest-add input").bounding_box()
             check(f"5. [{label}] the form fits and nothing scrolls sideways",
                   sw <= width and box and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, f"sw={sw} box={box}")
+            ph = page.locator(".interest-add input").evaluate(PLACEHOLDER_FIT_JS)
+            check(f"5a. [{label}] the add-topic placeholder is not clipped",
+                  ph["fits"],
+                  f"placeholder={ph['placeholder']!r} {ph['text']}px vs room {ph['room']}px")
             page.screenshot(path=str(Path(env.tmp) / f"interests_{width}.png"))
             ctx.close()
         print("shots in", env.tmp)

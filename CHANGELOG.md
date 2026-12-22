@@ -15,6 +15,8 @@ fix bumps the patch.
   every viewport width instead of clipping it.
 - Keep the Account creation select labels readable on narrow screens and
   associate the policy hint with the select for assistive technology.
+- Show the full example placeholder in the Interests add-topic input on narrow
+  screens instead of clipping it.
 
 ## [1.1.1] - 2026-12-21
 
