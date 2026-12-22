@@ -432,8 +432,9 @@ function graduateModal(i, card) {
         { value: 'goal', label: 'Goal' },
         { value: 'watch', label: 'Watch a page' }] },
     { key: 'every', label: 'Every (seconds, or HH:MM daily)',
-      value: '86400' },
-    { key: 'url', label: 'Page URL (https://…)', value: '' },
+      value: '86400', showWhen: (v) => v.kind === 'cron' },
+    { key: 'url', label: 'Page URL (https://…)', value: '',
+      showWhen: (v) => v.kind === 'watch' },
   ], async (vals) => {
     const body = { kind: vals.kind };
     if (vals.kind === 'cron') body.every = vals.every;

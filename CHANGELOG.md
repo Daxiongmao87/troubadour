@@ -17,6 +17,8 @@ fix bumps the patch.
   associate the policy hint with the select for assistive technology.
 - Show the full example placeholder in the Interests add-topic input on narrow
   screens instead of clipping it.
+- In the Make it real modal, show only the fields the selected outcome uses
+  (the schedule for a scheduled task, the page URL for a watched page).
 
 ## [1.1.1] - 2026-12-21
 
