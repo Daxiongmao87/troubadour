@@ -4,9 +4,10 @@
    Light is the default; the .dark class on <html> swaps the palette.
    Contrast was computed, not eyeballed (WCAG 2.2): body text 18.5:1,
    muted text 6.3:1, tertiary text >= 4.78:1 on every light surface,
-   white on the primary 6.0:1, status text >= 5:1 (light); dark: body
-   15.8:1, muted 8.2:1, tertiary >= 4.99:1 on every dark surface, white
-   on the primary 4.95:1. */
+   white on the primary 6.0:1, success/warn text >= 4.69:1 on their soft
+   fills (light); dark: body 15.8:1, muted 8.2:1, tertiary >= 4.99:1 on
+   every dark surface, success/warn text >= 6.4:1 on their soft fills,
+   white on the primary 4.95:1. */
 
 :root {
   /* surfaces */
@@ -28,11 +29,11 @@
   --primary-hover: #1d46c9;
   --primary-ink: #ffffff;
   --primary-soft: rgba(37, 84, 232, 0.10);
-  --success: #15803d;
+  --success: #116e35;
   --success-soft: rgba(21, 128, 61, 0.12);
   --danger: #c4281c;
   --danger-soft: rgba(196, 40, 28, 0.10);
-  --warn: #a85a00;
+  --warn: #914d00;
   --warn-soft: rgba(168, 90, 0, 0.13);
   --violet: #6a4fd6;
   --violet-soft: rgba(106, 79, 214, 0.12);

@@ -19,6 +19,8 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Darken the light-theme success and warning status colors so status
+  text clears WCAG AA contrast on their soft fills.
 - Use accessible dark-theme text colors for toast actions, project status
   chips, and primary-tinted labels and badges.
 - Pause Feed action toasts (post delete/report Undo, Open chat, Open
