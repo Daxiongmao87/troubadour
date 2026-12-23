@@ -89,7 +89,7 @@
   .feed-row { grid-template-columns: 40px minmax(0, 1fr); column-gap: var(--s3); padding: var(--s3); }
   .feed-tile { width: 40px; height: 40px; border-radius: var(--radius-sm); }
   .list-item { padding: var(--s3); }
-  .btn, .btn--sm { min-height: 44px; }
+  .btn, .btn--sm { min-height: 44px; min-width: 44px; }
   .tab { min-height: 40px; }
   .settings-nav { top: calc(-1 * var(--s4)); }
   .btn--icon, .btn--sm.btn--icon { min-width: 44px; }
