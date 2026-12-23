@@ -386,16 +386,46 @@ function feedMenu(anchor, i, row) {
       toast(String(e.message || e), { error: true });
       return;
     }
+    /* A keyboard user's focus sat on the menu item or row just removed:
+       keep it in the Feed on the adjacent post's actions button, or the
+       active tab if that was the last post. */
+    const hadFocus = !!(document.activeElement
+      && (row.contains(document.activeElement) || m.contains(document.activeElement)));
+    const rows = [...document.querySelectorAll('.feed-row')];
+    const idx = rows.indexOf(row);
+    const neighbor = rows[idx + 1] || rows[idx - 1] || null;
     m.remove();
     row.remove();
+    if (hadFocus) {
+      const next = (neighbor && neighbor.querySelector('.feed__more'))
+        || document.querySelector('.tab.is-active') || $('#main-content');
+      if (next) next.focus({ preventScroll: true });
+    }
     toast(message, {
       action: {
         label: 'Undo',
         fn: async () => {
+          const fromToast = !!(document.activeElement
+            && document.activeElement.closest && document.activeElement.closest('#toasts'));
           try {
             await api(`/api/feed/${i.id}/restore`, { method: 'POST' });
           } catch (e) { /* the poll below is the recovery path */ }
           draw();
+          /* Wait for the redrawn row, then return keyboard focus to its
+             actions button, scrolling it into view only if the list
+             shrink after the delete had left it below the fold. */
+          const focusRestored = (attempt = 0) => {
+            if (fromToast || document.activeElement === document.body) {
+              const btn = document.querySelector(`.feed-row[data-id="${i.id}"] .feed__more`);
+              if (btn) {
+                btn.focus({ preventScroll: true });
+                btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                return;
+              }
+            }
+            if (attempt < 180) requestAnimationFrame(() => focusRestored(attempt + 1));
+          };
+          requestAnimationFrame(() => focusRestored());
         },
       },
     });

@@ -19,6 +19,8 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Keep keyboard focus on the adjacent Feed post's actions button after
+  deleting or reporting a post, and inside the restored row after Undo.
 - Give the Sandbox pane's hint Retry button the themed ghost style so its
   dark-mode text meets AA contrast and it separates from the hint text.
 - Use a short composer placeholder on narrow phones so the empty-chat
