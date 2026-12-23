@@ -551,6 +551,7 @@ function threadRow(c, anchored) {
      home, so the anchor reads for what it is. */
   const title = el('button', 'thread__title',
     anchored ? 'Main Chat' : (c.title || 'Chat'));
+  if (c.id === state.chatId) title.setAttribute('aria-current', 'true');
   title.title = unread ? 'Open chat (unread agent response)' : 'Open chat';
   title.onclick = () => memGuard(() => {
     const hadUnread = !!c.unread;
