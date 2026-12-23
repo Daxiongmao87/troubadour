@@ -19,6 +19,8 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Pause Feed action toasts (post delete/report Undo, Open chat, Open
+  Goals) while hovered or focused, matching the sidebar delete toast.
 - Give short text buttons the 44 px mobile touch floor, so the Ideas
   agent-suggestion Do button is no longer narrower than its neighbours.
 - Give the delete toast's Undo button a full 44px touch target on

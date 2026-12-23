@@ -1,6 +1,8 @@
 /* Toast stack (gh #12): errors get role=alert, a red style, a longer
    window, click-to-dismiss, a persistent error log, and an optional
-   action button (used by delete-undo). Max 3 on screen. */
+   action button (used by delete-undo). Action toasts and explicit
+   pauseOnHover callers pause their countdown while hovered or focused.
+   Max 3 on screen. */
 function toast(msg, opts = {}) {
   const box = $('#toasts');
   syncToastClearance();
@@ -56,7 +58,7 @@ function toast(msg, opts = {}) {
   } else {
     t.onclick = kill;
   }
-  if (opts.pauseOnHover) {
+  if (opts.pauseOnHover || opts.action) {
     t.addEventListener('mouseenter', () => { hoverPaused = true; syncPause(); });
     t.addEventListener('mouseleave', () => { hoverPaused = false; syncPause(); });
     t.addEventListener('focusin', () => { focusPaused = true; syncPause(); });
