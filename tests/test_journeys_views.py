@@ -788,18 +788,18 @@ def j10_e04(ctx):
       return false; }""")
     pg.wait_for_timeout(6500)
     pg.reload(); pg.wait_for_selector(".sidebar")
+    pg.wait_for_selector(".thread__title:text-is('Renamed chat')", timeout=5000)
     return pressed and pg.locator(".thread__title:text-is('Renamed chat')").count() == 1, "undo kept the chat"
 
 
 @edge("J10-E05", vps=("m",))
 def j10_e05(ctx):
-    pg = ctx.page(); pg.wait_for_selector(".hamburger")
-    pg.click(".hamburger"); pg.wait_for_timeout(400)
-    opened = pg.evaluate("document.querySelector('.sidebar').getBoundingClientRect().left >= 0") and pg.locator(".sidebar__scrim").count() == 1
+    pg = ctx.page(); pg.wait_for_selector(".hamburger"); pg.click(".hamburger")
+    pg.wait_for_function("() => document.querySelector('.sidebar').getBoundingClientRect().left >= 0 && document.querySelector('.sidebar__scrim')", timeout=3000)
     ctx.shot(pg)
-    pg.mouse.click(360, 400); pg.wait_for_timeout(400)
-    closed = pg.evaluate("document.querySelector('.sidebar').getBoundingClientRect().right <= 1")
-    return opened and closed, f"opened={opened} closed after scrim tap={closed}"
+    pg.mouse.click(360, 400)
+    pg.wait_for_function("() => document.querySelector('.sidebar').getBoundingClientRect().right <= 1", timeout=3000)
+    return True, "opened and closed after scrim tap"
 
 
 @edge("J10-E06", vps=("m",))
