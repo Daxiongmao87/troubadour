@@ -122,6 +122,8 @@
   .toasts { left: var(--s3); right: var(--s3); max-width: none; align-items: center;
     bottom: calc(66px + var(--s3) + env(safe-area-inset-bottom)); }
   body.has-composer .toasts { bottom: calc(66px + 92px + env(safe-area-inset-bottom)); }
+  .toast { padding-top: var(--s1); padding-bottom: var(--s1); }
+  .toast__action { min-width: 44px; min-height: 44px; padding: 0 var(--s2); }
 }
 
 @media (max-height: 520px) {

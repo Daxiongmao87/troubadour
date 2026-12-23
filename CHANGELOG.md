@@ -21,6 +21,10 @@ fix bumps the patch.
   them, most visibly Settings on a narrow phone right after the app loaded.
 - Give short text buttons the 44 px mobile touch floor, so the Ideas
   agent-suggestion Do button is no longer narrower than its neighbours.
+- Give the delete toast's Undo button a full 44px touch target on
+  phones (24px minimum on desktop) so the only recovery control is
+  easy to hit, and use the accessible dark `--toast-action` token so
+  its dark-mode label clears WCAG AA contrast.
 - Pause the chat-delete undo countdown while its toast is hovered or
   focused, so the Undo button does not vanish under the pointer.
 - Keep the mobile bottom-tab "Approvals" label readable at 320 px wide

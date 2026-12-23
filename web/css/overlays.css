@@ -72,9 +72,9 @@ body.has-composer .toasts { bottom: 108px; }
 .toast--error::before { content: "!"; flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%;
   background: var(--danger); color: var(--on-fill); font-weight: 800; font-size: var(--fs-sm); display: inline-flex;
   align-items: center; justify-content: center; }
-.toast__action { border: none; background: transparent; color: var(--toast-action); font-weight: 700; cursor: pointer;
-  padding: 0 0 0 var(--s2); font-size: var(--fs-md); }
-html.dark .toast__action { color: var(--primary); }
+.toast__action { display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; min-height: 24px; border: none; background: transparent; color: var(--toast-action);
+  font-weight: 700; cursor: pointer; padding: 0 var(--s1) 0 var(--s2); font-size: var(--fs-md); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
 
 .conn { align-self: center; max-width: 100%;
