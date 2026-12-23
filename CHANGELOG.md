@@ -19,6 +19,9 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Keep keyboard focus in the Approvals list after Allow, Deny or Allow
+  always decides a request, moving to the next pending action or the
+  decided row instead of dropping to the page body.
 - Show the normal empty-state copy after the last Idea card in a group
   is snoozed or deleted, and drop the empty Snoozed section instead of
   leaving an orphan heading.

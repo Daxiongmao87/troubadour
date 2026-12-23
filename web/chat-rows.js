@@ -946,6 +946,17 @@ function approvalDecision(decision, input) {
   return null;
 }
 
+/* Focus the next pending Approvals row after a decision removes its buttons. */
+function focusAfterApproval(item) {
+  const rows = [...document.querySelectorAll('.list-item')];
+  const pending = rows.filter((li) => li !== item && li.querySelector('.approval__actions'));
+  const next = pending.find((li) => rows.indexOf(li) > rows.indexOf(item)) || pending[pending.length - 1] || item;
+  const btn = next.querySelector('.approval__actions button'), target = btn || next;
+  if (!btn) next.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 function renderApproval(ev, p) {
   const card = el('div', 'approval');
   card.dataset.approvalId = String(p.approval_id);

@@ -820,6 +820,7 @@ async function drawApprovals(root) {
       const decide = async (decision) => {
         const body = approvalDecision(decision, secret);
         if (!body) return;
+        const keep = item.contains(document.activeElement);
         try {
           await api(`/api/approvals/${a.id}`, { body });
           if (secret) secret.value = '';
@@ -827,6 +828,7 @@ async function drawApprovals(root) {
           chip.className = chipCls(false, decision);
           chip.textContent = DECISION_LABEL[decision] || decision;
           refreshApprovalBadge();
+          if (keep) focusAfterApproval(item);
         } catch (e) { toast(String(e.message || e), { error: true }); }
       };
       const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
