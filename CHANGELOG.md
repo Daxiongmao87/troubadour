@@ -19,6 +19,9 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Keep keyboard focus on the adjacent Ideas card's action button after
+  Snooze, Dismiss, Delete, or Unsnooze removes a card, falling back to the
+  Idea title input and returning to the card's button on failure.
 - Keep keyboard focus on the adjacent Feed post's actions button after
   deleting or reporting a post, and inside the restored row after Undo.
 - Give switch rows the 44 px mobile touch floor in Feed and Settings

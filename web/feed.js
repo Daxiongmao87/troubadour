@@ -501,6 +501,42 @@ function graduateModal(i, card) {
   });
 }
 
+/* Snooze/Dismiss/Delete/Unsnooze remove an idea card optimistically. A
+   keyboard user's focus sat on the button in that card, so settle it on
+   the adjacent remaining card's same action (next else previous), or the
+   Ideas title input when that was the last card; on failure return it to
+   the card's own action button after the rollback reinserts the card. */
+function retireIdeaCard(card, btn, action, request, fromCard) {
+  const hadFocus = !!(fromCard || card.contains(document.activeElement));
+  const grid = card.parentElement;
+  const next = card.nextElementSibling;
+  const cards = [...grid.children].filter((n) => n.classList && n.classList.contains('card'));
+  const idx = cards.indexOf(card);
+  const neighbor = cards[idx + 1] || cards[idx - 1] || null;
+  const reveal = (target) => {
+    if (!target) return;
+    const go = () => {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    /* confirmModal keeps the page inert until its close observer runs:
+       wait one microtask so the Delete confirmation's focus can take. */
+    if (target.closest('[inert]')) queueMicrotask(go);
+    else go();
+  };
+  return optimistic(() => {
+    card.remove();
+    if (!hadFocus) return;
+    reveal((neighbor && neighbor.querySelector(`button[data-action="${action}"]`))
+      || document.querySelector('input[aria-label="Idea title"]'));
+  }, request, () => {
+    if (grid && !card.isConnected) {
+      grid.insertBefore(card, next && next.parentElement === grid ? next : null);
+    }
+    if (hadFocus) reveal(btn);
+  });
+}
+
 function ideaCard(i) {
   const card = el('div', 'card' + (i.source === 'agent' ? ' card--agent' : ''));
   if (i.source === 'agent') {
@@ -531,24 +567,18 @@ function ideaCard(i) {
     go.onclick = () => graduateModal(i, card);
     const snooze = el('button', 'btn btn--sm btn--ghost', 'Snooze (Later)');
     snooze.dataset.action = 'snooze';
-    snooze.onclick = () => {
-      const holder = card.parentElement; const next = card.nextElementSibling;
-      optimistic(() => card.remove(),
-        () => api(`/api/ideas/${i.id}`, { method: 'POST',
-                                         body: { state: 'snoozed' } }),
-        () => holder.insertBefore(card, next));
-    };
+    snooze.onclick = () => retireIdeaCard(card, snooze, 'snooze',
+      () => api(`/api/ideas/${i.id}`, { method: 'POST',
+                                      body: { state: 'snoozed' } }));
     const dismiss = el('button', 'btn btn--sm btn--danger-ghost', 'Dismiss (Never)');
     dismiss.dataset.action = 'dismiss';
     dismiss.onclick = () => {
-      const holder = card.parentElement; const next = card.nextElementSibling;
       /* gh #69: "Never" is an intent, not amnesia — it records the
          dismissal (the suppression input for the nightly writers);
          hard delete stays on the user card's 🗑. */
-      optimistic(() => card.remove(),
+      retireIdeaCard(card, dismiss, 'dismiss',
         () => api(`/api/ideas/${i.id}`, { method: 'POST',
-                                         body: { state: 'dismissed' } }),
-        () => holder.insertBefore(card, next));
+                                        body: { state: 'dismissed' } }));
     };
     act.append(go, snooze, dismiss);
   } else {
@@ -578,12 +608,13 @@ function ideaCard(i) {
     del.title = 'Delete idea';
     del.dataset.action = 'delete';
     /* a hard delete: it asks first (goals and chats already do) */
-    del.onclick = () => confirmModal(`Delete "${i.title}"?`, 'Delete', () => {
-      const holder = card.parentElement; const next = card.nextElementSibling;
-      optimistic(() => card.remove(),
-        () => api(`/api/ideas/${i.id}`, { method: 'DELETE' }),
-        () => holder.insertBefore(card, next));
-    }, 'Cancel');
+    del.onclick = () => {
+      const fromCard = card.contains(document.activeElement);
+      confirmModal(`Delete "${i.title}"?`, 'Delete', () => {
+        retireIdeaCard(card, del, 'delete',
+          () => api(`/api/ideas/${i.id}`, { method: 'DELETE' }), fromCard);
+      }, 'Cancel');
+    };
     act.append(go, edit, del);
   }
   card.appendChild(act);
@@ -699,24 +730,14 @@ async function drawIdeas(root) {
       const act = el('div', 'idea-actions');
       const uns = el('button', 'btn btn--sm btn--primary', 'Unsnooze (restore)');
       uns.dataset.action = 'unsnooze';
-      uns.onclick = () => {
-        const holder = card.parentElement;
-        const next = card.nextElementSibling;
-        optimistic(() => card.remove(),
-          () => api(`/api/ideas/${i.id}`, { method: 'POST',
-                                           body: { state: 'open' } }),
-          () => holder.insertBefore(card, next));
-      };
+      uns.onclick = () => retireIdeaCard(card, uns, 'unsnooze',
+        () => api(`/api/ideas/${i.id}`, { method: 'POST',
+                                        body: { state: 'open' } }));
       const dismiss = el('button', 'btn btn--sm btn--danger-ghost', 'Dismiss (Never)');
       dismiss.dataset.action = 'dismiss';
-      dismiss.onclick = () => {
-        const holder = card.parentElement;
-        const next = card.nextElementSibling;
-        optimistic(() => card.remove(),
-          () => api(`/api/ideas/${i.id}`, { method: 'POST',
-                                           body: { state: 'dismissed' } }),
-          () => holder.insertBefore(card, next));
-      };
+      dismiss.onclick = () => retireIdeaCard(card, dismiss, 'dismiss',
+        () => api(`/api/ideas/${i.id}`, { method: 'POST',
+                                        body: { state: 'dismissed' } }));
       act.append(uns, dismiss);
       card.appendChild(act);
       snGrid.appendChild(card);
