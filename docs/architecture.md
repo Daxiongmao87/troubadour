@@ -828,7 +828,10 @@ on failure with redacted state/logs. Unsupported installations receive safe
 manual update instructions instead of attempting an in-place mutation. When a
 newer stable release exists on such an installation, the owner indicator is
 labelled **manual server update required** and opens the Settings → System
-manual guidance instead of presenting an apply action.
+manual guidance instead of presenting an apply action. Staged and unstaged
+changes to tracked files block self-update by default. Untracked files alone do
+not block it. If the verified release would overwrite a local untracked or
+ignored file, Git refuses the checkout and the update reports the collision.
 
 Write fence (#97): before the backup, the updater sets a fence
 (`<update_dir>/write-fence.json`: job id, start, bound, child pid) and drains

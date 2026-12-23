@@ -5,6 +5,10 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Server updates (patch)
+- Allow self-update with noncolliding untracked files while preserving local
+  files and still blocking uncommitted tracked changes by default.
+
 ## [1.1.1] - 2026-12-21
 
 ### Release verification (patch)
