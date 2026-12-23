@@ -21,6 +21,8 @@ fix bumps the patch.
   them, most visibly Settings on a narrow phone right after the app loaded.
 - Keep keyboard focus on the adjacent Feed post's actions button after
   deleting or reporting a post, and inside the restored row after Undo.
+- Give switch rows the 44 px mobile touch floor in Feed and Settings
+  while keeping the 42x24 toggle track unchanged.
 - Give the Sandbox pane's hint Retry button the themed ghost style so its
   dark-mode text meets AA contrast and it separates from the hint text.
 - Use a short composer placeholder on narrow phones so the empty-chat
