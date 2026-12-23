@@ -23,7 +23,7 @@
   .pane__controls { padding: var(--s1h) var(--s2h); gap: var(--s1h); }
 }
 .pane__hint { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; text-align: center;
-  color: var(--muted); font-size: var(--fs-md); padding: var(--s6); }
+  flex-wrap: wrap; gap: var(--s2); color: var(--muted); font-size: var(--fs-md); padding: var(--s6); }
 .pane__status { padding: var(--s2) var(--s4); font-size: var(--fs-sm); color: var(--muted);
   border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: var(--s2); }
 .pane__retry { margin-left: auto; }
