@@ -334,7 +334,7 @@ async function decideProject(p, decision, btn, note) {
     toast(String(e.message || e), { error: true });
     return;
   }
-  if (state.view === 'projects') draw();
+  if (state.view === 'projects') { afterNextFocus(`.list-item[data-id="${p.id}"]`, null, btn); draw(); }
 }
 
 /* The stakeholder's own words for what should change: resolves to the text,
@@ -499,7 +499,7 @@ function projectRow(p, grouped = false) {
         toast('stop failed', { error: true });
         return;
       }
-      if (state.view === 'projects') draw();
+      if (state.view === 'projects') { afterNextFocus(`.list-item[data-id="${p.id}"]`, null, stop); draw(); }
     };
     acts.appendChild(stop);
   }
@@ -528,7 +528,7 @@ function projectRow(p, grouped = false) {
       try { await api(`/api/projects/${p.id}/stop`, { method: 'POST' }); } catch (e) {
         stop.disabled = false; toast(String(e.message || e), { error: true }); return;
       }
-      if (state.view === 'projects') draw();
+      if (state.view === 'projects') { afterNextFocus(`.list-item[data-id="${p.id}"]`, null, stop); draw(); }
     };
     acts.appendChild(stop);
   }
@@ -547,7 +547,7 @@ function projectRow(p, grouped = false) {
         toast(String(e.message || e), { error: true });
         return;
       }
-      if (state.view === 'projects') draw();
+      if (state.view === 'projects') { afterNextFocus(archived || state.showArchivedProjects ? `.list-item[data-id="${p.id}"]` : '.project-archived__toggle', '.project-archived__toggle', btn); draw(); }
     };
     acts.appendChild(btn);
   }
@@ -705,12 +705,12 @@ async function drawProjects(root) {
     const open = !!state.showArchivedProjects;
     const toggle = el('button', 'btn btn--sm btn--ghost',
       `${open ? 'Hide' : 'Show'} archived (${archivedRows.length})`);
-    toggle.onclick = () => { state.showArchivedProjects = !open; draw(); };
+    toggle.classList.add('project-archived__toggle'); toggle.onclick = () => { state.showArchivedProjects = !open; afterNextFocus('.project-archived__toggle', null, toggle); draw(); };
     sec.appendChild(el('div', 'group-title')).appendChild(toggle);
     if (open) archivedRows.forEach((p) => sec.appendChild(projectRow(p)));
   }
   if (accLedger) appendAcceptanceLedger(sec, accLedger);
-  root.appendChild(sec);
+  root.appendChild(sec); applyPendingFocus(sec);
   if (focusId) {
     state.focusProjectId = null;
     const hit = sec.querySelector(`.list-item[data-id="${focusId}"]`);

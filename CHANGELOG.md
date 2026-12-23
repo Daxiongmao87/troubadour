@@ -19,6 +19,10 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Keep keyboard focus on the inline chat approval card after Deny, Allow
+  or Allow always settles it, returning to the clicked button if the
+  decision fails.
+- Keep keyboard focus in Projects after archive, restore, stop, and review actions redraw the list.
 - Keep keyboard focus in the Approvals list after Allow, Deny or Allow
   always decides a request, moving to the next pending action or the
   decided row instead of dropping to the page body.
