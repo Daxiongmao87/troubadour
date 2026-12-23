@@ -237,13 +237,16 @@ async function renderShell(draft = null) {
   paneBtn.title = 'Watch or take over the agent\'s desktop';
   paneBtn.setAttribute('aria-pressed', String(!!state.paneOpen));
   paneBtn.onclick = () => memGuard(() => {
+    const focusInPane = pane.contains(document.activeElement);
     state.paneOpen = !state.paneOpen;
     localStorage.setItem('tb-pane', state.paneOpen ? '1' : '0');
     paneBtn.setAttribute('aria-pressed', String(state.paneOpen));
     pane.classList.toggle('open', state.paneOpen);
+    pane.toggleAttribute('inert', !state.paneOpen);
     shell.classList.toggle('has-pane', state.paneOpen);
     draw();
     if (state.paneOpen) refreshSandbox();
+    else if (focusInPane) paneBtn.focus();
   });
   /* gh #59: taking the desktop has to read from every view. The pane's
      own status line is inside a drawer that is display:none until
@@ -298,6 +301,7 @@ async function renderShell(draft = null) {
   /* pane */
   const pane = el('aside', 'pane');
   if (state.paneOpen) pane.classList.add('open');
+  pane.toggleAttribute('inert', !state.paneOpen);
   const pHead = el('div', 'pane__head');
   pHead.appendChild(el('h2', null, 'Sandbox desktop'));
   const pClose = el('button', 'pane__close');
