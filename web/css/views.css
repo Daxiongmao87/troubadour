@@ -464,14 +464,18 @@ html.dark .card__more { color: var(--accent-ink); }
 .notify-prefs { display: flex; flex-direction: column; gap: var(--s2); margin-top: var(--s2); }
 .notify-os-row,
 .notify-master,
-.notify-category { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s2h) var(--s3);
+.notify-category { display: flex; align-items: flex-start; gap: var(--s3);
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
-.notify-os-row { flex-wrap: wrap; }
+.notify-os-row { flex-wrap: wrap; padding: var(--s2h) var(--s3); }
+.notify-master, .notify-category { gap: 0; padding: 0; }
 .notify-os-row--blocked { border-color: var(--warn); background: var(--surface); }
 .notify-master { background: var(--surface); border-color: var(--border-strong); }
 .notify-categories { display: flex; flex-direction: column; gap: var(--s2); }
+.notify-toggle { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto;
+  min-width: 0; min-height: 44px; padding: var(--s2h) var(--s3); cursor: pointer; }
 .notify-master input[type="checkbox"],
-.notify-category input[type="checkbox"] { flex: 0 0 auto; margin-top: var(--s0); width: 16px; height: 16px; cursor: pointer; }
+.notify-category input[type="checkbox"] { flex: 0 0 auto; margin: calc(var(--s2h) + var(--s0)) 0 0 var(--s3);
+  width: 16px; height: 16px; cursor: pointer; }
 .notify-os-row .g__main,
 .notify-master .g__main,
 .notify-category .g__main { flex: 1 1 auto; min-width: 0; }

@@ -21,6 +21,8 @@ fix bumps the patch.
   them, most visibly Settings on a narrow phone right after the app loaded.
 - Keep the mobile bottom-tab "Approvals" label readable at 320 px wide
   screens instead of truncating it, while keeping every tab at 44 px.
+- Make Settings -> Notifications rows clickable labels with 44px touch
+  targets around the master and category checkboxes.
 - Keep keyboard focus on the restored sidebar chat when Undo in the
   delete toast is activated from the keyboard.
 - Keep keyboard focus on the next sidebar chat after deleting one, and let

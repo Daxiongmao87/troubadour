@@ -103,11 +103,13 @@ function notificationsSettingsGroup() {
     /* Master switch. */
     const masterRow = el('div', 'notify-master');
     const masterCb = el('input');
+    masterCb.id = 'notify-master-cb';
     masterCb.type = 'checkbox';
     masterCb.checked = statePrefs.enabled;
     masterCb.dataset.notifyMaster = '1';
     masterCb.setAttribute('aria-label', 'Enable device notifications');
-    const masterMain = el('div', 'g__main');
+    const masterMain = el('label', 'g__main notify-toggle');
+    masterMain.htmlFor = masterCb.id;
     masterMain.appendChild(el('div', null, 'Enable device notifications'));
     masterMain.appendChild(el('div', 'field__hint',
       'Master switch. Turn off to silence every Android notification while keeping all in-app updates intact.'));
@@ -129,12 +131,14 @@ function notificationsSettingsGroup() {
     channels.forEach((ch) => {
       const row = el('div', 'notify-category');
       const cb = el('input');
+      cb.id = 'notify-cat-' + ch.key;
       cb.type = 'checkbox';
       cb.checked = statePrefs.categories[ch.key] !== false;
       cb.dataset.notifyCategory = ch.key;
       cb.setAttribute('aria-label', ch.label || ch.key);
 
-      const main = el('div', 'g__main');
+      const main = el('label', 'g__main notify-toggle');
+      main.htmlFor = cb.id;
       main.appendChild(el('div', null, ch.label || ch.key));
       if (ch.description) {
         main.appendChild(el('div', 'field__hint', ch.description));
