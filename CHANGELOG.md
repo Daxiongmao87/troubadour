@@ -19,6 +19,9 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Show the normal empty-state copy after the last Idea card in a group
+  is snoozed or deleted, and drop the empty Snoozed section instead of
+  leaving an orphan heading.
 - Keep keyboard focus on the adjacent Ideas card's action button after
   Snooze, Dismiss, Delete, or Unsnooze removes a card, falling back to the
   Idea title input and returning to the card's button on failure.
