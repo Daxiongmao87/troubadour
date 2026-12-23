@@ -16,6 +16,8 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Keep keyboard focus on the next sidebar chat after deleting one, and let
+  Ctrl/Cmd+Z undo the pending delete while its Undo toast is showing.
 - Keep the app background inert while a modal dialog is open so focus and
   assistive-tech navigation cannot leave the dialog for covered content.
 - Keep the closed Sandbox pane out of the mobile tab order and restore
