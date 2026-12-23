@@ -608,14 +608,18 @@ function threadRow(c, anchored) {
         connectWs();
         if (state.view === 'chat') draw();
       }
-      const refresh = async () => {
+      const refresh = async (forceFocusId) => {
         if (!shell.isConnected) return;
         try { await loadChats(); } catch (e) { toast(e.message, { error: true }); return; }
-        if (!restoreFocus) return;
-        restoreFocus = false;
+        let focusId = forceFocusId;
+        if (focusId === undefined) {
+          if (!restoreFocus) return;
+          restoreFocus = false;
+          focusId = neighborId || '';
+        }
         if (document.activeElement !== document.body) return;
-        const target = neighborId && list
-          ? list.querySelector(`.thread[data-chat-id="${neighborId}"] .thread__title`) : null;
+        const target = focusId && list
+          ? list.querySelector(`.thread[data-chat-id="${focusId}"] .thread__title`) : null;
         const next = target || (list && list.querySelector('.sidebar__new')) || $('.hamburger');
         if (next) next.focus({ preventScroll: true });
       };
@@ -634,9 +638,11 @@ function threadRow(c, anchored) {
       toast('Chat deleted', {
         ms: undoMs,
         action: { label: 'Undo', fn: () => {
+          const fromToast = !!(document.activeElement
+            && document.activeElement.closest && document.activeElement.closest('#toasts'));
           clearTimeout(timer);
           pendingChatDeletes.delete(id);
-          refresh();
+          refresh(fromToast ? String(id) : undefined);
         } },
       });
       const undos = document.querySelectorAll('#toasts .toast__action');
