@@ -143,6 +143,16 @@
   .brand__name { font-size: var(--fs-lg); }
 }
 
+/* Below 356px seven equal columns leave under 48px for the Approvals
+   label, so the ellipsis hides it (WCAG 1.4.10 at 320 CSS px). Give that
+   tab its label width and split the rest across the other six, keeping
+   every tab at the 44px touch floor. */
+@media (max-width: 355px) {
+  .header__tabs { display: flex; padding-left: 0; padding-right: 0; }
+  .tab { flex: 1 1 0; min-width: 44px; padding-left: 0; padding-right: 0; }
+  .tab[data-tab="approvals"] { flex: 0 0 52px; min-width: 52px; }
+}
+
 /* Windows High Contrast / forced-colors: author tints are flattened at
    paint time, so switches and current/selected states need system colors. */
 @media (forced-colors: active) {
