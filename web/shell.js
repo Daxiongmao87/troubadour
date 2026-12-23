@@ -625,22 +625,40 @@ function threadRow(c, anchored) {
       };
       refresh();
       const undoMs = 5000;
-      const timer = setTimeout(async () => {
-        try {
-          if (shell.isConnected) await api(`/api/chats/${id}`, { method: 'DELETE' });
-        } catch (e) {
-          if (shell.isConnected) toast(`Could not delete chat. ${e.message}`, { error: true });
-        } finally {
-          pendingChatDeletes.delete(id);
-          refresh();
-        }
-      }, undoMs);
+      let deleteRemaining = undoMs;
+      let deleteStarted = 0;
+      let deleteTimer = null;
+      const stopDeleteTimer = () => {
+        if (deleteTimer === null) return;
+        clearTimeout(deleteTimer);
+        deleteTimer = null;
+        deleteRemaining = Math.max(0, deleteRemaining - (Date.now() - deleteStarted));
+      };
+      const startDeleteTimer = () => {
+        if (!pendingChatDeletes.has(id) || deleteTimer !== null || !shell.isConnected) return;
+        deleteStarted = Date.now();
+        deleteTimer = setTimeout(async () => {
+          deleteTimer = null;
+          try {
+            if (shell.isConnected) await api(`/api/chats/${id}`, { method: 'DELETE' });
+          } catch (e) {
+            if (shell.isConnected) toast(`Could not delete chat. ${e.message}`, { error: true });
+          } finally {
+            pendingChatDeletes.delete(id);
+            refresh();
+          }
+        }, deleteRemaining);
+      };
+      startDeleteTimer();
       toast('Chat deleted', {
         ms: undoMs,
+        pauseOnHover: true,
+        onPause: stopDeleteTimer,
+        onResume: startDeleteTimer,
         action: { label: 'Undo', fn: () => {
           const fromToast = !!(document.activeElement
             && document.activeElement.closest && document.activeElement.closest('#toasts'));
-          clearTimeout(timer);
+          stopDeleteTimer();
           pendingChatDeletes.delete(id);
           refresh(fromToast ? String(id) : undefined);
         } },

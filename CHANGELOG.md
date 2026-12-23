@@ -19,6 +19,8 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Pause the chat-delete undo countdown while its toast is hovered or
+  focused, so the Undo button does not vanish under the pointer.
 - Keep the mobile bottom-tab "Approvals" label readable at 320 px wide
   screens instead of truncating it, while keeping every tab at 44 px.
 - Make Settings -> Notifications rows clickable labels with 44px touch
