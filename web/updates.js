@@ -402,6 +402,7 @@ function _openUpdateModal(titleText, bodyNodes, actions, onClose) {
     closed = true;
     document.removeEventListener('keydown', onKey);
     overlay.remove();
+    syncModalInert();
     if (typeof onClose === 'function') onClose();
     if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
   };
@@ -442,6 +443,7 @@ function _openUpdateModal(titleText, bodyNodes, actions, onClose) {
   card.appendChild(actWrap);
   overlay.appendChild(card);
   document.body.appendChild(overlay);
+  syncModalInert();
   const firstBtn = actWrap.querySelector('button');
   if (firstBtn) firstBtn.focus();
   return close;

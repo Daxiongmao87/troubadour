@@ -177,7 +177,9 @@ async function api(path, opts = {}) {
 
 /* Every modal goes through here (audit U-2): Esc closes it, Tab stays
    inside it, focus starts where the caller says and returns to the
-   control that opened it, and the card announces itself as a dialog. */
+   control that opened it; #app is inert while an overlay is mounted. */
+const syncModalInert = () => { const app = $('#app'); if (app) app.inert = !!document.querySelector('.overlay'); };
+
 function mountModal(ov, card, title, focusEl) {
   const opener = document.activeElement;
   card.setAttribute('role', 'dialog');
@@ -187,16 +189,14 @@ function mountModal(ov, card, title, focusEl) {
   // Restore focus on removal, before the next key can land on the page.
   const closed = new MutationObserver(() => {
     if (ov.isConnected) return;
-    closed.disconnect();
-    document.removeEventListener('keydown', keys, true);
+    closed.disconnect(); document.removeEventListener('keydown', keys, true); syncModalInert();
     if (document.activeElement === document.body && opener?.isConnected) opener.focus();
   });
   const keys = (e) => {
     if (!ov.isConnected || !ov.contains(e.target)) return;
     if (e.key === 'Escape') { e.stopPropagation(); ov.remove(); return; }
     if (e.key !== 'Tab') return;
-    const f = [...card.querySelectorAll(
-      'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')]
+    const f = [...card.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')]
       .filter((n) => !n.disabled && n.offsetParent !== null);
     if (!f.length) return;
     const first = f[0];
@@ -206,7 +206,7 @@ function mountModal(ov, card, title, focusEl) {
   };
   document.addEventListener('keydown', keys, true);
   document.body.appendChild(ov);
-  closed.observe(document.body, { childList: true });
+  syncModalInert(); closed.observe(document.body, { childList: true });
   if (focusEl && focusEl.focus) focusEl.focus();
 }
 

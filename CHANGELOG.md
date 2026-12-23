@@ -16,6 +16,8 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Keep the app background inert while a modal dialog is open so focus and
+  assistive-tech navigation cannot leave the dialog for covered content.
 - Keep the closed Sandbox pane out of the mobile tab order and restore
   focus to its toggle when the pane is closed from inside it.
 - Give every view a single level-one page heading and keep the section
