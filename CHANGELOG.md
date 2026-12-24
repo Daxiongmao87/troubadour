@@ -8,6 +8,7 @@ fix bumps the patch.
 ### Dependency audit (patch)
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
+
 ### Web usability (patch)
 - Give every remaining disclosure summary at least the 24 px AA pointer
   target on desktop and the 44 px touch target on mobile.
