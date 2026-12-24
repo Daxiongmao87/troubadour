@@ -21,6 +21,7 @@ from . import uploads
 from .db import StoreError, WriteFencedError
 from .engine_cron import EngineCronMixin
 from .engine_events import EngineEventsMixin
+from .engine_rewind import EngineRewindMixin
 from .streams import ChatStreams
 from .feed import feed_post
 from .notify_verdict import NOTE as _NOTIFY_NOTE
@@ -35,7 +36,7 @@ log = logging.getLogger("troubadour.engine")
 _GATE_POLL_S = 0.25
 
 
-class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
+class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin, EngineRewindMixin):
     def __init__(self, store, manager, hub, vault=None):
         self.store = store
         self.manager = manager
@@ -79,18 +80,10 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         chat = self.store.chat_get(user_id, chat_id)
         if (not text and not (attachments or [])) or chat is None:
             return
-        atts: list[dict] = []
-        for a in (attachments or []):
-            try:
-                row = self.store.attachment_get(int(a))
-            except (TypeError, ValueError):
-                row = None
-            if row is None or row["user_id"] != user_id:
-                self.emit(chat_id, "error",
-                          {"text": "attachment not found"})
-                return
-            atts.append({"id": row["id"], "name": row["name"],
-                         "mime": row["mime"], "size": row["size"]})
+        atts = self.own_attachments(user_id, attachments)
+        if atts is None:
+            self.emit(chat_id, "error", {"text": "attachment not found"})
+            return
         if self.store.paused(user_id):
             # gh #39: a paused agent refuses outright - stored error,
             # not queued, no sandbox ensure, no LLM call.

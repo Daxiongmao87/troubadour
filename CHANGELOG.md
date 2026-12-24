@@ -5,6 +5,15 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Chat (minor)
+- Add `POST /api/chats/{id}/rewind`: withdraw a chat from one of your own
+  messages and either send an edited version (`edit`) or get a fresh answer
+  (`regen`). The log stays append-only; a `rewind` event hides the withdrawn
+  turns from the model's history, compaction, the agent's `chat.read`,
+  `chat.recall` and `chat.read_at`, and card answers, and the model is told
+  that the withdrawn turns' actions were not undone. See
+  [docs/chat-rewind.md](docs/chat-rewind.md).
+
 ### Chat (patch)
 - Answer an attachment id too large for the database with "not found" instead
   of an internal error: `GET /api/attachments/{id}/raw` now answers 404, and

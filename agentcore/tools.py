@@ -12,7 +12,7 @@ import re
 import shlex
 import time
 
-from . import account_settings, builtin_docs, cards, chat_images, desktop, exec_env, project_tools, tool_args, web_tools
+from . import account_settings, builtin_docs, cards, chat_images, desktop, exec_env, project_tools, rewind, tool_args, web_tools
 from .web_tools import SCHEMAS as _WEB_SCHEMAS
 from . import skills as skills_mod
 from . import extension_management
@@ -318,7 +318,8 @@ def _chat_read(store, user_id, a):
     lines: list = []
     total = 0
     capped = False
-    for r in rows:
+    gone = rewind.hidden_ids(store, rows)  # #258: withdrawn rows are not history
+    for r in (x for x in rows if x["id"] not in gone):
         t, p = r["type"], r.get("payload") or {}
         if t == "user_message":
             line = f"user: {(p.get('text') or '')[:280]}"
@@ -409,7 +410,8 @@ def _chat_recall(store, user_id, a):
     kept: list = []
     consumed = after
     stopped = False
-    for r in rows:
+    gone = rewind.hidden_ids(store, rows)  # #258: withdrawn rows are not history
+    for r in (x for x in rows if x["id"] not in gone):
         row = _recall_row(r, names)
         body = "\n".join(kept + [row]) + "\n"
         if len(body.encode()) + _FOOTER_MAX > budget:
@@ -468,7 +470,7 @@ def _chat_read_at(store, user_id, a):
         if store.chat_get(user_id, chat_id) is None:
             continue
         row = store.event_at(chat_id, seq)
-        if row is None:
+        if row is None or rewind.hidden_ids(store, [row]):  # #258
             continue
         t = row["type"]
         text = _recall_text(t, row.get("payload") or {})

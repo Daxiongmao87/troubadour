@@ -114,6 +114,10 @@ async def completions(request: Request):
     global _step
     body = await request.json()
     steps = _steps()
+    log_path = os.environ.get("FAKE_LOG")
+    if log_path:  # tests: one JSON line per request, the messages it carried
+        with _lock, open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"n": _step, "messages": body.get("messages")}) + "\n")
     with _lock:
         idx = _step
         _step += 1

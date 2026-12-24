@@ -21,7 +21,7 @@ import secrets
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from agentcore import cards
+from agentcore import cards, rewind
 
 from .auth import user_from_request
 from .db import WriteFencedError
@@ -54,6 +54,10 @@ def card_action(chat_id: int, body: dict, request: Request):
     card_ev = next((e for e in events if e["seq"] == raw_seq and e["type"] == "card"), None)
     if card_ev is None:
         return JSONResponse({"detail": "card not found"}, status_code=404)
+    if rewind.withdrawn(raw_seq, rewind.spans(events)):
+        # #258: the model no longer sees this card; an answer to it
+        # would arrive with no question
+        return JSONResponse({"detail": "that card was withdrawn by a rewind"}, status_code=409)
 
     # Single-submit settlement: prevent duplicate submission on the same card.
     already = next(

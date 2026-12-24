@@ -8,6 +8,7 @@ agentcore.summary and agentcore.client.
 import json
 import logging
 
+from .rewind import REWIND_NOTE, drop_rewound
 from . import builtin_audio, cards, client
 from .context import (_budget, _cap_chars, _context_chars, _DEFAULT_WINDOW,
                       _estimate, _window)
@@ -137,6 +138,11 @@ def _project(events, store=None, chat_id=None):
                              + builtin_audio.attachment_note(atts, store, chat_id)})
             pending_calls = None
             pending_cards.clear()
+        elif t == "rewind":
+            # #258: where history changed, and that its effects stayed
+            messages.append({"role": "system", "content": REWIND_NOTE})
+            pending_calls = None
+            pending_cards.clear()
         elif t == "assistant_progress":
             round_id = p.get("block_id")
             round_row = {"role": "assistant", "content": p["text"]}
@@ -209,7 +215,9 @@ def _replay(store, chat_id):
     controls head placement and the image-attach index; see
     _summary_head. While no summary exists the view is byte-identical
     to the pre-#49 replay."""
-    events = store.events_after(chat_id, 0)
+    # #258: rows a rewind withdrew leave the view first, so a summary
+    # written inside a withdrawn range is not the one that windows it
+    events = drop_rewound(store.events_after(chat_id, 0))
     summary, covers = None, 0
     for ev in reversed(events):
         if ev["type"] == "summary":
@@ -317,7 +325,7 @@ def _maybe_compact(store, chat_id, cfg, emit, system, messages,
         _replayed, _ride, summary = _replay(store, chat_id)
         head = _summary_head(summary)
         covers = int(summary.get("covers_to") or 0) if summary else 0
-        events = store.events_after(chat_id, covers)
+        events = drop_rewound(store.events_after(chat_id, covers))
         user_seqs = [ev["seq"] for ev in events
                      if ev["type"] == "user_message"
                      and (ev["payload"].get("source") != "engine"
