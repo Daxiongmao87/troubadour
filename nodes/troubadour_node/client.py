@@ -22,9 +22,22 @@ from .ws_proto import SimpleWSClient, WebSocketClosed
 #: about once per second for hours (10,046 audit connects in 4h measured on
 #: a self-hosted instance). Only a sustained session counts as healthy
 #: again, and the delay carries equal jitter so a fleet does not reconnect
-#: in lockstep.
+#: in lockstep. Two failure modes get two caps (review 4115/4120): a link
+#: that keeps dropping right after the session was established grows to the
+#: flap cap, while an unreachable server keeps the pre-#260 outage cap so
+#: recovery after a server update does not regress. Evidence per cap: the
+#: limit-ledger row in docs/generation-caps.md and tests/test_node_reconnect_backoff.py.
 RECONNECT_BACKOFF_MIN_S = 2.0
+#: Flap cap: a 300 s immediate-drop simulation gives mean 8.8 / max 10
+#: connects over 2000-5000 jitter seeds (criterion 3: bounded, against the
+#: ~300 observed on the flapping link); a 30 s cap would still give 17-19
+#: mean/max and miss the bound.
 RECONNECT_BACKOFF_MAX_S = 120.0
+#: Outage cap (run_once raises): the pre-#260 value, kept so a node comes
+#: back within the old bound once the server answers again (measured old
+#: mean 15 s / max 30 s; one shared 120 s cap made that mean 45 s / max
+#: 119 s - gh #260 criterion 4).
+RECONNECT_OUTAGE_MAX_S = 30.0
 RECONNECT_RESET_S = 60.0
 
 
@@ -423,6 +436,7 @@ class NodeDaemon:
     def run_forever(self) -> None:
         """Run outbound connection with exponential backoff; halt on revocation/expiry."""
         backoff = RECONNECT_BACKOFF_MIN_S
+        established = False
         while not self.stop_event.is_set():
             started = time.monotonic()
             try:
@@ -434,6 +448,7 @@ class NodeDaemon:
                     # Credential revoked or expired -> clear & stop (explicit re-enrollment required)
                     self.keystore.clear_token(self.server_url)
                     return
+                established = True
                 # Only a sustained session proves the link is healthy again;
                 # a connection that drops at once must keep the backoff
                 # growing (gh #260: the unconditional reset used to produce
@@ -441,10 +456,16 @@ class NodeDaemon:
                 if time.monotonic() - started >= RECONNECT_RESET_S:
                     backoff = RECONNECT_BACKOFF_MIN_S
             except Exception:
-                pass
-            if self.stop_event.wait(self._reconnect_delay(backoff)):
+                established = False  # the server did not answer: outage cap
+            # Two failure modes, two caps: a session that was established and
+            # then dropped short (the #260 flap) grows to the flap cap; while
+            # the server is unreachable the delay keeps the old, proven outage
+            # cap, so recovery after a server update or reboot is not slowed
+            # down (gh #260 criterion 4).
+            cap = RECONNECT_BACKOFF_MAX_S if established else RECONNECT_OUTAGE_MAX_S
+            if self.stop_event.wait(self._reconnect_delay(min(backoff, cap))):
                 break
-            backoff = min(RECONNECT_BACKOFF_MAX_S, backoff * 2.0)
+            backoff = min(cap, backoff * 2.0)
 
     def _reconnect_delay(self, backoff: float) -> float:
         """Equal jitter on the backoff: half fixed, half random, so flapping
