@@ -14,8 +14,13 @@ commit for exactly that mechanism and pins what replaces it:
    "Uploads can still be drafts");
 3. a store opened over a database with pre-existing dangling rows
    migrates them away (rows plus best-effort files), leaving unbound rows
-   alone;
-4. the anchored-assistant-chat guard and the not-found error are unchanged.
+   and still-referenced rows alone;
+4. the anchored-assistant-chat guard and the not-found error are unchanged;
+5. gh #261 review (claude-fable 4124): a row still referenced elsewhere
+   survives - the agent avatar's row and file when its upload chat is
+   deleted, a file posted in another chat when its upload chat is deleted
+   (the chat_attachments listing keeps working), and a dangling row that
+   is still the avatar when the startup migration runs.
 
 Run alone: `python3 tests/test_chat_delete_attachments.py` (no browser, no
 server needed).
@@ -107,6 +112,49 @@ def main() -> int:
           not f3.exists())
     check("migration leaves unbound rows alone",
           reopened.attachment_get(row2["id"]) is not None)
+
+    # 5. gh #261 review 4124: a row still referenced elsewhere survives.
+    # 5a. the avatar's row and file when its upload chat is deleted
+    chat5 = reopened.chat_create(uid, "avatar chat")
+    f5, rel5 = add_file(uid, "avatar.bin", b"\x89PNG fake")
+    row5 = reopened.attachment_add(uid, chat5["id"], "avatar.bin", "image/png",
+                                   len(b"\x89PNG fake"), rel5)
+    reopened.settings_put(uid, {"agent_avatar": row5["id"]})
+    reopened.chat_delete(uid, chat5["id"])
+    check("avatar row and file survive deletion of the chat it was uploaded in",
+          reopened.attachment_get(row5["id"]) is not None and f5.exists())
+    check("agent_avatar setting still resolves after the chat is gone",
+          (reopened.settings_get(uid) or {}).get("agent_avatar") == row5["id"])
+
+    # 5b. a file posted in another chat survives its upload chat's deletion
+    chatB = reopened.chat_create(uid, "upload chat")
+    f6, rel6 = add_file(uid, "posted.bin")
+    row6 = reopened.attachment_add(uid, chatB["id"], "posted.bin",
+                                   "application/octet-stream",
+                                   len(b"payload"), rel6)
+    chatC = reopened.chat_create(uid, "posting chat")
+    reopened.events_append(chatC["id"], "user_message",
+                           {"text": "hi", "attachments": [{"id": row6["id"]}]})
+    reopened.chat_delete(uid, chatB["id"])
+    check("a file posted in another chat survives its upload chat's deletion",
+          reopened.attachment_get(row6["id"]) is not None and f6.exists())
+    check("the posting chat's chat_attachments still lists the file",
+          any(a["id"] == row6["id"]
+              for a in reopened.chat_attachments(uid, chatC["id"])))
+
+    # 5c. the migration keeps a dangling row that is still the avatar
+    f7, rel7 = add_file(uid, "avatar2.bin", b"\x89PNG fake")
+    reopened._conn.execute(
+        "INSERT INTO attachments (user_id, chat_id, direction, name, mime,"
+        " size, path, created_at) VALUES (?, 987655, 'user', 'avatar2.bin',"
+        " 'image/png', ?, ?, ?)",
+        (uid, len(b"\x89PNG fake"), rel7, time.time()))
+    reopened._conn.commit()
+    avatar2 = reopened._conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    reopened.settings_put(uid, {"agent_avatar": avatar2})
+    reopened2 = Store(db_path)  # _create_schema runs the heal on open
+    check("migration keeps a dangling row that is still the agent avatar",
+          reopened2.attachment_get(avatar2) is not None and f7.exists())
 
     # 4. existing guards and errors are unchanged
     ac = reopened.assistant_chat(uid)

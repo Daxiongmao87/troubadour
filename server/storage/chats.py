@@ -214,12 +214,13 @@ class ChatsMixin:
             # gh #261: attachments.chat_id carries no foreign key (only
             # user_id does), so the chats DELETE does not cascade here the
             # way it does for events - remove the rows explicitly or every
-            # chat deletion leaks attachment metadata.
-            paths = [row["path"] for row in self._conn.execute(
-                "SELECT path FROM attachments WHERE chat_id = ?",
-                (chat_id,)).fetchall()]
-            self._conn.execute(
-                "DELETE FROM attachments WHERE chat_id = ?", (chat_id,))
+            # chat deletion leaks attachment metadata. A row still
+            # referenced elsewhere - the agent avatar, or an event of a
+            # chat that still exists (4124) - is kept, row and file.
+            rows = self._conn.execute(
+                "SELECT id, path FROM attachments WHERE chat_id = ?",
+                (chat_id,)).fetchall()
+            paths = self._drop_unreferenced_attachments(rows)
             self._conn.commit()
         # Files are unlinked only after the commit: a rolled-back delete
         # must leave the chat's bytes intact for a retry.

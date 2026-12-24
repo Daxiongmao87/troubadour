@@ -128,6 +128,49 @@ class FilesMixin(ExtensionsMixin):
              LIMIT 1
         """, (user_id, chat_id, attachment_id)).fetchone() is not None
 
+    def _attachment_still_referenced(self, attachment_id):
+        """gh #261 review (claude-fable 4124): a cascade must not take a row
+        that is still in use. Which files belong to a conversation is defined
+        by the events that reference them (chat_attachments), not by
+        attachments.chat_id, and the send path checks only ownership, not the
+        chat an attachment was uploaded in (engine.py) - so a row bound to a
+        chat that is being deleted (or was deleted before the cascade fix)
+        may still back the agent avatar (settings.agent_avatar) or a message
+        of a chat that still exists. The events test is chat_attachments'
+        json_each over existing chats, without its user/type filters, so any
+        event carrying the id in $.attachments protects the row. Known gap,
+        disclosed: card nodes reference attachments by node id with
+        source="attachment" (cards.py _normalize), a namespace chat_attachments
+        itself does not count; expanding protection to card events is a
+        reviewer call, not assumed here."""
+        if self._conn.execute(
+                "SELECT 1 FROM settings WHERE agent_avatar = ? LIMIT 1",
+                (attachment_id,)).fetchone():
+            return True
+        return self._conn.execute("""
+            SELECT 1 FROM events e JOIN chats c ON c.id = e.chat_id,
+                   json_each(e.payload, '$.attachments') item
+             WHERE json_extract(item.value, '$.id') = ?
+             LIMIT 1
+        """, (attachment_id,)).fetchone() is not None
+
+    def _drop_unreferenced_attachments(self, rows):
+        """gh #261: delete the given (id, path) attachment rows that are not
+        still referenced (4124) and return the paths whose stored bytes the
+        caller unlinks after committing. Both cascade sites - chat_delete and
+        the startup orphan heal - go through here so the protection lives in
+        one place. The caller commits."""
+        paths = []
+        drop = []
+        for row in rows:
+            if not self._attachment_still_referenced(row["id"]):
+                paths.append(row["path"])
+                drop.append(row["id"])
+        if drop:
+            self._conn.execute("DELETE FROM attachments WHERE id IN ("
+                               + ",".join("?" * len(drop)) + ")", drop)
+        return paths
+
     # -- skills ---------------------------------------------------------------------------
 
     def skills_list(self, user_id):

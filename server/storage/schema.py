@@ -835,21 +835,18 @@ class SchemaMixin:
         events table cascades and the database runs with foreign_keys=ON.
         The delete path now cascades explicitly; this removes the rows that
         predate it and, best-effort, their stored bytes. Rows with no chat
-        binding are Feed images and drafts and stay."""
+        binding are Feed images and drafts and stay. A dangling row still
+        referenced elsewhere (avatar or an event of an existing chat - 4124)
+        is kept; the heal is irreversible, the protection bounds it."""
         rows = self._conn.execute(
-            "SELECT path FROM attachments WHERE chat_id IS NOT NULL "
+            "SELECT id, path FROM attachments WHERE chat_id IS NOT NULL "
             "AND NOT EXISTS (SELECT 1 FROM chats c "
             "WHERE c.id = attachments.chat_id)").fetchall()
-        if not rows:
-            return
-        self._conn.execute(
-            "DELETE FROM attachments WHERE chat_id IS NOT NULL "
-            "AND NOT EXISTS (SELECT 1 FROM chats c "
-            "WHERE c.id = attachments.chat_id)")
+        paths = self._drop_unreferenced_attachments(rows)
         self._conn.commit()
-        for row in rows:
+        for path in paths:
             try:
-                self.attachment_remove_file(row["path"])
+                self.attachment_remove_file(path)
             except OSError:
                 pass
 
