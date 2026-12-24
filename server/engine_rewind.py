@@ -63,6 +63,10 @@ class EngineRewindMixin:
         """Store the rewind and start the turn; returns the rewind payload."""
         if mode not in ("edit", "regen"):
             raise RewindRefused(400, "mode must be edit or regen")
+        if text is not None and not isinstance(text, str):
+            raise RewindRefused(400, "text must be a string")
+        if attachments is not None and not isinstance(attachments, list):
+            raise RewindRefused(400, "attachments must be a list of upload ids")
         chat = self.store.chat_get(user_id, chat_id)
         if chat is None:
             raise LookupError("chat not found")

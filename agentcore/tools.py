@@ -411,7 +411,10 @@ def _chat_recall(store, user_id, a):
     consumed = after
     stopped = False
     gone = rewind.hidden_ids(store, rows)  # #258: withdrawn rows are not history
-    for r in (x for x in rows if x["id"] not in gone):
+    for r in rows:
+        if r["id"] in gone:  # passed over like a read row, so paging moves on
+            consumed = r["id"]
+            continue
         row = _recall_row(r, names)
         body = "\n".join(kept + [row]) + "\n"
         if len(body.encode()) + _FOOTER_MAX > budget:
@@ -419,9 +422,8 @@ def _chat_recall(store, user_id, a):
             break
         kept.append(row)
         consumed = r["id"]
-    if not kept and rows:
-        # A budget too small for even one row still advances the
-        # cursor: paging never stalls on an unfittable row.
+    if not kept and rows and consumed == after:
+        # an unfittable first row still advances: paging never stalls
         consumed = rows[0]["id"]
     more = stopped or len(rows) >= _RECALL_ROWS
     body = ("\n".join(kept) + "\n") if kept else ""

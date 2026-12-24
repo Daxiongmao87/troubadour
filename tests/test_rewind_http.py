@@ -90,6 +90,8 @@ def main() -> int:
         check("1c an assistant row: 400", r.status_code == 400, r.text)
         r = s.post(url, json={"to_seq": seq[("user_message", "question 2")], "mode": "edit", "text": " "})
         check("1d an empty edit: 400", r.status_code == 400, r.text)
+        r = s.post(url, json={"to_seq": seq[("user_message", "question 2")], "mode": "edit", "text": 5})
+        check("1g a non-string edit text: 400, not 500", r.status_code == 400, f"{r.status_code} {r.text}")
         check("1e refusals wrote nothing", len(env.store.events_after(env.chat, 0)) == len(evs))
 
         LOG.write_text("")

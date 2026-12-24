@@ -23,7 +23,8 @@ Answers:
 - `200 {from_seq, to_seq, mode}`: the rewind is stored and the turn has started.
 - `404`: the chat is not the caller's.
 - `400`: `to_seq` is not a visible user message of this chat, the mode is
-  unknown, the edit is empty, or an attachment is not the caller's.
+  unknown, `text` is not a string or `attachments` not a list, the edit is
+  empty, or an attachment is not the caller's.
 - `409`: a turn is running or messages are queued (stop it first), the agent
   is paused, or the message is already summarised by compaction and cannot
   be un-folded.
@@ -61,9 +62,10 @@ Every place that reads a chat's events, and whether it skips withdrawn rows.
 | `agentcore/fold.py` `_replay` (the model's history) | yes | The point of the feature. |
 | `agentcore/fold.py` compaction read | yes | A summary must not fold withdrawn rows back in. |
 | `agentcore/tools.py` `chat.read`, `chat.recall`, `chat.read_at` | yes | The agent reading its own chats should see the conversation the model sees. A withdrawn `chat.read_at` handle answers like a missing one. |
+| `server/acceptance.py` `turn_events` (used by `server/supervisor.py` and `server/work_cycle_engine.py` to find the checks a turn ran) | yes | It takes the rows after the newest `user_message`. After a regen that message is the kept one, before the withdrawn turn, so withdrawn rows are dropped first; otherwise the withdrawn turn's checks would count as this turn's. |
 | `server/card_routes.py` card actions | yes | A card in a withdrawn range answers `409`; an answer would reach the model without its question. |
 | `server/ws.py` and `GET /api/chats/{id}/events` | no | The browser gets the full log and renders the rewind marker itself, so the user can still see what was withdrawn. |
-| `server/engine.py` turn-end readers, `server/supervisor.py`, `server/engine_cron.py`, `server/nightly.py`, `server/trigger_runtime.py`, `server/acceptance.py` | no | They read from the current turn's start seq, which is after the rewind row. |
+| `server/engine.py` turn-end readers, `server/supervisor.py` `_finish_project`, `server/engine_cron.py`, `server/nightly.py`, `server/trigger_runtime.py` | no | They read from the seq taken when their turn started. A rewind is refused while a turn runs, so that seq is after any rewind row. |
 | `server/reply_surface.py` | no | It surfaces the newest completed reply, which follows the rewind. |
 | `server/chat_titles.py` | no | Titles are a label for the chat; withdrawn text may still shape one. |
 | `agentcore/project_tools.py` evidence, `server/project_routes.py` | no | Project evidence is a record of what ran, and withdrawn turns did run. |
@@ -71,8 +73,8 @@ Every place that reads a chat's events, and whether it skips withdrawn rows.
 ## Limits
 
 - Messages already folded into a summary cannot be rewound (`409`).
-- `chat.recall` advances one row per call through a page made up entirely of
-  withdrawn rows. It never stalls, but a long withdrawn stretch costs extra
-  calls.
+- `edit` stores the rewind row before the new message. If writing that message
+  then fails, the old turn stays withdrawn with no new message in its place.
+  The chat is released, so the user can send again.
 - Until the chat UI (#259) lands, the browser shows a `rewind` event as a
   plain system row.

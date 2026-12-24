@@ -30,7 +30,11 @@ C. Engine.rewind (real Engine, real Store, run_turn replaced by a probe
      (400), bad mode (400).
 D. agentcore/tools.py chat.read / chat.recall / chat.read_at
   10. withdrawn rows are not returned; kept rows and the cursor still are;
-      a withdrawn chat.read_at handle reads like a missing one.
+      a withdrawn chat.read_at handle reads like a missing one; chat.recall
+      passes a page made only of withdrawn rows in one call.
+E. server/acceptance.py turn_events
+  11. after a regen it holds the new turn's rows, not the withdrawn turn's.
+  (9j/9k: a non-string text or non-list attachments answers 400.)
 Script-style PASS/FAIL, exit non-zero on any FAIL.
 """
 from __future__ import annotations
@@ -243,6 +247,12 @@ store.settings_put(uid, {"paused": True})
 ok, d = refused(lambda c=cid: eng.rewind(uid, c, s1, "regen"), 409)
 check("9i a paused agent is refused", ok and store.paused(uid), d)
 store.settings_put(uid, {"paused": False})
+cid = chat_with(1)
+s1 = seq_of(cid, "user_message", "question 1")
+ok, d = refused(lambda c=cid: eng.rewind(uid, c, s1, "edit", text=5), 400)
+check("9j a non-string edit text is refused with 400, nothing written", ok and cid not in eng._busy, d)
+ok, d = refused(lambda c=cid: eng.rewind(uid, c, s1, "edit", text="x", attachments=7), 400)
+check("9k a non-list attachments value is refused with 400", ok and cid not in eng._busy, d)
 
 # --- D --------------------------------------------------------------------------
 cid = chat_with(3)
@@ -260,6 +270,36 @@ ok, txt = tools._chat_read_at(store, uid, {"refs": [f"{cid}:{r2}"]})
 ok1, txt1 = tools._chat_read_at(store, uid, {"refs": [f"{cid}:{s2 - 1}"]})
 check("10c chat.read_at answers a withdrawn handle like a missing one; a kept one reads",
       "reply 2" not in str(txt) and "reply 1" in str(txt1), f"{txt!r} | {txt1!r}")
+
+# 10d: a page made only of withdrawn rows is passed over in one call
+import re  # noqa: E402
+cid = store.chat_create(uid, "long regen")["id"]
+q = store.events_append(cid, "user_message", {"text": "item question"})["seq"]
+for i in range(tools._RECALL_ROWS + 50):
+    store.events_append(cid, "assistant_message", {"text": f"item old {i}"})
+store.events_append(cid, "rewind", {"from_seq": q, "to_seq": q, "mode": "regen"})
+store.events_append(cid, "assistant_message", {"text": "item fresh"})
+after, calls, found, pages = 0, 0, False, []
+while calls < 5 and not found:
+    ok, txt = tools._chat_recall(store, uid, {"chat_id": cid, "query": "item", "after": after})
+    calls += 1
+    pages.append(txt)
+    found = "item fresh" in txt
+    after = int(re.search(r"next_after=(\d+)", txt).group(1))
+check("10d chat.recall reaches the answer after a 250-row withdrawn stretch in a few calls",
+      found and calls <= 3, f"calls={calls} found={found}")
+check("10e no withdrawn row was returned on any page", not any("item old" in t for t in pages), pages[-1][-200:])
+
+# 11: acceptance.turn_events after a regen holds the new turn only
+from server import acceptance  # noqa: E402
+cid = store.chat_create(uid, "acceptance regen")["id"]
+q = store.events_append(cid, "user_message", {"text": "do it"})["seq"]
+store.events_append(cid, "tool_call", {"call_id": "old", "name": "shell", "arguments": "{}"})
+store.events_append(cid, "rewind", {"from_seq": q, "to_seq": q, "mode": "regen"})
+store.events_append(cid, "tool_call", {"call_id": "new", "name": "shell", "arguments": "{}"})
+ids = [e["payload"].get("call_id") for e in acceptance.turn_events(store, cid) if e["type"] == "tool_call"]
+check("11 acceptance.turn_events after a regen counts the new turn's calls, not the withdrawn one's",
+      ids == ["new"], ids)
 
 fails = [n for n, ok in RESULTS if not ok]
 print(f"TOTAL {len(RESULTS)} FAIL {len(fails)}")
