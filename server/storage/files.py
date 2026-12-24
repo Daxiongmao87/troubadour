@@ -101,6 +101,23 @@ class FilesMixin(ExtensionsMixin):
         """Absolute path of an attachment's stored bytes: UPLOAD_ROOT / path."""
         return Path(config.UPLOAD_ROOT) / row["path"]
 
+    def attachment_remove_file(self, path):
+        """Unlink one attachment's stored bytes, best-effort (gh #261).
+
+        The unlink is confined to UPLOAD_ROOT: a row whose stored path
+        escapes the uploads tree (corruption, hand-editing) is skipped
+        rather than trusted.
+        """
+        if not path:
+            return
+        root = Path(config.UPLOAD_ROOT).resolve()
+        target = (root / str(path)).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            return
+        target.unlink(missing_ok=True)
+
     def posted_audio_source(self, user_id, chat_id, attachment_id):
         """A draft or a file posted only to another chat is out of scope."""
         return self._conn.execute("""
