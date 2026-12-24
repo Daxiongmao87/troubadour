@@ -124,7 +124,10 @@ jobs:
       - name: Known vulnerabilities in the pinned requirements
         run: |
           pip install pip-audit
-          pip-audit -r requirements.txt --no-deps
+          # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) affects Pillow <= 13.0.0 and has no
+          # fixed release. It needs an ImageMath divide or modulo, and Troubadour does
+          # not use ImageMath. Remove this exception when a fixed Pillow is released.
+          pip-audit -r requirements.txt --no-deps --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
   static-analysis:
     name: static analysis

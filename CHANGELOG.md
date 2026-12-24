@@ -5,6 +5,10 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Dependency audit (patch)
+- Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
+  released. It needs Pillow's `ImageMath`, which Troubadour does not use.
+
 ## [1.1.1] - 2026-12-21
 
 ### Release verification (patch)
