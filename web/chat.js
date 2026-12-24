@@ -56,9 +56,11 @@ function drawChat(root) {
      the general jump-to-latest control - position-driven, not event-
      only (see pillSync); clicking pins and hides. */
   const pill = el('button', 'newmsg');
+  pill.type = 'button';
   pill.append(icon('arrowDown', { size: 15 }), el('span', null, 'Jump to latest'));
   pill.hidden = true;
   pill.onclick = () => {
+    const hadFocus = document.activeElement === pill || pill.contains(document.activeElement);
     const sc = $('.content');
     sc.scrollTop = sc.scrollHeight;
     /* gh #54: a stray wide element pans .chat__scroll sideways and
@@ -68,6 +70,7 @@ function drawChat(root) {
     scroll.scrollLeft = 0;
     pillNew = false;
     pill.hidden = true;
+    if (hadFocus && ta.isConnected) ta.focus({ preventScroll: true });
   };
   const comp = el('div', 'composer');
   const cInner = el('div', 'composer__inner');
@@ -121,8 +124,21 @@ function drawChat(root) {
       const chip = el('span', 'attach-chip');
       chip.appendChild(el('span', 'attach-chip__name', a.name + (a.local ? ' · on device' : '')));
       const x = el('button', 'attach-chip__x', '✕');
-      x.title = `Remove ${a.name}`;
-      x.onclick = () => { pending.splice(i, 1); renderTray(); };
+      x.type = 'button';
+      const label = `Remove ${a.name}`;
+      x.title = label;
+      x.setAttribute('aria-label', label);
+      x.onclick = () => {
+        const hadFocus = document.activeElement === x || x.contains(document.activeElement);
+        pending.splice(i, 1);
+        renderTray();
+        if (!hadFocus) return;
+        const buttons = tray.querySelectorAll('.attach-chip__x');
+        const next = buttons.length
+          ? buttons[Math.min(i, buttons.length - 1)]
+          : (!clip.disabled && clip.offsetParent !== null ? clip : ta);
+        if (next && next.isConnected) next.focus({ preventScroll: true });
+      };
       chip.appendChild(x);
       tray.appendChild(chip);
     });
@@ -376,7 +392,13 @@ function pillSync() {
   if (!pill || !sc) return;
   const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
   if (dist < 60) pillNew = false;
-  pill.hidden = !(dist > sc.clientHeight || pillNew);
+  const hide = !(dist > sc.clientHeight || pillNew);
+  const hadFocus = hide && (document.activeElement === pill || pill.contains(document.activeElement));
+  pill.hidden = hide;
+  if (hadFocus) {
+    const ta = $('.composer__ta');
+    if (ta) ta.focus({ preventScroll: true });
+  }
 }
 
 function pinOrPill(sc, wasBottom) {

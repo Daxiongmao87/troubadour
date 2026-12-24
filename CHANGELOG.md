@@ -19,6 +19,9 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Raise chat attachment-remove targets to 24x24 px on desktop and 44x44 px on
+  mobile, label them `Remove <filename>`, and retain keyboard focus across
+  attachment removal and Jump-to-latest activation.
 - Keep keyboard focus on the inline chat approval card after Deny, Allow
   or Allow always settles it, returning to the clicked button if the
   decision fails.

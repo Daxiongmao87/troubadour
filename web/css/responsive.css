@@ -113,6 +113,8 @@
   .card__choice-opt, .card__checkbox { min-height: 44px; }
   .switch, .settings-body .switch { min-height: 44px; }
   .file-card__dl, a.b__attach__dlbtn, .lightbox a.b__attach__dlbtn { width: 44px; height: 44px; }
+  .attach-chip { padding: 0 0 0 var(--s3); }
+  .attach-chip__x { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
   .fprev__close, .copybtn { min-width: 44px; }
   summary { min-height: calc(var(--s10) + var(--s1)); }
   .actgroup > summary { position: relative; }
