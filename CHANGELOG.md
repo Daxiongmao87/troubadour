@@ -4,6 +4,9 @@ All notable changes to Troubadour. The project follows [Semantic Versioning](htt
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
+### Accessibility
+- **Mobile navigation (#319).** Bottom tabs keep a 44 px touch-target
+  height instead of inheriting the smaller mobile button minimum. Patch.
 
 ### Dependency audit (patch)
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
