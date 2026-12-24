@@ -262,6 +262,14 @@ function drawChat(root) {
   footer.append(cInner.querySelector('.composer__hint'), extensionControl(false));
   cInner.appendChild(footer);
   chat.append(scroll, pill, comp);
+  /* Keep the pill clear of the composer however tall it is (footer button,
+     staged attachments, a multiline draft): the CSS bottom is only the
+     fallback until the composer has been measured. */
+  if (typeof ResizeObserver === 'function') {
+    pillClearanceObserver.disconnect();
+    pillClearanceObserver = new ResizeObserver(() => syncPillClearance());
+    pillClearanceObserver.observe(comp);
+  }
   root.textContent = '';
   root.append(el('h1', 'sr-only', 'Chat'), chat);
   /* gh #74: rows the server has never seen ride across redraws; the
@@ -386,10 +394,21 @@ let pillNew = false;
    viewport from the bottom (activity-independent jump-to-latest) or
    while events piled up off-screen (the #18 reactive case); a scroll
    back to the bottom clears both claims. */
+let pillClearanceObserver = typeof ResizeObserver === 'function'
+  ? new ResizeObserver(() => {}) : { disconnect() {} };
+function syncPillClearance() {
+  const pill = $('.newmsg');
+  const comp = document.querySelector('.composer');
+  if (!pill || !comp || comp.offsetParent === null) return;
+  const r = comp.getBoundingClientRect();
+  if (r.height > 0) pill.style.bottom = `${Math.ceil(window.innerHeight - r.top + 8)}px`;
+}
+window.addEventListener('resize', () => syncPillClearance());
 function pillSync() {
   const pill = $('.newmsg');
   const sc = $('.content');
   if (!pill || !sc) return;
+  syncPillClearance();
   const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
   if (dist < 60) pillNew = false;
   const hide = !(dist > sc.clientHeight || pillNew);

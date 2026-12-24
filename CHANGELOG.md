@@ -19,6 +19,9 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Keep the chat Jump to latest pill clear of the composer on phones and
+  whenever the composer grows (staged attachments, a multiline draft), so it
+  never covers the message box or its focus ring.
 - Raise chat attachment-remove targets to 24x24 px on desktop and 44x44 px on
   mobile, label them `Remove <filename>`, and retain keyboard focus across
   attachment removal and Jump-to-latest activation.
