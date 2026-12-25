@@ -79,7 +79,12 @@ CONTROLS_JS = r"""() => {
     const fs = parseFloat(cs.fontSize);
     const label = (el.id && document.querySelector(`label[for="${el.id}"]`)?.textContent)
       || el.getAttribute('aria-label') || el.placeholder || el.value || '';
-    const avail = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    /* A number input keeps room for its spin buttons, and only clientWidth
+       reflects it; for other inputs Chromium 159 already leaves padding out of
+       clientWidth, so measure the CSS content box instead. */
+    const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+    const avail = el.type === 'number' ? el.clientWidth - pad
+      : r.width - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth) - pad;
     let text = '', clip = false, need = 0;
     if (el.tagName !== 'TEXTAREA') {
       if (el.tagName === 'SELECT') text = el.options[el.selectedIndex]?.textContent || '';
