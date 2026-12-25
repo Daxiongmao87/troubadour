@@ -37,6 +37,9 @@ keydown with isComposing, an entry in state.queued).
 8. (1280 light, the kit's small context window) a compaction summary that
    lands during the regenerated turn takes the controls off the messages
    it covers, live and after a reload.
+9. (1280 light) #282: Up recalls the last typed message past an engine
+   note, an edit resends the message's attachment ids, and a withdrawn
+   approval request in the stub has no Allow or Deny controls.
 """
 from __future__ import annotations
 
@@ -524,12 +527,75 @@ def run_summarised(browser):
         env.stop()
 
 
+def seed_followups(store, uid, chat):
+    """Rows the other seeds lack: an attachment-carrying message, an
+    approval request that a rewind withdraws, and an engine note after the
+    last message the user typed."""
+    store.events_append(chat, "assistant_message", {"text": "Welcome back."})
+    store.events_append(chat, "user_message", {"text": "typed one"})
+    store.events_append(chat, "user_message", {
+        "text": "typed two", "attachments": [{"id": 7, "name": "notes.txt"}]})
+    store.events_append(chat, "assistant_message", {"text": "reply two"})
+    store.events_append(chat, "approval_request", {
+        "approval_id": 99, "tool": "shell", "args": {"cmd": "ls"}, "purpose": "list files"})
+    store.events_append(chat, "rewind", {"from_seq": 3, "mode": "edit"})
+    store.events_append(chat, "assistant_message", {"text": "reply after"})
+    store.events_append(chat, "user_message", {"text": "nightly note", "source": "cron"})
+    store.claim_greeting(uid)
+    store.settings_put(uid, {"context_window": 32768})
+
+
+def run_followups(browser):
+    """9. #282: Up recalls the last message the user typed (not an engine
+    note); an edit carries the message's attachments; a withdrawn
+    approval request in the stub has no Allow or Deny controls."""
+    env = Env(seed=seed_followups, steps=STEPS, stream_delay=0.05, chunk=6).start()
+    ctx = None
+    try:
+        ctx, page, errors = open_page(browser, env, 1280, 800, False)
+        ta = page.locator(".composer__ta")
+        ta.focus()
+        page.keyboard.press("ArrowUp")
+        check("9. Up recalls the last message the user typed, past a later engine note",
+              ta.input_value() == "typed two" and page.locator(".rw-edit").count() == 1,
+              ta.input_value())
+        sent: list = []
+
+        def fulfil(route):
+            sent.append(route.request.post_data_json)
+            route.abort()
+        page.route("**/api/chats/*/rewind", fulfil)
+        page.keyboard.press("Enter")
+        wait(page, "() => true")
+        page.wait_for_timeout(400)
+        check("9. an edit of a message with attachments resends their ids",
+              len(sent) == 1 and sent[0].get("attachments") == [7]
+              and sent[0].get("mode") == "edit", sent)
+        page.unroute("**/api/chats/*/rewind")
+        page.keyboard.press("Escape")
+        page.locator(".chat__inner > .bubble--rewound > summary").first.click()
+        wait(page, "() => document.querySelector('.rewound__body .approval')")
+        check("9. a withdrawn approval request shows no Allow or Deny controls",
+              page.locator(".rewound__body .approval").count() == 1
+              and page.locator(".rewound__body .approval button, .rewound__body .approval input").count() == 0,
+              page.locator(".rewound__body").text_content()[:120])
+        check("9. no page errors", not errors, errors)
+    finally:
+        if ctx:
+            ctx.close()
+        env.stop()
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
     try:
         run_summarised(browser)
     except Exception as exc:  # noqa: BLE001
         check("8. ran to the end", False, repr(exc))
+    try:
+        run_followups(browser)
+    except Exception as exc:  # noqa: BLE001
+        check("9. ran to the end", False, repr(exc))
     for width, height in ((375, 812), (1280, 800)):
         for dark in (False, True):
             try:

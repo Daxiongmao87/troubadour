@@ -128,6 +128,10 @@ function rewindStub() {
       if (!node) continue;
       node.dataset.eventSeq = ev.seq;
       if (ev.type === 'card') node.inert = true;
+      if (ev.type === 'approval_request') {
+        node.inert = true;
+        node.querySelectorAll('.approval__actions').forEach((a) => a.remove());
+      }
       body.appendChild(node);
     }
   });
@@ -371,7 +375,7 @@ function rewindRecall() {
   if (document.querySelector('.menu, .overlay')) return false;
   const v = rewindView();
   for (let i = v.kept.length - 1; i >= 0; i -= 1) {
-    if (v.kept[i].type !== 'user_message') continue;
+    if (!rewindTyped(v.kept[i])) continue;
     return rewindCan(v.kept[i], v) ? rewindStartEdit(v.kept[i]) : false;
   }
   return false;
