@@ -781,6 +781,8 @@ fix bumps the patch.
   configured and then fail every request with a 500. The test LLM stub
   (`scripts/fake_llm.py`) gets the same switch, since the e2e and browser
   suites talk to it.
+- **Android cards (#496).** Render and restore interactive cards on WebViews
+  without `Object.hasOwn`, including WebView 83. Patch.
 - **Android streaming (#158).** WebView 83 can parse the streaming module.
   Keep the complete live preview as in #209. The Android resource report
   compares cold launches, app memory and desktop connections on three
