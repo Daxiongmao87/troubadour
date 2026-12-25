@@ -360,7 +360,9 @@ class ProjectSupervisor:
             warned.add(key)
         self.emit(chat_id, "error", {
             "text": f"Project worker routing unavailable: {message}. "
-                    "Fix Settings; the project will retry."})
+                    "Fix Settings; the project will retry.",
+            "action": "settings",
+        })
 
     def _note_specialist_failures(self, pid: int, chat_id: int,
                                   failures: list[dict]) -> None:

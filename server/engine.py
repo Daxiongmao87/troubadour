@@ -392,7 +392,7 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
         if not cfg["base_url"] or not cfg["model"]:
             # #110 r6: the report runs before the main try/finally.
             self._fail_turn_before_loop(
-                chat_id, "set the LLM base URL and model in Settings")
+                chat_id, "set the LLM base URL and model in Settings", action="settings")
             return
         if cfg.get("vision", "auto") not in (False, "off", "on"):
             # gh #6: the cheap capability probe for vision "auto". The
@@ -442,7 +442,7 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
                 log.warning("turn failed: %s", exc)
             else:
                 log.exception("turn failed")
-            said = errtext.explain(exc, cfg.get("base_url"))
+            said, action = errtext.explain_with_action(exc, cfg.get("base_url"))
             # #110 review, round 8 (Codex P2): the stored error report
             # must go through the transient fallback -- a fence that
             # activated mid-turn makes the plain emit raise
@@ -452,7 +452,7 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin):
             # _emit_error_or_fenced keeps the stored report when
             # writes are allowed and falls back to the transient frame
             # when they are fenced, exactly as the pre-loop path does.
-            self._emit_error_or_fenced(chat_id, said)
+            self._emit_error_or_fenced(chat_id, said, action=action)
             if source == "engine" and not self._is_internal_chat(user_id, chat_id) \
                     and label != "Scheduled task":
                 # #38 / #42: failures on internal background channels stay
