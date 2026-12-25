@@ -5,6 +5,7 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+<<<<<<< HEAD
 ### Chat (minor)
 - Add `POST /api/chats/{id}/rewind`: withdraw a chat from one of your own
   messages and either send an edited version (`edit`) or get a fresh answer
@@ -158,6 +159,13 @@ fix bumps the patch.
   upgrade also removes the files left behind by chats deleted before
   this fix - that cleanup is irreversible - and keeps every file still
   referenced.
+
+### Nodes (patch)
+- A node whose connection keeps dropping now waits longer between
+  reconnect attempts, growing to 120 s, instead of trying about once a
+  second; a server that is simply unreachable is still retried within
+  30 s, so recovery after a server restart stays fast while a flapping
+  link stops hammering it.
 
 ## [1.1.1] - 2026-12-21
 
