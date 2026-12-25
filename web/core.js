@@ -148,10 +148,10 @@ async function api(path, opts = {}) {
   return opts.meta ? { value, offline: !!res.headers.get('X-TB-Offline') } : value;
 }
 
-/* Every modal goes through here (audit U-2): Esc closes it, Tab stays
-   inside it, focus starts where the caller says and returns to the
-   control that opened it; #app is inert while an overlay is mounted. */
-const syncModalInert = () => { const app = $('#app'); if (app) app.inert = !!document.querySelector('.overlay'); };
+/* Modal contract (audit U-2): Esc closes it, Tab stays inside it, focus
+   returns to the opener, and #app is inert while a dialog is mounted. */
+const hasOpenModal = () => !!document.querySelector('.overlay, .lightbox');
+const syncModalInert = () => { const app = $('#app'); if (app) app.inert = hasOpenModal(); };
 
 function mountModal(ov, card, title, focusEl) {
   const opener = document.activeElement;

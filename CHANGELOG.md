@@ -16,6 +16,8 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Keep the app background inert and suppress chat-delete keyboard Undo while
+  an image lightbox is open in Chat or Library.
 - Keep each key beside its description in the chat's Keyboard shortcuts
   dialog. A description too long for one line used to push its key onto a line
   of its own, right-aligned. The dialog is now a description list, so a screen
