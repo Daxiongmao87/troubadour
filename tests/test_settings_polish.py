@@ -17,7 +17,7 @@ def check(ctx, theme):
     dest = rail.get_by_role("button", name="Appearance")
     dest.press("Enter")
     ctx.shot(pg, theme + "-appearance")
-    heading = pg.locator("#settings-appearance h3")
+    heading = pg.locator("#settings-appearance h2")
     focused = heading.evaluate("h => document.activeElement === h")
     current = dest.get_attribute("aria-current") == "location"
     pg.keyboard.press("Tab")

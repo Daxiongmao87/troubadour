@@ -199,7 +199,7 @@ def j01_e03(ctx):
 def j01_e04(ctx):
     pg = fresh_account(ctx, f"e04{int(time.time()*1000)}@e.dev")
     top = pg.evaluate("document.querySelector('.settings-group').getBoundingClientRect().top")
-    h = pg.locator(".settings-group h3").first.text_content()
+    h = pg.locator(".settings-group h2").first.text_content()
     ctx.shot(pg)
     return h == "LLM endpoint" and top < 360, f"{h!r} top={top:.0f}"
 

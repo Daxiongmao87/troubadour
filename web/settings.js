@@ -13,7 +13,7 @@ async function drawSettings(root) {
   const s = await api('/api/settings');
   if (gen !== draw.gen) return;  // gh #47: newer draw owns the surface
   const g1 = el('div', 'settings-group');
-  g1.appendChild(el('h3', null, 'LLM endpoint'));
+  g1.appendChild(el('h2', null, 'LLM endpoint'));
   g1.appendChild(groupLede('The model your agent runs on: any '
     + 'OpenAI-compatible endpoint.'));
   if (s.using_shared_endpoint) {
@@ -192,7 +192,7 @@ async function drawSettings(root) {
   };
   g1.appendChild(save);
   const g2 = el('div', 'settings-group');
-  g2.appendChild(el('h3', null, 'Appearance'));
+  g2.appendChild(el('h2', null, 'Appearance'));
   g2.appendChild(groupLede('How Troubadour looks in this browser.'));
   const sw = el('label', 'switch');
   const cb = el('input'); cb.type = 'checkbox'; cb.checked = state.theme === 'dark';
@@ -203,7 +203,7 @@ async function drawSettings(root) {
      this UI follows: values are typed into password fields, sent once,
      and never re-rendered. Rotate replaces the value; delete revokes. */
   const gsec = el('div', 'settings-group settings-secrets');
-  gsec.appendChild(el('h3', null, 'Secrets'));
+  gsec.appendChild(el('h2', null, 'Secrets'));
   gsec.appendChild(groupLede('Credentials your agent can use through '
     + 'secret.exec. Values are write-only: this page lists names, never '
     + 'values.'));
@@ -264,7 +264,7 @@ async function drawSettings(root) {
   gsec.append(vlist, addRow);
   vdraw();
   const g3 = el('div', 'settings-group');
-  g3.appendChild(el('h3', null, 'Memory files'));
+  g3.appendChild(el('h2', null, 'Memory files'));
   g3.appendChild(groupLede('Plain-text files your agent reads at the start '
     + 'of every conversation.'));
   const tabs = el('div', 'memory-tabs');
@@ -387,7 +387,7 @@ async function drawSettings(root) {
   /* gh #39: Agent group — Pause, plus the VM-admin actions as a
      destructive subsection, each behind the confirm modal. */
   const gag = el('div', 'settings-group settings-agent');
-  gag.appendChild(el('h3', null, 'Agent'));
+  gag.appendChild(el('h2', null, 'Agent'));
   gag.appendChild(groupLede('Pause your agent, give its subagents their own '
     + 'model, and manage its skills, schedule and desktop.'));
   const psw = el('label', 'switch');
@@ -416,7 +416,7 @@ async function drawSettings(root) {
      fallback if that endpoint fails before the delegated turn's
      first tool call (loop.subagent_cfg owns the rule). */
   const sub = el('div', 'settings-subagent');
-  sub.appendChild(el('h4', null, 'Subagent model (optional)'));
+  sub.appendChild(el('h3', null, 'Subagent model (optional)'));
   const mkSub = (label, val, hint, opts = {}) => {
     const f = el('div', 'field');
     const id = 'set-' + (++n);
@@ -476,7 +476,7 @@ async function drawSettings(root) {
      takes at once. Contention is a property of the server, so the limits are
      per endpoint address (agentcore/llm_gate.py owns the rule). */
   const pri = el('div', 'settings-priority');
-  pri.appendChild(el('h4', null, 'Sharing the model'));
+  pri.appendChild(el('h3', null, 'Sharing the model'));
   const ufw = el('label', 'switch');
   const ufcb = el('input');
   ufcb.type = 'checkbox';
@@ -533,7 +533,7 @@ async function drawSettings(root) {
      with fs.write appears here and in its prompt unprompted. The
      checkbox PUTs `enabled`; disabled skills leave the catalog. */
   const sks = el('div', 'settings-skills');
-  sks.appendChild(el('h4', null, 'Skills'));
+  sks.appendChild(el('h3', null, 'Skills'));
   const skList = el('div', 'skill-list');
   sks.appendChild(skList);
   sks.appendChild(el('div', 'field__hint',
@@ -610,7 +610,7 @@ async function drawSettings(root) {
   renderSkills();
   if (typeof savedCardsSection === 'function') gag.appendChild(savedCardsSection());
   const danger = el('div', 'settings-danger');
-  danger.appendChild(el('h4', null, 'Sandbox desktop'));
+  danger.appendChild(el('h3', null, 'Sandbox desktop'));
   const adminRow = el('div', 'settings-danger__row');
   const admin = (label, cls, title, ok, path, body, done) => {
     const b = el('button', `btn btn--sm ${cls}`, label);
@@ -659,7 +659,7 @@ async function drawSettings(root) {
 
   /* Proactive sub-section */
   const gpro = el('div', 'settings-group settings-proactive');
-  gpro.appendChild(el('h3', null, 'Proactive'));
+  gpro.appendChild(el('h2', null, 'Proactive'));
   gpro.appendChild(groupLede('How much your agent may reach out unasked, '
     + 'and when it should stay quiet.'));
   const dialField = el('div', 'field');
@@ -802,7 +802,7 @@ async function drawSettings(root) {
   /* Interests: what the agent has picked up from your chats. Its own
      group (it used to sit between the subagent model and Skills). */
   const gint = el('div', 'settings-group settings-interests');
-  gint.appendChild(el('h3', null, 'Interests'));
+  gint.appendChild(el('h2', null, 'Interests'));
   gint.appendChild(groupLede('Topics your agent has picked up from your '
     + 'chats. It uses them to write Feed posts and, when Proactive allows, '
     + 'to check in. Remove one and it stays removed, even reworded.'));
@@ -829,14 +829,23 @@ async function drawSettings(root) {
       if (group === g) b.setAttribute('aria-current', 'location');
       else b.removeAttribute('aria-current');
     });
+    const active = railBtns.get(group);
+    if (active && rail.scrollWidth > rail.clientWidth + 1) {
+      const br = active.getBoundingClientRect();
+      const rr = rail.getBoundingClientRect();
+      /* Scroll only the rail: scrollIntoView would also scroll .content
+         (every scrollable ancestor), moving the page under the reader. */
+      if (br.left < rr.left) rail.scrollLeft -= rr.left - br.left;
+      else if (br.right > rr.right) rail.scrollLeft += br.right - rr.right;
+    }
   }
   function jump(g) {
-    g.querySelector('h3').focus({ preventScroll: true });
+    g.querySelector('h2').focus({ preventScroll: true });
     g.scrollIntoView({ block: 'start' });
     activate(g);
   }
   groups.forEach((g) => {
-    const heading = g.querySelector('h3');
+    const heading = g.querySelector('h2');
     heading.tabIndex = -1;
     const label = heading.textContent;
     g.id = 'settings-' + label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -861,7 +870,13 @@ async function drawSettings(root) {
       const box = focus.getBoundingClientRect(), view = scroller.getBoundingClientRect();
       if (box.bottom > view.top && box.top < view.bottom) return;
     }
-    for (const en of entries) if (en.isIntersecting) activate(en.target);
+    /* At the top of Settings the first section sits below the narrow
+       activation band, so scrolling back to scrollTop 0 produces no
+       intersecting entry and the last deeper section stayed highlighted. */
+    let hit = null;
+    for (const en of entries) if (en.isIntersecting) hit = en.target;
+    if (hit) activate(hit);
+    else if (scroller.scrollTop <= 0) activate(g1);
   }, { root: scroller, rootMargin: '-8% 0px -75% 0px' });
   groups.forEach((g) => draw._io.observe(g));
   activate(g1);

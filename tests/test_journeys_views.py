@@ -652,7 +652,7 @@ def j09_e12(ctx):
       const next = document.querySelector('.settings-skills').getBoundingClientRect();
       const key = document.querySelector('.field__toggle');
       const row = key.closest('.field__row');
-      return { order: groups.map(g => g.querySelector('h3').textContent), rail,
+      return { order: groups.map(g => g.querySelector('h2').textContent), rail,
                ledes: groups.every(g => (g.querySelector('.settings-group__lede') || {}).textContent),
                gap: next.top - save.bottom,
                sameRow: Math.abs(key.getBoundingClientRect().top - row.querySelector('input').getBoundingClientRect().top) < 4,
@@ -773,6 +773,7 @@ def j10_e03(ctx):
 @edge("J10-E04", vps=("d",))
 def j10_e04(ctx):
     pg = ctx.page(); pg.wait_for_selector(".sidebar")
+    pg.wait_for_selector(".thread__title:text-is('Renamed chat')", state="attached", timeout=10000)  # list loads after the shell
     # The chat is really deleted 5 s after the click unless Undo lands first.
     # Driving delete -> Undo from outside the page costs several round trips,
     # which on a loaded host can exceed that window and turn the check into a
@@ -788,18 +789,18 @@ def j10_e04(ctx):
       return false; }""")
     pg.wait_for_timeout(6500)
     pg.reload(); pg.wait_for_selector(".sidebar")
+    pg.wait_for_selector(".thread__title:text-is('Renamed chat')", state="attached", timeout=10000)
     return pressed and pg.locator(".thread__title:text-is('Renamed chat')").count() == 1, "undo kept the chat"
 
 
 @edge("J10-E05", vps=("m",))
 def j10_e05(ctx):
-    pg = ctx.page(); pg.wait_for_selector(".hamburger")
-    pg.click(".hamburger"); pg.wait_for_timeout(400)
-    opened = pg.evaluate("document.querySelector('.sidebar').getBoundingClientRect().left >= 0") and pg.locator(".sidebar__scrim").count() == 1
+    pg = ctx.page(); pg.wait_for_selector(".hamburger"); pg.click(".hamburger")
+    pg.wait_for_function("() => document.querySelector('.sidebar').getBoundingClientRect().left >= 0 && document.querySelector('.sidebar__scrim')", timeout=3000)
     ctx.shot(pg)
-    pg.mouse.click(360, 400); pg.wait_for_timeout(400)
-    closed = pg.evaluate("document.querySelector('.sidebar').getBoundingClientRect().right <= 1")
-    return opened and closed, f"opened={opened} closed after scrim tap={closed}"
+    pg.mouse.click(360, 400)
+    pg.wait_for_function("() => document.querySelector('.sidebar').getBoundingClientRect().right <= 1", timeout=3000)
+    return True, "opened and closed after scrim tap"
 
 
 @edge("J10-E06", vps=("m",))

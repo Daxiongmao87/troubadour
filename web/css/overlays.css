@@ -9,7 +9,7 @@
 .pane.open { display: flex; }
 .pane__head { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--s3) 0 var(--s4);
   height: var(--header-h); border-bottom: 1px solid var(--border); }
-.pane__head h3 { font-size: var(--fs-md); margin: 0; }
+.pane__head h2 { font-size: var(--fs-md); margin: 0; }
 .pane__close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
   border: none; background: transparent; color: var(--muted); cursor: pointer; border-radius: var(--radius-xs); }
 .pane__close:hover { color: var(--text); background: var(--surface-2); }

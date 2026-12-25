@@ -402,6 +402,7 @@ function _openUpdateModal(titleText, bodyNodes, actions, onClose) {
     closed = true;
     document.removeEventListener('keydown', onKey);
     overlay.remove();
+    syncModalInert();
     if (typeof onClose === 'function') onClose();
     if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
   };
@@ -442,6 +443,7 @@ function _openUpdateModal(titleText, bodyNodes, actions, onClose) {
   card.appendChild(actWrap);
   overlay.appendChild(card);
   document.body.appendChild(overlay);
+  syncModalInert();
   const firstBtn = actWrap.querySelector('button');
   if (firstBtn) firstBtn.focus();
   return close;
@@ -725,7 +727,7 @@ function _confirmServerUpdate(rel, maxFenceMinutes, onConfirm) {
 function systemSettingsGroup() {
   if (state.user?.role !== 'owner') return null;
   const g = el('div', 'settings-group settings-system');
-  g.appendChild(el('h3', null, 'System'));
+  g.appendChild(el('h2', null, 'System'));
   g.appendChild(groupLede('Manage Troubadour server releases, backups, and '
     + 'rollbacks. Only the instance owner can initiate updates.'));
   const body = el('div', 'sys-update');
