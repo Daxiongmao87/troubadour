@@ -13,6 +13,14 @@ fix bumps the patch.
   `chat.recall` and `chat.read_at`, and card answers, and the model is told
   that the withdrawn turns' actions were not undone. See
   [docs/chat-rewind.md](docs/chat-rewind.md).
+- Add **Edit & resend** on your own chat messages and **Regenerate** on the
+  agent's replies, next to Copy. Up arrow in an empty composer recalls your
+  last message for editing; Esc cancels. Replaced messages collapse into one
+  "N messages replaced — side effects were not undone" row that opens to show
+  them, on every device. If a turn is still running the edit is not sent and
+  the chat offers Stop instead of stopping for you.
+- Show the Stop button after a regenerate started on another device or tab;
+  a rewind now counts as a turn start in the browser.
 
 ### Chat (patch)
 - Answer an attachment id too large for the database with "not found" instead

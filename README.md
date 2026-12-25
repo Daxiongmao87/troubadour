@@ -66,7 +66,9 @@ network except the calls you configure.
   checkboxes, buttons, charts, tables, and saved templates with server-validated
   submission and replay preservation), image attachments (downscaled before they
   reach the model and available to reopen later in the same chat), and replay-exact resume after a reload or a dropped
-  connection.
+  connection. **Edit & resend** on your own messages (or the Up arrow in an empty
+  message box) and **Regenerate** on a reply rewind the chat and ask again; see
+  `docs/chat-rewind.md`.
 - **Audio attachments.** In a secure browser, tap the microphone, choose
   Voice or General audio, then Start recording. Stop to listen, delete or
   re-record. Send with or without typed instructions. The paperclip accepts

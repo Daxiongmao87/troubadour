@@ -681,17 +681,17 @@ function shortcutsOverlay() {
   /* A description list keeps each key with its description (.shortcuts). */
   const list = el('dl', 'shortcuts');
   [['Alt+A', 'Open or close every activity group'],
-    ['Ctrl/Cmd+Z', 'Undo a deleted chat while its Undo toast is showing']].forEach(([key, what]) => {
+    ['Ctrl/Cmd+Z', 'Undo a deleted chat while its Undo toast is showing'],
+    ['Up arrow', 'In an empty message box: edit and resend your last message'],
+    ['Esc', 'Cancel an edit and put your draft back']].forEach(([key, what]) => {
     list.appendChild(el('dt')).appendChild(el('kbd', null, key));
     list.appendChild(el('dd', null, what));
   });
   card.appendChild(list);
   const close = el('button', 'btn btn--sm btn--ghost', 'Close');
-  close.type = 'button';
-  close.onclick = () => ov.remove();
+  close.type = 'button'; close.onclick = () => ov.remove();
   const rowB = el('div', 'modal__row');
-  rowB.appendChild(close);
-  card.appendChild(rowB);
+  rowB.appendChild(close); card.appendChild(rowB);
   ov.appendChild(card);
   ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
   mountModal(ov, card, 'Keyboard shortcuts', close);
