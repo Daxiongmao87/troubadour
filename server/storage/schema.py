@@ -829,6 +829,7 @@ class SchemaMixin:
             # like the others above.
             self._migrate_orphan_attachments()
 
+    @_rolls_back
     def _migrate_orphan_attachments(self):
         """gh #261: chat deletion never cascaded attachment rows - the table
         declares no foreign key on chat_id (only user_id does), while the

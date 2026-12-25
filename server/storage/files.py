@@ -128,6 +128,7 @@ class FilesMixin(ExtensionsMixin):
              LIMIT 1
         """, (user_id, chat_id, attachment_id)).fetchone() is not None
 
+    @_rolls_back
     def _drop_unreferenced_attachments(self, rows):
         """gh #261: delete the given (id, path) attachment rows that are not
         still referenced and return the paths whose stored bytes the caller
@@ -163,11 +164,11 @@ class FilesMixin(ExtensionsMixin):
         marks = ",".join("?" * len(ids))
         referenced = set()
         for row in self._conn.execute(
-                "SELECT agent_avatar FROM settings WHERE agent_avatar IN ("
+                "SELECT agent_avatar FROM settings WHERE agent_avatar IN ("  # only "?" placeholders are interpolated  # nosec B608
                 + marks + ")", ids):
             referenced.add(row["agent_avatar"])
         for row in self._conn.execute(
-                "SELECT DISTINCT json_extract(item.value, '$.id') AS aid "
+                "SELECT DISTINCT json_extract(item.value, '$.id') AS aid "  # only "?" placeholders are interpolated  # nosec B608
                 "FROM events e JOIN chats c ON c.id = e.chat_id, "
                 "json_each(e.payload, '$.attachments') item "
                 "WHERE json_extract(item.value, '$.id') IN (" + marks + ")",
@@ -180,7 +181,7 @@ class FilesMixin(ExtensionsMixin):
                 paths.append(row["path"])
                 drop.append(row["id"])
         if drop:
-            self._conn.execute("DELETE FROM attachments WHERE id IN ("
+            self._conn.execute("DELETE FROM attachments WHERE id IN ("  # only "?" placeholders are interpolated  # nosec B608
                                + ",".join("?" * len(drop)) + ")", drop)
         return paths
 
