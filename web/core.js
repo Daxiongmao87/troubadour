@@ -794,8 +794,8 @@ function handleEvent(ev) {
      chat was still running, and the Stop button survived every reload
      and every restart because the lie was rebuilt from the database at
      each boot. fetchEvents sets .pause around exactly that loop. */
-  if (!handleEvent.pause && ev.type === 'user_message')
-    liveBusy(ev.chat_id, true);
+  if (!handleEvent.pause && (ev.type === 'user_message' || ev.type === 'rewind'))
+    liveBusy(ev.chat_id, true);   /* #259: a regenerate starts a turn with no new user_message */
   /* gh #24: the drain echoes the queued text with its qid; the real
      user bubble replaces the pending row. gh #114: while history is
      still loading/filling the row stays until the bubble is painted. */

@@ -183,8 +183,10 @@ function drawChat(root) {
     const lbl = uploading ? 'Uploading audio' : stopMode ? 'Stop the running turn' : 'Send message';
     send.title = lbl;
     send.setAttribute('aria-label', lbl);
+    rewindSync(chat);   /* #259: no Edit/Regenerate while a turn runs */
   };
   state.refreshSend = refreshSend;
+  state.composer = { ta, pending, renderTray };   /* #259: chat-rewind.js */
   const submit = async () => {
     if (uploading || picking || recording.busy || !here()) return;
     const text = ta.value.trim();
@@ -220,7 +222,10 @@ function drawChat(root) {
     /* gh #74: never a silent no-op. With the socket down the message
        goes to the outbox: kept on this device, shown as waiting, and
        sent by itself, in order, when the connection returns. */
-    if (!sendFrame(text, attachments)) {
+    if (rewindEditing()) {
+      /* #259: an open edit sends through POST /rewind; a refusal keeps the text. */
+      if (!await rewindSubmit(text, attachments) || !here()) return;
+    } else if (!sendFrame(text, attachments)) {
       outboxAdd(chatId, text, attachments);
       reconnectNow();      /* the row says it is waiting; the line, the socket */
     }
@@ -234,6 +239,10 @@ function drawChat(root) {
     // Enter confirms an input-method candidate before it can send a message.
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+    /* #259: Esc leaves an edit; Up on an empty composer recalls the last message. */
+    else if (e.key === 'Escape' && rewindCancel()) e.preventDefault();
+    else if (e.key === 'ArrowUp' && !ta.value && !pending.length && !recording.file
+             && rewindRecall()) e.preventDefault();
   };
   send.onclick = () => {
     if (send.classList.contains('composer__stop')) {
@@ -462,18 +471,21 @@ function renderChat(done) {
   renderQueued();
   const evs = state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
+  const rw = rewindPlan(evs);   /* #259: withdrawn rows go behind a stub */
+  const ins = (node) => insertAboveQueued(inner, node);
   let i = 0;
   const step = () => {
     if (gen !== fillGen) return;
     const t0 = performance.now();
     while (i < evs.length) {
       try {
-        if (!ingestRun(evs[i], (node) => insertAboveQueued(inner, node))) {
+        if (!rw.take(evs[i], ins) && !ingestRun(evs[i], ins)) {
           const node = renderEvent(evs[i]);
           if (node) {
             node.dataset.eventSeq = evs[i].seq;
             insertAboveQueued(inner, node);
             recordExchangeRow(evs[i], node);
+            rewindDecorate(evs[i], node);
           }
         }
       } catch (e) {
@@ -508,7 +520,8 @@ function appendEvent(ev) {
   const inner = $('.chat__inner');
   const sc = $('.content');
   if (!inner) return;
-  if (filling) { renderChat(); return; }
+  /* #259: a rewind changes rows already painted; the fill owns that. */
+  if (filling || ev.type === 'rewind') { renderChat(); return; }
   const wasBottom = atBottom(sc);
   const ins = (node) => insertAboveQueued(inner, node);
   if (!ingestRun(ev, ins, { live: true })) {
@@ -521,6 +534,7 @@ function appendEvent(ev) {
       node.dataset.eventSeq = ev.seq;
       insertAboveQueued(inner, node);
       recordExchangeRow(ev, node);
+      rewindDecorate(ev, node);
     }
   }
   markStalePictures();
