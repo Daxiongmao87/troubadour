@@ -21,11 +21,9 @@ Script-style: PASS/FAIL per check, non-zero exit on any FAIL.
 """
 from __future__ import annotations
 
-import base64
 import os
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 from PIL import Image

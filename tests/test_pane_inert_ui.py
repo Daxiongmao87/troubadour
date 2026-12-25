@@ -118,7 +118,6 @@ def run_combo(browser, env, width, height, dark):
     page.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")
 
     # 1. Closed pane: inert, no pane stops, no off-screen stops.
-    pane = page.locator(".pane")
     closed = page.evaluate("""() => {
       const p = document.querySelector('.pane');
       return p ? {inert: p.inert, attr: p.hasAttribute('inert'),
