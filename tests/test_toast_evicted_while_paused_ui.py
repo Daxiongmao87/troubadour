@@ -1,4 +1,4 @@
-"""A paused "Chat deleted" toast pushed out of the stack still deletes the chat (#272).
+"""A paused "Chat deleted" toast pushed out of the stack still deletes the chat (#657).
 
 The toast stack shows at most 3 toasts and drops the oldest when a fourth
 arrives. The "Chat deleted / Undo" toast pauses the chat's delete timer
@@ -8,7 +8,11 @@ while it is hovered or focused. Expected values, written before running:
    is pushed out. Within the remaining undo window plus a bounded wait
    exactly one DELETE /api/chats/{id} is sent, and after a reload the
    chat is still gone.
-2. The same with the Undo button focused instead of hovered.
+2. The same with the Undo button focused instead of hovered. Before the
+   fix this failed only in older Chromium (Playwright 1.60.0). The pinned
+   Chromium fires focusout when the focused button is removed, which
+   resumed the toast anyway, so there this check is a guard against a
+   regression and only the hovered checks showed the bug.
 3. Undo pressed while paused, then three more toasts: no DELETE is sent
    and the chat is back in the sidebar and survives a reload.
 4. An evicted toast's caller is resumed once: no second DELETE for the
