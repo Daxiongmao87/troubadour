@@ -38,8 +38,8 @@ def seed_rich(store, uid, anchor):
     store.goal_add(uid, "Watch price", "", section="tracking")
     for title, status in (("Run job", "running"), ("Wait job", "waiting"), ("Done job", "done"),
                           ("Failed job", "failed")):
-        p = store.project_add(uid, title, "spec", time.time())
-        store.project_set(p["id"], {"status": status, "checks": 2, "last_report": f"{title} report"})
+        p = store.project_add(uid, title, "spec", time.time())  # static rows; keep their next check beyond the journey
+        store.project_set(p["id"], {"status": status, "checks": 2, "last_report": f"{title} report", "next_check_at": time.time() + 3600} | ({"failure_streak": 2, "error": "Model refused request"} if status == "running" and "failure_streak" in p else {}))
     store.memory_write(uid, "MEMORY", "# MEMORY\n- fact\n")
     now = int(time.time())
     for k in range(9):   # the d and m runs each Remove one, so >= 7 must remain
@@ -417,7 +417,7 @@ def j07_e05(ctx):
     expect(pg.locator(".group-title")).to_have_count(4)
     labels = pg.locator(".list-item").evaluate_all("""rows => rows.map(row =>
       [...row.querySelectorAll('.chip')].map(chip => chip.innerText))""")
-    ctx.shot(pg)
+    expect(pg.get_by_text("Worker failures: 2 consecutive. Last error: Model refused request")).to_be_visible(); ctx.shot(pg)
     return labels == [[""]] * 4, f"visible status text by row: {labels}"
 
 
