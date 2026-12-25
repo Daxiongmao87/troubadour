@@ -23,6 +23,14 @@ from pathlib import Path
 from journey_kit import Env
 from playwright.sync_api import TimeoutError as PWTimeout, sync_playwright
 
+DIAG_HOOK = """
+window.__sc = [];
+document.addEventListener('scroll', (e) => {
+  const t = e.target; if (!t || !t.classList || !t.classList.contains('content')) return;
+  const a = document.activeElement;
+  window.__sc.push(Math.round(performance.now()) + ' y' + Math.round(t.scrollTop) + ' ' + (a ? a.tagName + '.' + String(a.className).split(' ')[0] : '-'));
+}, true);
+"""
 RESULTS: list[tuple[str, bool]] = []
 SHOTS = Path(os.environ["TB_UX_SHOTS"]) if os.environ.get("TB_UX_SHOTS") else None
 
@@ -61,6 +69,7 @@ def run_combo(browser, env, width, height, dark, screenshot=True):
         ctx.add_init_script("localStorage.setItem('tb-theme','dark')")
     ctx.add_cookies([{"name": "tb_session", "value": env.new_cookie(),
                       "url": env.base}])
+    ctx.add_init_script(DIAG_HOOK)
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -95,6 +104,9 @@ def run_combo(browser, env, width, height, dark, screenshot=True):
 
     def expect_top(tag):
         out = page.evaluate(RAIL_JS)
+        if out["scrollTop"] != 0:   # CI shows only check names (cut at the first colon): say what scrolled
+            d = page.evaluate("() => { const c = document.querySelector('.content'); return {sc: window.__sc.slice(-4).join(' / '), ch: c.clientHeight, sh: c.scrollHeight, ae: document.activeElement ? document.activeElement.tagName + '.' + String(document.activeElement.className).split(' ')[0] : '-'} }")
+            print(f"FAIL DIAG {label} {tag} st{out['scrollTop']} ch{d['ch']} sh{d['sh']} ae {d['ae']} sc {d['sc']}".replace(":", ";")[:200], flush=True)
         check(f"[{label}] {tag}: rail shows LLM endpoint as the only active/current section",
               out["active"] == ["LLM endpoint"] and out["current"] == ["LLM endpoint"],
               out)
