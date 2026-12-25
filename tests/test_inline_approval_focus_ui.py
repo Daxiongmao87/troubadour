@@ -195,7 +195,6 @@ def run_combo(browser, env, width, height, dark):
     page.wait_for_timeout(300)
     st = page.evaluate(STATE_JS)
     failed_card = next(c for c in st["cards"] if c["purpose"] == "Inline failure")
-    unroute_ok = True
     page.unroute("**/api/approvals/*", fail_decision)
     check(f"4. [{label}] failed decision restores pending buttons, toast, and Deny button focus",
           failed["once"] and failed_card["buttons"] == ["Deny", "Allow", "Allow always"]
