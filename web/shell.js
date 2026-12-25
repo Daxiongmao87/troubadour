@@ -808,6 +808,13 @@ function draw() {
   inner.textContent = '';
   const sk = drawSkeleton();
   inner.appendChild(sk);
+  /* #641: a tab with no saved position starts at the top. Every view shares
+     this scroller, and the offset of the view just cleared stays on it
+     until a layout finds the content shorter - which never happens when
+     the new view's data arrives before the next frame. Done here, before
+     the view draws, so a view that scrolls to a target of its own (the
+     Projects focus row) is not undone. */
+  if (cont && state.view !== 'chat' && keepScroll == null) cont.scrollTop = 0;
   document.querySelectorAll('.tab').forEach((b) => {
     const on = b.dataset.tab === state.view;
     b.classList.toggle('is-active', on);
