@@ -3,7 +3,10 @@ and the fake LLM, judged by the fake LLM's own request log.
 
 Expected values, written before running:
 1. 404 for a chat id the user does not own; 400 for a missing to_seq and
-   for a to_seq that is an assistant row; 400 for an empty edit.
+   for a to_seq that is an assistant row; 400 for an empty edit; 400 for a
+   to_seq that is true, fractional or a string, and 400 "attachment not
+   found" for an attachment id that is too large for SQLite, fractional,
+   true or a string. None of them writes an event.
 2. mode=regen on "question 2": 200 with {mode: regen, from_seq: to_seq};
    a new assistant reply is stored; the model request that produced it
    carries "question 2" exactly once, the rewind note, and neither
@@ -92,7 +95,24 @@ def main() -> int:
         check("1d an empty edit: 400", r.status_code == 400, r.text)
         r = s.post(url, json={"to_seq": seq[("user_message", "question 2")], "mode": "edit", "text": 5})
         check("1g a non-string edit text: 400, not 500", r.status_code == 400, f"{r.status_code} {r.text}")
-        check("1e refusals wrote nothing", len(env.store.events_after(env.chat, 0)) == len(evs))
+        # gh #660: ids that are not integers are refused, not coerced
+        q1 = seq[("user_message", "question 1")]
+        r = s.post(url, json={"to_seq": True, "mode": "regen"})
+        check(f"1h to_seq true (question 1 is seq {q1}): 400", r.status_code == 400, f"{r.status_code} {r.text}")
+        r = s.post(url, json={"to_seq": q1 + 0.9, "mode": "regen"})
+        check("1i a fractional to_seq: 400", r.status_code == 400, f"{r.status_code} {r.text}")
+        r = s.post(url, json={"to_seq": str(q1), "mode": "regen"})
+        check("1j a string to_seq: 400", r.status_code == 400, f"{r.status_code} {r.text}")
+        att = env.store.attachment_add(env.uid, env.chat, "a.txt", "text/plain", 1, "a.txt")["id"]
+        for tag, bad in (("1k too large for SQLite", 10 ** 30), ("1l fractional", att + 0.9),
+                         (f"1m true (the upload is id {att})", True), ("1n a string", str(att))):
+            r = s.post(url, json={"to_seq": q1, "mode": "edit", "text": "x", "attachments": [bad]})
+            check(f"{tag} attachment id: 400 attachment not found",
+                  r.status_code == 400 and "attachment not found" in r.text
+                  and "Python int" not in r.text, f"{r.status_code} {r.text}")
+        # 2a below answers 409 if any of these left the chat busy
+        check("1e refusals wrote nothing", len(env.store.events_after(env.chat, 0)) == len(evs),
+              [(e["seq"], e["type"]) for e in env.store.events_after(env.chat, 0)[len(evs):]])
 
         LOG.write_text("")
         q2 = seq[("user_message", "question 2")]

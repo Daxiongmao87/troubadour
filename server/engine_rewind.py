@@ -47,9 +47,12 @@ class EngineRewindMixin:
         not this user's (gh #45: the whole message is refused then)."""
         atts: list[dict] = []
         for a in (attachments or []):
+            # gh #660: only a real integer is an id (int() took true and
+            # 1.9 as id 1); one too large for SQLite is simply not found.
             try:
-                row = self.store.attachment_get(int(a))
-            except (TypeError, ValueError):
+                row = (None if isinstance(a, bool) or not isinstance(a, int)
+                       else self.store.attachment_get(a))
+            except OverflowError:
                 row = None
             if row is None or row["user_id"] != user_id:
                 return None

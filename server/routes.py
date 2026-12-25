@@ -359,9 +359,9 @@ def chat_rewind(chat_id: int, body: dict, request: Request):
     user = user_from_request(request)
     if store.chat_get(user["id"], chat_id) is None:
         return _err(404, "chat not found")
-    try:
-        to_seq = int(body.get("to_seq"))
-    except (ValueError, TypeError):
+    to_seq = body.get("to_seq")
+    if isinstance(to_seq, bool) or not isinstance(to_seq, int):
+        # gh #660: int() took true as seq 1 and 2.9 as seq 2
         return _err(400, "to_seq must be a message seq")
     qid = body.get("qid")
     try:

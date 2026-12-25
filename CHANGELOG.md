@@ -15,6 +15,12 @@ fix bumps the patch.
   [docs/chat-rewind.md](docs/chat-rewind.md).
 
 ### Chat (patch)
+- Refuse a rewind or a message whose ids are not whole numbers. `POST
+  /api/chats/{id}/rewind` read `to_seq: true` as message 1 and `2.9` as
+  message 2, so it could withdraw turns from a message the caller never
+  named; it now answers 400. An attachment id of `true` or `1.9` was read
+  as upload 1, on a rewind and on a normal send; such an id, or one too
+  large for the database, is now "attachment not found".
 - Answer an attachment id too large for the database with "not found" instead
   of an internal error: `GET /api/attachments/{id}/raw` now answers 404, and
   saving such a value as the agent avatar in Settings answers 400 with the
