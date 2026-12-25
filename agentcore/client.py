@@ -641,7 +641,9 @@ def _chat_request(cfg, messages, tools=None, on_delta=None, max_tokens=None):
                      want_usage=False, max_tokens=max_tokens,
                      http_stream=http_stream)
     if resp.status_code != 200:
-        raise LLMError(f"LLM HTTP {resp.status_code}: {_excerpt(resp)}")
+        error = LLMError(f"LLM HTTP {resp.status_code}: {_excerpt(resp)}")
+        error.model = cfg.get("model")  # the selected transport, not the parent route
+        raise error
     cancelled = threading.Event()
     resp_box: list = [resp]
 

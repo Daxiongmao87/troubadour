@@ -163,6 +163,23 @@ try:
           raised is not None and "LLM HTTP 400" in raised
           and len(fake.posts) == 1, f"posts={len(fake.posts)}")
 
+    # #626: the transport passes the real model and exact error body
+    # to the turn's context recovery without a transport-level retry.
+    message = "request (30000 tokens) exceeds the available context size (14000 tokens)"
+    fake = FakeRequests(post_replies=[FakeResp(400, body={"error": {
+        "message": message, "type": "exceed_context_size_error", "code": 400}})])
+    client.requests = fake
+    caught = None
+    try:
+        client.chat(CFG, MSGS, None, on_delta=lambda *a: None)
+    except client.LLMError as exc:
+        caught = exc
+    check("3b llama.cpp HTTP refusal retains message and selected model",
+          caught is not None and message in str(caught)
+          and "exceed_context_size_error" in str(caught)
+          and getattr(caught, "model", None) == CFG["model"]
+          and len(fake.posts) == 1)
+
     # 4. 422 takes the same recovery path.
     fake = FakeRequests(post_replies=[
         FakeResp(422, text='{"detail":"stream_options: extra input"}'),
