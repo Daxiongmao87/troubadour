@@ -276,7 +276,7 @@ def run_combo(browser, env, width, height, dark):
           page.evaluate(STATE_JS)["overflow"] <= 0, page.evaluate(STATE_JS)["overflow"])
     check(f"8. [{label}] no page errors", not errors, errors[:3])
     # A delayed action must not move focus back after the user has moved on.
-    page.evaluate("""() => {
+    page.evaluate(r"""() => {
       const original = window.fetch;
       window.fetch = async (...args) => {
         const response = await original(...args);
