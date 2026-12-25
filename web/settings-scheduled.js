@@ -3,7 +3,7 @@
 function buildScheduledSection() {
   /* Scheduled (crons) subsection inside Agent group */
   const sched = el('div', 'settings-scheduled');
-  sched.appendChild(el('h4', null, 'Scheduled'));
+  sched.appendChild(el('h3', null, 'Scheduled'));
   const cronList = el('div', 'cron-list');
   /* J07-E03: a paused task has no meaningful next run; the server keeps
      next_run frozen only so resuming does not replay the missed backlog. */

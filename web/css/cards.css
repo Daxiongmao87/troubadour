@@ -5,7 +5,9 @@
   border-radius: var(--radius); overflow-wrap: anywhere; }
 .chat-card--inline { width: fit-content; max-width: 100%; }
 .chat-card--wide { width: 100%; }
-.chat-card :is(h3,h4,p,dl,figure,hr) { margin: 0; }
+.chat-card :is(h2,h3,h4,p,dl,figure,hr) { margin: 0; }
+.chat-card > h2 { font-size: calc(var(--fs-base) * 1.17); }
+.chat-card .card__text--heading { font-size: var(--fs-base); }
 .chat-card a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px;
   overflow-wrap: anywhere; }
 .card__image img { cursor: zoom-in; }

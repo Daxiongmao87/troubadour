@@ -5,9 +5,63 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Chat (patch)
+- Answer an attachment id too large for the database with "not found" instead
+  of an internal error: `GET /api/attachments/{id}/raw` now answers 404, and
+  saving such a value as the agent avatar in Settings answers 400 with the
+  usual validation message.
+
 ### Dependency audit (patch)
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
+
+### Web usability (patch)
+- Keep keyboard focus on the next sidebar chat after deleting one, and let
+  Ctrl/Cmd+Z undo the pending delete while its Undo toast is showing.
+- Keep the app background inert while a modal dialog is open so focus and
+  assistive-tech navigation cannot leave the dialog for covered content.
+- Keep the closed Sandbox pane out of the mobile tab order and restore
+  focus to its toggle when the pane is closed from inside it.
+- Give every view a single level-one page heading and keep the section
+  and settings heading levels nested beneath it.
+- Keep the Chat Reasoning label and select at AA text contrast while the
+  chatbar is at rest (no opacity dimming).
+- Pressing Enter in a modal form's text field now submits it through
+  Save, matching standard forms, without duplicate saves.
+- Keep switches, active navigation, active chat rows and selected card
+  choices visible in Windows High Contrast / forced-colors mode.
+- Give the mobile sidebar agent-chat toggle and the Feed Change action
+  44 px touch targets.
+- Raise the remaining chat, card, attachment, queued-message and preview
+  controls to usable pointer targets on mobile and the 24 px floor for
+  desktop Copy buttons.
+- Give each view a descriptive browser tab title ("Feed · Troubadour" and
+  so on) while keeping the pending-approval count prefix.
+- Give every remaining disclosure summary at least the 24 px AA pointer
+  target on desktop and the 44 px touch target on mobile.
+- Return the Settings section rail to the first section when the page is
+  scrolled back to the top.
+- Give the scheduled-task "Run history" disclosure a 24 px target on
+  desktop and a 44 px touch target on mobile.
+- Pin the Settings section rail to the top on narrow screens so sections stay
+  reachable while scrolling, and keep the active shortcut visible in the rail.
+- Separate the Feed hint's "Change" action from the preceding sentence by a
+  normal word space.
+- Finish the 44 px mobile touch target floor for action buttons, icon
+  buttons, Feed card actions, chatbar and sandbox pane controls, and
+  Settings navigation.
+- Give the Ideas create-row fields explicit accessible names ("Idea title" and
+  "Idea details (optional)") instead of relying on placeholder text.
+- Raise the tertiary text and placeholder color (`--muted-2`) to WCAG AA
+  4.5:1 contrast on every light and dark surface.
+- Show the full "Unlimited" placeholder on the Feed ticker's recency input at
+  every viewport width instead of clipping it.
+- Keep the Account creation select labels readable on narrow screens and
+  associate the policy hint with the select for assistive technology.
+- Show the full example placeholder in the Interests add-topic input on narrow
+  screens instead of clipping it.
+- In the Make it real modal, show only the fields the selected outcome uses
+  (the schedule for a scheduled task, the page URL for a watched page).
 
 ## [1.1.1] - 2026-12-21
 

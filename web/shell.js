@@ -237,13 +237,16 @@ async function renderShell(draft = null) {
   paneBtn.title = 'Watch or take over the agent\'s desktop';
   paneBtn.setAttribute('aria-pressed', String(!!state.paneOpen));
   paneBtn.onclick = () => memGuard(() => {
+    const focusInPane = pane.contains(document.activeElement);
     state.paneOpen = !state.paneOpen;
     localStorage.setItem('tb-pane', state.paneOpen ? '1' : '0');
     paneBtn.setAttribute('aria-pressed', String(state.paneOpen));
     pane.classList.toggle('open', state.paneOpen);
+    pane.toggleAttribute('inert', !state.paneOpen);
     shell.classList.toggle('has-pane', state.paneOpen);
     draw();
     if (state.paneOpen) refreshSandbox();
+    else if (focusInPane) paneBtn.focus();
   });
   /* gh #59: taking the desktop has to read from every view. The pane's
      own status line is inside a drawer that is display:none until
@@ -298,8 +301,9 @@ async function renderShell(draft = null) {
   /* pane */
   const pane = el('aside', 'pane');
   if (state.paneOpen) pane.classList.add('open');
+  pane.toggleAttribute('inert', !state.paneOpen);
   const pHead = el('div', 'pane__head');
-  pHead.appendChild(el('h3', null, 'Sandbox desktop'));
+  pHead.appendChild(el('h2', null, 'Sandbox desktop'));
   const pClose = el('button', 'pane__close');
   pClose.appendChild(icon('x', { size: 18 }));
   pClose.title = pClose.ariaLabel = 'Close the sandbox pane';
@@ -520,6 +524,18 @@ function syncUnreadChrome() {
 // A refresh during the five-second Undo window still includes the row
 // on the server. Keep it out of the list until Undo or a failed delete.
 const pendingChatDeletes = new Set();
+const pendingChatUndos = [];
+window.addEventListener('keydown', (e) => {
+  if (e.altKey || e.shiftKey || !(e.ctrlKey || e.metaKey)) return;
+  if (e.key !== 'z' && e.key !== 'Z') return;
+  const t = e.target;
+  if (t && t.closest && t.closest('textarea, input, select, [contenteditable]')) return;
+  if (document.querySelector('.overlay')) return;
+  while (pendingChatUndos.length) {
+    const btn = pendingChatUndos.pop();
+    if (btn && btn.isConnected) { e.preventDefault(); btn.click(); return; }
+  }
+});
 
 function threadRow(c, anchored) {
   const activeFocused = state.view === 'chat' && c.id === state.chatId && !document.hidden;
@@ -576,6 +592,13 @@ function threadRow(c, anchored) {
       const id = c.id;
       const shell = row.closest('.app-shell');
       if (!shell || pendingChatDeletes.has(id)) return;
+      const list = draw._list;
+      const hadFocus = row.contains(document.activeElement);
+      const rows = list ? [...list.querySelectorAll('.thread[data-chat-id]')] : [];
+      const idx = rows.indexOf(row);
+      const neighbor = rows[idx + 1] || rows[idx - 1] || null;
+      const neighborId = neighbor ? neighbor.dataset.chatId : null;
+      let restoreFocus = hadFocus;
       pendingChatDeletes.add(id);
       state.chats = state.chats.filter((x) => x.id !== id);
       if (state.chatId === id) {
@@ -585,8 +608,16 @@ function threadRow(c, anchored) {
         connectWs();
         if (state.view === 'chat') draw();
       }
-      const refresh = () => {
-        if (shell.isConnected) loadChats().catch(e => toast(e.message, { error: true }));
+      const refresh = async () => {
+        if (!shell.isConnected) return;
+        try { await loadChats(); } catch (e) { toast(e.message, { error: true }); return; }
+        if (!restoreFocus) return;
+        restoreFocus = false;
+        if (document.activeElement !== document.body) return;
+        const target = neighborId && list
+          ? list.querySelector(`.thread[data-chat-id="${neighborId}"] .thread__title`) : null;
+        const next = target || (list && list.querySelector('.sidebar__new')) || $('.hamburger');
+        if (next) next.focus({ preventScroll: true });
       };
       refresh();
       const undoMs = 5000;
@@ -608,6 +639,9 @@ function threadRow(c, anchored) {
           refresh();
         } },
       });
+      const undos = document.querySelectorAll('#toasts .toast__action');
+      const undoBtn = undos[undos.length - 1];
+      if (undoBtn) pendingChatUndos.push(undoBtn);
     });
   };
   const ren = el('button', 'thread__del');
@@ -663,6 +697,13 @@ async function loadChats() {
   state.refreshSend?.();
   const list = draw._list;
   if (!list) return;
+  const active = document.activeElement;
+  const activeRow = active && list.contains(active)
+    ? active.closest('.thread[data-chat-id]') : null;
+  const keepCls = active && typeof active.className === 'string'
+    ? active.className.split(' ')[0] : '';
+  const keepFocus = activeRow && keepCls
+    ? { id: activeRow.dataset.chatId, cls: keepCls } : null;
   list.textContent = '';
   /* gh #48: the anchored main thread leads, fixed, with no heading.
      gh #64: the taxonomy is assistant / side / agent. The pre-#48
@@ -704,11 +745,17 @@ async function loadChats() {
     }
     rows.forEach((c) => list.appendChild(threadRow(c, kind === 'assistant')));
   }
+  if (keepFocus) {
+    const row = list.querySelector(`.thread[data-chat-id="${keepFocus.id}"]`);
+    const control = row && row.querySelector(`.${keepFocus.cls}`);
+    if (control) control.focus({ preventScroll: true });
+  }
   syncUnreadChrome();
 }
 
 function draw() {
   closeChatDrawer();
+  paintTitle();
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   const inner = draw._inner;
   if (!inner) return;

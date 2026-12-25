@@ -52,7 +52,7 @@ def exercise(env, browser, vp, theme):
         with page.expect_response("**/api/goals"):
             page.get_by_text("Move to Tracking", exact=True).click()
         row.wait_for()
-        check("moved", "Tracking" in row.locator("..").locator("h3").inner_text())
+        check("moved", "Tracking" in row.locator("..").locator("h2").inner_text())
         dots.press("Enter")
         with page.expect_response("**/api/goals/*"):
             page.locator(".menu button").first.press("Enter")
@@ -78,7 +78,7 @@ def exercise(env, browser, vp, theme):
                 check("detail" if text else "date restored", row.locator(".g__sub").inner_text() == (text or date))
         page.reload()
         row.wait_for()
-        check("saved move and completion", "Tracking" in row.locator("..").locator("h3").inner_text()
+        check("saved move and completion", "Tracking" in row.locator("..").locator("h2").inner_text()
               and row.locator("input").is_checked())
         dots.click()
         page.locator(".menu .danger").click()

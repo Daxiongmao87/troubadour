@@ -39,13 +39,13 @@ async function drawFeed(root) {
       if (item.new) sp.dataset.new = 'true';
       about.appendChild(sp);
     });
-    about.appendChild(document.createTextNode('. '));
+    about.appendChild(document.createTextNode('.'));
   }
   if (!(data && data.research === false)) {
     const change = el('button', 'linkbtn', 'Change');
     change.type = 'button';
     change.onclick = () => nav('settings');
-    about.appendChild(change);
+    about.append(' ', change);
   }
   sec.appendChild(about);
   if (topicItems.some((item) => item.new)) {
@@ -432,8 +432,9 @@ function graduateModal(i, card) {
         { value: 'goal', label: 'Goal' },
         { value: 'watch', label: 'Watch a page' }] },
     { key: 'every', label: 'Every (seconds, or HH:MM daily)',
-      value: '86400' },
-    { key: 'url', label: 'Page URL (https://…)', value: '' },
+      value: '86400', showWhen: (v) => v.kind === 'cron' },
+    { key: 'url', label: 'Page URL (https://…)', value: '',
+      showWhen: (v) => v.kind === 'watch' },
   ], async (vals) => {
     const body = { kind: vals.kind };
     if (vals.kind === 'cron') body.every = vals.every;
@@ -622,8 +623,10 @@ async function drawIdeas(root) {
   userSec.appendChild(el('h2', 'section__title', 'Your ideas'));
   const create = el('div', 'create-row');
   const t = el('input'); t.type = 'text'; t.placeholder = 'New idea…';
+  t.setAttribute('aria-label', 'Idea title');
   const details = el('input'); details.type = 'text';
   details.placeholder = 'details (optional)';
+  details.setAttribute('aria-label', 'Idea details (optional)');
   const add = el('button', 'btn btn--sm btn--primary', 'Add');
   const row = bindAddRow(t, async (v) => {
     if (add.disabled) return;

@@ -135,8 +135,8 @@ def main():
             time.sleep(1.0)
             check("neg control: fresh account has NO badge",
                   pg0.locator(".tab__badge:visible").count() == 0)
-            check("neg control: fresh account title plain",
-                  pg0.title() == "Troubadour", pg0.title())
+            check("neg control: fresh account title has view name and no badge",
+                  pg0.title() == "Chat · Troubadour", pg0.title())
             nc.close()
 
             pg = b.new_context(bypass_csp=True, viewport={"width": 1280, "height": 800}).new_page()
@@ -182,7 +182,7 @@ def main():
                                              "[data-tab='approvals']"
                                              " .tab__badge:visible"
                                          ).count() == 0
-                                         and pg.title() == "Troubadour", 15)
+                                         and pg.title() == "Approvals · Troubadour", 15)
             check("badge and title clear after resolve", cleared, pg.title())
             # An approval is a notification, not Feed content: it lives in
             # this tab and in its chat, and the Feed tab never counts it.

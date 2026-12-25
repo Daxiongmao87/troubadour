@@ -36,12 +36,14 @@
   .thread__del { width: 44px; height: 44px; flex-shrink: 0; }
   .sidebar__row > .sidebar__icon { width: 44px; }
   .hamburger:focus-visible { outline-offset: -2px; }
-  .settings-layout { grid-template-columns: 1fr; gap: var(--s3); }
+  .settings-layout { display: flex; flex-direction: column; align-items: stretch; gap: var(--s3); }
   .field-grid { grid-template-columns: 1fr; }
   .settings-quiet__times { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s2) var(--s3); }
   .settings-quiet__times input { min-width: 0; }
-  .settings-nav { position: static; flex-direction: row; overflow-x: auto; scrollbar-width: none;
-    padding-bottom: var(--s1); }
+  .settings-nav { position: sticky; top: calc(-1 * var(--s6)); z-index: 12; flex-direction: row; overflow-x: auto;
+    scrollbar-width: none; background: var(--bg); border-bottom: 1px solid var(--border);
+    padding: var(--s2) 0; margin-bottom: var(--s2); }
+  .settings-group { scroll-margin-top: 72px; }
   .settings-nav::-webkit-scrollbar { display: none; }
   .settings-nav button { white-space: nowrap; flex: 0 0 auto; }
   .settings-nav button:focus-visible { outline-offset: -2px; }
@@ -87,10 +89,28 @@
   .feed-row { grid-template-columns: 40px minmax(0, 1fr); column-gap: var(--s3); padding: var(--s3); }
   .feed-tile { width: 40px; height: 40px; border-radius: var(--radius-sm); }
   .list-item { padding: var(--s3); }
-  .btn, .tab { min-height: 40px; }
-  .btn--sm { min-height: 36px; }
+  .btn, .btn--sm { min-height: 44px; }
+  .tab { min-height: 40px; }
+  .settings-nav { top: calc(-1 * var(--s4)); }
+  .btn--icon, .btn--sm.btn--icon { min-width: 44px; }
+  .feed-react, .feed__more { min-width: 44px; min-height: 44px; }
+  .chatbar__sel { min-height: 44px; }
+  .chatbar__help { min-width: 44px; min-height: 44px; }
+  .header__toggle { width: 44px; height: 44px; }
+  .avatar { min-width: 44px; min-height: 44px; height: 44px; }
+  .pane__close { width: 44px; height: 44px; }
+  .pane__session-select { min-height: 44px; }
+  .settings-nav button, .memory-tabs button, .settings-body .btn { min-height: 44px; }
+  .cron-history summary { padding: var(--s3h) 0; min-height: 44px; }
+  .codeblock__copy, .queued-row__btn { height: auto; min-width: 44px; min-height: 44px; }
+  .card__choice-opt, .card__checkbox { min-height: 44px; }
+  .file-card__dl, a.b__attach__dlbtn, .lightbox a.b__attach__dlbtn { width: 44px; height: 44px; }
+  .fprev__close, .copybtn { min-width: 44px; }
+  summary { min-height: calc(var(--s10) + var(--s1)); }
   .approval .approval__actions .btn, .project-card > .approval__actions .btn { min-height: 44px; }
   .sidebar__new { min-height: 48px; height: auto; padding: var(--s3) var(--s4); font-size: var(--fs-md); }
+  .thread-group:not(.is-static) { min-height: 44px; padding-top: 0; padding-bottom: 0; }
+  .feed-about .linkbtn { display: inline-flex; align-items: center; min-height: 44px; }
   .modal__card { padding: var(--s4); }
   .modal__card.proj-modal { width: calc(100vw - 16px); max-width: calc(100vw - 16px);
     max-height: calc(100dvh - 16px); border-radius: var(--radius); }
@@ -117,7 +137,32 @@
 
 @media (max-width: 400px) {
   .content { padding: var(--s3) var(--s2h) var(--s5); }
+  .settings-nav { top: calc(-1 * var(--s3)); }
   .composer__ta { min-height: 44px; }
   .composer__send, .composer__clip { width: 44px; height: 44px; }
   .brand__name { font-size: var(--fs-lg); }
+}
+
+/* Windows High Contrast / forced-colors: author tints are flattened at
+   paint time, so switches and current/selected states need system colors. */
+@media (forced-colors: active) {
+  .toggle { background: Canvas; border: 1px solid ButtonText; }
+  .toggle:after { background: ButtonText; }
+  .switch input:checked + .toggle { background: Highlight; border-color: Highlight; }
+  .switch input:checked + .toggle:after { background: HighlightText; }
+  .switch input:focus-visible + .toggle { outline: 2px solid Highlight; outline-offset: 2px; }
+  .tab.is-active,
+  .settings-nav button.is-active,
+  .memory-tabs button.is-active,
+  .thread.is-active {
+    background: Canvas; color: CanvasText;
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .thread.is-active .thread__title,
+  .thread.is-active .thread__del { color: CanvasText; }
+  .thread.is-active .thread__title { background: Canvas; }
+  .thread.is-active::before { background: Highlight; }
+  .header__toggle[aria-pressed="true"],
+  .sidebar__toggle[aria-pressed="true"] { border: 2px solid Highlight; }
+  .card__choice-opt:has(input:checked) { border: 2px solid Highlight; }
 }

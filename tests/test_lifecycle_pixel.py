@@ -148,7 +148,7 @@ def run_ui(pg, s, tmp):
     agent = pg.locator(".settings-agent")
     check("settings: Agent group renders",
           agent.count() == 1
-          and agent.locator("h3").inner_text().strip() == "Agent")
+          and agent.locator("h2").inner_text().strip() == "Agent")
     cb = pg.locator("#set-paused")
     check("settings: Paused checkbox present, unchecked",
           cb.count() == 1 and cb.get_attribute("type") == "checkbox"

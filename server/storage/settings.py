@@ -258,11 +258,13 @@ class SettingsMixin:
             else:
                 if isinstance(av, bool):
                     raise StoreError("agent_avatar must be an attachment id or null")
+                # #640: int(inf) and an id SQLite cannot hold (10**30,
+                # 1e99) raise OverflowError; they are bad ids like any other.
                 try:
                     aid = int(av)
-                except (TypeError, ValueError) as exc:
+                    att = self.attachment_get(aid)
+                except (TypeError, ValueError, OverflowError) as exc:
                     raise StoreError("agent_avatar must be an attachment id or null") from exc
-                att = self.attachment_get(aid)
                 if not att or att["user_id"] != user_id or not str(att.get("mime") or "").startswith("image/"):
                     raise StoreError("agent_avatar must reference one of your image attachments")
                 vals["agent_avatar"] = aid

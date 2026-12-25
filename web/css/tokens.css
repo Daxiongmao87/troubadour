@@ -3,8 +3,10 @@
    Every other stylesheet reads these and never invents a value.
    Light is the default; the .dark class on <html> swaps the palette.
    Contrast was computed, not eyeballed (WCAG 2.2): body text 18.5:1,
-   muted text 6.3:1, white on the primary 6.0:1, status text >= 5:1
-   (light); dark: body 15.8:1, muted 8.2:1, white on the primary 4.95:1. */
+   muted text 6.3:1, tertiary text >= 4.78:1 on every light surface,
+   white on the primary 6.0:1, status text >= 5:1 (light); dark: body
+   15.8:1, muted 8.2:1, tertiary >= 4.99:1 on every dark surface, white
+   on the primary 4.95:1. */
 
 :root {
   /* surfaces */
@@ -19,7 +21,7 @@
   /* text */
   --text: #0f1419;
   --muted: #566170;
-  --muted-2: #7a8493;        /* tertiary only: timestamps, hints */
+  --muted-2: #5f6978;        /* tertiary only: timestamps, hints (>=4.5:1) */
 
   /* accent + status; *-soft are tinted backgrounds for chips and alerts */
   --primary: #2554e8;
@@ -112,7 +114,7 @@ html.dark {
   --overlay: rgba(0, 0, 0, 0.6);
   --text: #e9ebef;
   --muted: #a3acb9;
-  --muted-2: #7d8795;
+  --muted-2: #858f9d;
   --primary: #3a66e8;
   --primary-hover: #4f78ee;
   --primary-ink: #ffffff;

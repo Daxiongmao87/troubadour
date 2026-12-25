@@ -218,6 +218,35 @@ def main() -> int:
             check("foreign user raw -> 404", g.status_code == 404,
                   str(g.status_code))
 
+            # #640: an id SQLite cannot hold is an unknown id, not a 500.
+            # One connection per request: an unhandled 500 resets a kept-alive
+            # one, which would hide the checks after the first failure.
+            g = requests.get(f"{BASE}/api/attachments/{10 ** 30}/raw", cookies=s1.cookies, timeout=10)
+            check("#640 raw with an id too large for SQLite -> 404 attachment not found",
+                  g.status_code == 404 and "attachment not found" in g.text,
+                  f"{g.status_code} {g.text[:80]}")
+            g = requests.get(f"{BASE}/api/attachments/{-10 ** 30}/raw", cookies=s1.cookies, timeout=10)
+            check("#640 raw with a hugely negative id -> 404",
+                  g.status_code == 404, f"{g.status_code} {g.text[:80]}")
+            before_avatar = dbs.settings_get(dbs.get_user_by_email("upl-a@x.io")["id"]).get("agent_avatar")
+            for label, raw in (("a huge int", "1" + "0" * 30), ("1e999 (inf)", "1e999"),
+                               ("-1e999 (-inf)", "-1e999"), ("1e99", "1e99"),
+                               ("a huge numeric string", '"' + "9" * 40 + '"')):
+                r = requests.put(f"{BASE}/api/settings", data='{"agent_avatar": ' + raw + "}",
+                                 headers={"Content-Type": "application/json"},
+                                 cookies=s1.cookies, timeout=10)
+                check(f"#640 settings agent_avatar = {label} -> 400 with the store's message",
+                      r.status_code == 400 and "agent_avatar must" in r.text,
+                      f"{r.status_code} {r.text[:80]}")
+            r = requests.put(f"{BASE}/api/settings", json={"agent_avatar": aid},
+                             cookies=s1.cookies, timeout=10)
+            check("#640 control: a real image id is still accepted as the avatar",
+                  r.status_code == 200
+                  and dbs.settings_get(dbs.get_user_by_email("upl-a@x.io")["id"]).get("agent_avatar") == aid,
+                  f"{r.status_code} {r.text[:80]}")
+            requests.put(f"{BASE}/api/settings", json={"agent_avatar": before_avatar},
+                         cookies=s1.cookies, timeout=10)
+
             from test_audio_storage import clip
             audio = clip()
             before = set((tmp / "upl").rglob("*"))

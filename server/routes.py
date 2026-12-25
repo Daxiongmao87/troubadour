@@ -634,7 +634,12 @@ def attachment_raw(attachment_id: int, request: Request, inline: int = 0):
     lets a chat bubble or tab render the bytes directly.
     """
     user = user_from_request(request)
-    row = store.attachment_get(attachment_id)
+    try:
+        row = store.attachment_get(attachment_id)
+    except OverflowError:
+        # #640: the path accepts any integer, and one SQLite cannot hold
+        # (10**30) cannot be a stored id: an unknown id, not a 500.
+        row = None
     if row is None or row["user_id"] != user["id"]:
         return _err(404, "attachment not found")
     path = store.attachment_abs_path(row)

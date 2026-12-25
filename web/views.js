@@ -145,7 +145,7 @@ async function drawGoals(root) {
   [['tracking', 'Tracking', 'dot dot--ok'], ['goal', 'Goals', 'dot']].forEach(
     ([key, label, dotCls]) => {
       const g = el('div', 'section');
-      const h = el('h3', 'section__title');
+      const h = el('h2', 'section__title section__title--goal');
       h.append(el('span', dotCls), document.createTextNode(' ' + label));
       g.appendChild(h);
       const rows = (goals || []).filter((x) => x.section === key);
@@ -561,10 +561,10 @@ function projectRow(p, grouped = false) {
 function appendAcceptanceLedger(sec, data) {
   const wrap = el('section', 'acceptance-ledger');
   /* a section heading, not a project group: .group-title is the
-     journey contract for project groups (J07-E05 counts four). An h3
-     under the page's h2, so the ledger is visible in the document
+     journey contract for project groups (J07-E05 counts four). An h2
+     under the page's h1, so the ledger is visible in the document
      outline and screen-reader heading navigation. */
-  wrap.appendChild(el('h3', 'acceptance-ledger__title', 'Acceptance ledger'));
+  wrap.appendChild(el('h2', 'acceptance-ledger__title', 'Acceptance ledger'));
   const rows = data.acceptances || [];
   if (data.marked) {
     const pct = Math.round((data.overclaim_rate || 0) * 100);
@@ -886,7 +886,7 @@ async function drawInterests(group) {
   addInput.id = addId;
   addInput.maxLength = 120;
   addInput.autocomplete = 'off';
-  addInput.placeholder = 'e.g. new open-weight language models';
+  addInput.placeholder = 'e.g. open-weight models';
   const addBtn = el('button', 'btn btn--primary btn--sm', 'Add');
   addBtn.type = 'submit';
   const addRow = el('div', 'field__row');

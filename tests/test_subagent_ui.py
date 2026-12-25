@@ -101,7 +101,7 @@ def main():
             sec = pg.locator(".settings-subagent")
             check("subsection mounts exactly once", sec.count() == 1,
                   f"count={sec.count()}")
-            heading = sec.locator("h4").inner_text()
+            heading = sec.locator("h3").inner_text()
             check("heading names the option",
                   heading == "Subagent model (optional)", heading)
             inputs = sec.locator("input")

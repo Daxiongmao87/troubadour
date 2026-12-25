@@ -34,7 +34,7 @@ function el(tag, cls, text) {
 function pageHead(title, sub, ...actions) {
   const head = el('div', 'page-head');
   const text = el('div', 'page-head__text');
-  text.appendChild(el('h2', 'section__title', title));
+  text.appendChild(el('h1', 'section__title', title));
   if (sub) text.appendChild(el('p', 'page-sub', sub));
   head.appendChild(text);
   if (actions.length) {
@@ -177,7 +177,9 @@ async function api(path, opts = {}) {
 
 /* Every modal goes through here (audit U-2): Esc closes it, Tab stays
    inside it, focus starts where the caller says and returns to the
-   control that opened it, and the card announces itself as a dialog. */
+   control that opened it; #app is inert while an overlay is mounted. */
+const syncModalInert = () => { const app = $('#app'); if (app) app.inert = !!document.querySelector('.overlay'); };
+
 function mountModal(ov, card, title, focusEl) {
   const opener = document.activeElement;
   card.setAttribute('role', 'dialog');
@@ -187,16 +189,14 @@ function mountModal(ov, card, title, focusEl) {
   // Restore focus on removal, before the next key can land on the page.
   const closed = new MutationObserver(() => {
     if (ov.isConnected) return;
-    closed.disconnect();
-    document.removeEventListener('keydown', keys, true);
+    closed.disconnect(); document.removeEventListener('keydown', keys, true); syncModalInert();
     if (document.activeElement === document.body && opener?.isConnected) opener.focus();
   });
   const keys = (e) => {
     if (!ov.isConnected || !ov.contains(e.target)) return;
     if (e.key === 'Escape') { e.stopPropagation(); ov.remove(); return; }
     if (e.key !== 'Tab') return;
-    const f = [...card.querySelectorAll(
-      'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')]
+    const f = [...card.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')]
       .filter((n) => !n.disabled && n.offsetParent !== null);
     if (!f.length) return;
     const first = f[0];
@@ -206,7 +206,7 @@ function mountModal(ov, card, title, focusEl) {
   };
   document.addEventListener('keydown', keys, true);
   document.body.appendChild(ov);
-  closed.observe(document.body, { childList: true });
+  syncModalInert(); closed.observe(document.body, { childList: true });
   if (focusEl && focusEl.focus) focusEl.focus();
 }
 
@@ -257,6 +257,7 @@ function modalForm(title, fields, onSave) {
   const card = el('div', 'modal__card');
   card.appendChild(el('h3', null, title));
   const inputs = {};
+  const visibility = [];
   fields.forEach((f) => {
     if (f.type === 'note') {
       card.appendChild(el('div', 'field__note', f.text || f.label));
@@ -288,32 +289,50 @@ function modalForm(title, fields, onSave) {
     wrap.append(lab, inp);
     card.appendChild(wrap);
     inputs[f.key] = inp;
+    if (typeof f.showWhen === 'function') visibility.push({ f, wrap });
   });
+  const readValues = () => {
+    const vals = {};
+    Object.keys(inputs).forEach((k) => {
+      const inp = inputs[k];
+      vals[k] = inp.type === 'checkbox' ? inp.checked : inp.value;
+    });
+    return vals;
+  };
+  const applyVisibility = () => {
+    const vals = readValues();
+    visibility.forEach(({ f, wrap }) => { wrap.hidden = !f.showWhen(vals); });
+  };
+  if (visibility.length) {
+    Object.values(inputs).forEach((inp) => {
+      inp.addEventListener('change', applyVisibility);
+      inp.addEventListener('input', applyVisibility);
+    });
+    applyVisibility();
+  }
   const err = el('div', 'field__error', '');
-  err.setAttribute('role', 'alert');
-  card.appendChild(err);
+  err.setAttribute('role', 'alert'); card.appendChild(err);
   const row = el('div', 'modal__row');
   const cancel = el('button', 'btn btn--ghost btn--sm', 'Cancel');
   const save = el('button', 'btn btn--primary btn--sm', 'Save');
   cancel.onclick = () => ov.remove();
-  save.onclick = async () => {
-    const vals = {};
-    Object.keys(inputs).forEach((k) => {
-      const inp = inputs[k];
-      vals[k] = (inp.type === 'checkbox') ? inp.checked : inp.value;
-    });
-    try {
-      await onSave(vals, err);
-      ov.remove();
-    } catch (e) {
-      err.textContent = String(e.message || e);
-    }
+  let saving = false; save.onclick = async () => {
+    if (saving) return; saving = true;
+    try { await onSave(readValues(), err); ov.remove(); }
+    catch (e) { err.textContent = String(e.message || e); }
+    finally { saving = false; }
   };
-  row.append(cancel, save);
-  card.appendChild(row);
+  card.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey
+        || e.metaKey || e.shiftKey || e.repeat || !(e.target instanceof HTMLInputElement)
+        || !/^(text|search|url|email|password|number|tel)$/.test(e.target.type)) return;
+    e.preventDefault(); save.click();
+  });
+  row.append(cancel, save); card.appendChild(row);
   ov.appendChild(card);
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
-  mountModal(ov, card, title, Object.values(inputs)[0]);
+  const firstShown = Object.values(inputs).find((n) => !n.closest('.field').hidden);
+  mountModal(ov, card, title, firstShown || Object.values(inputs)[0]);
   return ov;
 }
 
@@ -360,6 +379,8 @@ function inviteFromHash() {
 function renderAuth(notice = '') {
   disconnectWs();
   document.body.classList.remove('has-composer');
+  approvalTitleCount = 0;
+  document.title = APP_TITLE;
   state.user = null;
   state.events = [];
   state.chatLoaded = {};
@@ -853,8 +874,14 @@ function setStatus(kind, text) {
    the Approvals tab and the count in the document title. The socket
    only covers the active chat, so a poll keeps other chats' counts
    honest; ws events refresh it instantly for the chat we are on. */
-const TITLE_BASE = document.title;
+const APP_TITLE = 'Troubadour';
+let approvalTitleCount = 0;
 const APPROVAL_POLL_MS = 8000;
+function paintTitle() {
+  const view = String((typeof state !== 'undefined' && state.view) || 'chat');
+  const base = `${view.charAt(0).toUpperCase() + view.slice(1)} · ${APP_TITLE}`;
+  document.title = approvalTitleCount > 0 ? `(${approvalTitleCount}) ${base}` : base;
+}
 function setApprovalBadge(n) {
   const tab = document.querySelector('[data-tab="approvals"]');
   if (tab) {
@@ -863,7 +890,8 @@ function setApprovalBadge(n) {
     b.textContent = String(n);
     b.hidden = n <= 0;
   }
-  document.title = n > 0 ? `(${n}) ${TITLE_BASE}` : TITLE_BASE;
+  approvalTitleCount = n;
+  paintTitle();
 }
 async function refreshApprovalBadge() {
   if (!state.user) return;
