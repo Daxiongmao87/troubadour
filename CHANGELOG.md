@@ -5,6 +5,12 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Chat (patch)
+- Answer an attachment id too large for the database with "not found" instead
+  of an internal error: `GET /api/attachments/{id}/raw` now answers 404, and
+  saving such a value as the agent avatar in Settings answers 400 with the
+  usual validation message.
+
 ### Dependency audit (patch)
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
