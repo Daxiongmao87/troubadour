@@ -24,8 +24,11 @@ import sys
 import time
 from pathlib import Path
 
-from journey_kit import Env
-from playwright.sync_api import sync_playwright
+os.environ["TROUBADOUR_SEARCH_URL"] = "http://127.0.0.1:9"     # configured; nothing is fetched here
+os.environ["TROUBADOUR_SEARCH"] = "ddgs"                       # on (the runner turns it off)
+
+from journey_kit import Env  # noqa: E402
+from playwright.sync_api import sync_playwright  # noqa: E402
 
 RESULTS: list[tuple[str, bool]] = []
 SHOTS = Path(os.environ["TB_UX_SHOTS"]) if os.environ.get("TB_UX_SHOTS") else None
