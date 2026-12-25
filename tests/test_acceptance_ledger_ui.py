@@ -115,7 +115,7 @@ def run():
                     check(f"{width} {theme}: the ledger title is a heading "
                           "in the document outline",
                           title.count() == 1
-                          and title.evaluate("el => el.tagName") == "H3")
+                          and title.evaluate("el => el.tagName") == "H2")
                     check(f"{width} {theme}: the rate line shows the overclaim rate",
                           expected in ledger_el.inner_text())
                     check(f"{width} {theme}: the ledger names the accepted projects",

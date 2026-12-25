@@ -16,6 +16,27 @@ fix bumps the patch.
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
+- Keep keyboard focus on the next sidebar chat after deleting one, and let
+  Ctrl/Cmd+Z undo the pending delete while its Undo toast is showing.
+- Keep the app background inert while a modal dialog is open so focus and
+  assistive-tech navigation cannot leave the dialog for covered content.
+- Keep the closed Sandbox pane out of the mobile tab order and restore
+  focus to its toggle when the pane is closed from inside it.
+- Give every view a single level-one page heading and keep the section
+  and settings heading levels nested beneath it.
+- Keep the Chat Reasoning label and select at AA text contrast while the
+  chatbar is at rest (no opacity dimming).
+- Pressing Enter in a modal form's text field now submits it through
+  Save, matching standard forms, without duplicate saves.
+- Keep switches, active navigation, active chat rows and selected card
+  choices visible in Windows High Contrast / forced-colors mode.
+- Give the mobile sidebar agent-chat toggle and the Feed Change action
+  44 px touch targets.
+- Raise the remaining chat, card, attachment, queued-message and preview
+  controls to usable pointer targets on mobile and the 24 px floor for
+  desktop Copy buttons.
+- Give each view a descriptive browser tab title ("Feed · Troubadour" and
+  so on) while keeping the pending-approval count prefix.
 - Give every remaining disclosure summary at least the 24 px AA pointer
   target on desktop and the 44 px touch target on mobile.
 - Return the Settings section rail to the first section when the page is

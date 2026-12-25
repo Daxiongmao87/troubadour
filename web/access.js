@@ -19,7 +19,7 @@ const REG_MODE_HINT = {
 
 function accessSettingsGroup() {
   const g = el('div', 'settings-group settings-access');
-  g.appendChild(el('h3', null, 'Access & invites'));
+  g.appendChild(el('h2', null, 'Access & invites'));
   g.appendChild(groupLede('Control who can create accounts on this server and share invite links.'));
   const body = el('div', 'access-body');
   body.appendChild(el('p', 'field__hint', 'Loading access settings…'));
@@ -193,7 +193,7 @@ function accessSettingsGroup() {
 /* gh #28: Owner control for the agent's display name and circular avatar. */
 function agentIdentitySection(s) {
   const sec = el('div', 'settings-identity');
-  sec.appendChild(el('h4', null, 'Agent identity'));
+  sec.appendChild(el('h3', null, 'Agent identity'));
   sec.appendChild(el('div', 'field__hint',
     'The name and picture shown in the header. Your agent can also update these on request; reset anytime here.'));
   const row = el('div', 'identity-row');
@@ -273,7 +273,7 @@ function agentIdentitySection(s) {
 /* gh #32: Owner control for saved reusable card templates (next to Skills). */
 function savedCardsSection() {
   const sec = el('div', 'settings-cards');
-  sec.appendChild(el('h4', null, 'Saved card templates'));
+  sec.appendChild(el('h3', null, 'Saved card templates'));
   sec.appendChild(el('div', 'field__hint',
     'Reusable card layouts your agent saved. Edit or remove any template here; emitted cards stay immutable.'));
   const list = el('div', 'invite-list');

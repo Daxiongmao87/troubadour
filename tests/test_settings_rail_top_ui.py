@@ -45,7 +45,7 @@ RAIL_JS = """() => {
   const active = nav ? [...nav.querySelectorAll('button.is-active')] : [];
   const current = nav ? [...nav.querySelectorAll('button[aria-current="location"]')] : [];
   const c = document.querySelector('.content');
-  const h = document.querySelector('#settings-llm-endpoint h3');
+  const h = document.querySelector('#settings-llm-endpoint h2');
   const hr = h ? h.getBoundingClientRect() : null;
   const cr = c ? c.getBoundingClientRect() : null;
   return {

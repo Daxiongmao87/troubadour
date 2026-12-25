@@ -682,6 +682,10 @@ function shortcutsOverlay() {
   row.appendChild(el('kbd', null, 'Alt+A'));
   row.appendChild(el('span', null, 'Open or close every activity group'));
   card.appendChild(row);
+  const rowUndo = el('div', 'modal__row');
+  rowUndo.appendChild(el('kbd', null, 'Ctrl/Cmd+Z'));
+  rowUndo.appendChild(el('span', null, 'Undo a deleted chat while its Undo toast is showing'));
+  card.appendChild(rowUndo);
   const close = el('button', 'btn btn--sm btn--ghost', 'Close');
   close.type = 'button';
   close.onclick = () => ov.remove();

@@ -9,7 +9,7 @@
 
 function notificationsSettingsGroup() {
   const g = el('div', 'settings-group settings-notifications');
-  g.appendChild(el('h3', null, 'Notifications'));
+  g.appendChild(el('h2', null, 'Notifications'));
   g.appendChild(groupLede(
     'Choose which events alert your Android device. Routine background work '
     + 'and inter-agent chatter stay quiet by default. Turning off a category '

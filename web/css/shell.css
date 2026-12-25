@@ -319,15 +319,15 @@ html.dark .header__toggle[aria-pressed="true"] { color: var(--accent-ink); }
 .content--chat .chat { flex: 1 1 auto; min-height: 0; height: auto; }
 .content--chat .composer { position: sticky; bottom: 0; z-index: 5; }
 
-/* page head: every tab opens the same way - a title, one line of what it
-   is for, and the primary action on the right. The title keeps the
-   .section__title class the suites read. */
+/* page head: every tab opens the same way - an h1 title, one line of
+   what it is for, and the primary action on the right. The title keeps
+   the .section__title class the suites read. */
 .page-head { display: flex; align-items: flex-end; gap: var(--s4); flex-wrap: wrap;
   margin: 0 0 var(--s5); }
 .page-head__text { flex: 1 1 260px; min-width: 0; }
 h2.section__title { font-size: var(--fs-lg); font-weight: 650; letter-spacing: -0.015em;
   margin: 0 0 var(--s3); display: block; }
-.page-head h2.section__title { font-size: var(--fs-xl); font-weight: 700;
+.page-head .section__title { font-size: var(--fs-xl); font-weight: 700;
   letter-spacing: -0.02em; margin: 0; }
 .page-sub { color: var(--muted); font-size: var(--fs-md); margin: var(--s0) 0 0; max-width: 60ch; }
 .page-head__actions { display: flex; gap: var(--s2); align-items: center; }

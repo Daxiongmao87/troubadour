@@ -21,6 +21,7 @@ function setupBanner() {
 }
 
 function drawChat(root) {
+  root.appendChild(el('h1', 'sr-only', 'Chat'));
   if (!state.chatId) {
     if (!state.llmSet) {
       /* gh #4: first-run dead end — offer the one action that works */
@@ -236,7 +237,7 @@ function drawChat(root) {
   cInner.appendChild(footer);
   chat.append(scroll, pill, comp);
   root.textContent = '';
-  root.appendChild(chat);
+  root.append(el('h1', 'sr-only', 'Chat'), chat);
   /* gh #74: rows the server has never seen ride across redraws; the
      engine's queue is refetched below and owns the rest. */
   state.queued = state.queued.filter((e) => e.sending || e.failed || e.offline);

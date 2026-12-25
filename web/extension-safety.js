@@ -4,7 +4,7 @@
 function extensionControl(settings) {
   const root = el('div', settings ? 'settings-group' : 'extension-quick');
   if (settings) {
-    root.append(el('h3', null, 'Extensions'), groupLede('Safe Mode pauses extensions across your account. '
+    root.append(el('h2', null, 'Extensions'), groupLede('Safe Mode pauses extensions across your account. '
       + 'It keeps your chats and installed packages. It cannot undo completed actions or stop unrelated commands.'));
   }
   const status = el('span', 'extension-status');
