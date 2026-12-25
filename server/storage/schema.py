@@ -824,6 +824,32 @@ class SchemaMixin:
                 "review_reason=NULL, notified_at=0 "
                 "WHERE status='review' AND review_reason='cap' AND archived=0")
             self._conn.commit()
+            # gh #261: rows orphaned by chat deletions that predate the
+            # cascade fix - a row-touching heal, so migrate_only skips it
+            # like the others above.
+            self._migrate_orphan_attachments()
+
+    @_rolls_back
+    def _migrate_orphan_attachments(self):
+        """gh #261: chat deletion never cascaded attachment rows - the table
+        declares no foreign key on chat_id (only user_id does), while the
+        events table cascades and the database runs with foreign_keys=ON.
+        The delete path now cascades explicitly; this removes the rows that
+        predate it and, best-effort, their stored bytes. Rows with no chat
+        binding are Feed images and drafts and stay. A dangling row still
+        referenced elsewhere (avatar or an event of an existing chat - 4124)
+        is kept; the heal is irreversible, the protection bounds it."""
+        rows = self._conn.execute(
+            "SELECT id, path FROM attachments WHERE chat_id IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM chats c "
+            "WHERE c.id = attachments.chat_id)").fetchall()
+        paths = self._drop_unreferenced_attachments(rows)
+        self._conn.commit()
+        for path in paths:
+            try:
+                self.attachment_remove_file(path)
+            except OSError:
+                pass
 
     @_rolls_back
     def _migrate_chat_kinds(self):

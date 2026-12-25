@@ -101,6 +101,23 @@ class FilesMixin(ExtensionsMixin):
         """Absolute path of an attachment's stored bytes: UPLOAD_ROOT / path."""
         return Path(config.UPLOAD_ROOT) / row["path"]
 
+    def attachment_remove_file(self, path):
+        """Unlink one attachment's stored bytes, best-effort (gh #261).
+
+        The unlink is confined to UPLOAD_ROOT: a row whose stored path
+        escapes the uploads tree (corruption, hand-editing) is skipped
+        rather than trusted.
+        """
+        if not path:
+            return
+        root = Path(config.UPLOAD_ROOT).resolve()
+        target = (root / str(path)).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            return
+        target.unlink(missing_ok=True)
+
     def posted_audio_source(self, user_id, chat_id, attachment_id):
         """A draft or a file posted only to another chat is out of scope."""
         return self._conn.execute("""
@@ -110,6 +127,102 @@ class FilesMixin(ExtensionsMixin):
                AND json_extract(item.value, '$.id') = ?
              LIMIT 1
         """, (user_id, chat_id, attachment_id)).fetchone() is not None
+
+    @_rolls_back
+    def _drop_unreferenced_attachments(self, rows):
+        """gh #261: delete the given (id, path) attachment rows that are not
+        still referenced and return the paths whose stored bytes the caller
+        unlinks after committing. Both cascade sites - chat_delete and the
+        startup orphan heal - go through here so the protection lives in one
+        place. The caller commits.
+
+        "Still referenced" (review 4124): settings.agent_avatar names the
+        row, or an event of a chat that still exists carries the id in
+        $.attachments - chat_attachments' own json_each over existing chats,
+        without its user/type filters, so any event carrying the id protects
+        the row. Which files belong to a conversation is defined by the
+        events that reference them, not by attachments.chat_id, and the send
+        path checks only ownership, not the chat an attachment was uploaded
+        in (engine.py) - so a row bound to a chat being deleted (or deleted
+        before the cascade fix) may still back the agent avatar or a message
+        of a chat that still exists.
+
+        Card references (gh #268) are the third namespace, and the one a
+        single json_each gets silently wrong: components NEST via
+        ``children`` (cards.py _components recurses), so an attachment
+        reference can sit arbitrarily deep under a container or a form.
+        json_tree walks the whole document, so it reaches those nodes;
+        json_each over ``$.spec.components`` would see top-level components
+        only, return a smaller reference set without erroring, and drop the
+        rows it failed to see along with their bytes - #268 looking fixed
+        while destroying the images it exists to protect.
+
+        The walk is deliberately NOT narrowed to ``e.type = 'card'``. This
+        is a deletion guard, so the two failure directions are not
+        symmetric: an over-inclusive match keeps a row (the pre-#261 leak,
+        recoverable), a missed match deletes bytes (irreversible). Grep
+        finds every app-side writer of ``source: "attachment"`` on a card
+        event, but that is an absence claim about a JSON column no type
+        system constrains. Measured on 100,000 events with 10,000 nested
+        cards and 20 candidates: un-narrowed 0.171 s against 0.141 s for
+        the existing query, 1.2x - narrowing to card events saves 0.103 s
+        and is not worth the deletion risk.
+
+        Known limit, disclosed (fable's independent review): ``path || '.id'``
+        is unescaped, so an ANCESTOR key containing a double quote makes the
+        walk miss that node silently - the destructive direction. It is not
+        reachable through a card, because card specs go through _validate
+        against the catalog (cards.py emit_card) and so their keys are fixed
+        names, but a non-card event payload could in principle carry one.
+
+        The reference set is asked once for all candidates (review 4144):
+        one settings query and two events queries, all with IN, not one
+        scan of the events table per row. Per-row scanning cost
+        (attachments in the chat) x (events in the whole database) under
+        the store lock - fable measured 4.76 s for 20 attachments over
+        100,000 events, 0.28 s for the batched set.
+        """
+        rows = list(rows)
+        if not rows:
+            return []
+        ids = [row["id"] for row in rows]
+        marks = ",".join("?" * len(ids))
+        referenced = set()
+        for row in self._conn.execute(
+                "SELECT agent_avatar FROM settings WHERE agent_avatar IN ("  # only "?" placeholders are interpolated  # nosec B608
+                + marks + ")", ids):
+            referenced.add(row["agent_avatar"])
+        for row in self._conn.execute(
+                "SELECT DISTINCT json_extract(item.value, '$.id') AS aid "  # only "?" placeholders are interpolated  # nosec B608
+                "FROM events e JOIN chats c ON c.id = e.chat_id, "
+                "json_each(e.payload, '$.attachments') item "
+                "WHERE json_extract(item.value, '$.id') IN (" + marks + ")",
+                ids):
+            referenced.add(row["aid"])
+        # gh #268: a card component that shows an attachment. json_tree, not
+        # json_each, because components nest under `children` and a one-level
+        # projection would silently miss the deep ones. json_tree's `path` is
+        # the path of the CONTAINER holding the current element, so the
+        # sibling `id` of a `source` node is at `path || '.id'`.
+        for row in self._conn.execute(
+                "SELECT DISTINCT CAST(json_extract(e.payload, jt.path || '.id')"  # only "?" placeholders are interpolated  # nosec B608
+                " AS INTEGER) AS aid FROM events e "
+                "JOIN chats c ON c.id = e.chat_id, json_tree(e.payload, '$') jt "
+                "WHERE jt.key = 'source' AND jt.atom = 'attachment' "
+                "AND CAST(json_extract(e.payload, jt.path || '.id') AS INTEGER)"
+                " IN (" + marks + ")",
+                ids):
+            referenced.add(row["aid"])
+        paths = []
+        drop = []
+        for row in rows:
+            if row["id"] not in referenced:
+                paths.append(row["path"])
+                drop.append(row["id"])
+        if drop:
+            self._conn.execute("DELETE FROM attachments WHERE id IN ("  # only "?" placeholders are interpolated  # nosec B608
+                               + ",".join("?" * len(drop)) + ")", drop)
+        return paths
 
     # -- skills ---------------------------------------------------------------------------
 
