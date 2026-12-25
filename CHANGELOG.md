@@ -260,6 +260,21 @@ fix bumps the patch.
   recordings with one and two workers. Documentation only. No version bump.
 ### Extension development
 
+- **Worker boundary completion (#170).** The read-back now also refuses a record
+  carrying a control the worker never names - a host config mount, a
+  container-id file, a volume driver, a container link, published ports, extra
+  hosts, DNS servers, options or search domains, a sysctl, an ulimit, runtime
+  annotations, an injected init process, CPU shares, a CPU or memory node set,
+  real-time CPU scheduling, a memory reservation or any block IO control - each
+  of which a stock daemon records absent, null, empty or zero, so a value in it
+  means a client, a wrapper or an API default put it there. Removal is confirmed
+  by the daemon's own container list rather than by the exit code of
+  `docker rm -f`: a delete that failed over a container the daemon no longer
+  holds has stopped the package, so the result stands and the account is not left
+  suspended forever over a container that does not exist, while a container the
+  daemon still holds - or a daemon that cannot say what it holds - is still a
+  failed tool call that keeps the worker registered for a retry. Patch.
+
 - **Worker boundary completion (#170).** The worker now refuses a container
   the daemon recorded with reach it never asked for - a host or container
   namespace mode outside the private/empty spelling (process, IPC, hostname,

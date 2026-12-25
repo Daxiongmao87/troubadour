@@ -10,9 +10,12 @@ weaker than asked, or when the record carries reach the worker never asked for:
 a namespace, device, writable path, group or cgroup shared with the host or
 with another container. Asking for a limit is not the same as having one, and
 checking the limits one asked for does not notice what else was handed over.
-The same holds at the end: the worker removes the container and treats an
-unconfirmed removal as a failure, because a package that is still running has
-not been stopped.
+The same holds at the end: the worker removes the container and treats a
+removal the daemon has not confirmed as a failure, because a package that is
+still running has not been stopped. Confirmation is the daemon's own list of
+containers, not the exit code of the delete command: a failed delete over a
+container the daemon no longer holds has stopped the package, and a daemon that
+cannot answer has not.
 """
 
 import json
@@ -53,6 +56,46 @@ _REACH = (("Devices", "a host device would be handed to the package"),
           ("DeviceCgroupRules", "device cgroup access would be granted to the package"),
           ("Tmpfs", "a writable path would be handed to the package"),
           ("GroupAdd", "extra groups would be granted to the package"))
+# Controls the worker never asks for. A stock daemon records every one of them
+# absent, null, empty or zero, so a value in the record means a client, a wrapper
+# or an API default put it there. Each is reach, or a resource control that is
+# not the quota and bounds the worker declared: host files, a host write, another
+# container, host ports, name resolution, kernel parameters, process limits,
+# runtime metadata, an injected init process, or CPU, memory and block IO the
+# account never requested. Real-time CPU scheduling is refused because it is
+# scheduled outside the CFS bandwidth control the declared CPU quota applies to.
+# What the daemon sets for itself and cannot be read as a request for this one
+# container - shm size, OOM score, storage options, the OCI runtime identity, and
+# the container id Docker always appends to the cgroup path - is not reach handed
+# to the package. A daemon configured to add something to every container
+# (default ulimits, default init, default annotations) is therefore a host this
+# dispatcher refuses to run packages on, and the refusal names what it found.
+_UNASKED = (("Mounts", "files would be handed to the package"),
+            ("ContainerIDFile", "the daemon would write to a path on the host"),
+            ("VolumeDriver", "a volume driver the worker never named would be used"),
+            ("Links", "the package would be linked to another container"),
+            ("PortBindings", "container ports would be published on the host"),
+            ("PublishAllPorts", "container ports would be published on the host"),
+            ("ExtraHosts", "host names would be handed to the package"),
+            ("Dns", "name servers would be handed to the package"),
+            ("DnsOptions", "DNS options would be handed to the package"),
+            ("DnsSearch", "DNS search domains would be handed to the package"),
+            ("Sysctls", "kernel parameters would be set for the package"),
+            ("Ulimits", "process resource limits the worker never set would apply"),
+            ("Annotations", "the runtime would be handed metadata the worker never declared"),
+            ("Init", "an init process the worker never asked for would run as PID 1"),
+            ("CpuShares", "CPU weight the worker never asked for would be claimed"),
+            ("CpusetCpus", "a CPU set the worker never asked for would be applied"),
+            ("CpusetMems", "a memory node set the worker never asked for would be applied"),
+            ("CpuRealtimePeriod", "real-time CPU scheduling would bypass the declared quota"),
+            ("CpuRealtimeRuntime", "real-time CPU scheduling would bypass the declared quota"),
+            ("MemoryReservation", "host memory the account never asked for would be reserved"),
+            ("BlkioWeight", "block IO weight would be claimed on host devices"),
+            ("BlkioWeightDevice", "block IO weight would be claimed on a host device"),
+            ("BlkioDeviceReadBps", "block IO would be throttled on a host device"),
+            ("BlkioDeviceWriteBps", "block IO would be throttled on a host device"),
+            ("BlkioDeviceReadIOps", "block IO would be throttled on a host device"),
+            ("BlkioDeviceWriteIOps", "block IO would be throttled on a host device"))
 
 
 class WorkerError(RuntimeError):
@@ -92,13 +135,37 @@ class DockerWorker:
         self._cancelled = False
         self._cid = None
 
+    def _gone(self):
+        """True only when the daemon answers that it holds no such container.
+
+        A failed delete says the command failed, not that the package is still
+        running: a container someone else deleted, or one the daemon no longer
+        holds, is gone, and an account must not be held in suspension forever
+        over a container that does not exist. A daemon that cannot answer has
+        not confirmed anything, so this says no.
+
+        The container list is asked rather than `docker inspect`, because the
+        difference between "no such container" and "the daemon is unreachable"
+        would otherwise be read out of an error message.
+        """
+        try:
+            listed = subprocess.run(
+                ["docker", "ps", "-aq", "--no-trunc", "--filter", "id=" + self._cid],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            return False
+        return listed.returncode == 0 and not listed.stdout.strip()
+
     def _remove(self):
         """Delete the container, or refuse to claim the package is finished.
 
         An unconfirmed removal keeps the container ID so a later cancellation
         tries again. A daemon that will not delete the container has not stopped
         the package, and the caller must hear that rather than a package result
-        or a raw daemon error.
+        or a raw daemon error. A delete that failed over a container the daemon
+        no longer holds has stopped it, and counts as confirmed.
         """
         if self._cid:
             try:
@@ -111,7 +178,7 @@ class DockerWorker:
                 raise WorkerError(
                     "Worker container removal is not confirmed"
                 ) from exc
-            if done.returncode != 0:
+            if done.returncode != 0 and not self._gone():
                 raise WorkerError("Worker container removal is not confirmed")
             self._cid = None
 
@@ -238,6 +305,9 @@ class DockerWorker:
             refuse(f"the {limits['seconds']} second duration limit is not applied")
         if argv[3:] != _INTERPRETER:
             refuse("the interpreter does not run isolated with no bytecode")
+        for field, what in _UNASKED:
+            if host.get(field):
+                refuse(what)
 
     def _create(self, limits):
         if self.resource_caps is not None:
