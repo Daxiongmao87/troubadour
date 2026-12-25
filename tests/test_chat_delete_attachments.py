@@ -72,6 +72,16 @@ def add_file(user_id, name, data=b"payload"):
     return f, f"{user_id}/{name}"
 
 
+def container(*children):
+    """A card container node; children nest, which is the whole point of #268."""
+    return {"type": "container", "children": list(children)}
+
+
+def card_with(component):
+    """A 'card' event payload whose components hold one node."""
+    return {"source": "Agent", "spec": {"components": [component]}}
+
+
 def main() -> int:
     db_path = os.path.join(_TMP, "d.db")
     store = Store(db_path)
@@ -190,6 +200,65 @@ def main() -> int:
           counts["avatar"] == 1, counts)
     check("the batched chat's attachments are all deleted",
           all(reopened2.attachment_get(r["id"]) is None for r in six))
+
+    # 7. gh #268: a card component that shows an attachment protects the row
+    # and its stored bytes. The reference lives at payload.spec.components on
+    # a 'card' event, and components NEST via `children`, so a one-level
+    # json_each projection would miss the deep ones and delete their files.
+    # 7a. a nested reference (container > form > children) protects the row
+    display = reopened2.chat_create(uid, "card display chat")
+    doomed = reopened2.chat_create(uid, "card upload chat")
+    f7a, rel7a = add_file(uid, "cardpic.bin", b"\x89PNG nested")
+    row7a = reopened2.attachment_add(uid, doomed["id"], "cardpic.bin", "image/png",
+                                     len(b"\x89PNG nested"), rel7a)
+    reopened2.events_append(display["id"], "card", card_with(container(
+        {"type": "form", "children": [
+            {"type": "image", "source": "attachment", "id": row7a["id"]},
+        ]})))
+    reopened2.chat_delete(uid, doomed["id"])
+    check("gh #268: a NESTED card reference keeps the attachment row",
+          reopened2.attachment_get(row7a["id"]) is not None)
+    check("gh #268: a NESTED card reference keeps the stored bytes",
+          f7a.exists())
+
+    # 7b. the reference is found wherever it nests, at any depth, and the
+    # reversed key order (id before source) does not defeat the match
+    display2 = reopened2.chat_create(uid, "card display chat 2")
+    doomed2 = reopened2.chat_create(uid, "card upload chat 2")
+    f7b, rel7b = add_file(uid, "cardpic2.bin", b"\x89PNG deep")
+    row7b = reopened2.attachment_add(uid, doomed2["id"], "cardpic2.bin", "image/png",
+                                     len(b"\x89PNG deep"), rel7b)
+    leaf = {"id": row7b["id"], "source": "attachment", "type": "image"}
+    reopened2.events_append(display2["id"], "card",
+                            card_with(container(container(container(leaf)))))
+    reopened2.chat_delete(uid, doomed2["id"])
+    check("gh #268: a three-level nested card reference protects the row",
+          reopened2.attachment_get(row7b["id"]) is not None and f7b.exists())
+
+    # 7c. the guard's other direction: a card in the DELETED chat does not
+    # protect its own attachment. The card event cascades with the chat, so
+    # nothing still shows the file - this is the row that should go.
+    doomed3 = reopened2.chat_create(uid, "self-referencing chat")
+    f7c, rel7c = add_file(uid, "cardpic3.bin", b"\x89PNG self")
+    row7c = reopened2.attachment_add(uid, doomed3["id"], "cardpic3.bin", "image/png",
+                                     len(b"\x89PNG self"), rel7c)
+    reopened2.events_append(doomed3["id"], "card", {"source": "Agent", "spec": {
+        "components": [{"type": "image", "source": "attachment", "id": row7c["id"]}]}})
+    reopened2.chat_delete(uid, doomed3["id"])
+    check("a card in the deleted chat does not protect its own attachment",
+          reopened2.attachment_get(row7c["id"]) is None and not f7c.exists())
+
+    # 7d. a non-attachment source with the same id is not a reference
+    doomed4 = reopened2.chat_create(uid, "url-source chat")
+    f7d, rel7d = add_file(uid, "cardpic4.bin", b"\x89PNG url")
+    row7d = reopened2.attachment_add(uid, doomed4["id"], "cardpic4.bin", "image/png",
+                                     len(b"\x89PNG url"), rel7d)
+    other = reopened2.chat_create(uid, "url source chat")
+    reopened2.events_append(other["id"], "card", {"source": "Agent", "spec": {
+        "components": [{"type": "image", "source": "url", "id": row7d["id"]}]}})
+    reopened2.chat_delete(uid, doomed4["id"])
+    check("a source:'url' node is not an attachment reference",
+          reopened2.attachment_get(row7d["id"]) is None and not f7d.exists())
 
     # 4. existing guards and errors are unchanged
     ac = reopened.assistant_chat(uid)

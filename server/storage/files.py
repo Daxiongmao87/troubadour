@@ -150,12 +150,33 @@ class FilesMixin(ExtensionsMixin):
         (cards.py _normalize), a namespace chat_attachments itself does not
         count; card-reference protection is gh #268, not assumed here.
 
+        Card references (gh #268) are the third namespace, and the one a
+        single json_each gets silently wrong: components NEST via
+        ``children`` (cards.py _components recurses), so an attachment
+        reference can sit arbitrarily deep under a container or a form.
+        json_tree walks the whole document, so it reaches those nodes;
+        json_each over ``$.spec.components`` would see top-level components
+        only, return a smaller reference set without erroring, and drop the
+        rows it failed to see along with their bytes - #268 looking fixed
+        while destroying the images it exists to protect.
+
+        The walk is deliberately NOT narrowed to ``e.type = 'card'``. This
+        is a deletion guard, so the two failure directions are not
+        symmetric: an over-inclusive match keeps a row (the pre-#261 leak,
+        recoverable), a missed match deletes bytes (irreversible). Grep
+        finds every app-side writer of ``source: "attachment"`` on a card
+        event, but that is an absence claim about a JSON column no type
+        system constrains. Measured on 100,000 events with 10,000 nested
+        cards and 20 candidates: un-narrowed 0.171 s against 0.141 s for
+        the existing query, 1.2x - narrowing to card events saves 0.103 s
+        and is not worth the deletion risk.
+
         The reference set is asked once for all candidates (review 4144):
-        one settings query and one events query, both with IN, not one scan
-        of the events table per row. Per-row scanning cost (attachments in
-        the chat) x (events in the whole database) under the store lock -
-        fable measured 4.76 s for 20 attachments over 100,000 events,
-        0.28 s for the batched set.
+        one settings query and two events queries, all with IN, not one
+        scan of the events table per row. Per-row scanning cost
+        (attachments in the chat) x (events in the whole database) under
+        the store lock - fable measured 4.76 s for 20 attachments over
+        100,000 events, 0.28 s for the batched set.
         """
         rows = list(rows)
         if not rows:
@@ -172,6 +193,20 @@ class FilesMixin(ExtensionsMixin):
                 "FROM events e JOIN chats c ON c.id = e.chat_id, "
                 "json_each(e.payload, '$.attachments') item "
                 "WHERE json_extract(item.value, '$.id') IN (" + marks + ")",
+                ids):
+            referenced.add(row["aid"])
+        # gh #268: a card component that shows an attachment. json_tree, not
+        # json_each, because components nest under `children` and a one-level
+        # projection would silently miss the deep ones. json_tree's `path` is
+        # the path of the CONTAINER holding the current element, so the
+        # sibling `id` of a `source` node is at `path || '.id'`.
+        for row in self._conn.execute(
+                "SELECT DISTINCT CAST(json_extract(e.payload, jt.path || '.id')"  # only "?" placeholders are interpolated  # nosec B608
+                " AS INTEGER) AS aid FROM events e "
+                "JOIN chats c ON c.id = e.chat_id, json_tree(e.payload, '$') jt "
+                "WHERE jt.key = 'source' AND jt.atom = 'attachment' "
+                "AND CAST(json_extract(e.payload, jt.path || '.id') AS INTEGER)"
+                " IN (" + marks + ")",
                 ids):
             referenced.add(row["aid"])
         paths = []
