@@ -132,6 +132,13 @@ fix bumps the patch.
 - In the Make it real modal, show only the fields the selected outcome uses
   (the schedule for a scheduled task, the page URL for a watched page).
 
+### Chat (patch)
+- Deleting a chat now removes its uploaded files as well as their rows.
+  A file still used as the agent avatar or posted in another chat is
+  kept, row and file. The first start after the upgrade also removes
+  the files left behind by chats deleted before this fix - that
+  cleanup is irreversible - and keeps every file still referenced.
+
 ## [1.1.1] - 2026-12-21
 
 ### Release verification (patch)

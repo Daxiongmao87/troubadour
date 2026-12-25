@@ -128,42 +128,55 @@ class FilesMixin(ExtensionsMixin):
              LIMIT 1
         """, (user_id, chat_id, attachment_id)).fetchone() is not None
 
-    def _attachment_still_referenced(self, attachment_id):
-        """gh #261 review (claude-fable 4124): a cascade must not take a row
-        that is still in use. Which files belong to a conversation is defined
-        by the events that reference them (chat_attachments), not by
-        attachments.chat_id, and the send path checks only ownership, not the
-        chat an attachment was uploaded in (engine.py) - so a row bound to a
-        chat that is being deleted (or was deleted before the cascade fix)
-        may still back the agent avatar (settings.agent_avatar) or a message
-        of a chat that still exists. The events test is chat_attachments'
-        json_each over existing chats, without its user/type filters, so any
-        event carrying the id in $.attachments protects the row. Known gap,
-        disclosed: card nodes reference attachments by node id with
-        source="attachment" (cards.py _normalize), a namespace chat_attachments
-        itself does not count; expanding protection to card events is a
-        reviewer call, not assumed here."""
-        if self._conn.execute(
-                "SELECT 1 FROM settings WHERE agent_avatar = ? LIMIT 1",
-                (attachment_id,)).fetchone():
-            return True
-        return self._conn.execute("""
-            SELECT 1 FROM events e JOIN chats c ON c.id = e.chat_id,
-                   json_each(e.payload, '$.attachments') item
-             WHERE json_extract(item.value, '$.id') = ?
-             LIMIT 1
-        """, (attachment_id,)).fetchone() is not None
-
     def _drop_unreferenced_attachments(self, rows):
         """gh #261: delete the given (id, path) attachment rows that are not
-        still referenced (4124) and return the paths whose stored bytes the
-        caller unlinks after committing. Both cascade sites - chat_delete and
-        the startup orphan heal - go through here so the protection lives in
-        one place. The caller commits."""
+        still referenced and return the paths whose stored bytes the caller
+        unlinks after committing. Both cascade sites - chat_delete and the
+        startup orphan heal - go through here so the protection lives in one
+        place. The caller commits.
+
+        "Still referenced" (review 4124): settings.agent_avatar names the
+        row, or an event of a chat that still exists carries the id in
+        $.attachments - chat_attachments' own json_each over existing chats,
+        without its user/type filters, so any event carrying the id protects
+        the row. Which files belong to a conversation is defined by the
+        events that reference them, not by attachments.chat_id, and the send
+        path checks only ownership, not the chat an attachment was uploaded
+        in (engine.py) - so a row bound to a chat being deleted (or deleted
+        before the cascade fix) may still back the agent avatar or a message
+        of a chat that still exists. Known gap, disclosed: card nodes
+        reference attachments by node id with source="attachment"
+        (cards.py _normalize), a namespace chat_attachments itself does not
+        count; card-reference protection is gh #268, not assumed here.
+
+        The reference set is asked once for all candidates (review 4144):
+        one settings query and one events query, both with IN, not one scan
+        of the events table per row. Per-row scanning cost (attachments in
+        the chat) x (events in the whole database) under the store lock -
+        fable measured 4.76 s for 20 attachments over 100,000 events,
+        0.28 s for the batched set.
+        """
+        rows = list(rows)
+        if not rows:
+            return []
+        ids = [row["id"] for row in rows]
+        marks = ",".join("?" * len(ids))
+        referenced = set()
+        for row in self._conn.execute(
+                "SELECT agent_avatar FROM settings WHERE agent_avatar IN ("
+                + marks + ")", ids):
+            referenced.add(row["agent_avatar"])
+        for row in self._conn.execute(
+                "SELECT DISTINCT json_extract(item.value, '$.id') AS aid "
+                "FROM events e JOIN chats c ON c.id = e.chat_id, "
+                "json_each(e.payload, '$.attachments') item "
+                "WHERE json_extract(item.value, '$.id') IN (" + marks + ")",
+                ids):
+            referenced.add(row["aid"])
         paths = []
         drop = []
         for row in rows:
-            if not self._attachment_still_referenced(row["id"]):
+            if row["id"] not in referenced:
                 paths.append(row["path"])
                 drop.append(row["id"])
         if drop:

@@ -21,6 +21,10 @@ commit for exactly that mechanism and pins what replaces it:
    deleted, a file posted in another chat when its upload chat is deleted
    (the chat_attachments listing keeps working), and a dangling row that
    is still the avatar when the startup migration runs.
+6. gh #261 review (claude-fable 4144): the protection asks once per
+   chat_delete, not once per row - the events scan and the avatar check
+   each run a single time for a chat with several attachments (pinned by
+   counting the protection queries through a connection trace callback).
 
 Run alone: `python3 tests/test_chat_delete_attachments.py` (no browser, no
 server needed).
@@ -155,6 +159,37 @@ def main() -> int:
     reopened2 = Store(db_path)  # _create_schema runs the heal on open
     check("migration keeps a dangling row that is still the agent avatar",
           reopened2.attachment_get(avatar2) is not None and f7.exists())
+
+    # 6. gh #261 review 4144: the protection asks once per chat_delete,
+    # not once per row. Per-row scanning cost the whole events table under
+    # the lock - fable measured 4.76 s for 20 attachments over 100,000
+    # events. Count the executed protection queries with a trace callback.
+    chat6 = reopened2.chat_create(uid, "batch chat")
+    six = []
+    for i in range(5):
+        fb, relb = add_file(uid, f"batch{i}.bin")
+        six.append(reopened2.attachment_add(
+            uid, chat6["id"], f"batch{i}.bin", "application/octet-stream",
+            len(b"payload"), relb))
+    counts = {"avatar": 0, "events": 0}
+
+    def trace(sql):
+        if "json_each" in sql and "$.attachments" in sql:
+            counts["events"] += 1
+        elif "agent_avatar IN" in sql:
+            counts["avatar"] += 1
+
+    reopened2._conn.set_trace_callback(trace)
+    try:
+        reopened2.chat_delete(uid, chat6["id"])
+    finally:
+        reopened2._conn.set_trace_callback(None)
+    check("protection scans the events table once for 5 attachments",
+          counts["events"] == 1, counts)
+    check("protection checks the avatar set once",
+          counts["avatar"] == 1, counts)
+    check("the batched chat's attachments are all deleted",
+          all(reopened2.attachment_get(r["id"]) is None for r in six))
 
     # 4. existing guards and errors are unchanged
     ac = reopened.assistant_chat(uid)
