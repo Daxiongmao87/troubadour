@@ -689,8 +689,7 @@ function shortcutsOverlay() {
   });
   card.appendChild(list);
   const close = el('button', 'btn btn--sm btn--ghost', 'Close');
-  close.type = 'button';
-  close.onclick = () => ov.remove();
+  close.type = 'button'; close.onclick = () => ov.remove();
   const rowB = el('div', 'modal__row');
   rowB.appendChild(close); card.appendChild(rowB);
   ov.appendChild(card);

@@ -225,7 +225,8 @@ def run_combo(browser, width, height, dark):
               ta.get_attribute("aria-describedby") is None,
               ta.get_attribute("aria-describedby"))
         page.locator(".chatbar__help").click()
-        rows = page.locator(".overlay .modal__row").all_text_contents()
+        rows = page.locator(".overlay .shortcuts").evaluate(
+            "d => [...d.querySelectorAll('dt')].map(t => t.textContent + ' ' + t.nextElementSibling.textContent)")
         check(f"2. [{label}] the shortcuts dialog lists Up arrow and Esc",
               any(r.startswith("Up arrow") and "edit" in r for r in rows)
               and any(r.startswith("Esc") and "Cancel" in r for r in rows), rows)
