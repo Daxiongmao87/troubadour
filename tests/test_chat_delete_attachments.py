@@ -181,10 +181,12 @@ def main() -> int:
         six.append(reopened2.attachment_add(
             uid, chat6["id"], f"batch{i}.bin", "application/octet-stream",
             len(b"payload"), relb))
-    counts = {"avatar": 0, "events": 0}
+    counts = {"avatar": 0, "events": 0, "cards": 0}
 
     def trace(sql):
-        if "json_each" in sql and "$.attachments" in sql:
+        if "json_tree" in sql:
+            counts["cards"] += 1
+        elif "json_each" in sql and "$.attachments" in sql:
             counts["events"] += 1
         elif "agent_avatar IN" in sql:
             counts["avatar"] += 1
@@ -198,6 +200,11 @@ def main() -> int:
           counts["events"] == 1, counts)
     check("protection checks the avatar set once",
           counts["avatar"] == 1, counts)
+    # gh #268 criterion 4: the card lookup must also be asked once, not once
+    # per candidate row. Without this counter nothing fails if the json_tree
+    # statement is later moved inside the per-row loop.
+    check("protection asks the card-reference set once for 5 attachments",
+          counts["cards"] == 1, counts)
     check("the batched chat's attachments are all deleted",
           all(reopened2.attachment_get(r["id"]) is None for r in six))
 

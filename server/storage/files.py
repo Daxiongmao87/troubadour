@@ -145,10 +145,7 @@ class FilesMixin(ExtensionsMixin):
         path checks only ownership, not the chat an attachment was uploaded
         in (engine.py) - so a row bound to a chat being deleted (or deleted
         before the cascade fix) may still back the agent avatar or a message
-        of a chat that still exists. Known gap, disclosed: card nodes
-        reference attachments by node id with source="attachment"
-        (cards.py _normalize), a namespace chat_attachments itself does not
-        count; card-reference protection is gh #268, not assumed here.
+        of a chat that still exists.
 
         Card references (gh #268) are the third namespace, and the one a
         single json_each gets silently wrong: components NEST via
@@ -170,6 +167,13 @@ class FilesMixin(ExtensionsMixin):
         cards and 20 candidates: un-narrowed 0.171 s against 0.141 s for
         the existing query, 1.2x - narrowing to card events saves 0.103 s
         and is not worth the deletion risk.
+
+        Known limit, disclosed (fable's independent review): ``path || '.id'``
+        is unescaped, so an ANCESTOR key containing a double quote makes the
+        walk miss that node silently - the destructive direction. It is not
+        reachable through a card, because card specs go through _validate
+        against the catalog (cards.py emit_card) and so their keys are fixed
+        names, but a non-card event payload could in principle carry one.
 
         The reference set is asked once for all candidates (review 4144):
         one settings query and two events queries, all with IN, not one
