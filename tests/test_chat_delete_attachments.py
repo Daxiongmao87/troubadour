@@ -260,6 +260,28 @@ def main() -> int:
     check("a source:'url' node is not an attachment reference",
           reopened2.attachment_get(row7d["id"]) is None and not f7d.exists())
 
+    # 7e. gh #268 review (claude-opus): the heal, not just the cascade. Both
+    # call sites go through _drop_unreferenced_attachments, so the nested
+    # card protection has to hold on the startup path too - a dangling row
+    # from a deletion that predates the cascade fix, shown by a card nested
+    # two levels deep in a chat that still exists.
+    survivor = reopened2.chat_create(uid, "heal survivor chat")
+    f7e, rel7e = add_file(uid, "cardpic5.bin", b"\x89PNG heal")
+    reopened2._conn.execute(
+        "INSERT INTO attachments (user_id, chat_id, direction, name, mime,"
+        " size, path, created_at) VALUES (?, 987656, 'user', 'cardpic5.bin',"
+        " 'image/png', ?, ?, ?)",
+        (uid, len(b"\x89PNG heal"), rel7e, time.time()))
+    reopened2._conn.commit()
+    heal_id = reopened2._conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    reopened2.events_append(survivor["id"], "card", card_with(container(
+        {"type": "form", "children": [
+            {"type": "image", "source": "attachment", "id": heal_id},
+        ]})))
+    healed = Store(db_path)  # _create_schema runs the startup heal on open
+    check("gh #268: the STARTUP HEAL keeps a row a nested card still shows",
+          healed.attachment_get(heal_id) is not None and f7e.exists())
+
     # 4. existing guards and errors are unchanged
     ac = reopened.assistant_chat(uid)
     try:
