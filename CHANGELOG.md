@@ -38,6 +38,9 @@ fix bumps the patch.
   dialog. A description too long for one line used to push its key onto a line
   of its own, right-aligned. The dialog is now a description list, so a screen
   reader also announces each key with what it does.
+- A chat deleted from the sidebar is now really deleted when its "Chat
+  deleted" notice is pushed off screen by newer notices while the pointer
+  rests on it. Before, the chat came back after a reload.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
