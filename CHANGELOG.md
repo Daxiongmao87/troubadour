@@ -14,6 +14,10 @@ fix bumps the patch.
   that the withdrawn turns' actions were not undone. See
   [docs/chat-rewind.md](docs/chat-rewind.md).
 
+### Model context recovery (patch)
+- Recognise llama.cpp context-overflow errors, calibrate from reported tokens
+  and compact before one smaller retry instead of ending the turn immediately.
+
 ### Chat (patch)
 - Answer an attachment id too large for the database with "not found" instead
   of an internal error: `GET /api/attachments/{id}/raw` now answers 404, and
