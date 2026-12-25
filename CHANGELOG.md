@@ -257,6 +257,8 @@ fix bumps the patch.
   BOM and escape PowerShell single-quote variants for non-ASCII paths. Patch.
 - **Settings product-name spelling (#363).** Spell the product name
   Troubadour in the settings page lede. Patch.
+- **Reasoning labels (#364).** Show Hidden, Collapsed, and Expanded in chat
+  and Settings without changing saved values. Patch.
 - **Desktop readiness probe (#149).** `SandboxManager._vncd_ready` now waits
   for the RFB greeting over a bounded one-second socket instead of parsing
   `ss`/`netstat`, which the slim sandbox image does not install. Patch.

@@ -125,11 +125,7 @@ async function drawSettings(root) {
   rf.appendChild(rlab);
   const rea = el('select');
   rea.id = 'set-reason';
-  ['off', 'collapsed', 'expanded'].forEach((v) => {
-    const o = el('option', null, v); o.value = v;
-    if ((s.show_reasoning || 'collapsed') === v) o.selected = true;
-    rea.appendChild(o);
-  });
+  fillReasoningOptions(rea, s.show_reasoning);
   rf.appendChild(rea);
   selGrid.appendChild(rf);
   /* gh #45: whether image attachments ride the model call. */

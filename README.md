@@ -130,6 +130,7 @@ network except the calls you configure.
 - **Bring your own model.** Base URL, key and model are set per account in
   Settings; an optional separate endpoint for sub-agents; automatic history
   compaction sized to your context window.
+- **Reasoning display.** Choose Hidden, Collapsed, or Expanded in chat or Settings.
 - **Works on a bad connection.** The interface and the last data you saw stay
   usable when the server is slow or unreachable, and messages you send meanwhile
   wait in an outbox and go out by themselves.
