@@ -74,6 +74,11 @@ says so.
   edit. It does nothing with a draft or attachment present, during
   input-method composition, with a menu or dialog open, while a message is
   queued or while another edit is open.
+- While an edit is open the banner's warning is also the composer's
+  description (`aria-describedby`), so a screen reader reads it when focus
+  moves to the field. The description is removed when the edit ends.
+- Up arrow and Esc are listed in the chat's **Keyboard shortcuts** dialog
+  (the `?` button in the chat bar).
 - The rows a rewind withdrew collapse into one row reading "N messages
   replaced — side effects were not undone". Opening it shows them, without
   the controls and with their cards inert. The same row appears on the page

@@ -276,10 +276,15 @@ function rewindStartEdit(ev) {
   const later = rewindLater(ev.seq, rewindView(), false);
   const bar = el('div', 'rw-edit');
   bar.setAttribute('role', 'status');
-  bar.appendChild(el('span', 'rw-edit__text', later
+  const text = el('span', 'rw-edit__text', later
     ? `Editing an earlier message. Sending replaces it and the ${rewindCount(later)} after it. `
       + 'What those turns did is not undone.'
-    : 'Editing your last message. Sending replaces it. What the agent already did is not undone.'));
+    : 'Editing your last message. Sending replaces it. What the agent already did is not undone.');
+  /* The warning is the composer's description while the edit is open, so
+     a screen reader reads it with the field focus moves to (WCAG 4.1.3
+     covers the status role; focus moving away can cut that off). */
+  text.id = 'rw-edit-text';
+  bar.appendChild(text);
   const cancel = el('button', 'btn btn--sm btn--ghost', 'Cancel edit');
   cancel.type = 'button';
   cancel.onclick = () => rewindCancel();
@@ -293,6 +298,7 @@ function rewindStartEdit(ev) {
   c.renderTray();
   c.ta.value = p.text || '';
   c.ta.dispatchEvent(new Event('input'));
+  c.ta.setAttribute('aria-describedby', text.id);
   c.ta.focus({ preventScroll: true });
   c.ta.setSelectionRange(c.ta.value.length, c.ta.value.length);
   return true;
@@ -309,6 +315,8 @@ function rewindEditing() {
 
 function rewindEndEdit() {
   state.rewindEdit = null;
+  const ta = state.composer && state.composer.ta;
+  if (ta && ta.getAttribute('aria-describedby') === 'rw-edit-text') ta.removeAttribute('aria-describedby');
   document.querySelectorAll('.rw-edit').forEach((n) => n.remove());
 }
 

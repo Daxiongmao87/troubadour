@@ -209,10 +209,29 @@ def run_combo(browser, width, height, dark):
               ta.input_value() == "question 3" and page.locator(".rw-edit").count() == 1
               and f["tag"] == "TEXTAREA", [ta.input_value(), f["tag"]])
         shot("2-recall")
+        described = page.evaluate(
+            "() => { const t = document.querySelector('.composer__ta');"
+            " const id = t.getAttribute('aria-describedby');"
+            " const n = id && document.getElementById(id);"
+            " return n ? n.textContent : null; }")
+        check(f"2. [{label}] the focused composer is described by the replace warning",
+              described and "Sending replaces it" in described
+              and "not undone" in described, described)
         page.keyboard.press("Escape")
         check(f"2. [{label}] Esc cancels the edit and restores the draft",
               ta.input_value() == "" and page.locator(".rw-edit").count() == 0
               and page.evaluate(FOCUS_JS)["tag"] == "TEXTAREA", ta.input_value())
+        check(f"2. [{label}] the composer's description is removed with the edit",
+              ta.get_attribute("aria-describedby") is None,
+              ta.get_attribute("aria-describedby"))
+        page.locator(".chatbar__help").click()
+        rows = page.locator(".overlay .modal__row").all_text_contents()
+        check(f"2. [{label}] the shortcuts dialog lists Up arrow and Esc",
+              any(r.startswith("Up arrow") and "edit" in r for r in rows)
+              and any(r.startswith("Esc") and "Cancel" in r for r in rows), rows)
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".overlay", state="detached", timeout=5000)
+        ta.focus()
         ta.fill("a draft")
         page.keyboard.press("ArrowUp")
         check(f"2. [{label}] Up does nothing with a draft present",
@@ -284,6 +303,12 @@ def run_combo(browser, width, height, dark):
               ta.input_value() == "question 2" and f["tag"] == "TEXTAREA"
               and "and the 3 messages after it" in banner and "not undone" in banner,
               [ta.input_value(), f["tag"], banner])
+        described = page.evaluate(
+            "() => { const t = document.querySelector('.composer__ta');"
+            " const n = document.getElementById(t.getAttribute('aria-describedby') || '');"
+            " return n ? n.textContent : null; }")
+        check(f"4. [{label}] after Edit the composer is described by the same warning",
+              described == banner and "not undone" in (described or ""), described)
         shot("4-editing")
         n0 = len(env.store.events_after(env.chat, 0))
         ta.fill("question two, reworded")
@@ -298,6 +323,9 @@ def run_combo(browser, width, height, dark):
         check(f"4. [{label}] the composer is empty, the banner gone, focus still in the composer",
               ta.input_value() == "" and page.locator(".rw-edit").count() == 0
               and page.evaluate(FOCUS_JS)["tag"] == "TEXTAREA", ta.input_value())
+        check(f"4. [{label}] the composer's description is gone after sending",
+              ta.get_attribute("aria-describedby") is None,
+              ta.get_attribute("aria-describedby"))
         converged(page, env, label, "4. live")
         converged(page_b, env, label, "4. device B")
         check(f"4. [{label}] the edited text is in the conversation once",
