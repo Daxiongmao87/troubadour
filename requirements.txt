@@ -10,11 +10,11 @@
 # 2026-11-30 over a bundled SearXNG service: nothing to install or run beside us.
 # starlette: pinned because FastAPI accepts a wide range and releases before 1.1
 # carry published advisories (pip-audit); the suites run on this version.
-starlette==1.10.0
-fastapi==0.165.2
-uvicorn==0.56.0
+starlette==1.11.2
+fastapi==0.168.4
+uvicorn==0.58.0
 websockets==17.4
 requests==2.34.2
 Pillow==13.0.0
-python-multipart==0.0.34
+python-multipart==0.0.37
 ddgs==9.16.1
