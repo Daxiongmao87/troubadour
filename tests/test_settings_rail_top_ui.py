@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 from journey_kit import Env
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PWTimeout, sync_playwright
 
 RESULTS: list[tuple[str, bool]] = []
 SHOTS = Path(os.environ["TB_UX_SHOTS"]) if os.environ.get("TB_UX_SHOTS") else None
@@ -69,7 +69,24 @@ def run_combo(browser, env, width, height, dark, screenshot=True):
     page.evaluate("nav('settings')")
     page.wait_for_selector(".settings-nav button:text-is('LLM endpoint')", timeout=15000)
     page.wait_for_selector(".memory__ta", timeout=15000)
-    page.wait_for_timeout(700)
+
+    def settle(active, top=False):
+        """Wait for the rail to show `active` (and .content at the top) instead of
+        sleeping a fixed time: a slow runner can take longer than any sleep to
+        run the scroll handler or finish a smooth scroll. The check that follows
+        reports the real state either way."""
+        cond = ("([want, top]) => { const b = [...document.querySelectorAll("
+                "'.settings-nav button.is-active')].map(x => x.textContent.trim());"
+                " const c = document.querySelector('.content');"
+                " const hit = want === null ? (b.length === 1 && b[0] !== 'LLM endpoint')"
+                " : (b.length === 1 && b[0] === want);"
+                " return hit && (!top || (c && c.scrollTop === 0)); }")
+        try:
+            page.wait_for_function(cond, arg=[active, top], timeout=10000)
+        except PWTimeout:
+            pass
+
+    settle("LLM endpoint", top=True)
 
     def shot(name):
         if SHOTS is not None and screenshot:
@@ -90,7 +107,7 @@ def run_combo(browser, env, width, height, dark, screenshot=True):
 
     # Scroll deep into the page: the rail must leave the first section.
     page.evaluate("() => { document.querySelector('.content').scrollTop = 1500; }")
-    page.wait_for_timeout(600)
+    settle(None)
     down = page.evaluate(RAIL_JS)
     check(f"[{label}] scrolled down: rail moves off LLM endpoint with one active/current",
           len(down["active"]) == 1 and len(down["current"]) == 1
@@ -99,19 +116,24 @@ def run_combo(browser, env, width, height, dark, screenshot=True):
 
     # Return to top: the rail must come back to the first section.
     page.evaluate("() => { document.querySelector('.content').scrollTop = 0; }")
-    page.wait_for_timeout(600)
+    settle("LLM endpoint", top=True)
     expect_top("scrolled back to top")
     shot("rail-top-back")
 
     # Rail click still activates the clicked section, then top restores first.
     page.locator(".settings-nav button:text-is('Appearance')").click()
-    page.wait_for_timeout(700)
+    settle("Appearance")
+    # The click marks Appearance at once; let the IntersectionObserver see the
+    # jump (it reports changes between rendered frames) before scrolling back,
+    # or a jump-and-return inside one frame looks like no change at all.
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame("
+                  "() => requestAnimationFrame(() => requestAnimationFrame(r)))))")
     clicked = page.evaluate(RAIL_JS)
     check(f"[{label}] Appearance click still activates its rail button",
           clicked["active"] == ["Appearance"] and clicked["current"] == ["Appearance"],
           clicked)
     page.evaluate("() => { document.querySelector('.content').scrollTop = 0; }")
-    page.wait_for_timeout(600)
+    settle("LLM endpoint", top=True)
     expect_top("top after Appearance jump")
 
     overflow = page.evaluate(
