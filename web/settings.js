@@ -833,9 +833,10 @@ async function drawSettings(root) {
     if (active && rail.scrollWidth > rail.clientWidth + 1) {
       const br = active.getBoundingClientRect();
       const rr = rail.getBoundingClientRect();
-      if (br.left < rr.left || br.right > rr.right) {
-        active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      }
+      /* Scroll only the rail: scrollIntoView would also scroll .content
+         (every scrollable ancestor), moving the page under the reader. */
+      if (br.left < rr.left) rail.scrollLeft -= rr.left - br.left;
+      else if (br.right > rr.right) rail.scrollLeft += br.right - rr.right;
     }
   }
   function jump(g) {
