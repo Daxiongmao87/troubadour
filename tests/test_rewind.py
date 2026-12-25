@@ -31,7 +31,8 @@ C. Engine.rewind (real Engine, real Store, run_turn replaced by a probe
 D. agentcore/tools.py chat.read / chat.recall / chat.read_at
   10. withdrawn rows are not returned; kept rows and the cursor still are;
       a withdrawn chat.read_at handle reads like a missing one; chat.recall
-      passes a page made only of withdrawn rows in one call.
+      passes a page made only of withdrawn rows in one call; chat.read
+      pages that hit the size cap show each kept row once (10f/10g, #280).
 E. server/acceptance.py turn_events
   11. after a regen it holds the new turn's rows, not the withdrawn turn's.
   (9j/9k: a non-string text or non-list attachments answers 400.)
@@ -289,6 +290,36 @@ while calls < 5 and not found:
 check("10d chat.recall reaches the answer after a 250-row withdrawn stretch in a few calls",
       found and calls <= 3, f"calls={calls} found={found}")
 check("10e no withdrawn row was returned on any page", not any("item old" in t for t in pages), pages[-1][-200:])
+
+# 10f/10g (#280): chat.read pages that hit the size cap resume after the
+# last row they showed. The cursor was rows[len(lines) - 1], an index by
+# shown-line count into all fetched rows, so every skipped row (withdrawn,
+# tool_call, status) moved it back and the next page repeated lines.
+cid = store.chat_create(uid, "capped read")["id"]
+q = store.events_append(cid, "user_message", {"text": "read question"})["seq"]
+for i in range(30):
+    store.events_append(cid, "assistant_message", {"text": f"read old {i}"})
+store.events_append(cid, "rewind", {"from_seq": q, "to_seq": q, "mode": "regen"})
+for i in range(120):
+    store.events_append(cid, "assistant_message", {"text": f"keep {i:03d} " + "x" * 260})
+    store.events_append(cid, "status", {"state": "idle"})
+after, shown, capped_pages = 0, [], 0
+for _ in range(20):
+    ok, txt = tools._chat_read(store, uid, {"chat_id": cid, "after": after})
+    body = txt.splitlines()
+    shown += [ln.split()[2] for ln in body if ln.startswith("assistant: keep ")]
+    shown += ["old"] * sum(ln.startswith("assistant: read old") for ln in body)
+    capped_pages += len(body) > 40
+    nxt = int(re.search(r"next_after=(\d+)", txt).group(1))
+    if "more=false" in txt or nxt == after:
+        break
+    after = nxt
+want = [f"{i:03d}" for i in range(120)]
+check("10f chat.read across capped pages shows each kept row exactly once, in order",
+      shown == want and capped_pages >= 2,
+      f"pages_capped={capped_pages} shown={len(shown)} unique={len(set(shown))} "
+      f"first_repeat={next((x for i, x in enumerate(shown) if x in shown[:i]), None)}")
+check("10g no withdrawn row was shown on any chat.read page", "old" not in shown, shown[:5])
 
 # 11: acceptance.turn_events after a regen holds the new turn only
 from server import acceptance  # noqa: E402

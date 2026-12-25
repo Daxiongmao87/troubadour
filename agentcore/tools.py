@@ -317,7 +317,7 @@ def _chat_read(store, user_id, a):
     names: dict = {}
     lines: list = []
     total = 0
-    capped = False
+    capped = None
     gone = rewind.hidden_ids(store, rows)  # #258: withdrawn rows are not history
     for r in (x for x in rows if x["id"] not in gone):
         t, p = r["type"], r.get("payload") or {}
@@ -337,13 +337,13 @@ def _chat_read(store, user_id, a):
         else:
             continue  # deltas, thinking, status, summary, errors
         if total + len(line) > _CHAT_CAP:
-            capped = True
+            capped = rows.index(r)  # #280: resume before it, skipped rows too
             break
         lines.append(line)
         total += len(line) + 1
-    nxt = rows[len(lines) - 1]["seq"] if capped else (
-        rows[-1]["seq"] if rows else after)
-    tail = f"next_after={nxt} more={'true' if (more or capped) else 'false'}"
+    used = rows if capped is None else rows[:capped]
+    nxt = used[-1]["seq"] if used else after
+    tail = f"next_after={nxt} more={'true' if (more or capped is not None) else 'false'}"
     head = f"chat {target}: {len(lines)} events after seq {after}"
     return True, head + "\n" + "\n".join(lines) + "\n" + tail
 
