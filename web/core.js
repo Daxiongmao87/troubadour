@@ -72,33 +72,6 @@ function syncToastClearance() {
 }
 window.addEventListener('resize', syncToastClearance);
 
-/* Toast stack (gh #12): errors get role=alert, a red style, a longer
-   window, click-to-dismiss, a persistent error log, and an optional
-   action button (used by delete-undo). Max 3 on screen. */
-function toast(msg, opts = {}) {
-  const box = $('#toasts');
-  syncToastClearance();
-  const t = el('div', 'toast' + (opts.error ? ' toast--error' : ''));
-  t.appendChild(document.createTextNode(msg));
-  if (opts.error) {
-    t.setAttribute('role', 'alert');
-    state.errors.push({ at: Date.now(), msg });
-    if (state.errors.length > 30) state.errors.shift();
-  }
-  let dead = false;
-  const kill = () => { if (!dead) { dead = true; t.remove(); } };
-  if (opts.action) {
-    const b = el('button', 'toast__action', opts.action.label);
-    b.onclick = (e) => { e.stopPropagation(); opts.action.fn(); kill(); };
-    t.appendChild(b);
-  } else {
-    t.onclick = kill;
-  }
-  box.appendChild(t);
-  while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(kill, opts.ms || (opts.error ? 9000 : 3500));
-}
-
 /* A failed request's message, always one string (audit R-1): the
    server sends {"detail": "..."}; a list of validation errors is
    flattened instead of reaching a toast as "[object Object]". */

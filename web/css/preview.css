@@ -41,6 +41,7 @@
   background: var(--surface-2); color: var(--text);
 }
 .file-card--html .file-card__badge { background: var(--primary-soft); color: var(--primary); }
+html.dark .file-card--html .file-card__badge { color: var(--accent-ink); }
 .file-card--pdf .file-card__badge { background: var(--danger-soft); color: var(--danger); }
 .file-card--audio .file-card__badge,
 .file-card--video .file-card__badge { background: var(--violet-soft); color: var(--violet); }
@@ -58,6 +59,7 @@
   opacity: 0.92;
 }
 .file-card:hover .file-card__pill { color: var(--primary); border-color: var(--primary); }
+html.dark .file-card:hover .file-card__pill { color: var(--accent-ink); border-color: var(--accent-ink); }
 
 .file-card__foot {
   display: flex; align-items: center; gap: var(--s1h); padding: var(--s1h) var(--s2) var(--s2) var(--s2h); min-width: 0;
@@ -78,6 +80,7 @@
   color: var(--muted); text-decoration: none; font-size: var(--fs-xs);
 }
 .file-card__dl:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+html.dark .file-card__dl:hover { color: var(--accent-ink); border-color: var(--accent-ink); }
 
 /* ---------------- Unified File Preview Modal (.fprev) ---------------- */
 
@@ -107,6 +110,7 @@
   background: var(--surface-2); color: var(--text);
 }
 .fprev__badge--html { background: var(--primary-soft); color: var(--primary); }
+html.dark .fprev__badge--html { color: var(--accent-ink); }
 .fprev__badge--pdf { background: var(--danger-soft); color: var(--danger); }
 .fprev__badge--audio, .fprev__badge--video { background: var(--violet-soft); color: var(--violet); }
 .fprev__badge--table, .fprev__badge--json { background: var(--success-soft); color: var(--success); }

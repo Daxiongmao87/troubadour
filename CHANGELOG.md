@@ -19,6 +19,34 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Raise all mobile text-entry, select and textarea controls to the 44 px
+  touch floor used by buttons and disclosures.
+- Add a first-focusable "Skip to content" link so keyboard users can bypass
+  the repeated sidebar, header and tab navigation.
+- Give chat disclosure summaries (activity group, thinking, show more,
+  compaction summary) usable pointer targets on desktop and mobile.
+- Darken the light-theme success and warning status colors so status
+  text clears WCAG AA contrast on their soft fills.
+- Use accessible dark-theme text colors for toast actions, project status
+  chips, and primary-tinted labels and badges.
+- Pause Feed action toasts (post delete/report Undo, Open chat, Open
+  Goals) while hovered or focused, matching the sidebar delete toast.
+- Give short text buttons the 44 px mobile touch floor, so the Ideas
+  agent-suggestion Do button is no longer narrower than its neighbours.
+- Give the delete toast's Undo button a full 44px touch target on
+  phones (24px minimum on desktop) so the only recovery control is
+  easy to hit, and use the accessible dark `--toast-action` token so
+  its dark-mode label clears WCAG AA contrast.
+- Pause the chat-delete undo countdown while its toast is hovered or
+  focused, so the Undo button does not vanish under the pointer.
+- Keep the mobile bottom-tab "Approvals" label readable at 320 px wide
+  screens instead of truncating it, while keeping every tab at 44 px.
+- Make Settings -> Notifications rows clickable labels with 44px touch
+  targets around the master and category checkboxes.
+- Mark the active chat in the sidebar with aria-current so assistive
+  technology announces the same current row the highlight shows.
+- Keep keyboard focus on the restored sidebar chat when Undo in the
+  delete toast is activated from the keyboard.
 - Keep keyboard focus on the next sidebar chat after deleting one, and let
   Ctrl/Cmd+Z undo the pending delete while its Undo toast is showing.
 - Keep the app background inert while a modal dialog is open so focus and
