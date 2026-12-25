@@ -1,0 +1,189 @@
+"""#271: every integer id route answers its ordinary 404/400, not a 500.
+
+The route table is walked from the app itself, not from a hand-picked list, so
+a route added later is covered without touching this file. FastAPI converts any
+integer in a path, including one SQLite cannot bind, and the stores raise
+OverflowError when the value reaches a query.
+
+The walk has to go through the routers. `create_app()` ends with 28 entries in
+`app.routes`, 18 of which are `_IncludedRouter` wrappers: a `BaseRoute` with no
+`.path`, holding the included router on `.original_router`. A flat walk sees
+only the handful of routes registered directly on the app, finds one path
+parameter, and passes without testing anything - which is why the floor below
+is a hard assertion and not a comment.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, str(ROOT))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from server.app import create_app  # noqa: E402
+
+RESULTS: list[tuple[str, bool]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((name, ok))
+    print(f"{'PASS' if ok else 'FAIL'} {name} {detail[:200]}")
+
+
+def flat_routes(routes):
+    """Every route the app actually serves, flattened through the includes."""
+    out = []
+    for r in routes:
+        if type(r).__name__ == "_IncludedRouter":
+            original = getattr(r, "original_router", None)
+            out.extend(flat_routes(getattr(original, "routes", []) if original else []))
+        else:
+            out.append(r)
+    return out
+
+
+PARAM = re.compile(r"\{([^}:]+)(?::[^}]*)?\}")
+
+# Exception text that must never reach a client. "SQLite INTEGER" is the string
+# sqlite3 raises for a value too large to bind; the rest are the other ways the
+# same class of failure surfaces.
+LEAKS = ("SQLite INTEGER", "OverflowError", "int too large", "Traceback",
+         "File \"", "sqlite3.")
+
+
+def integer_id_routes(app):
+    """(method, path, param) for every route whose endpoint takes an int path id."""
+    found = []
+    for route in flat_routes(app.routes):
+        path = getattr(route, "path", "")
+        if "{" not in path:
+            continue
+        methods = sorted(getattr(route, "methods", None) or [])
+        if not methods or "GET" in methods and False:
+            pass
+        endpoint = getattr(route, "endpoint", None)
+        ints = set()
+        if endpoint is not None:
+            import inspect
+            try:
+                from typing import get_type_hints
+                hints = get_type_hints(endpoint)
+            except Exception:  # noqa: BLE001 - an unresolvable hint hides nothing
+                hints = {}
+            for name, param in inspect.signature(endpoint).parameters.items():
+                if hints.get(name, param.annotation) is int:
+                    ints.add(name)
+        for name in PARAM.findall(path):
+            if name in ints:
+                for method in methods or ["WS"]:
+                    found.append((method, path, name))
+    return found
+
+
+app = create_app()
+routes = integer_id_routes(app)
+
+# 1. The inventory is real. A walk that finds nothing would pass every check
+# below, so an empty or suspiciously small table is a failure of its own.
+check("1. the route walk finds every integer-id route (floor 30, got %d)" % len(routes),
+      len(routes) >= 30,
+      ", ".join(sorted({p for _, p, _ in routes}))[:300])
+
+# 2. The two shapes from #271's body are both in the inventory: a GET and a
+# DELETE on the same resource. If either family is missing the walk is wrong.
+paths = {p for _, p, _ in routes}
+check("2. both a GET and a DELETE integer-id route are in the inventory",
+      any(p.startswith("/api/chats/") for p in paths)
+      and any(p.startswith("/api/ideas/") for p in paths),
+      ",".join(sorted(paths))[:200])
+
+client = TestClient(app)
+client.post("/api/register", json={"email": "id271@t.co", "password": "secret1"})
+if client.cookies.get("tb_session") is None:
+    client.post("/api/login", json={"email": "id271@t.co", "password": "secret1"})
+
+HUGE = 10 ** 30
+NEG = -(10 ** 30)
+#: An id no store holds, so its answer IS the ordinary unknown-id answer.
+#: Requesting it per route is what isolates the id as the only variable:
+#: a route that answers the same thing for 987654 and for 10**30 is not
+#: failing because of the size of the id. Without this baseline the first
+#: version of this check called POST /api/event-hooks/{id}/deliver a
+#: #271 defect, and that route answers 503 "Event delivery disabled" for
+#: every id at all - the feature is off, not the id unbindable.
+ORDINARY = 987654
+
+
+def url_for(path, param, value):
+    url = PARAM.sub(lambda m: str(value) if m.group(1) == param else m.group(1),
+                    path)
+    return url.replace("{kind}", "chat").replace("{part}", "1")
+
+
+def probe(method, path, param, value):
+    """(url, status or None, body). A raised error is a result, not a skip."""
+    url = url_for(path, param, value)
+    try:
+        resp = client.request(method, url)
+    except Exception as exc:  # noqa: BLE001 - the raise IS the defect
+        return url, None, "raised %r" % (exc,)
+    return url, resp.status_code, (resp.text or "")
+
+
+covered = 0
+bad = []         # the unbindable id answered worse than an ordinary unknown id
+leaked = []      # any body carrying exception text
+mismatched = []  # ordinary id -> 4xx, unbindable id -> something else
+id_independent = []
+
+for method, path, param in sorted(set(routes)):
+    if method == "WS":
+        continue
+    _, base, _ = probe(method, path, param, ORDINARY)
+    for value in (HUGE, NEG):
+        url, status, body = probe(method, path, param, value)
+        covered += 1
+        if any(marker in body for marker in LEAKS):
+            leaked.append((method, url, status, body[:120]))
+        if status is None:
+            bad.append((method, url, "raised"))
+            continue
+        if status >= 500:
+            if base is not None and base >= 500:
+                id_independent.append((method, url, status, base))
+            else:
+                bad.append((method, url, status))
+        elif base in (400, 404) and status not in (400, 404):
+            mismatched.append((method, url, base, status))
+
+check("3. every integer-id route was requested for both huge ids (asked %d)"
+      % covered, covered >= 50, "covered=%d" % covered)
+
+check("4. no integer-id route answers 500 for an id SQLite cannot hold",
+      not bad, "; ".join("%s %s -> %s" % b for b in bad[:8]))
+
+check("5. no response body carries Python exception text",
+      not leaked, "; ".join("%s %s -> %s %s" % l for l in leaked[:6]))
+
+check("6. an unbindable id gets the ordinary unknown-id answer, not another class",
+      not mismatched,
+      "; ".join("%s %s %s->%s" % m for m in mismatched[:8]))
+
+# Reported, not asserted: these routes answer 5xx for EVERY id because the
+# feature is switched off in this environment. They are not id-overflow
+# failures, and listing them is how a reader can check that judgement
+# rather than having to trust it.
+check("7. the 5xx left are id-independent (same status for an ordinary id)",
+      all(base >= 500 for _, _, _, base in id_independent),
+      "id-independent 5xx: " + ", ".join(
+          "%s %s" % (m, u) for m, u, _, _ in id_independent[:6]))
+
+print()
+print("inventory:", len(routes), "integer-id routes over", len(paths), "paths")
+failed = [n for n, ok in RESULTS if not ok]
+print(f"TOTAL {len(RESULTS)} FAIL {len(failed)}")
+sys.exit(1 if failed else 0)

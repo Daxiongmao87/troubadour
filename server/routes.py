@@ -32,13 +32,21 @@ def _err(status: int, detail: str):
 
 
 def _err_or_raise(exc: Exception, status: int):
-    """Answer ``status`` for ``exc`` -- unless it is a fence refusal (#97).
+    """Answer ``status`` for ``exc`` -- unless it must reach the app (#97, #271).
 
     A WriteFencedError must reach the app-level handler that answers
     503 with Retry-After; the routes that catch bare Exception around
     their Store write would otherwise swallow it into a 404/400.
+
+    An OverflowError from an id SQLite cannot hold is re-raised for the
+    same reason (gh #271): ``str(exc)`` is sqlite3's own wording ("Python
+    int too large to convert to SQLite INTEGER"), and answering with it
+    put that text in the response body. The app-level handler turns it
+    into the ordinary 404 "not found" instead. Only that exception is
+    re-raised -- a StoreError's message is this app's own and is safe to
+    show, which is the whole point of the store raising it.
     """
-    if isinstance(exc, WriteFencedError):
+    if isinstance(exc, (WriteFencedError, OverflowError)):
         raise exc
     return _err(status, str(exc))
 
