@@ -30,6 +30,10 @@
 .b__meta .copybtn { padding: 0 var(--s1h); height: 20px; border-color: transparent;
   background: transparent; color: var(--muted); }
 .b__meta .copybtn:hover { color: var(--text); background: var(--surface-2); }
+.b__meta.b__meta--on-demand { visibility: hidden; justify-content: center; }
+.bubble:hover > .b__meta--on-demand, .bubble:focus-within > .b__meta--on-demand {
+  visibility: visible;
+}
 
 /* markdown inside a bubble */
 .b__body code { background: var(--surface-2); border-radius: var(--radius-2xs); padding: var(--s0) var(--s1);

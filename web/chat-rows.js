@@ -898,7 +898,7 @@ function renderEvent(ev) {
     row.appendChild(decisionChip(p.decision));
     return row;
   }
-  return el('div', 'bubble bubble--system', t);
+  return unsupportedEventRow(ev);
 }
 
 /* The words a decision wears. The wire value ("allow_once") is a token,
