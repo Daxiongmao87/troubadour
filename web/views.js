@@ -886,7 +886,7 @@ async function drawInterests(group) {
   addInput.id = addId;
   addInput.maxLength = 120;
   addInput.autocomplete = 'off';
-  addInput.placeholder = 'e.g. new open-weight language models';
+  addInput.placeholder = 'e.g. open-weight models';
   const addBtn = el('button', 'btn btn--primary btn--sm', 'Add');
   addBtn.type = 'submit';
   const addRow = el('div', 'field__row');

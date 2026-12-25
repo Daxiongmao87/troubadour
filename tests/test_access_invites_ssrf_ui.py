@@ -25,6 +25,28 @@ from tests.journey_kit import free_port  # noqa: E402
 
 RESULTS: list[tuple[str, bool, str]] = []
 
+# The Account creation select must show its whole selected policy label at
+# every viewport and describe itself through the policy hint underneath.
+SELECT_LABEL_FIT_JS = """sel => {
+  const cs = getComputedStyle(sel);
+  const canvas = document.createElement('canvas').getContext('2d');
+  canvas.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const room = sel.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const options = [...sel.options].map(o => ({
+    value: o.value, text: o.textContent,
+    width: +canvas.measureText(o.textContent).width.toFixed(2),
+  }));
+  const desc = sel.getAttribute('aria-describedby');
+  const hint = desc ? document.getElementById(desc) : null;
+  return {
+    room: +room.toFixed(2),
+    fits: options.every(o => o.width <= room),
+    widest: options.reduce((a, b) => a.width >= b.width ? a : b),
+    described: !!(hint && hint.textContent.trim()),
+    hint: hint ? hint.textContent.trim() : '',
+  };
+}"""
+
 
 def check(name: str, ok: bool, detail: str = "") -> None:
     RESULTS.append((name, bool(ok), str(detail)[:160]))
@@ -342,6 +364,11 @@ def main() -> int:
                 sw = opg.evaluate("document.documentElement.scrollWidth")
                 check(f"13. [{label} {w}x{h} {theme}] owner Access & invites no horizontal overflow",
                       sw <= w, f"scrollWidth={sw}")
+                reg = opg.locator("#set-reg-mode").evaluate(SELECT_LABEL_FIT_JS)
+                check(f"13a. [{label} {w}x{h} {theme}] account-creation labels fit and hint is described",
+                      reg["fits"] and reg["described"],
+                      f"widest={reg['widest']['width']}px room={reg['room']}px "
+                      f"described={reg['described']}")
                 opg.screenshot(path=str(shots / f"owner_access_{label}_{theme}.png"))
                 octx.close()
 

@@ -257,6 +257,7 @@ function modalForm(title, fields, onSave) {
   const card = el('div', 'modal__card');
   card.appendChild(el('h3', null, title));
   const inputs = {};
+  const visibility = [];
   fields.forEach((f) => {
     if (f.type === 'note') {
       card.appendChild(el('div', 'field__note', f.text || f.label));
@@ -288,7 +289,27 @@ function modalForm(title, fields, onSave) {
     wrap.append(lab, inp);
     card.appendChild(wrap);
     inputs[f.key] = inp;
+    if (typeof f.showWhen === 'function') visibility.push({ f, wrap });
   });
+  const readValues = () => {
+    const vals = {};
+    Object.keys(inputs).forEach((k) => {
+      const inp = inputs[k];
+      vals[k] = inp.type === 'checkbox' ? inp.checked : inp.value;
+    });
+    return vals;
+  };
+  const applyVisibility = () => {
+    const vals = readValues();
+    visibility.forEach(({ f, wrap }) => { wrap.hidden = !f.showWhen(vals); });
+  };
+  if (visibility.length) {
+    Object.values(inputs).forEach((inp) => {
+      inp.addEventListener('change', applyVisibility);
+      inp.addEventListener('input', applyVisibility);
+    });
+    applyVisibility();
+  }
   const err = el('div', 'field__error', '');
   err.setAttribute('role', 'alert');
   card.appendChild(err);
@@ -297,11 +318,7 @@ function modalForm(title, fields, onSave) {
   const save = el('button', 'btn btn--primary btn--sm', 'Save');
   cancel.onclick = () => ov.remove();
   save.onclick = async () => {
-    const vals = {};
-    Object.keys(inputs).forEach((k) => {
-      const inp = inputs[k];
-      vals[k] = (inp.type === 'checkbox') ? inp.checked : inp.value;
-    });
+    const vals = readValues();
     try {
       await onSave(vals, err);
       ov.remove();
@@ -313,7 +330,8 @@ function modalForm(title, fields, onSave) {
   card.appendChild(row);
   ov.appendChild(card);
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
-  mountModal(ov, card, title, Object.values(inputs)[0]);
+  const firstShown = Object.values(inputs).find((n) => !n.closest('.field').hidden);
+  mountModal(ov, card, title, firstShown || Object.values(inputs)[0]);
   return ov;
 }
 

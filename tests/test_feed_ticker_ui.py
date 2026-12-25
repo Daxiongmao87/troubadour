@@ -9,6 +9,28 @@ from playwright.sync_api import sync_playwright
 
 LONG_TITLE = "Unread headline 7 with a much longer descriptive title that exceeds forty characters"
 
+# The empty day input says "Unlimited" through its placeholder; a control
+# narrower than its own placeholder shows a clipped word ("Unlimi") and
+# hides what leaving the field blank means (gh #17 follow-up).
+PLACEHOLDER_FIT_JS = """el => {
+  const cs = getComputedStyle(el);
+  const canvas = document.createElement('canvas').getContext('2d');
+  canvas.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const text = canvas.measureText(el.placeholder).width;
+  // The CSS content box, not clientWidth: Chromium 159 takes the spin-button
+  // width out of a number input's clientWidth even while the buttons are hidden.
+  const room = el.getBoundingClientRect().width - parseFloat(cs.borderLeftWidth)
+    - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  return { placeholder: el.placeholder, text: +text.toFixed(2), room: +room.toFixed(2), fits: text <= room };
+}"""
+
+
+def assert_placeholder_fits(locator, where):
+    got = locator.evaluate(PLACEHOLDER_FIT_JS)
+    assert got["fits"], (
+        f"{where}: placeholder {got['placeholder']!r} is clipped "
+        f"({got['text']}px > {got['room']}px)")
+
 
 def seed(store, uid, chat_id):
     """One page of unseen posts and controls that must stay out."""
@@ -143,6 +165,9 @@ def check(browser, width, theme, reduced):
         days_label = "Show headlines from the last (days)"
         days = proactive.get_by_label(days_label)
         assert days.input_value() == ""
+        assert_placeholder_fits(days, "settings days input")
+        assert_placeholder_fits(chars_in, "settings max-length input")
+        assert page.evaluate("() => document.documentElement.scrollWidth") == width
         days.fill("1.5")
         days.dispatch_event("change")
         assert days.input_value() == ""
@@ -231,6 +256,9 @@ def check(browser, width, theme, reduced):
         feed_prefs = page.locator(".feed-ticker-prefs")
         assert feed_prefs.get_by_role("checkbox", name="Scrolling headlines").is_checked()
         compact_days = feed_prefs.get_by_label(days_label)
+        assert_placeholder_fits(compact_days, "feed days input")
+        assert_placeholder_fits(
+            feed_prefs.get_by_label("Headline max length"), "feed max-length input")
         assert compact_days.input_value() == "7"
         with page.expect_response(lambda r: r.url.endswith("/api/settings") and r.request.method == "PUT"):
             compact_days.fill("")

@@ -9,6 +9,33 @@ fix bumps the patch.
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
 
+### Web usability (patch)
+- Give every remaining disclosure summary at least the 24 px AA pointer
+  target on desktop and the 44 px touch target on mobile.
+- Return the Settings section rail to the first section when the page is
+  scrolled back to the top.
+- Give the scheduled-task "Run history" disclosure a 24 px target on
+  desktop and a 44 px touch target on mobile.
+- Pin the Settings section rail to the top on narrow screens so sections stay
+  reachable while scrolling, and keep the active shortcut visible in the rail.
+- Separate the Feed hint's "Change" action from the preceding sentence by a
+  normal word space.
+- Finish the 44 px mobile touch target floor for action buttons, icon
+  buttons, Feed card actions, chatbar and sandbox pane controls, and
+  Settings navigation.
+- Give the Ideas create-row fields explicit accessible names ("Idea title" and
+  "Idea details (optional)") instead of relying on placeholder text.
+- Raise the tertiary text and placeholder color (`--muted-2`) to WCAG AA
+  4.5:1 contrast on every light and dark surface.
+- Show the full "Unlimited" placeholder on the Feed ticker's recency input at
+  every viewport width instead of clipping it.
+- Keep the Account creation select labels readable on narrow screens and
+  associate the policy hint with the select for assistive technology.
+- Show the full example placeholder in the Interests add-topic input on narrow
+  screens instead of clipping it.
+- In the Make it real modal, show only the fields the selected outcome uses
+  (the schedule for a scheduled task, the page URL for a watched page).
+
 ## [1.1.1] - 2026-12-21
 
 ### Release verification (patch)
