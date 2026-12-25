@@ -32,10 +32,10 @@ import re
 import threading
 import time
 
-from agentcore import llm_gate
+from agentcore import client, llm_gate
 from . import acceptance, account_jobs, config, project_attention, project_brief, quiet, work_cycle_engine
 from .feed import feed_post
-from .project_periodic import PeriodicReviewer
+from .project_periodic import PeriodicReviewer, _safe as _safe_project_error
 
 log = logging.getLogger("troubadour.engine")
 
@@ -115,6 +115,17 @@ def _event_chars(kind: str, payload: dict) -> int:
     if kind in ("tool_call", "tool_result", "card"):
         return len(json.dumps(payload or {}, default=str))
     return 0
+
+
+def _worker_retry_delay(streak: int) -> int:
+    """Space repeated failed checks using existing background pacing (#627).
+
+    Never delay a successful check or impose a retry count. Bound the shift
+    before exponentiating, even if a project has failed for years.
+    """
+    first = max(1, config.PROJECT_TICK_S, config.BACKGROUND_BACKOFF_S)
+    ceiling = max(first, config.BACKGROUND_BACKOFF_MAX_S)
+    return min(ceiling, first * 2 ** min(streak - 1, ceiling.bit_length()))
 
 
 class ProjectSupervisor:
@@ -233,6 +244,9 @@ class ProjectSupervisor:
         """
         pid, uid, chat_id = row["id"], row["user_id"], row["chat_id"]
         preempted = False
+        completed = False
+        failure = None
+        main, cfg = {}, {}
         try:
             p = self.store.project_get(pid)
             if p is None or p["status"] in ("cancelled", "done",
@@ -240,15 +254,15 @@ class ProjectSupervisor:
                 return
             from agentcore.loop_subagent import project_cfg
             try:
-                cfg = project_cfg(self._cfg(uid), p.get("model_routing"))
+                main = self._cfg(uid)
+                cfg = project_cfg(main, p.get("model_routing"))
             except ValueError as exc:
                 # A routing setting that lacks its endpoint is a
                 # configuration problem, not a broken project: defer the
                 # check with a visible reason so fixing Settings resumes it.
                 message = str(exc) or "Project worker routing is unavailable"
                 self._note_project_config_failure(pid, chat_id, message)
-                self.store.project_settle(
-                    pid, {"next_check_at": time.time() + config.PROJECT_TICK_S})
+                failure = _safe_project_error(message, main)
                 return
             if not cfg["base_url"] or not cfg["model"]:
                 self._project_fail(p, "set the LLM base URL and model "
@@ -303,6 +317,14 @@ class ProjectSupervisor:
             cfg["_desktop_holder"] = f"project:{pid}:worker"
 
             def emit(t, pl):
+                nonlocal failure
+                if t == "error":
+                    # run_turn also reports terminal refusals by event and
+                    # return rather than raising. Specialist errors above
+                    # this wrapper are advisory; they must not count.
+                    failure = _safe_project_error(pl.get("text"),
+                                                  dict(cfg, _redact_main_key=main.get("api_key")))
+                    pl = dict(pl, text=failure)
                 self.emit(chat_id, t, pl)
 
             try:
@@ -312,6 +334,7 @@ class ProjectSupervisor:
                          "allow_once" if tool in ("project.brief.write", "project.todo_report") else
                          self._project_gate(uid, chat_id, tool, cls, args,
                                             purpose, blocked))
+                completed = not (stop_ev and stop_ev.is_set())
             except llm_gate.Preempted:
                 # gh #99: a live user request took the slot. Not a
                 # failure and not a Stop: no error event, and the
@@ -322,14 +345,20 @@ class ProjectSupervisor:
                 log.info("project %s turn preempted for a live user "
                          "request", pid)
         except Exception as exc:  # noqa: BLE001 - report every failure
-            log.exception("project turn failed")
+            failure = _safe_project_error(repr(exc),
+                                          dict(cfg, _redact_main_key=main.get("api_key")))[:400]
+            if isinstance(exc, client.LLMError):
+                log.warning("project turn failed: %s", failure)
+            else:
+                log.exception("project turn failed")
             try:
-                self.emit(chat_id, "error", {"text": repr(exc)[:400]})
+                self.emit(chat_id, "error", {"text": failure})
             except Exception:  # noqa: BLE001
                 pass
         finally:
             try:
-                self._finish_project(row, seq0, blocked)
+                self._finish_project(row, seq0, blocked,
+                                     failure=failure, completed=completed)
                 if preempted:
                     self._requeue_preempted(row)
             finally:
@@ -423,16 +452,17 @@ class ProjectSupervisor:
         self._announce_transition(p, "failed", error)
         log.info("project %s failed: %s", p["id"], error)
 
-    def _finish_project(self, p0: dict, seq0: int,
-                        blocked: threading.Event) -> None:
+    def _finish_project(self, p0: dict, seq0: int, blocked: threading.Event,
+                        *, failure=None, completed=True) -> None:
         """Classify one supervision turn into the ledger.
 
         The verdict line says what the worker believes; it never ends
         the project. ``done`` and ``needs-input`` park it in review for
         the manager. A blocked approval parks it ``waiting``: the user
         has something to decide, and ticking again cannot decide it.
-        Anything else keeps the worker going, its next check due at
-        once. Spent is measured from what the turn stored (assistant
+        Failed turns retain their error and defer the next check; a
+        successful continue makes the next check due at once.
+        Spent is measured from what the turn stored (assistant
         text plus tool frames). Every write is conditional on the project still
         being live: a stop or a submission outvotes any late verdict.
         """
@@ -457,8 +487,15 @@ class ProjectSupervisor:
                         "stint_chars": cur["stint_chars"] + spent,
                         "last_report": report}
         review = None
+        if completed and not failure:
+            fields.update({"failure_streak": 0, "error": None})
         if blocked.is_set():
             fields.update({"status": "waiting", "next_check_at": 0})
+        elif failure:
+            streak = cur["failure_streak"] + 1
+            fields.update({"status": "running", "failure_streak": streak,
+                           "error": failure,
+                           "next_check_at": time.time() + _worker_retry_delay(streak)})
         elif verdict == "done":
             review = "done-claimed"
         elif verdict == "needs-input":
