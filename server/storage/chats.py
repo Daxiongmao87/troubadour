@@ -424,6 +424,14 @@ class ChatsMixin:
             out.append(d)
         return out
 
+    def events_of_type(self, chat_id, type):
+        """Every stored event of one type in a chat, oldest first (#258:
+        the rewind markers a history reader must honour)."""
+        rows = self._conn.execute(
+            "SELECT id, chat_id, seq, type, payload, created_at FROM events "
+            "WHERE chat_id = ? AND type = ? ORDER BY seq ASC", (chat_id, type)).fetchall()
+        return [dict(r, payload=json.loads(r["payload"])) for r in rows]
+
     def events_recall(self, user_id, like=None, chat_id=None,
                       types=None, after_id=0, limit=200):
         """gh #71: owner-scoped search over stored event payloads.

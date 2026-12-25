@@ -351,6 +351,29 @@ def chat_stop(chat_id: int, request: Request):
     return {"stopped": engine.stop(user["id"], chat_id)}
 
 
+@router.post("/chats/{chat_id}/rewind")
+def chat_rewind(chat_id: int, body: dict, request: Request):
+    """#258: Edit & resend (mode=edit, text) or Regenerate (mode=regen)
+    from the user message at ``to_seq``; see server/engine_rewind.py."""
+    from .engine_rewind import RewindRefused
+    user = user_from_request(request)
+    if store.chat_get(user["id"], chat_id) is None:
+        return _err(404, "chat not found")
+    try:
+        to_seq = int(body.get("to_seq"))
+    except (ValueError, TypeError):
+        return _err(400, "to_seq must be a message seq")
+    qid = body.get("qid")
+    try:
+        return engine.rewind(user["id"], chat_id, to_seq, str(body.get("mode") or ""),
+                             text=body.get("text"), attachments=body.get("attachments"),
+                             qid=qid if isinstance(qid, int) and not isinstance(qid, bool) and qid > 0 else None)
+    except LookupError as exc:
+        return _err(400 if str(exc) != "chat not found" else 404, str(exc))
+    except RewindRefused as exc:
+        return _err(exc.status, exc.text)
+
+
 @router.get("/chats/{chat_id}/queued")
 def chat_queued(chat_id: int, request: Request):
     """Pending mid-turn messages (gh #24) — live session state."""

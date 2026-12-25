@@ -35,6 +35,8 @@ from __future__ import annotations
 
 import json
 
+from agentcore.rewind import drop_rewound
+
 #: How many trailing events of the manager's chat are searched for the
 #: current turn. A turn is a handful of rows; this bounds the read on a chat
 #: with thousands.
@@ -152,7 +154,10 @@ def as_list(evidence) -> list[str]:
 
 def turn_events(store, chat_id: int) -> list[dict]:
     """The manager's current turn, after the most recent user or engine ask."""
-    tail = store.events_after(chat_id, max(0, store.events_last_seq(chat_id) - TAIL))
+    # #258: after a regen the newest user_message is the kept one, before the
+    # withdrawn turn; dropping withdrawn rows keeps that turn out of this one
+    tail = drop_rewound(store.events_after(
+        chat_id, max(0, store.events_last_seq(chat_id) - TAIL)))
     mark = next((i for i in range(len(tail) - 1, -1, -1)
                  if tail[i]["type"] == "user_message"), -1)
     return tail[mark + 1:]

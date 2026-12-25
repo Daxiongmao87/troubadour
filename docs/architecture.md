@@ -102,6 +102,8 @@ status message and a failed tool result.
    Compaction splits the history by size: the newest ~20% stays word for word
    and only the older ~80% is summarised, into a structured memory that later
    folds update rather than rewrite (`agentcore/fold.py`, `agentcore/summary.py`).
+   A `rewind` event withdraws a chat's tail from the same replay without
+   deleting it, for edit and regenerate ([chat rewind](chat-rewind.md)).
    Capability discovery (`agentcore/client.py:discover_capabilities`) probes
    `/models` for both context windows and output limits without fabricating
    unknown ceilings, and `agentcore/budgets.py` handles `finish_reason=length`
