@@ -305,7 +305,10 @@ float arithmetic (`int(1e999)`, `math.exp`), and calling one of those a bad
 id would hide a real fault. Routes that catch a bare `Exception` around a
 store write answer through `_err_or_raise` (`server/routes.py`), which
 re-raises this one instead of returning `str(exc)`, because that text is the
-database's wording and must not reach a client. `tests/test_integer_id_routes.py`
+database's wording and must not reach a client. For the same reason it shows
+a `StoreError`'s message (written by this app) and answers any other
+exception with a fixed "could not complete this request", logging the
+traceback on the server (gh #661). `tests/test_integer_id_routes.py`
 walks the route table through the include wrappers and compares each route's
 answer for an unbindable id against the answer for an ordinary unknown id.
 
