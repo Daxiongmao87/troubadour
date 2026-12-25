@@ -103,6 +103,11 @@ body.has-composer .toasts { bottom: 108px; }
   gap: var(--s3); box-shadow: var(--shadow-3); }
 .modal__card h3 { font-size: var(--fs-lg); margin: 0; }
 .modal__row { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s1); }
+/* Keyboard shortcuts: keys in one column, descriptions wrapping in the other. */
+.shortcuts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s2) var(--s3);
+  align-items: baseline; margin: var(--s1) 0 0; }
+.shortcuts dt, .shortcuts dd { margin: 0; }
+.shortcuts dd { overflow-wrap: anywhere; }
 .modal__card .field { margin-bottom: 0; }
 
 .lightbox { position: fixed; inset: 0; z-index: 90; background: var(--scrim-strong); display: flex;

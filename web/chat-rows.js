@@ -678,14 +678,14 @@ function shortcutsOverlay() {
   const ov = el('div', 'overlay');
   const card = el('div', 'modal__card');
   card.appendChild(el('h3', null, 'Keyboard shortcuts'));
-  const row = el('div', 'modal__row');
-  row.appendChild(el('kbd', null, 'Alt+A'));
-  row.appendChild(el('span', null, 'Open or close every activity group'));
-  card.appendChild(row);
-  const rowUndo = el('div', 'modal__row');
-  rowUndo.appendChild(el('kbd', null, 'Ctrl/Cmd+Z'));
-  rowUndo.appendChild(el('span', null, 'Undo a deleted chat while its Undo toast is showing'));
-  card.appendChild(rowUndo);
+  /* A description list keeps each key with its description (.shortcuts). */
+  const list = el('dl', 'shortcuts');
+  [['Alt+A', 'Open or close every activity group'],
+    ['Ctrl/Cmd+Z', 'Undo a deleted chat while its Undo toast is showing']].forEach(([key, what]) => {
+    list.appendChild(el('dt')).appendChild(el('kbd', null, key));
+    list.appendChild(el('dd', null, what));
+  });
+  card.appendChild(list);
   const close = el('button', 'btn btn--sm btn--ghost', 'Close');
   close.type = 'button';
   close.onclick = () => ov.remove();
