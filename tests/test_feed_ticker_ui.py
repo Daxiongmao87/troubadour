@@ -17,10 +17,9 @@ PLACEHOLDER_FIT_JS = """el => {
   const canvas = document.createElement('canvas').getContext('2d');
   canvas.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
   const text = canvas.measureText(el.placeholder).width;
-  // The CSS content box, not clientWidth: Chromium 159 takes the spin-button
-  // width out of a number input's clientWidth even while the buttons are hidden.
-  const room = el.getBoundingClientRect().width - parseFloat(cs.borderLeftWidth)
-    - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  // clientWidth, not the CSS box: a number input keeps room for its spin
+  // buttons, and the placeholder clips there (seen at 16px in Chromium 159).
+  const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   return { placeholder: el.placeholder, text: +text.toFixed(2), room: +room.toFixed(2), fits: text <= room };
 }"""
 

@@ -19,6 +19,9 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Keep the Feed ticker's "Unlimited" placeholder whole on phones now that form
+  text is 16px: the recency input sizes with its text and leaves room for its
+  spin buttons.
 - Keep the chat Jump to latest pill clear of the composer on phones and
   whenever the composer grows (staged attachments, a multiline draft), so it
   never covers the message box or its focus ring.
