@@ -73,6 +73,10 @@ store.project_set(p_run["id"], {"status": "running", "checks": 9,
                                 "stint": 2, "stint_checks": 3,
                                 "spent_chars": 5200, "stint_chars": 1200,
                                 "last_report": LONG})
+# The provider error and its streak are persisted by the worker scheduler.
+store.project_set(p_run["id"], {"error": "request (30000 tokens) exceeds the available context size (14000 tokens)"})
+if "failure_streak" in store.project_get(p_run["id"]):
+    store.project_set(p_run["id"], {"failure_streak": 2})
 store.project_set(p_wait["id"], {"status": "waiting", "checks": 7,
                                  "stint_checks": 7, "spent_chars": 900,
                                  "stint_chars": 900,
@@ -240,6 +244,11 @@ try:
                 card = pg.locator(".project-card").nth(1)
                 card.screenshot(path=str(shots / f"supervision-{width}-{theme}.png"))
                 check(f"no card overflow {width} {theme}", card.evaluate("e => e.scrollWidth <= e.clientWidth"))
+                failure = card.get_by_text("Worker failures: 2 consecutive.", exact=False)
+                check(f"persistent retry error {width} {theme}",
+                      failure.count() == 1 and failure.is_visible() and
+                      "exceeds the available context size" in failure.text_content())
+
         b.close()
 finally:
     proc.terminate()
