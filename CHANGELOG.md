@@ -11,6 +11,15 @@ fix bumps the patch.
   saving such a value as the agent avatar in Settings answers 400 with the
   usual validation message.
 
+### Server (patch)
+- Answer an id too large for the database with the ordinary "not found" on
+  every route that takes one, instead of an internal error or a message
+  quoting the database. A path accepts any integer, but the database holds
+  64-bit ones, so an id like 10^30 raised an error whose text reached the
+  client through two routes that reported the exception's own words. One
+  handler now covers all 59 such routes, so a route added later is covered
+  without a catch of its own.
+
 ### Dependency audit (patch)
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
   released. It needs Pillow's `ImageMath`, which Troubadour does not use.
