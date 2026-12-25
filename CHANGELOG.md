@@ -21,6 +21,12 @@ fix bumps the patch.
   usual validation message.
 
 ### Server (patch)
+- Stop quoting the server's own error text when a request fails for a reason
+  other than one of this app's checks. A failed file write or database call
+  on routes such as saving a memory file or deleting a chat answered with the
+  operating system's or database's wording, which could include a file path
+  on the server. It now answers "could not complete this request" and logs
+  the details on the server.
 - Answer an id too large for the database with the ordinary "not found" on
   every route that takes one, instead of an internal error or a message
   quoting the database. A path accepts any integer, but the database holds
