@@ -183,7 +183,7 @@ function rewindDecorate(ev, node) {
   const ask = v.asks.get(ev.seq);
   if (!rewindCan(ask, v)) return;
   meta.appendChild(rewindBtn('Regenerate', rewindQuote(stripNotify(ev.payload.text)),
-    ask.seq, () => rewindRegen(ev, ask)));
+    ask.seq, () => rewindRegen(ev, ask)));   /* straight to mode=regen, as the ticket says */
 }
 
 /* Regenerate repaints the column, so focus would fall to the page.
@@ -213,19 +213,13 @@ async function rewindPost(body) {
   }
 }
 
-function rewindRegen(ev, ask) {
+async function rewindRegen(ev, ask) {
   const v = rewindView();
-  const later = rewindLater(ev.seq, v, false);
-  const go = async () => {
-    const chat = state.chatId;
-    const since = v.kept.length ? v.kept[v.kept.length - 1].seq : 0;
-    const r = await rewindPost({ to_seq: ask.seq, mode: 'regen' });
-    if (r && chat === state.chatId)
-      state.rewindFocus = { chat, to: ask.seq, since };
-  };
-  if (!later) { go(); return; }
-  confirmModal(`Regenerate this reply? The ${rewindCount(later)} after it will be `
-    + 'replaced. What those turns did is not undone.', 'Regenerate', go, 'Cancel');
+  const chat = state.chatId;
+  const since = v.kept.length ? v.kept[v.kept.length - 1].seq : 0;
+  const r = await rewindPost({ to_seq: ask.seq, mode: 'regen' });
+  if (r && chat === state.chatId)
+    state.rewindFocus = { chat, to: ask.seq, since };
 }
 
 /* The inline message for a refused rewind. It sits above the composer,

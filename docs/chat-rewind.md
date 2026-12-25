@@ -67,8 +67,8 @@ says so.
   a banner saying how many later messages sending will replace. Esc or
   **Cancel edit** puts back the draft that was there. Sending calls the
   rewind endpoint with `mode: "edit"`.
-- Regenerate calls it with `mode: "regen"`. On any reply but the last it asks
-  first, because the later turns are replaced. Keyboard focus rests on the
+- Regenerate calls it with `mode: "regen"` at once, on any reply; later turns
+  are replaced and stay readable behind the stub. Keyboard focus rests on the
   kept question and moves to the new reply when it arrives.
 - **Up arrow** in an empty composer loads the last message you typed as an
   edit. It does nothing with a draft or attachment present, during

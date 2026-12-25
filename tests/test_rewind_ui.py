@@ -16,7 +16,7 @@ page ("device B") open on the same chat from the start.
 3. Regenerate on the last reply (keyboard): while the turn runs the
    controls are gone and the send button is Stop; one stub reads
    "1 message replaced — side effects were not undone"; focus lands on the
-   new reply; the main column equals the server's drop_rewound view (no
+   new reply; no dialog is shown; the main column equals the server's drop_rewound view (no
    duplicate bubbles) live, on device B and after a reload; the stub opens
    and shows the replaced reply.
 4. Edit & resend on an older message: its text is in the composer with
@@ -26,7 +26,8 @@ page ("device B") open on the same chat from the start.
 5. An edit sent while a turn runs gets an inline alert offering Stop; the
    turn keeps running and the text stays in the composer until Stop is
    pressed.
-6. Regenerate on an older reply asks first; Cancel writes nothing.
+6. Regenerate on an older reply sends mode=regen at once (no dialog) and
+   the later turns collapse behind the stub.
 7. No horizontal overflow and no page errors.
 
 Script-style: PASS/FAIL per check, non-zero exit on any FAIL. The menu,
@@ -354,19 +355,22 @@ def run_combo(browser, width, height, dark):
         page.keyboard.press("Escape")
         ta.fill("")
 
-        # 6. Regenerate on an older reply asks first
+        # 6. Regenerate on an older reply goes straight to mode=regen
         wait(page, f"() => ({SHOWN_JS})() > 0")
         n2 = len(env.store.events_after(env.chat, 0))
         page.locator(".bubble--agent .rwbtn").first.click()
-        asked = wait(page, "() => document.querySelector('.overlay .modal__card')", timeout=5000)
-        text = page.locator(".overlay .modal__card h3").text_content() if asked else ""
-        shot("6-confirm")
-        if asked:
-            page.locator(".overlay button", has_text="Cancel").click()
-        page.wait_for_timeout(400)
-        check(f"6. [{label}] Regenerate on an older reply asks, and Cancel writes nothing",
-              asked and "will be replaced" in text and "not undone" in text
-              and len(env.store.events_after(env.chat, 0)) == n2, text)
+        wait_turn_end(env, n2 + 1)
+        evs = env.store.events_after(env.chat, 0)
+        new = [e for e in evs[n2:] if e["type"] == "rewind"]
+        q1 = next(e["seq"] for e in evs if e["payload"].get("text") == "question 1")
+        check(f"6. [{label}] Regenerate on an older reply sends mode=regen at once, no dialog",
+              len(new) == 1 and new[0]["payload"].get("mode") == "regen"
+              and new[0]["payload"].get("to_seq") == q1
+              and page.locator(".overlay").count() == 0, [e["payload"] for e in new])
+        converged(page, env, label, "6. live")
+        converged(page_b, env, label, "6. device B")
+        wait(page, f"() => ({SHOWN_JS})() > 0")
+        shot("6-older-regen")
 
         # 6b. an edit does not outlive its composer: after the chat is redrawn
         # the next send is an ordinary message, not a rewind to the old target
