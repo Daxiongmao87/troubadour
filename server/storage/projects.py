@@ -153,7 +153,7 @@ class ProjectsMixin:
         if fields.get("model_routing", "") not in PROJECT_MODES:
             raise StoreError("unknown project routing mode")
         cols = {"model_routing", "status", "next_check_at", "checks",
-                "spent_chars", "last_report", "error",
+                "spent_chars", "last_report", "error", "failure_streak",
                 "started_at", "finished_at", "stint", "stint_checks",
                 "stint_chars", "review_reason", "notified_at",
                 "prev_report", "stall_count", "audit_objection"}
@@ -237,7 +237,7 @@ class ProjectsMixin:
         sets = ["status = 'queued'", "next_check_at = ?", "archived = 0",
                 "stint = stint + 1", "stint_checks = 0",
                 "stint_chars = 0", "review_reason = NULL",
-                "notified_at = 0", "error = NULL", "finished_at = NULL",
+                "notified_at = 0", "error = NULL", "failure_streak = 0", "finished_at = NULL",
                 "prev_report = last_report"]
         args: list = [float(now)]
         with self._lock:
