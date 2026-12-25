@@ -438,12 +438,18 @@ def run_combo(browser, width, height, dark):
               page.locator(".rw-edit").count() == 1
               and page.evaluate("() => document.querySelector('.composer__ta').readOnly")
               and "EDITED" in ta.input_value() and len(held) == 1, [len(held), ta.input_value()])
+        check(f"6c. [{label}] while an edit is sending, attach and record are locked too",
+              page.evaluate("() => document.querySelector('.composer__clip').disabled"
+                            " && document.querySelector('.composer__mic').disabled"
+                            " && document.querySelector('.attach-tray').inert"), "")
         held[0].continue_()
         held.clear()
         wait_turn_end(env, n4 + 1)
         wait(page, "() => document.querySelector('.composer__ta').value === '' && !document.querySelector('.rw-edit')")
         check(f"6c. [{label}] the answer clears the composer and ends the edit; the box unlocks",
-              not page.evaluate("() => document.querySelector('.composer__ta').readOnly"), "")
+              not page.evaluate("() => document.querySelector('.composer__ta').readOnly")
+              and not page.evaluate("() => document.querySelector('.composer__clip').disabled")
+              and not page.evaluate("() => document.querySelector('.attach-tray').inert"), "")
         converged(page, env, label, "6c. edit")
 
         n5 = len(env.store.events_after(env.chat, 0))

@@ -224,7 +224,12 @@ function drawChat(root) {
        sent by itself, in order, when the connection returns. */
     if (rewindEditing()) {
       /* #259: an open edit sends through POST /rewind; a refusal keeps the text. */
-      if (!await rewindSubmit(text, attachments) || !here()) return;
+      /* The answer clears the composer, so nothing may be attached or recorded meanwhile. */
+      clip.disabled = mic.disabled = tray.inert = true;
+      let sent = false;
+      try { sent = await rewindSubmit(text, attachments); }
+      finally { clip.disabled = tray.inert = false; mic.disabled = !panel.hidden; }
+      if (!sent || !here()) return;
     } else if (!sendFrame(text, attachments)) {
       outboxAdd(chatId, text, attachments);
       reconnectNow();      /* the row says it is waiting; the line, the socket */
