@@ -15,6 +15,11 @@ fix bumps the patch.
   [docs/chat-rewind.md](docs/chat-rewind.md).
 
 ### Chat (patch)
+- Stop the agent's `chat.read` from repeating messages on the next page. When
+  a page filled up, its `next_after` cursor pointed back past every row the
+  page had skipped (tool calls, status rows, messages withdrawn by a rewind),
+  so the next page showed lines the agent had already read. The cursor now
+  resumes right after the last row the page used.
 - Answer an attachment id too large for the database with "not found" instead
   of an internal error: `GET /api/attachments/{id}/raw` now answers 404, and
   saving such a value as the agent avatar in Settings answers 400 with the
