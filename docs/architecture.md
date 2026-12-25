@@ -294,6 +294,19 @@ files live under the account's sandbox directory and are read
 through the store. The secret vault is a separate `0600` JSON file keyed by
 account.
 
+Ids in a path are integers, and SQLite holds 64-bit ones, so an id larger
+than that cannot name a stored row. `server/errors.py` answers one with the
+ordinary 404 "not found" rather than a 500, and it does so for every
+integer-id route at once, so a route added later needs no catch of its own.
+The match is on the database's own bind message: `OverflowError` also covers
+float arithmetic (`int(1e999)`, `math.exp`), and calling one of those a bad
+id would hide a real fault. Routes that catch a bare `Exception` around a
+store write answer through `_err_or_raise` (`server/routes.py`), which
+re-raises this one instead of returning `str(exc)`, because that text is the
+database's wording and must not reach a client. `tests/test_integer_id_routes.py`
+walks the route table through the include wrappers and compares each route's
+answer for an unbindable id against the answer for an ordinary unknown id.
+
 ## Event intake
 
 The storage interface in `server/storage/triggers.py` accepts a UTF-8 JSON
