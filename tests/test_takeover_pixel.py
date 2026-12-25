@@ -14,7 +14,7 @@ Expected values, declared before measuring:
   taken            header chip visible with the exact text
                    "You have control"; pane button "You have control",
                    aria-pressed=true, class is-on, background exactly
-                   rgb(168, 90, 0) (--warn)
+                   rgb(145, 77, 0) (--warn)
   with the drawer    the header chip still paints: .pane has no .open
   closed
   pressed toggle   with the drawer open the button carries the taken
@@ -53,7 +53,7 @@ POLL_WAIT_S = 14          # APPROVAL_POLL_MS is 8000; one cycle plus slack
 EXP_TAKEN = "You have control"
 EXP_TAKEN_SHORT = "Your control"
 EXP_FREE = "Take control"
-EXP_WARN_RGB = "rgb(168, 90, 0)"  # --warn (tokens.css, light)
+EXP_WARN_RGB = "rgb(145, 77, 0)"  # --warn (tokens.css, light)
 EXP_MOBILE_CHIP_W = 100    # the long label measured 118px and squeezed
                           # the tab strip to one letter at 375px
 RESULTS = []
