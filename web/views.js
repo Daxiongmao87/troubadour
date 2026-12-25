@@ -385,7 +385,6 @@ function projectRoutingSelect(current, defaultLabel) {
   select.value = current || '';
   return select;
 }
-
 function projectRow(p, grouped = false) {
   const item = el('div', 'list-item project-card');
   item.dataset.id = String(p.id);
@@ -405,6 +404,9 @@ function projectRow(p, grouped = false) {
   if ((p.status === 'failed' || p.status === 'cancelled') && p.error) {
     appendLinkified(mainEl, p.error, 'list-item__sub');
   }
+  if (p.status === 'running' && p.failure_streak > 0 && p.error)
+    mainEl.appendChild(el('div', 'list-item__sub',
+      `Worker failures: ${p.failure_streak} consecutive. Last error: ${p.error}`));
   if (p.status === 'review' && PROJECT_REVIEW_WHY[p.review_reason]) {
     mainEl.appendChild(el('div', 'list-item__sub',
       PROJECT_REVIEW_WHY[p.review_reason]));

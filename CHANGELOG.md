@@ -5,6 +5,10 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Project recovery (patch)
+- Back off failed project worker checks, show the last error and consecutive
+  failures in Projects, and restore normal scheduling after a successful turn.
+
 ### Chat (minor)
 - Add `POST /api/chats/{id}/rewind`: withdraw a chat from one of your own
   messages and either send an edited version (`edit`) or get a fresh answer
