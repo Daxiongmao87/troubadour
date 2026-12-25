@@ -212,6 +212,13 @@ fix bumps the patch.
   configured Android directory (`TROUBADOUR_ANDROID_DIR`, default
   `data/android/release.jks`) instead of only the hardcoded default path.
 
+### Nodes (patch)
+- A node whose connection keeps dropping now waits longer between
+  reconnect attempts, growing to 120 s, instead of trying about once a
+  second; a server that is simply unreachable is still retried within
+  30 s, so recovery after a server restart stays fast while a flapping
+  link stops hammering it.
+
 ## [1.1.1] - 2026-12-21
 
 ### Release verification (patch)
