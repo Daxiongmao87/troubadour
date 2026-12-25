@@ -204,11 +204,14 @@ function rewindFocusStep(ev, node) {
 }
 
 async function rewindPost(body) {
+  const chat = state.chatId;
   rewindNote(null);
   try {
-    return await api('/api/chats/' + state.chatId + '/rewind', { body });
+    return await api('/api/chats/' + chat + '/rewind', { body });
   } catch (e) {
-    rewindNote(e);
+    /* A refusal belongs to the chat it was sent from: after a switch it
+       is dropped, never shown (or acted on) in the chat now on screen. */
+    if (chat === state.chatId) rewindNote(e, chat);
     return null;
   }
 }
@@ -217,15 +220,21 @@ async function rewindRegen(ev, ask) {
   const v = rewindView();
   const chat = state.chatId;
   const since = v.kept.length ? v.kept[v.kept.length - 1].seq : 0;
+  /* One Regenerate at a time: a second click before the busy frame
+     arrives would only be refused as "still working". Focus is armed
+     before the POST so frames that beat the response are not missed. */
+  if (state.rewindRegen === chat) return;
+  state.rewindRegen = chat;
+  state.rewindFocus = { chat, to: ask.seq, since };
   const r = await rewindPost({ to_seq: ask.seq, mode: 'regen' });
-  if (r && chat === state.chatId)
-    state.rewindFocus = { chat, to: ask.seq, since };
+  if (state.rewindRegen === chat) state.rewindRegen = null;
+  if (!r && state.rewindFocus && state.rewindFocus.chat === chat) state.rewindFocus = null;
 }
 
 /* The inline message for a refused rewind. It sits above the composer,
    which is always on screen. A running turn is never stopped for the
    user: the note offers Stop, and only pressing it stops. */
-function rewindNote(err) {
+function rewindNote(err, chat) {
   document.querySelectorAll('.rw-note').forEach((n) => n.remove());
   const host = $('.composer__inner');
   if (!err || !host) return;
@@ -247,7 +256,7 @@ function rewindNote(err) {
     stop.type = 'button';
     stop.onclick = async () => {
       try {
-        const r = await api('/api/chats/' + state.chatId + '/stop', { method: 'POST' });
+        const r = await api('/api/chats/' + chat + '/stop', { method: 'POST' });
         toast(r && r.stopped ? 'stopping the turn' : 'nothing was running');
         if (!r?.stopped) await loadChats();
       } catch (e) { toast(String(e.message || e), { error: true }); }
@@ -324,6 +333,7 @@ function rewindCancel() {
   const ed = rewindEditing();
   const c = state.composer;
   if (!ed) return false;
+  if (ed.sending) return true;   /* the send is in flight: Esc and Cancel wait for its answer */
   rewindEndEdit();
   if (!c || !c.ta.isConnected) return true;
   c.pending.length = 0;
@@ -341,9 +351,12 @@ async function rewindSubmit(text, atts) {
   const ed = rewindEditing();
   if (!ed || ed.sending) return false;
   ed.sending = true;
+  const ta = state.composer && state.composer.ta;
+  if (ta) ta.readOnly = true;    /* nothing typed during the send can be wiped by its answer */
   const r = await rewindPost({ to_seq: ed.seq, mode: 'edit', text,
                                attachments: atts.map((a) => a.id) });
   ed.sending = false;
+  if (ta) ta.readOnly = false;
   if (!r) return false;
   if (state.rewindEdit === ed) rewindEndEdit();
   return true;

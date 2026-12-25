@@ -422,6 +422,58 @@ def run_combo(browser, width, height, dark):
               [had, gone, server_view(env)[-3:]])
         converged(page, env, label, "6b. live")
 
+        # 6c. races vesper found: a held POST /rewind answers after the user acts again
+        held: list = []
+        page.route("**/api/chats/*/rewind", lambda route: held.append(route))
+        n4 = len(env.store.events_after(env.chat, 0))
+        page.locator(".bubble--user .rwbtn").last.click()
+        ta = page.locator(".composer__ta")
+        ta.press("End")
+        page.keyboard.type(" EDITED")
+        page.keyboard.press("Enter")
+        wait(page, "() => document.querySelector('.composer__ta').readOnly")
+        page.keyboard.press("Escape")
+        page.locator(".rw-edit button").click()
+        check(f"6c. [{label}] while an edit is sending, Esc and Cancel leave it open and the box locked",
+              page.locator(".rw-edit").count() == 1
+              and page.evaluate("() => document.querySelector('.composer__ta').readOnly")
+              and "EDITED" in ta.input_value() and len(held) == 1, [len(held), ta.input_value()])
+        held[0].continue_()
+        held.clear()
+        wait_turn_end(env, n4 + 1)
+        wait(page, "() => document.querySelector('.composer__ta').value === '' && !document.querySelector('.rw-edit')")
+        check(f"6c. [{label}] the answer clears the composer and ends the edit; the box unlocks",
+              not page.evaluate("() => document.querySelector('.composer__ta').readOnly"), "")
+        converged(page, env, label, "6c. edit")
+
+        n5 = len(env.store.events_after(env.chat, 0))
+        page.evaluate("() => { const b = document.querySelector('.rwbtn[aria-label^=\"Regenerate\"]');"
+                      " b.click(); b.click(); }")
+        page.wait_for_timeout(500)
+        check(f"6d. [{label}] a double click on Regenerate posts once", len(held) == 1, len(held))
+        held[0].continue_()
+        held.clear()
+        wait_turn_end(env, n5 + 1)
+        check(f"6d. [{label}] no 'still working' note follows", page.locator(".rw-note").count() == 0, "")
+
+        # a refusal that arrives after the chat changed is dropped, not shown in the new chat
+        wait(page, f"() => ({MAIN_JS})().length > 0")
+        page.locator(".bubble--user .rwbtn").last.click()
+        page.keyboard.press("Enter")
+        wait(page, "() => document.querySelector('.composer__ta').readOnly")
+        was = page.evaluate("() => state.chatId")
+        page.evaluate("() => { state.chatId = -1; }")
+        held[0].fulfill(status=409, content_type="application/json",
+                        body='{"detail":"a turn is running or messages are waiting"}')
+        held.clear()
+        page.wait_for_timeout(500)
+        shown = page.locator(".rw-note").count()
+        page.evaluate("(c) => { state.chatId = c; }", was)
+        check(f"6e. [{label}] a refusal for another chat shows no note (and no Stop for the wrong chat)",
+              shown == 0, shown)
+        page.unroute("**/api/chats/*/rewind")
+        page.keyboard.press("Escape")
+
         # 7. layout and errors
         overflow = page.evaluate(
             "() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
