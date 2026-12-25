@@ -946,6 +946,17 @@ function approvalDecision(decision, input) {
   return null;
 }
 
+/* Focus the next pending Approvals row after a decision removes its buttons. */
+function focusAfterApproval(item) {
+  const rows = [...document.querySelectorAll('.list-item')];
+  const pending = rows.filter((li) => li !== item && li.querySelector('.approval__actions'));
+  const next = pending.find((li) => rows.indexOf(li) > rows.indexOf(item)) || pending[pending.length - 1] || item;
+  const btn = next.querySelector('.approval__actions button'), target = btn || next;
+  if (!btn) next.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 function renderApproval(ev, p) {
   const card = el('div', 'approval');
   card.dataset.approvalId = String(p.approval_id);
@@ -959,19 +970,19 @@ function renderApproval(ev, p) {
     if (!body) return;
     /* gh #74: the chip lands on click; a refused request puts the
        buttons back with a toast (the shared rollback idiom). */
-    const prev = Array.from(actions.childNodes);
+    const prev = Array.from(actions.childNodes), origin = card.contains(document.activeElement) ? document.activeElement : null;
     const paint = (on) => {
       actions.textContent = '';
       if (on) actions.appendChild(decisionChip(decision));
       else prev.forEach((n) => actions.appendChild(n));
     };
-    optimistic(() => { paint(true); refreshApprovalBadge(); },
+    optimistic(() => { paint(true); refreshApprovalBadge(); if (origin) { card.tabIndex = -1; focusAndReveal(card); } },
       async () => {
         const result = await api(`/api/approvals/${p.approval_id}`, { body });
         if (secret) secret.value = '';
         return result;
       },
-      () => { paint(false); refreshApprovalBadge(); });
+      () => { const restore = origin && document.activeElement === card; paint(false); refreshApprovalBadge(); if (restore) focusAndReveal(origin, 'center'); });
   };
   const deny = el('button', 'btn btn--sm btn--danger-ghost', 'Deny');
   deny.onclick = () => resolve('deny');

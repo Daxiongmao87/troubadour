@@ -211,8 +211,10 @@ def run_combo(browser, env, width, height, dark):
         node = next((x for x in settings if "node-select" in x["cls"]), None)
         check(f"1. [{label}] node pairing select >=44",
               bool(node) and node["h"] >= FLOOR, node)
+        # A .switch input is the switch row's invisible hit area, sized to the
+        # row on purpose (#219, test_switch_touch_targets_ui); it is not a box.
         boxes = page.evaluate("""() => [...document.querySelectorAll('.settings-body input[type=checkbox]')]
-          .filter(e => e.getBoundingClientRect().width > 0)
+          .filter(e => e.getBoundingClientRect().width > 0 && !e.closest('.switch'))
           .map(e => e.getBoundingClientRect().height)""")
         check(f"2. [{label}] checkboxes stay unchanged (not forced to 44)",
               bool(boxes) and all(h < FLOOR for h in boxes), boxes[:6])

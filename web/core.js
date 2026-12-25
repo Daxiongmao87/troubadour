@@ -970,3 +970,28 @@ async function refreshFeedBadge() {
     paintFeedTicker(on ? (d.items || []) : []);
   } catch (e) { /* keep */ }
 }
+
+let pendingViewFocus = null;
+function afterNextFocus(selector, fallback, origin) {
+  const active = document.activeElement;
+  pendingViewFocus = !origin || active === origin || active === document.body
+    ? { selector, fallback, generation: (draw.gen || 0) + 1 } : null;
+}
+function applyPendingFocus(root) {
+  const pending = pendingViewFocus;
+  pendingViewFocus = null;
+  if (!pending || pending.generation !== draw.gen || document.activeElement !== document.body) return;
+  const target = root.querySelector(pending.selector)
+    || (pending.fallback && root.querySelector(pending.fallback))
+    || document.querySelector('.tab[aria-current="page"]') || document.querySelector('#main-content');
+  if (!target) return;
+  if (target.tabIndex < 0) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  requestAnimationFrame(() => { if (document.activeElement === target && draw.gen === pending.generation) target.scrollIntoView({ block: target.matches('.project-card') ? 'center' : 'nearest', inline: 'nearest' }); });
+}
+
+function focusAndReveal(target, block = 'nearest') {
+  if (!target) return;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block, inline: 'nearest' });
+}

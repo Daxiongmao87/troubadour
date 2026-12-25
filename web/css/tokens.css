@@ -84,6 +84,7 @@
     "Liberation Mono", monospace;
   --fs-3xs: 10px; /* the phone tab bar's labels only */
   --fs-2xs: 11px; --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-base: 15px;
+  --fs-input-mobile: 16px; /* phone form text: no iOS focus zoom */
   --fs-lg: 17px; --fs-xl: 21px; --fs-2xl: 26px;
   --fs-3xl: 36px;
   --fs-inline: 0.92em; /* relative to the surrounding text, for inline chips such as entity refs */

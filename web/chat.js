@@ -5,6 +5,16 @@
 
 /* ---------------- chat ---------------- */
 
+/* Narrow phones cannot fit the full composer hint beside the three
+   action buttons: a short hint keeps the placeholder on one line. */
+const compactComposer = matchMedia('(max-width: 374px)');
+const composerHint = () => compactComposer.matches ? 'Message…' : 'Message your agent…';
+function paintComposerPlaceholder() {
+  const ta = document.querySelector('.composer__ta');
+  if (ta) ta.placeholder = composerHint();
+}
+compactComposer.addEventListener('change', paintComposerPlaceholder);
+
 /* A fresh account has an anchor chat but no model, so the "No model
    configured" empty state (which needs NO chat) could never show: the
    first thing a new user met was an empty composer that answered with an
@@ -46,9 +56,11 @@ function drawChat(root) {
      the general jump-to-latest control - position-driven, not event-
      only (see pillSync); clicking pins and hides. */
   const pill = el('button', 'newmsg');
+  pill.type = 'button';
   pill.append(icon('arrowDown', { size: 15 }), el('span', null, 'Jump to latest'));
   pill.hidden = true;
   pill.onclick = () => {
+    const hadFocus = document.activeElement === pill || pill.contains(document.activeElement);
     const sc = $('.content');
     sc.scrollTop = sc.scrollHeight;
     /* gh #54: a stray wide element pans .chat__scroll sideways and
@@ -58,12 +70,13 @@ function drawChat(root) {
     scroll.scrollLeft = 0;
     pillNew = false;
     pill.hidden = true;
+    if (hadFocus && ta.isConnected) ta.focus({ preventScroll: true });
   };
   const comp = el('div', 'composer');
   const cInner = el('div', 'composer__inner');
   const box = el('div', 'composer__box');
   const ta = el('textarea', 'composer__ta');
-  ta.placeholder = 'Message your agent…';
+  ta.placeholder = composerHint();
   ta.setAttribute('aria-label', 'Message your agent');
   ta.rows = 1;
   const send = el('button', 'composer__send', '➤');
@@ -111,8 +124,21 @@ function drawChat(root) {
       const chip = el('span', 'attach-chip');
       chip.appendChild(el('span', 'attach-chip__name', a.name + (a.local ? ' · on device' : '')));
       const x = el('button', 'attach-chip__x', '✕');
-      x.title = `Remove ${a.name}`;
-      x.onclick = () => { pending.splice(i, 1); renderTray(); };
+      x.type = 'button';
+      const label = `Remove ${a.name}`;
+      x.title = label;
+      x.setAttribute('aria-label', label);
+      x.onclick = () => {
+        const hadFocus = document.activeElement === x || x.contains(document.activeElement);
+        pending.splice(i, 1);
+        renderTray();
+        if (!hadFocus) return;
+        const buttons = tray.querySelectorAll('.attach-chip__x');
+        const next = buttons.length
+          ? buttons[Math.min(i, buttons.length - 1)]
+          : (!clip.disabled && clip.offsetParent !== null ? clip : ta);
+        if (next && next.isConnected) next.focus({ preventScroll: true });
+      };
       chip.appendChild(x);
       tray.appendChild(chip);
     });
@@ -236,6 +262,14 @@ function drawChat(root) {
   footer.append(cInner.querySelector('.composer__hint'), extensionControl(false));
   cInner.appendChild(footer);
   chat.append(scroll, pill, comp);
+  /* Keep the pill clear of the composer however tall it is (footer button,
+     staged attachments, a multiline draft): the CSS bottom is only the
+     fallback until the composer has been measured. */
+  if (typeof ResizeObserver === 'function') {
+    pillClearanceObserver.disconnect();
+    pillClearanceObserver = new ResizeObserver(() => syncPillClearance());
+    pillClearanceObserver.observe(comp);
+  }
   root.textContent = '';
   root.append(el('h1', 'sr-only', 'Chat'), chat);
   /* gh #74: rows the server has never seen ride across redraws; the
@@ -360,13 +394,30 @@ let pillNew = false;
    viewport from the bottom (activity-independent jump-to-latest) or
    while events piled up off-screen (the #18 reactive case); a scroll
    back to the bottom clears both claims. */
+let pillClearanceObserver = typeof ResizeObserver === 'function'
+  ? new ResizeObserver(() => {}) : { disconnect() {} };
+function syncPillClearance() {
+  const pill = $('.newmsg');
+  const comp = document.querySelector('.composer');
+  if (!pill || !comp || comp.offsetParent === null) return;
+  const r = comp.getBoundingClientRect();
+  if (r.height > 0) pill.style.bottom = `${Math.ceil(window.innerHeight - r.top + 8)}px`;
+}
+window.addEventListener('resize', () => syncPillClearance());
 function pillSync() {
   const pill = $('.newmsg');
   const sc = $('.content');
   if (!pill || !sc) return;
+  syncPillClearance();
   const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
   if (dist < 60) pillNew = false;
-  pill.hidden = !(dist > sc.clientHeight || pillNew);
+  const hide = !(dist > sc.clientHeight || pillNew);
+  const hadFocus = hide && (document.activeElement === pill || pill.contains(document.activeElement));
+  pill.hidden = hide;
+  if (hadFocus) {
+    const ta = $('.composer__ta');
+    if (ta) ta.focus({ preventScroll: true });
+  }
 }
 
 function pinOrPill(sc, wasBottom) {

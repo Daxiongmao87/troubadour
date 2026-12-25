@@ -91,7 +91,7 @@ function desktopHint(frame, message, retry) {
   hint.textContent = message;
   if (retry) {
     const button = document.createElement('button');
-    button.className = 'btn btn--sm';
+    button.className = 'btn btn--sm btn--ghost';
     button.textContent = 'Retry';
     button.onclick = retry;
     hint.append(button);

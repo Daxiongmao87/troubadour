@@ -19,6 +19,40 @@ fix bumps the patch.
 - Open a tab that has no saved scroll position at the top. Settings, Feed and
   the other tabs could open scrolled by the offset of the view shown before
   them, most visibly Settings on a narrow phone right after the app loaded.
+- Keep the Feed ticker's "Unlimited" placeholder whole on phones now that form
+  text is 16px: the recency input sizes with its text and leaves room for its
+  spin buttons.
+- Keep the chat Jump to latest pill clear of the composer on phones and
+  whenever the composer grows (staged attachments, a multiline draft), so it
+  never covers the message box or its focus ring.
+- Raise chat attachment-remove targets to 24x24 px on desktop and 44x44 px on
+  mobile, label them `Remove <filename>`, and retain keyboard focus across
+  attachment removal and Jump-to-latest activation.
+- Keep keyboard focus on the inline chat approval card after Deny, Allow
+  or Allow always settles it, returning to the clicked button if the
+  decision fails.
+- Keep keyboard focus in Projects after archive, restore, stop, and review actions redraw the list.
+- Keep keyboard focus in the Approvals list after Allow, Deny or Allow
+  always decides a request, moving to the next pending action or the
+  decided row instead of dropping to the page body.
+- Show the normal empty-state copy after the last Idea card in a group
+  is snoozed or deleted, and drop the empty Snoozed section instead of
+  leaving an orphan heading.
+- Keep keyboard focus on the adjacent Ideas card's action button after
+  Snooze, Dismiss, Delete, or Unsnooze removes a card, falling back to the
+  Idea title input and returning to the card's button on failure.
+- Keep keyboard focus on the adjacent Feed post's actions button after
+  deleting or reporting a post, and inside the restored row after Undo.
+- Give switch rows the 44 px mobile touch floor in Feed and Settings
+  while keeping the 42x24 toggle track unchanged.
+- Give the Sandbox pane's hint Retry button the themed ghost style so its
+  dark-mode text meets AA contrast and it separates from the hint text.
+- Use a short composer placeholder on narrow phones so the empty-chat
+  hint no longer wraps and clips.
+- Keep keyboard focus on the sidebar Agent chats toggle after it
+  expands or collapses, so Escape still closes the mobile drawer.
+- Use 16 px text in mobile form controls so iOS Safari does not zoom
+  the page when a field is focused.
 - Raise all mobile text-entry, select and textarea controls to the 44 px
   touch floor used by buttons and disclosures.
 - Add a first-focusable "Skip to content" link so keyboard users can bypass

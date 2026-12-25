@@ -386,16 +386,46 @@ function feedMenu(anchor, i, row) {
       toast(String(e.message || e), { error: true });
       return;
     }
+    /* A keyboard user's focus sat on the menu item or row just removed:
+       keep it in the Feed on the adjacent post's actions button, or the
+       active tab if that was the last post. */
+    const hadFocus = !!(document.activeElement
+      && (row.contains(document.activeElement) || m.contains(document.activeElement)));
+    const rows = [...document.querySelectorAll('.feed-row')];
+    const idx = rows.indexOf(row);
+    const neighbor = rows[idx + 1] || rows[idx - 1] || null;
     m.remove();
     row.remove();
+    if (hadFocus) {
+      const next = (neighbor && neighbor.querySelector('.feed__more'))
+        || document.querySelector('.tab.is-active') || $('#main-content');
+      if (next) next.focus({ preventScroll: true });
+    }
     toast(message, {
       action: {
         label: 'Undo',
         fn: async () => {
+          const fromToast = !!(document.activeElement
+            && document.activeElement.closest && document.activeElement.closest('#toasts'));
           try {
             await api(`/api/feed/${i.id}/restore`, { method: 'POST' });
           } catch (e) { /* the poll below is the recovery path */ }
           draw();
+          /* Wait for the redrawn row, then return keyboard focus to its
+             actions button, scrolling it into view only if the list
+             shrink after the delete had left it below the fold. */
+          const focusRestored = (attempt = 0) => {
+            if (fromToast || document.activeElement === document.body) {
+              const btn = document.querySelector(`.feed-row[data-id="${i.id}"] .feed__more`);
+              if (btn) {
+                btn.focus({ preventScroll: true });
+                btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                return;
+              }
+            }
+            if (attempt < 180) requestAnimationFrame(() => focusRestored(attempt + 1));
+          };
+          requestAnimationFrame(() => focusRestored());
         },
       },
     });
@@ -471,6 +501,78 @@ function graduateModal(i, card) {
   });
 }
 
+/* One source for the Ideas empty-state copy (initial draw and optimistic
+   last-card removal must show the same thing). */
+const IDEA_EMPTY_TEXT = {
+  agent: 'No suggestions right now. Your agent adds one when it spots something worth doing.',
+  user: 'No ideas yet — add one above and your agent can help you act on it.',
+};
+
+/* Snooze/Dismiss/Delete/Unsnooze remove an idea card optimistically. A
+   keyboard user's focus sat on the button in that card, so settle it on
+   the adjacent remaining card's same action (next else previous), or the
+   Ideas title input when that was the last card; on failure return it to
+   the card's own action button after the rollback reinserts the card.
+   Removing the last card in a group also reconciles the empty state: a
+   placeholder in Suggestions / Your ideas, or dropping the empty Snoozed
+   section, and undoes that on rollback. */
+function retireIdeaCard(card, btn, action, request, fromCard, group) {
+  const hadFocus = !!(fromCard || card.contains(document.activeElement));
+  const grid = card.parentElement;
+  const next = card.nextElementSibling;
+  const sec = group === 'snoozed' ? card.closest('section.section') : null;
+  const secParent = sec ? sec.parentNode : null;
+  const secNext = sec ? sec.nextElementSibling : null;
+  let insertedEmpty = null;
+  let removedSection = null;
+  const cards = [...grid.children].filter((n) => n.classList && n.classList.contains('card'));
+  const idx = cards.indexOf(card);
+  const neighbor = cards[idx + 1] || cards[idx - 1] || null;
+  const settleEmpty = () => {
+    if (grid.querySelector('.card')) return;
+    if (group === 'agent' || group === 'user') {
+      insertedEmpty = el('div', 'empty--section', IDEA_EMPTY_TEXT[group]);
+      grid.appendChild(insertedEmpty);
+    }
+    if (sec && sec.isConnected) {
+      sec.remove();
+      removedSection = sec;
+    }
+  };
+  const reveal = (target) => {
+    if (!target) return;
+    const go = () => {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    /* confirmModal keeps the page inert until its close observer runs:
+       wait one microtask so the Delete confirmation's focus can take. */
+    if (target.closest('[inert]')) queueMicrotask(go);
+    else go();
+  };
+  return optimistic(() => {
+    card.remove();
+    settleEmpty();
+    if (!hadFocus) return;
+    reveal((neighbor && neighbor.querySelector(`button[data-action="${action}"]`))
+      || document.querySelector('input[aria-label="Idea title"]'));
+  }, request, () => {
+    if (insertedEmpty) {
+      insertedEmpty.remove();
+      insertedEmpty = null;
+    }
+    if (removedSection && secParent) {
+      secParent.insertBefore(removedSection,
+        secNext && secNext.parentNode === secParent ? secNext : null);
+      removedSection = null;
+    }
+    if (grid && !card.isConnected) {
+      grid.insertBefore(card, next && next.parentElement === grid ? next : null);
+    }
+    if (hadFocus) reveal(btn);
+  });
+}
+
 function ideaCard(i) {
   const card = el('div', 'card' + (i.source === 'agent' ? ' card--agent' : ''));
   if (i.source === 'agent') {
@@ -501,24 +603,20 @@ function ideaCard(i) {
     go.onclick = () => graduateModal(i, card);
     const snooze = el('button', 'btn btn--sm btn--ghost', 'Snooze (Later)');
     snooze.dataset.action = 'snooze';
-    snooze.onclick = () => {
-      const holder = card.parentElement; const next = card.nextElementSibling;
-      optimistic(() => card.remove(),
-        () => api(`/api/ideas/${i.id}`, { method: 'POST',
-                                         body: { state: 'snoozed' } }),
-        () => holder.insertBefore(card, next));
-    };
+    snooze.onclick = () => retireIdeaCard(card, snooze, 'snooze',
+      () => api(`/api/ideas/${i.id}`, { method: 'POST',
+                                      body: { state: 'snoozed' } }),
+      undefined, 'agent');
     const dismiss = el('button', 'btn btn--sm btn--danger-ghost', 'Dismiss (Never)');
     dismiss.dataset.action = 'dismiss';
     dismiss.onclick = () => {
-      const holder = card.parentElement; const next = card.nextElementSibling;
       /* gh #69: "Never" is an intent, not amnesia — it records the
          dismissal (the suppression input for the nightly writers);
          hard delete stays on the user card's 🗑. */
-      optimistic(() => card.remove(),
+      retireIdeaCard(card, dismiss, 'dismiss',
         () => api(`/api/ideas/${i.id}`, { method: 'POST',
-                                         body: { state: 'dismissed' } }),
-        () => holder.insertBefore(card, next));
+                                        body: { state: 'dismissed' } }),
+        undefined, 'agent');
     };
     act.append(go, snooze, dismiss);
   } else {
@@ -548,12 +646,13 @@ function ideaCard(i) {
     del.title = 'Delete idea';
     del.dataset.action = 'delete';
     /* a hard delete: it asks first (goals and chats already do) */
-    del.onclick = () => confirmModal(`Delete "${i.title}"?`, 'Delete', () => {
-      const holder = card.parentElement; const next = card.nextElementSibling;
-      optimistic(() => card.remove(),
-        () => api(`/api/ideas/${i.id}`, { method: 'DELETE' }),
-        () => holder.insertBefore(card, next));
-    }, 'Cancel');
+    del.onclick = () => {
+      const fromCard = card.contains(document.activeElement);
+      confirmModal(`Delete "${i.title}"?`, 'Delete', () => {
+        retireIdeaCard(card, del, 'delete',
+          () => api(`/api/ideas/${i.id}`, { method: 'DELETE' }), fromCard, 'user');
+      }, 'Cancel');
+    };
     act.append(go, edit, del);
   }
   card.appendChild(act);
@@ -614,7 +713,7 @@ async function drawIdeas(root) {
   const agentGrid = el('div', 'idea-grid');
   if (!agentOpen.length) {
     agentGrid.appendChild(el('div', 'empty--section',
-      'No suggestions right now. Your agent adds one when it spots something worth doing.'));
+      IDEA_EMPTY_TEXT.agent));
   }
   agentOpen.forEach((i) => agentGrid.appendChild(ideaCard(i)));
   sec.appendChild(agentGrid);
@@ -650,7 +749,7 @@ async function drawIdeas(root) {
   const userGrid = el('div', 'idea-grid');
   if (!userIdeas.length) {
     userGrid.appendChild(el('div', 'empty--section',
-      'No ideas yet — add one above and your agent can help you act on it.'));
+      IDEA_EMPTY_TEXT.user));
   }
   userIdeas.forEach((i) => userGrid.appendChild(ideaCard(i)));
   userSec.append(create, userGrid);
@@ -669,24 +768,16 @@ async function drawIdeas(root) {
       const act = el('div', 'idea-actions');
       const uns = el('button', 'btn btn--sm btn--primary', 'Unsnooze (restore)');
       uns.dataset.action = 'unsnooze';
-      uns.onclick = () => {
-        const holder = card.parentElement;
-        const next = card.nextElementSibling;
-        optimistic(() => card.remove(),
-          () => api(`/api/ideas/${i.id}`, { method: 'POST',
-                                           body: { state: 'open' } }),
-          () => holder.insertBefore(card, next));
-      };
+      uns.onclick = () => retireIdeaCard(card, uns, 'unsnooze',
+        () => api(`/api/ideas/${i.id}`, { method: 'POST',
+                                        body: { state: 'open' } }),
+        undefined, 'snoozed');
       const dismiss = el('button', 'btn btn--sm btn--danger-ghost', 'Dismiss (Never)');
       dismiss.dataset.action = 'dismiss';
-      dismiss.onclick = () => {
-        const holder = card.parentElement;
-        const next = card.nextElementSibling;
-        optimistic(() => card.remove(),
-          () => api(`/api/ideas/${i.id}`, { method: 'POST',
-                                           body: { state: 'dismissed' } }),
-          () => holder.insertBefore(card, next));
-      };
+      dismiss.onclick = () => retireIdeaCard(card, dismiss, 'dismiss',
+        () => api(`/api/ideas/${i.id}`, { method: 'POST',
+                                        body: { state: 'dismissed' } }),
+        undefined, 'snoozed');
       act.append(uns, dismiss);
       card.appendChild(act);
       snGrid.appendChild(card);
