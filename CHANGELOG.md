@@ -5,6 +5,11 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Agent context (patch)
+- Keep in-progress assistant text and the newest tool-call batch intact when
+  fitting a model request. Prune earlier tool output first, distinguish the
+  losses in the transcript, and report an irreducible oversized request.
+
 ### Chat (minor)
 - Add `POST /api/chats/{id}/rewind`: withdraw a chat from one of your own
   messages and either send an edited version (`edit`) or get a fresh answer
