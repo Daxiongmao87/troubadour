@@ -2,7 +2,7 @@
    window, click-to-dismiss, a persistent error log, and an optional
    action button (used by delete-undo). Action toasts and explicit
    pauseOnHover callers pause their countdown while hovered or focused.
-   Max 3 on screen. */
+   Max 3 on screen; the oldest is evicted, resuming a paused caller. */
 function toast(msg, opts = {}) {
   const box = $('#toasts');
   syncToastClearance();
@@ -66,7 +66,19 @@ function toast(msg, opts = {}) {
       if (!t.contains(e.relatedTarget)) { focusPaused = false; syncPause(); }
     });
   }
+  /* gh #657: a toast pushed out of the stack gets no mouseleave or
+     focusout, so if it was paused its caller's own timer (the chat
+     delete) would never restart. Evicting ends the toast like its
+     timeout does, and hands a paused caller back its countdown once. */
+  t._evict = () => {
+    const wasPaused = paused;
+    kill();
+    if (wasPaused && opts.onResume) opts.onResume();
+  };
   box.appendChild(t);
-  while (box.children.length > 3) box.firstChild.remove();
+  while (box.children.length > 3) {
+    const old = box.firstChild;
+    if (old._evict) old._evict(); else old.remove();
+  }
   startTimer();
 }
