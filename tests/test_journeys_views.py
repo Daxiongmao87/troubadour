@@ -122,12 +122,12 @@ def j05_e01(ctx):
 @edge("J05-E02")
 def j05_e02(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
-    m = pg.evaluate("""() => { const u = document.querySelector('.feed-row--unseen');
-      const mk = u.querySelector('.unread-marker'); const r = mk.getBoundingClientRect();
-      return { dot: r.width <= 12 && r.height <= 12, fs: getComputedStyle(mk).fontSize,
-               unseen: document.querySelectorAll('.feed-row--unseen').length }; }""")
-    ctx.shot(pg)
-    return m["dot"] and m["fs"] == "0px" and m["unseen"] > 0, json.dumps(m)
+    try: pg.wait_for_selector(".feed-row--unseen", timeout=10000)  # go() sleeps only 700 ms; a miss is reported below
+    except Exception: pass
+    m = pg.evaluate("""() => { const rows = document.querySelectorAll('.feed-row--unseen'); const mk = rows[0] && rows[0].querySelector('.unread-marker'); const r = mk && mk.getBoundingClientRect();
+      if (!mk) return { dot: false, fs: null, unseen: rows.length, note: rows.length ? 'no marker in the first unseen row' : 'no .feed-row--unseen row' };
+      return { dot: r.width <= 12 && r.height <= 12, fs: getComputedStyle(mk).fontSize, unseen: rows.length }; }""")
+    ctx.shot(pg); return m["dot"] and m["fs"] == "0px" and m["unseen"] > 0, json.dumps(m)
 
 
 @edge("J05-E03", vps=("d",))
