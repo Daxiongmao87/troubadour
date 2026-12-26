@@ -193,7 +193,7 @@ def _attach_turn_images(messages, head, turns, store, emit) -> None:
         parts = [{"type": "text", "text": orig if isinstance(orig, str)
                   else ""}]
         parts.extend(urls)
-        messages[at] = {"role": "user", "content": parts}
+        messages[at].update(role="user", content=parts)
 
 def _has_img_parts(messages) -> bool:
     return any(isinstance(m.get("content"), list)
