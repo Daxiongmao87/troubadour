@@ -190,16 +190,16 @@ def j05_e07(ctx):
 def j05_e08(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
     idle_hidden = pg.locator(".feed-prompt .btn--primary").is_hidden()
-    pg.fill(".feed-prompt textarea", "only news about rockets")
-    pg.click(".feed-prompt .btn--primary"); pg.wait_for_timeout(800)
-    ok = "Prompt saved" in pg.text_content(".feed-prompt__status")
-    pg.route("**/api/feed/prompt", lambda r: r.fulfill(status=500, body='{"detail":"internal error"}',
-                                                      headers={"content-type": "application/json"}))
-    pg.fill(".feed-prompt textarea", "draft kept")
-    pg.click(".feed-prompt .btn--primary"); pg.wait_for_timeout(800)
-    kept = pg.input_value(".feed-prompt textarea")
-    return idle_hidden and ok and kept == "draft kept", \
-        f"idle save hidden={idle_hidden} saved={ok} kept={kept!r}"
+    settled = "() => { const s = document.querySelector('.feed-prompt__status').textContent; return !!s && s !== 'Saving…' && !document.querySelector('.feed-prompt .btn--primary').disabled; }"
+    def save(text):  # click Save, wait up to 10 s for it to finish, return the status
+        pg.fill(".feed-prompt textarea", text); pg.click(".feed-prompt .btn--primary")
+        try: pg.wait_for_function(settled, timeout=10000)
+        except Exception: pass
+        return pg.text_content(".feed-prompt__status")
+    first = save("only news about rockets")
+    pg.route("**/api/feed/prompt", lambda r: r.fulfill(status=500, body='{"detail":"internal error"}', headers={"content-type": "application/json"}))
+    failed = save("draft kept"); kept = pg.input_value(".feed-prompt textarea")
+    return idle_hidden and "Prompt saved" in first and kept == "draft kept" and bool(failed), f"idle save hidden={idle_hidden} status={first!r} kept={kept!r} failed status={failed!r} (waited up to 10 s each)"
 
 
 @edge("J05-E09", vps=("d",))
