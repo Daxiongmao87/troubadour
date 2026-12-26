@@ -18,7 +18,8 @@ Expected values, declared before measuring:
   mobile 375         at most TWO lines, horizontal overflow delta <=1px,
                      the bubble's body fully inside the viewport
   gh #62 fit rows    every sentence agentcore.fit._FIT_STATUS ships
-                     (history, turn, summary, instructions, tools)
+                     (images, history, live tools, older rows, turn, summary,
+                      instructions, tools, protected overflow)
                      renders as its own system bubble: one sentence,
                      no digits, one line at 1280, <=2 lines inside the
                      viewport at 375
@@ -51,16 +52,18 @@ EXP_QUIET = ("Compacted the earlier conversation to fit the model's "
 EXP_OLD = ("context compacted: ~62514 -> ~10558 tokens (~188792 -> "
            "~31885 chars, ratio 3.0); summarizer saw 1000 prompt "
            "tokens; turns older than the summarizer budget dropped")
-EXP_FIT = ["Trimmed older tool output and images to fit the model's "
-           "context.",
-           "Shortened this conversation to fit the model's context "
-           "window.",
+EXP_FIT = ["Removed images to fit the model's context.",
+           "Trimmed older tool output to fit the model's context.",
+           "Trimmed earlier tool results from this turn to fit the context.",
+           "Shortened older conversation rows to fit the model's context.",
+           "Shortened the current request to fit the model's context.",
            "Shortened the summary of older history to fit the model's "
            "context window.",
            "Shortened the agent's own instructions to fit the model's "
            "context window.",
            "Sent without tool definitions to fit the model's context "
-           "window."]
+           "window.",
+           "The remaining request exceeds the model's context."]
 
 RESULTS = []
 
