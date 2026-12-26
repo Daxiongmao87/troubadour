@@ -700,13 +700,17 @@ analyser on Start. It prefers Opus in WebM or Ogg and falls back to MP4.
 Voice requests mono at 24 kHz and 32 kbps with speech processing. General
 requests stereo at 48 kHz and 96 kbps without speech processing. The browser
 chooses the actual capture format. Stop releases the microphone. Leaving the
-composer discards the draft and revokes the local playback URL.
+composer discards the draft and revokes the local playback URL. A denied
+microphone request releases the attempted capture context but keeps the panel,
+profile, text and attachments. The retry button requests access only on a user
+gesture. The Android shell forwards audio-only WebView requests for the
+configured origin to Android’s runtime microphone permission; navigation,
+cancellation and foreign or mixed-resource requests cannot grant capture.
 
 Send uses the normal authenticated upload endpoint and forwards attachment
 IDs with the text. The outbox holds uploaded references only. The existing
 server classifies WebM and MP4 by container as video. No new decoder,
-transcription service, native permission bridge or offline blob store is
-included.
+transcription service or offline blob store is included.
 
 ## What a finished turn tells you
 
