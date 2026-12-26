@@ -538,6 +538,7 @@ def seed_followups(store, uid, chat):
     store.events_append(chat, "assistant_message", {"text": "reply two"})
     store.events_append(chat, "approval_request", {
         "approval_id": 99, "tool": "shell", "args": {"cmd": "ls"}, "purpose": "list files"})
+    store.events_append(chat, "approval_resolved", {"approval_id": 99, "decision": "allow"})
     store.events_append(chat, "rewind", {"from_seq": 3, "mode": "edit"})
     store.events_append(chat, "assistant_message", {"text": "reply after"})
     store.events_append(chat, "user_message", {"text": "nightly note", "source": "cron"})
@@ -579,6 +580,9 @@ def run_followups(browser):
               page.locator(".rewound__body .approval").count() == 1
               and page.locator(".rewound__body .approval button, .rewound__body .approval input").count() == 0,
               page.locator(".rewound__body").text_content()[:120])
+        check("9. a resolved-then-withdrawn approval keeps its decision chip",
+              page.locator(".rewound__body .approval .chip").count() == 1,
+              page.locator(".rewound__body").text_content()[:160])
         check("9. no page errors", not errors, errors)
     finally:
         if ctx:

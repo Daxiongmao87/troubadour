@@ -130,7 +130,9 @@ function rewindStub() {
       if (ev.type === 'card') node.inert = true;
       if (ev.type === 'approval_request') {
         node.inert = true;
-        node.querySelectorAll('.approval__actions').forEach((a) => a.remove());
+        /* Keep the decision chip a settled card shows; drop only live controls. */
+        node.querySelectorAll('.approval__actions button, .approval__actions input')
+          .forEach((c) => c.remove());
       }
       body.appendChild(node);
     }
