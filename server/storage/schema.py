@@ -272,6 +272,7 @@ class SchemaMixin:
                 spent_chars INTEGER NOT NULL DEFAULT 0,
                 last_report TEXT,
                 error TEXT,
+                failure_streak INTEGER NOT NULL DEFAULT 0,
                 created_at REAL NOT NULL,
                 started_at REAL,
                 finished_at REAL,
@@ -689,6 +690,7 @@ class SchemaMixin:
             "INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE settings ADD COLUMN project_routing TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE projects ADD COLUMN model_routing TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE projects ADD COLUMN failure_streak INTEGER NOT NULL DEFAULT 0",
             # A project's worker is capped per stint and reports to the
             # manager (the chat that created it). A stint ending in a
             # done claim, a request for input or its cap parks the
