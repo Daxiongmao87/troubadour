@@ -180,7 +180,10 @@ NEW_DEGRADE = (
     "without tool definitions",
 )
 # The fit's ordinary history-trim status, unchanged by the guarantee.
-HISTORY_TRIM = "Trimmed older tool output and images"
+LIVE_TOOL_TRIM = "Trimmed earlier tool results from this turn"
+FIT_LOSS = ("Removed images", "Trimmed older tool output", LIVE_TOOL_TRIM,
+            "Shortened older conversation rows", "Shortened the current request",
+            "The remaining request exceeds")
 
 try:
     # 1+2. A window below the skeleton floor: the request cannot be
@@ -226,8 +229,8 @@ try:
                   for t, p in evs)
           and not errs,
           f"calls={len(ep.turn_calls)} types={sorted({t for t, _ in evs})}")
-    check("3b the ordinary history-trim status still names the loss",
-          any(HISTORY_TRIM in s for s in sts), f"sts={sts[:2]}")
+    check("3b the live-tool trim status names the actual loss",
+          any(LIVE_TOOL_TRIM in s for s in sts), f"sts={sts}")
     check("3c no degrade string appears on the normal path",
           not any(any(sub in s for sub in NEW_DEGRADE) for s in sts),
           f"sts={sts[:2]}")
@@ -244,8 +247,7 @@ try:
               compact_margin_tokens=500)
     sts = statuses(evs)
     check("4 an under-budget request emits no fit or degrade status",
-          not any(HISTORY_TRIM in s or any(sub in s for sub in NEW_DEGRADE)
-                  or "Shortened this conversation" in s
+          not any(any(sub in s for sub in (*FIT_LOSS, *NEW_DEGRADE))
                   for s in sts),
           f"sts={sts[:2]}")
 
