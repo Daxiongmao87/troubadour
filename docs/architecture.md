@@ -669,6 +669,11 @@ alone does not start a sandbox or keep one alive.
     visible in the worker transcript; periodic review and worker-question
     calls stay hidden. Throttling and server errors keep the existing
     background retry policy.
+- Failed worker turns keep their last error and consecutive failure count in the
+  project ledger. The Projects tab reports both while the worker is running.
+  Failed checks use the existing background backoff pacing; checks continue
+  indefinitely, and a successful turn clears the failure state and restores
+  normal scheduling. Foreground preemption does not count as failure or success.
 - **The nightly review** distils interests from recent chats, writes Feed posts
   and tidies memory.
 - **Idle automatic chat naming (`server/chat_titles.py`):** an asynchronous
