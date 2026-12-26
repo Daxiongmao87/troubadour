@@ -19,6 +19,9 @@ fix bumps the patch.
   "N messages replaced — side effects were not undone" row that opens to show
   them, on every device. If a turn is still running the edit is not sent and
   the chat offers Stop instead of stopping for you.
+- Fix Up arrow recall stopping at an engine note: it now recalls the last
+  message you typed. A replaced approval request in the "replaced" row no
+  longer shows Allow or Deny buttons.
 - Show the Stop button after a regenerate started on another device or tab;
   a rewind now counts as a turn start in the browser.
 
