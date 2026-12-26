@@ -18,6 +18,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
 import android.webkit.URLUtil;
@@ -51,6 +52,7 @@ public class MainActivity extends Activity {
 
     private static final int FILE_REQUEST = 1;
     private static final int NOTIFY_REQUEST = 2;
+    private static final int MICROPHONE_REQUEST = 3;
 
     /** Writes the WebView's cookies to disk every few seconds while in front
      *  (see {@link #onResume}): a sign-in is a single-page action, so nothing
@@ -68,6 +70,7 @@ public class MainActivity extends Activity {
     private Instance inst;
     private AppUpdater appUpdater;
     private ValueCallback<Uri[]> fileCallback;
+    private MicrophonePermission microphone;
     private String pendingView;
     /** Last page URL loaded in the WebView, readable from JavascriptInterface threads. */
     private volatile String currentPageUrl;
@@ -113,6 +116,14 @@ public class MainActivity extends Activity {
                 + (!installedName.isEmpty() ? " TroubadourAppVersion/" + installedName : ""));
         CookieManager.getInstance().setAcceptCookie(true);
 
+        microphone = new MicrophonePermission(
+                request -> web != null && web.getUrl() != null && !isFinishing() && !isDestroyed()
+                        && Instance.sameOrigin(this, Uri.parse(web.getUrl()))
+                        && Instance.sameOrigin(this, request.getOrigin()),
+                () -> checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED,
+                () -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO},
+                        MICROPHONE_REQUEST));
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
         web.setDownloadListener(this::download);
@@ -213,6 +224,18 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (web.canGoBack()) web.goBack();
         else super.onBackPressed();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == MICROPHONE_REQUEST && microphone != null) microphone.onResult();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (microphone != null) microphone.abandon();
+        super.onDestroy();
     }
 
     private void askNotifyPermission() {
@@ -379,6 +402,7 @@ public class MainActivity extends Activity {
     private class Client extends WebViewClient {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            if (microphone != null) microphone.abandon();
             currentPageUrl = url;
             super.onPageStarted(view, url, favicon);
         }
@@ -428,6 +452,17 @@ public class MainActivity extends Activity {
     }
 
     private class Chrome extends WebChromeClient {
+        @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            if (!foreground || microphone == null) request.deny();
+            else microphone.request(request);
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest request) {
+            if (microphone != null) microphone.canceled(request);
+        }
+
         @Override
         public boolean onShowFileChooser(WebView view,
                                          ValueCallback<Uri[]> callback,
