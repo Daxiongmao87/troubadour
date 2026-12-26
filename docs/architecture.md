@@ -102,6 +102,15 @@ status message and a failed tool result.
    Compaction splits the history by size: the newest ~20% stays word for word
    and only the older ~80% is summarised, into a structured memory that later
    folds update rather than rewrite (`agentcore/fold.py`, `agentcore/summary.py`).
+   At each model call, `agentcore/fit.py` prunes already-consumed tool
+   results oldest first, names losses separately, and preserves the newest
+   whole tool-call batch for the next inference. Replay marks actual turn
+   starts so an engine/continuation note does not make live assistant prose
+   into old history. The fit never splices in-progress assistant text;
+   the full transcript remains in the log. It can shorten older rows,
+   summaries, the original request or instructions, and omit tool definitions
+   when the budget requires it. If the remaining protected request cannot
+   fit, the transcript says so and the endpoint may reject it.
    A `rewind` event withdraws a chat's tail from the same replay without
    deleting it, for edit and regenerate ([chat rewind](chat-rewind.md)).
    Capability discovery (`agentcore/client.py:discover_capabilities`) probes
