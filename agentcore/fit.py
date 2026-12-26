@@ -15,11 +15,13 @@ from .summary import _is_summary_head
 
 log = logging.getLogger("troubadour.agent")
 
-# gh #62: what the fit gives up, said in the same register as the fold:
-# one sentence, no numbers. "history" is everything older than the live
-# turn; "turn" means the message being answered had to be shortened.
-_FIT_HISTORY = "Trimmed older tool output and images to fit the model's context."
-_FIT_TURN = "Shortened this conversation to fit the model's context window."
+# The transcript distinguishes the source of every loss.
+_FIT_HISTORY = "Trimmed older tool output to fit the model's context."
+_FIT_IMAGES = "Removed images to fit the model's context."
+_FIT_OLDER_ROWS = "Shortened older conversation rows to fit the model's context."
+_FIT_LIVE_TOOLS = "Trimmed earlier tool results from this turn to fit the context."
+_FIT_TURN = "Shortened the current request to fit the model's context."
+_FIT_PROTECTED = "The remaining request exceeds the model's context."
 
 
 #: The floor pieces live past the conversation itself, each with its
@@ -33,10 +35,41 @@ _FIT_INSTRUCTIONS = ("Shortened the agent's own instructions to fit the "
                      "model's context window.")
 _FIT_TOOLS = ("Sent without tool definitions to fit the model's context "
               "window.")
-_FIT_STATUS = {"history": _FIT_HISTORY, "turn": _FIT_TURN,
-               "summary": _FIT_SUMMARY,
-               "instructions": _FIT_INSTRUCTIONS,
-               "tools": _FIT_TOOLS}
+_FIT_STATUS = {"images": _FIT_IMAGES, "history": _FIT_HISTORY,
+               "live_tools": _FIT_LIVE_TOOLS, "older_rows": _FIT_OLDER_ROWS,
+               "turn": _FIT_TURN, "summary": _FIT_SUMMARY,
+               "instructions": _FIT_INSTRUCTIONS, "tools": _FIT_TOOLS,
+               "protected": _FIT_PROTECTED}
+
+
+class TurnBoundary(dict):
+    """A replayed turn-start row; the marker is not a wire JSON key."""
+
+
+def _live_start(messages):
+    # Replay marks real user/engine turn boundaries. Appended continuation,
+    # frame and tool-repair user rows are not new turns.
+    marked = [i for i, m in enumerate(messages) if isinstance(m, TurnBoundary)]
+    if marked:
+        return marked[-1]
+    return max((i for i, m in enumerate(messages)
+                if m.get("role") == "user" and not _is_summary_head(m)), default=0)
+
+
+def _latest_batch(messages, live):
+    """Protect the entire newest tool-call batch, not an arbitrary count.
+
+    Those results are the information the next inference must act on.
+    Earlier batches have already had an inference to consume their results.
+    """
+    start = next((i for i in range(len(messages) - 1, live - 1, -1)
+                  if messages[i].get("tool_calls")), None)
+    if start is None:
+        return set()
+    ids = {c.get("id") for c in messages[start]["tool_calls"]}
+    return {i for i in range(start + 1, len(messages))
+            if messages[i].get("role") == "tool"
+            and messages[i].get("tool_call_id") in ids}
 
 
 #: A row trimmed below this is no longer carrying information worth
@@ -103,41 +136,19 @@ def _fit_cap(size, over) -> int:
 
 
 def _fit_floor(messages, schema_chars) -> float:
-    """Chars no trim and no fold can reach: the system rows, the fold's
-    summary head, the tool-call argument payloads of the turn being
-    answered (truncating those would hand the endpoint invalid JSON),
-    and the schemas.
-
-    gh #62 named "the system prompt, the tool schemas and the summary"
-    and stopped there, which was half right and half wrong in the two
-    directions that matter. The live turn is NOT part of the floor: the
-    fit cuts it, and cutting it is exactly what the fold could not do.
-    The summary IS: the summariser call that produced it has already been
-    paid for, its size was bounded at fold time by _clamp_summary, and a
-    fit that shaved it to a marker spent the call to produce a worse
-    request -- which is what it was doing before this was written down.
-    What the fit gives up is tool output and old conversation rows, in
-    that order; never the thing compaction wrote.
-
-    Older turns' tool-call payloads are not floor either, and gh #62
-    counted them as if they were. They are rows, and a fold replaces
-    every row older than the kept window with the summary, so a chat long
-    enough to have accumulated them read as a window too small for the
-    agent's own skeleton -- chat 1005 measured floor=213227 against a
-    room=93291, ~200000 of it payloads a fold deletes -- and the turn was
-    refused with "raise the context window in Settings" while the
-    compactor still had work it could have done. Only the payloads the
-    live turn carries are floor even against the fit: a superseded
-    call has run, so its arguments collapse to ``{}`` a rung below the
-    tool outputs, and only a payload the turn being answered still
-    needs is cuttable by nothing. Past this floor the fit cuts its own
-    furniture -- the summary, the instructions, the schemas -- before
-    anything is sent over the window rather than refused."""
+    """The pre-degrade floor: system/summary, live calls, current prose
+    and the newest tool-call batch. Older call arguments can collapse
+    without breaking pairing. The last two protected live surfaces never
+    undergo elision; if they alone exceed a window the endpoint gets the
+    best well-formed request and the transcript names the problem.
+    """
     floor = float(schema_chars)
-    live = max((i for i, m in enumerate(messages)
-                if m.get("role") == "user"), default=0)
+    live = _live_start(messages)
+    latest = _latest_batch(messages, live)
     for i, m in enumerate(messages):
-        if m.get("role") == "system" or _is_summary_head(m):
+        if (m.get("role") == "system" or _is_summary_head(m)
+                or (i >= live and m.get("role") == "assistant")
+                or i in latest):
             floor += _row_text_chars(m)
         if m.get("tool_calls") and i >= live:
             floor += _row_call_chars(m)
@@ -193,30 +204,19 @@ def _fit_room(cfg, messages, schema_chars, slack=1.0):
 def _fit(cfg, messages, schema_chars, slack=1.0):
     """Cut the array that is about to be sent until it fits its window.
 
-    gh #62 + owner order 11-22: the fit never refuses. The fold's
-    ladder can only cut history older than the live turn, and the live
-    turn is not a bounded thing -- it is the message being answered
-    plus every tool result the turn has already run plus its attached
-    images. When a window cannot hold what a fold and a row-trim
-    leave, the fit gives up its own furniture next: the fold's summary
-    is shortened (``"summary"``), the agent's instructions are
-    shortened (``"instructions"``), and finally the tool schemas are
-    dropped for this request (``"tools"``). A degraded turn still
-    answers; a refused turn answers nothing, and the one failure the
-    old code named a Settings problem was a conversation this ladder
-    can serve.
+    gh #62: fit does not refuse a request. But when the current
+    assistant text and newest tool batch alone exceed the window,
+    splicing that live reply is not a valid way to manufacture a fit.
+    Preserve both and name any irreducible overflow before sending
+    the smallest permitted array; the endpoint can still reject it.
 
-    The cost order is fixed: attached images first (largest, and the
-    pixels survive on disk and in the user's transcript), then the
-    oldest tool outputs, then the argument payloads of superseded tool
-    calls (the calls ran; only their pairing has to survive), then the
-    largest older rows of the conversation, then -- only when nothing
-    else reached it -- the message being answered, then the floor
-    pieces above. Each cut is measured before the next, so the smallest
-    sufficient loss is what lands -- measured by accounting for the
-    loss a cut made, not by re-serializing the array: the fit's cost is
-    one pass over the rows whatever the array's size, and gh #62's
-    per-pass re-serialization is what held the GIL for hours.
+    The cost order is fixed: images, older tool outputs, already-read
+    live tool batches, old call arguments and old conversation rows.
+    Never splice current assistant prose or clear the latest tool batch:
+    the next inference needs those results and the user's visible reply
+    must remain intact. The current request is a last resort among text
+    rows, and any cut is named specifically; the summary, instructions
+    and schemas can still degrade. Each cut is measured before the next.
 
     Rows are never deleted or reordered -- ``shot_idx`` indexes this
     array by position -- and pairing survives: a tool row keeps its
@@ -224,10 +224,9 @@ def _fit(cfg, messages, schema_chars, slack=1.0):
     so the gh #49 trap (b) pin stands; the append-only store is
     untouched -- this edits the outgoing array, not the log.
 
-    Returns ``(messages, kinds)``: ``kinds`` names, in ladder order,
-    every loss the array paid -- ``"history"``, ``"turn"``,
-    ``"summary"``, ``"instructions"``, ``"tools"`` -- empty when nothing
-    moved. A caller that sees ``"tools"`` sends the request with no
+    Returns ``(messages, kinds)``: ``kinds`` names every loss the
+    array paid, in ladder order, and a protected-floor overflow if
+    present; empty when nothing moved. A caller that sees ``"tools"`` sends the request with no
     tool definitions. When even the bottom of the ladder is over the
     target, the smallest request is what goes out and the log says so:
     that remainder is the endpoint's bound to judge, not a settings
@@ -268,6 +267,9 @@ def _fit(cfg, messages, schema_chars, slack=1.0):
         over -= before - _row_chars(cfg, m)
         mark(name)
 
+    live = _live_start(messages)
+    latest = _latest_batch(messages, live)
+
     # 1. images, oldest first.
     for m in messages:
         if over <= 0:
@@ -277,40 +279,35 @@ def _fit(cfg, messages, schema_chars, slack=1.0):
             txt = " ".join(str(p.get("text", "")) for p in c
                            if isinstance(p, dict)
                            and p.get("type") == "text").strip()
-            cut(m, f"{txt}\n{_FIT_IMG}".strip())
-    # 2. tool outputs, oldest first: the agent already read them and
-    #    acted; the model that continues does not need their bodies.
-    for m in messages:
+            cut(m, f"{txt}\n{_FIT_IMG}".strip(), "images")
+    # 2. Prune old results before already-read results from this turn.
+    #    The newest complete batch is still awaiting the next inference.
+    for i, m in enumerate(messages):
         if over <= 0:
             break
-        if (m.get("role") == "tool"
+        if (i not in latest and m.get("role") == "tool"
                 and len(str(m.get("content") or "")) > len(_FIT_TOOL)):
-            cut(m, _FIT_TOOL)
+            cut(m, _FIT_TOOL, "history" if i < live else "live_tools")
     # 2b. the argument payloads of superseded calls: every call older
     #     than the live turn has run, so its arguments are pairing
     #     furniture now. Chat 1005's floor was mostly this text -- a
     #     fold deletes it; a fit that cannot fold collapses it, which
     #     is the same loss at request level instead of store level.
-    last_user = max((i for i, m in enumerate(messages)
-                     if m.get("role") == "user"), default=None)
-    if last_user is not None:
-        for i, m in enumerate(messages):
-            if over <= 0:
-                break
-            if m.get("tool_calls") and i < last_user:
-                before = _row_chars(cfg, m)
-                m["tool_calls"] = [_collapse_call(c)
-                                   for c in m["tool_calls"]]
-                lost = before - _row_chars(cfg, m)
-                if lost > 0:
-                    over -= lost
-                    mark("history")
-    # 3. the rest of the conversation, largest row first, never the
-    #    message being answered (that one is step 4). One pass, biggest
+    for m in messages[:live]:
+        if over <= 0:
+            break
+        if m.get("tool_calls"):
+            before = _row_chars(cfg, m)
+            m["tool_calls"] = [_collapse_call(c) for c in m["tool_calls"]]
+            lost = before - _row_chars(cfg, m)
+            if lost > 0:
+                over -= lost
+                mark("older_rows")
+    # 3. only older conversation rows, largest first. One pass, biggest
     #    first: a row is only handed to _elide once, and only kept if
     #    the cut actually made it smaller.
     older = [m for i, m in enumerate(messages)
-             if i != last_user and m.get("role") in ("user", "assistant")
+             if i < live and m.get("role") in ("user", "assistant")
              and isinstance(m.get("content"), str)
              and len(m["content"]) > _ELIDED_MIN
              and not _is_summary_head(m)]
@@ -319,18 +316,8 @@ def _fit(cfg, messages, schema_chars, slack=1.0):
             break
         kept = _elide(m["content"], _fit_cap(len(m["content"]), over))
         if len(kept) < len(m["content"]):
-            cut(m, kept)
-    # 4. last resort among rows: the message being answered, shortened
-    #    rather than dropped -- a partial question still beats a dead
-    #    turn, and past this point the loss falls on the agent itself.
-    if over > 0 and last_user is not None:
-        m = messages[last_user]
-        if isinstance(m.get("content"), str) \
-                and len(m["content"]) > _ELIDED_MIN:
-            kept = _elide(m["content"], _fit_cap(len(m["content"]), over))
-            if len(kept) < len(m["content"]):
-                cut(m, kept, "turn")
-    # 5. the fold's summary: painful (it is the memory the summariser
+            cut(m, kept, "older_rows")
+    # 4. the fold's summary: painful (it is the memory the summariser
     #    call paid for) and cheaper than losing the tools or the
     #    instructions wholesale.
     for m in messages:
@@ -341,6 +328,16 @@ def _fit(cfg, messages, schema_chars, slack=1.0):
             kept = _elide(m["content"], _fit_cap(len(m["content"]), over))
             if len(kept) < len(m["content"]):
                 cut(m, kept, "summary")
+    # 5. Only if older material cannot reach the target, shorten the
+    #    original request explicitly. Never pick an assistant or a
+    #    synthetic continuation/engine note as this row.
+    if over > 0 and live < len(messages):
+        m = messages[live]
+        if (m.get("role") == "user" and isinstance(m.get("content"), str)
+                and len(m["content"]) > _ELIDED_MIN and not _is_summary_head(m)):
+            kept = _elide(m["content"], _fit_cap(len(m["content"]), over))
+            if len(kept) < len(m["content"]):
+                cut(m, kept, "turn")
     # 6. the agent's own instructions, largest first: an elided prompt
     #    changes how the model behaves; a refused turn has no behavior
     #    to change.
@@ -364,8 +361,7 @@ def _fit(cfg, messages, schema_chars, slack=1.0):
         sc = 0
         mark("tools")
     if over > 0:
-        # Nothing left that any cut can shorten: a live-turn payload
-        # larger than the window, every row already at its marker.
+        # Remaining rows are protected or cannot be shortened further.
         # Whether that is fatal is the endpoint's judgement, and it is
         # told the truth -- the smallest request goes out and its 400,
         # if any, carries its own bound.
@@ -373,6 +369,7 @@ def _fit(cfg, messages, schema_chars, slack=1.0):
                     "and still measures %d chars over the %d-char "
                     "target; sending the smallest request it can make",
                     int(over), int(room))
+        mark("protected")
         return messages, kinds
     log.info("fit chat-window: trimmed to %d chars room kinds=%s",
              int(room), ",".join(kinds))
