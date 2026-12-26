@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 
@@ -332,11 +333,43 @@ def j02_e01(ctx):
 def j02_e02(ctx):
     pg = ctx.page(init=FAKE_WS, clock=True)
     pg.wait_for_selector(".bubble", timeout=8000)
+    pg.wait_for_function("state.ws?.readyState === 1", timeout=8000)
+    # The server's close handshake is real I/O, not part of Playwright's
+    # fake clock. Start the 1500ms clock window at the actual close event.
+    pg.evaluate("""() => {
+        window.__ws.closeMark = null;
+        state.ws.addEventListener('close', () => {
+            window.__ws.closeMark = {
+                t: Date.now(), count: window.__ws.attempts.length,
+                seq: maxSeq(state.chatId)
+            };
+        }, {once: true});
+    }""")
     pg.evaluate("state.ws.close()")
-    pg.clock.run_for(1500); pg.wait_for_timeout(700)
+    try:
+        pg.wait_for_function("window.__ws.closeMark !== null", timeout=8000)
+    except PlaywrightTimeout:
+        return False, f"close event not received; {len(attempts(pg))} attempts"
+    mark = pg.evaluate("window.__ws.closeMark")
+    pg.clock.run_for(1500)
     at = attempts(pg)
-    hidden = pg.evaluate("document.getElementById('conn-banner').hidden")
-    return len(at) >= 2 and "after=" in at[1]["url"] and "after=0" not in at[1]["url"] and hidden, at[1]["url"][-24:]
+    if len(at) <= mark["count"]:
+        return False, f"no reconnect within 1500ms of close; {len(at)} attempts"
+    attempt = at[mark["count"]]
+    gap = attempt["t"] - mark["t"]
+    after = parse_qs(urlsplit(attempt["url"]).query).get("after")
+    # Opening the real socket is likewise real I/O. Await the actual banner
+    # transition separately; it must not excuse a late reconnect attempt.
+    try:
+        pg.wait_for_function("""state.ws?.readyState === 1 &&
+            document.getElementById('conn-banner')?.hidden""", timeout=8000)
+        hidden = True
+    except PlaywrightTimeout:
+        hidden = False
+    ok = (0 <= gap <= 1500 and mark["seq"] > 0
+          and after == [str(mark["seq"])] and hidden)
+    return ok, (f"{len(at)} attempts; close-to-reconnect={gap:.0f}ms; "
+                f"after={after}, expected={mark['seq']}; banner hidden={hidden}")
 
 
 @edge("J02-E03", vps=("d",))
