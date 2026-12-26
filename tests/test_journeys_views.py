@@ -759,15 +759,15 @@ def j10_e02(ctx):
     count, active = pg.locator(".thread").count(), title.text_content()
     return count == n0 + 1 and active == "New chat", f"rows {n0} -> {count}, active={active!r}"
 
-
+RENAMED_POLL = """async () => { for (let i = 0; i < 100; i++) { const n = [...document.querySelectorAll('.thread__title')].filter((e) => e.textContent.trim() === 'Renamed chat').length; if (n) return n; await new Promise((r) => setTimeout(r, 100)); } return 0; }"""
 @edge("J10-E03", vps=("d",))
 def j10_e03(ctx):
     pg = ctx.page(); pg.wait_for_selector(".sidebar")
     row = pg.locator(".thread:has-text('Deep target')")
     row.hover(); row.locator("[aria-label='Rename chat']").click(); pg.wait_for_selector(".modal__card input")
     pre = pg.input_value(".modal__card input")
-    pg.fill(".modal__card input", "Renamed chat"); pg.press(".modal__card input", "Enter"); pg.wait_for_timeout(900)
-    return pre == "Deep target" and pg.locator(".thread__title:text-is('Renamed chat')").count() == 1, f"prefilled {pre!r}"
+    pg.fill(".modal__card input", "Renamed chat"); pg.press(".modal__card input", "Enter"); n = pg.evaluate(RENAMED_POLL)  # PATCH + list reload can outlast a fixed sleep under load
+    return pre == "Deep target" and n == 1, f"prefilled {pre!r}, 'Renamed chat' titles {n} (polled up to 10 s)"
 
 
 @edge("J10-E04", vps=("d",))
