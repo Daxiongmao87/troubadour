@@ -121,11 +121,11 @@ def j05_e01(ctx):
 
 @edge("J05-E02")
 def j05_e02(ctx):
-    pg = ctx.page(); go(ctx, pg, "feed")
-    m = pg.evaluate("""() => { const u = document.querySelector('.feed-row--unseen');
-      const mk = u.querySelector('.unread-marker'); const r = mk.getBoundingClientRect();
-      return { dot: r.width <= 12 && r.height <= 12, fs: getComputedStyle(mk).fontSize,
-               unseen: document.querySelectorAll('.feed-row--unseen').length }; }""")
+    pg = ctx.page(); go(ctx, pg, "feed"); pg.wait_for_selector(".feed-row--unseen", timeout=10000)  # go() sleeps 700 ms
+    m = pg.evaluate("""() => { const rows = document.querySelectorAll('.feed-row--unseen'); const u = rows[0] || null;
+      const mk = u && u.querySelector('.unread-marker'); const r = mk && mk.getBoundingClientRect();
+      if (!mk) return { dot: false, fs: null, unseen: rows.length, note: 'no marker in the first unseen row' };
+      return { dot: r.width <= 12 && r.height <= 12, fs: getComputedStyle(mk).fontSize, unseen: rows.length }; }""")
     ctx.shot(pg)
     return m["dot"] and m["fs"] == "0px" and m["unseen"] > 0, json.dumps(m)
 
