@@ -10,6 +10,10 @@ fix bumps the patch.
   before advancing its fake clock; still check reconnect timing, exact replay
   cursor and banner clearance. Report missing attempts without indexing errors.
 
+### Project recovery (patch)
+- Back off failed project worker checks, show the last error and consecutive
+  failures in Projects, and restore normal scheduling after a successful turn.
+
 ### Chat (minor)
 - Add `POST /api/chats/{id}/rewind`: withdraw a chat from one of your own
   messages and either send an edited version (`edit`) or get a fresh answer
