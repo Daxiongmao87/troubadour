@@ -5,6 +5,12 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Documentation (patch)
+- Document a cross-instance encrypted peer mailbox design and offline two-client
+  proof of concept, including owner-granted sharing, identity pinning and receipts.
+  No runtime integration or new app dependency. See
+  [the peer mailbox spike](docs/spikes/peer-mailbox/README.md).
+
 ### Chat (minor)
 - Add `POST /api/chats/{id}/rewind`: withdraw a chat from one of your own
   messages and either send an edited version (`edit`) or get a fresh answer
