@@ -76,7 +76,10 @@ network except the calls you configure.
   current composer until Send. Leaving the chat or reloading discards them.
   If an upload fails, keep this view open and retry Send when connected.
   Other files still upload on selection. Recording requires microphone
-  permission and browser support. Audio is sent as a file without automatic
+  permission and browser support. If permission is denied, the recording panel
+  keeps your draft and offers Retry microphone after granting access in site or
+  Android app permissions. On Android, use a secure instance and an updated app.
+  Audio is sent as a file without automatic
   transcription.
 - **Cross-platform remote execution nodes (`docs/remote-nodes.md`).** Connect
   your own Windows, macOS, and Linux machines from **Settings → Nodes** without
