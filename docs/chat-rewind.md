@@ -12,19 +12,20 @@ same way a `summary` event's `covers_to` windows the replay after compaction.
 
 | Field | Meaning |
 | --- | --- |
-| `to_seq` | The seq of a visible `user_message` the user typed (not an engine note or guidance). |
+| `to_seq` | The seq of a visible `user_message` the user typed (not an engine note or guidance). A JSON integer: `true`, `2.9` and `"2"` are refused, not rounded. |
 | `mode` | `edit` or `regen`. |
 | `text` | `edit` only: the replacement text. Must not be empty. |
-| `attachments` | `edit` only, optional: the user's own upload ids. |
+| `attachments` | `edit` only, optional: the user's own upload ids, each a JSON integer. |
 | `qid` | `edit` only, optional: a positive integer echoed on the new message, as on a normal send. |
 
 Answers:
 
 - `200 {from_seq, to_seq, mode}`: the rewind is stored and the turn has started.
 - `404`: the chat is not the caller's.
-- `400`: `to_seq` is not a visible user message of this chat, the mode is
-  unknown, `text` is not a string or `attachments` not a list, the edit is
-  empty, or an attachment is not the caller's.
+- `400`: `to_seq` is not an integer or not a visible user message of this
+  chat, the mode is unknown, `text` is not a string or `attachments` not a
+  list, the edit is empty, or an attachment id is not an integer, is too
+  large for the database, or is not the caller's.
 - `409`: a turn is running or messages are queued (stop it first), the agent
   is paused, or the message is already summarised by compaction and cannot
   be un-folded.

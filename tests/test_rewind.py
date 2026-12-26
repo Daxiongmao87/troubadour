@@ -34,7 +34,8 @@ D. agentcore/tools.py chat.read / chat.recall / chat.read_at
       passes a page made only of withdrawn rows in one call.
 E. server/acceptance.py turn_events
   11. after a regen it holds the new turn's rows, not the withdrawn turn's.
-  (9j/9k: a non-string text or non-list attachments answers 400.)
+  (9j/9k: a non-string text or non-list attachments answers 400.
+   9l/9m: an attachment id must be an integer, on a rewind and a send.)
 Script-style PASS/FAIL, exit non-zero on any FAIL.
 """
 from __future__ import annotations
@@ -253,6 +254,18 @@ ok, d = refused(lambda c=cid: eng.rewind(uid, c, s1, "edit", text=5), 400)
 check("9j a non-string edit text is refused with 400, nothing written", ok and cid not in eng._busy, d)
 ok, d = refused(lambda c=cid: eng.rewind(uid, c, s1, "edit", text="x", attachments=7), 400)
 check("9k a non-list attachments value is refused with 400", ok and cid not in eng._busy, d)
+# gh #660: the id check a normal send shares with a rewind
+mine = store.attachment_add(uid, cid, "m.txt", "text/plain", 1, "m.txt")["id"]
+got = {repr(a): eng.own_attachments(uid, [a]) for a in (mine, True, mine + 0.9, str(mine), 10 ** 30)}
+check("9l own_attachments takes an integer id and no look-alike of it",
+      [bool(v) for v in got.values()] == [True, False, False, False, False]
+      and all(v is None for v in list(got.values())[1:]), got)
+n = len(store.events_after(cid, 0))
+eng.submit_user_message(uid, cid, "hi", attachments=[True])
+tail = store.events_after(cid, 0)[n:]
+check("9m a normal send with attachment id true stores the error and no message",
+      [(e["type"], e["payload"].get("text")) for e in tail] == [("error", "attachment not found")]
+      and cid not in eng._busy, tail)
 
 # --- D --------------------------------------------------------------------------
 cid = chat_with(3)
