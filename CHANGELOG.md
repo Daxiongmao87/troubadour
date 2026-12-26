@@ -5,6 +5,11 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Testing (patch)
+- Make the WebSocket reconnect journey wait for the real close handshake
+  before advancing its fake clock; still check reconnect timing, exact replay
+  cursor and banner clearance. Report missing attempts without indexing errors.
+
 ### Chat (minor)
 - Add `POST /api/chats/{id}/rewind`: withdraw a chat from one of your own
   messages and either send an edited version (`edit`) or get a fresh answer
