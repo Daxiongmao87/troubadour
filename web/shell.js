@@ -634,11 +634,15 @@ function threadRow(c, anchored) {
           focusId = neighborId || '';
         }
         if (document.activeElement !== document.body) return;
-        const target = focusId && list
-          ? list.querySelector(`.thread[data-chat-id="${focusId}"] .thread__title`) : null;
-        const next = target || (list && list.querySelector('.sidebar__new')) || $('.hamburger');
-        if (next) next.focus({ preventScroll: true });
+        focusFirstVisible(...nearTargets(focusId), '.hamburger');
       };
+      /* Where keyboard focus goes when the delete row or its toast vanishes:
+         the given row's title, else New chat. */
+      const nearTargets = (focusId) => [
+        () => (focusId && list
+          ? list.querySelector(`.thread[data-chat-id="${focusId}"] .thread__title`) : null),
+        () => list && list.querySelector('.sidebar__new'),
+      ];
       refresh();
       const undoMs = 5000;
       let deleteRemaining = undoMs;
@@ -671,6 +675,7 @@ function threadRow(c, anchored) {
         pauseOnHover: true,
         onPause: stopDeleteTimer,
         onResume: startDeleteTimer,
+        focusAfter: nearTargets(neighborId),
         action: { label: 'Undo', fn: () => {
           const fromToast = !!(document.activeElement
             && document.activeElement.closest && document.activeElement.closest('#toasts'));

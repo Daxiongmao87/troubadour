@@ -72,8 +72,13 @@ function toast(msg, opts = {}) {
      timeout does, and hands a paused caller back its countdown once. */
   t._evict = () => {
     const wasPaused = paused;
+    const hadFocus = t.contains(document.activeElement);
     kill();
     if (wasPaused && opts.onResume) opts.onResume();
+    /* gh #278: removing the focused toast would drop keyboard focus to
+       <body> (WCAG 2.4.3). Hand it to the caller's targets (opts.focusAfter),
+       else the composer, else the menu button. */
+    if (hadFocus) focusFirstVisible(...(opts.focusAfter || []), '.composer__ta', '.hamburger');
   };
   box.appendChild(t);
   while (box.children.length > 3) {
@@ -81,4 +86,17 @@ function toast(msg, opts = {}) {
     if (old._evict) old._evict(); else old.remove();
   }
   startTimer();
+}
+
+/* Focus the first visible target: a function returning an element, or a
+   selector. Used when the focused element is about to vanish. */
+function focusFirstVisible(...targets) {
+  for (const t of targets) {
+    const n = typeof t === 'function' ? t() : (t ? $(t) : null);
+    if (n && n.isConnected && n.getClientRects().length) {
+      n.focus({ preventScroll: true });
+      if (document.activeElement === n) return true;
+    }
+  }
+  return false;
 }
