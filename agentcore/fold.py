@@ -10,6 +10,7 @@ import logging
 
 from .rewind import REWIND_NOTE, drop_rewound
 from . import builtin_audio, cards, client
+from .fit import TurnBoundary
 from .context import (_budget, _cap_chars, _context_chars, _DEFAULT_WINDOW,
                       _estimate, _window)
 from .summary import (SUMMARIZE_ASK_FRESH, SUMMARIZE_ASK_UPDATE,
@@ -116,6 +117,7 @@ def _project(events, store=None, chat_id=None):
                     if ev["type"] in ("assistant_message", "error")),
                    default=-1)
     messages = []
+    live_marked = False
     round_id = None
     round_row = None
     pending_calls = None
@@ -132,10 +134,14 @@ def _project(events, store=None, chat_id=None):
             atts = p.get("attachments") or []
             if any(_is_image(a) for a in atts):
                 image_turns.append((len(messages), atts))
-            messages.append({"role": "system" if p.get("guidance") else "user",
-                             "content": p.get("text", "")
-                             + (p.get("note") or "")
-                             + builtin_audio.attachment_note(atts, store, chat_id)})
+            boundary = (p.get("source") != "engine" or p.get("turn_boundary")
+                        or (i > answered and not live_marked and not p.get("guidance")))
+            row = TurnBoundary if boundary else dict
+            if i > answered and boundary:
+                live_marked = True
+            messages.append(row(role="system" if p.get("guidance") else "user",
+                                content=p.get("text", "") + (p.get("note") or "")
+                                + builtin_audio.attachment_note(atts, store, chat_id)))
             pending_calls = None
             pending_cards.clear()
         elif t == "rewind":
