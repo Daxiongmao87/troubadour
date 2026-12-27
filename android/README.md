@@ -175,3 +175,11 @@ background. The scripted model answers without tools. The test checks the
 notification API before repeating the announcement, then runs the Android job
 and checks that the lock screen text stays generic. J13-E29 taps that notification
 and checks focus on the closing message by its sequence and text.
+
+### Microphone permission
+
+Audio recording uses the shared secure WebView composer. The app requests
+Android microphone permission only for audio capture from the configured
+instance origin. If denied, the composer remains open: grant access at the
+Android prompt or in Settings → Apps → Troubadour → Permissions → Microphone,
+then return and tap **Retry microphone**. No video capture is granted.

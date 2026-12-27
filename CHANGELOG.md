@@ -39,6 +39,9 @@ fix bumps the patch.
   and compact before one smaller retry instead of ending the turn immediately.
 
 ### Chat (patch)
+- Keep the recording panel and draft after microphone denial, explain how to
+  grant access and retry. The Android shell requests only audio capture for
+  its configured origin, using the OS microphone permission.
 - Refuse a rewind or a message whose ids are not whole numbers. `POST
   /api/chats/{id}/rewind` read `to_seq: true` as message 1 and `2.9` as
   message 2, so it could withdraw turns from a message the caller never

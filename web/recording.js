@@ -139,10 +139,24 @@ function recordingPanel(mic, panel, changed) {
       stop.focus();
     } catch (error) {
       if (current !== session) return;
+      if (error.name === 'NotAllowedError') {
+        current = null;
+        release(session);
+        permissionDenied();
+        return;
+      }
       discard();
-      toast(error.name === 'NotAllowedError' ? 'Allow microphone access to record audio.' :
-        error.message || 'Could not start recording.', { error: true });
+      toast(error.message || 'Could not start recording.', { error: true });
     }
+  }
+  function permissionDenied() {
+    const android = typeof inAndroidApp === 'function' && inAndroidApp();
+    status.textContent = 'Microphone access denied. ' + (android
+      ? 'Allow the microphone when Android asks, or open Android Settings → Apps → Troubadour → Permissions → Microphone. Return here and retry.'
+      : 'Allow microphone access in your browser’s site permissions, then retry.');
+    const retry = action('Retry microphone', start);
+    show(profile, status, retry, action('Cancel', discard));
+    retry.focus();
   }
   function choose() {
     show(profile, action('Start recording', start), action('Cancel', discard), status);
