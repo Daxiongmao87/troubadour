@@ -253,6 +253,8 @@ with tempfile.TemporaryDirectory() as tmp:
                   and "subagent" in str(e["payload"]).lower() for e in events),
           f"status={row['status']} next={row['next_check_at'] - before} events={len(events)}")
     check("config failure note is emitted once", len(events) == 1, str(len(events)))
+    check("project configuration error carries the Settings action",
+          len(events) == 1 and events[0]["payload"].get("action") == "settings")
     store.project_set(p["id"], {"next_check_at": time.time() - 1})
     engine._project_turn(store.project_get(p["id"]), 0, threading.Event())
     events2 = [e for e in store.events_after(p["chat_id"], 0) if e["type"] == "error"]

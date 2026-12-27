@@ -346,10 +346,10 @@ def test_queued_message_refused_at_dequeue() -> None:
         proceed = threading.Event()
         orig_fail = eng._fail_turn_before_loop
 
-        def _gated_fail(chat_id, text):
+        def _gated_fail(chat_id, text, **kwargs):
             entered.set()
             proceed.wait(timeout=15)
-            return orig_fail(chat_id, text)
+            return orig_fail(chat_id, text, **kwargs)
 
         eng._fail_turn_before_loop = _gated_fail
         # Spy on _release entries to separate the counts: the first

@@ -71,6 +71,17 @@ for name, exc, needles in cases:
           and "NewConnectionError" not in text, text)
     check(f"{name}: stays under 400 chars", len(text) < 400, str(len(text)))
 
+actions = {"refused", "timeout", "dns", "401", "403", "404", "400"}
+for name, exc, _ in cases + [
+    ("unexpected", LLMError("unexpected JSON: Settings"), []),
+    ("unrelated", KeyError("Settings"), []),
+    ("rate-limit-with-tail", LLMError("LLM HTTP 429: Settings"), []),
+]:
+    text, action = errtext.explain_with_action(exc, URL)
+    check(f"{name}: action is independent of raw wording",
+          action == ("settings" if name in actions else None), str(action))
+    check(f"{name}: text-only helper remains compatible", text == errtext.explain(exc, URL))
+
 other = errtext.explain(KeyError("cmd"), URL)
 check("other failures keep their type", "KeyError" in other, other)
 
@@ -113,6 +124,8 @@ check("engine: one error row", len(errs) == 1, str(errs))
 check("engine: the row is the explained sentence",
       "Couldn't reach your model endpoint" in text
       and "Settings" in text, text)
+check("engine: the row carries the explicit Settings action",
+      len(errs) == 1 and errs[0]["payload"].get("action") == "settings")
 check("engine: the row leaves out the repr wrapper",
       not text.startswith("LLMError("), text)
 turn_logs = [r for r in records if "turn failed" in r.getMessage()]

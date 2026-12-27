@@ -95,7 +95,7 @@ class EngineEventsMixin:
             payload["queued"] = True
         self.emit(chat_id, "write_fenced", payload)
 
-    def _emit_error_or_fenced(self, chat_id: int, text: str) -> None:
+    def _emit_error_or_fenced(self, chat_id: int, text: str, *, action: str | None = None) -> None:
         """Report a turn failure as a stored ``error``, or transiently
         when the fence refuses the store write (#97, #110 review
         round 6, Codex P2; extended to the main-loop error path in
@@ -116,14 +116,17 @@ class EngineEventsMixin:
         the caller's ``finally`` still releases the claim.
         """
         try:
-            self.emit(chat_id, "error", {"text": text})
+            payload = {"text": text}
+            if action is not None:
+                payload["action"] = action
+            self.emit(chat_id, "error", payload)
         except WriteFencedError as exc:
             try:
                 self.emit_write_fenced(chat_id, exc)
             except Exception:  # the hub must not strand the chat
                 log.exception("could not deliver fence refusal")
 
-    def _fail_turn_before_loop(self, chat_id: int, text: str) -> None:
+    def _fail_turn_before_loop(self, chat_id: int, text: str, *, action: str | None = None) -> None:
         """Report a pre-loop turn failure, then release the claim.
 
         Lives here with :meth:`_emit_error_or_fenced`: the report runs
@@ -134,7 +137,7 @@ class EngineEventsMixin:
         turn refusal, so it carries no ``queued`` flag.
         """
         try:
-            self._emit_error_or_fenced(chat_id, text)
+            self._emit_error_or_fenced(chat_id, text, action=action)
         finally:
             self._release(chat_id)
 
