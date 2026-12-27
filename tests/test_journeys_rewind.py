@@ -162,7 +162,7 @@ def recall(ctx):
 @edge("J03-E33")
 @group("busy")
 def edit_while_running(ctx):
-    page, other = opened(ctx), None
+    page = opened(ctx)
     ta = page.locator(".composer__ta")
     ta.fill("slow one")
     page.keyboard.press("Enter")
