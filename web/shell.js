@@ -545,7 +545,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key !== 'z' && e.key !== 'Z') return;
   const t = e.target;
   if (t && t.closest && t.closest('textarea, input, select, [contenteditable]')) return;
-  if (document.querySelector('.overlay')) return;
+  if (hasOpenModal()) return;
   while (pendingChatUndos.length) {
     const btn = pendingChatUndos.pop();
     if (btn && btn.isConnected) { e.preventDefault(); btn.click(); return; }
