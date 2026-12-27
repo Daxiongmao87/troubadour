@@ -207,6 +207,11 @@ fix bumps the patch.
   this fix - that cleanup is irreversible - and keeps every file still
   referenced.
 
+### Server updates (patch)
+- The manual-update backup guidance now names the Android signing key by the
+  configured Android directory (`TROUBADOUR_ANDROID_DIR`, default
+  `data/android/release.jks`) instead of only the hardcoded default path.
+
 ## [1.1.1] - 2026-12-21
 
 ### Release verification (patch)

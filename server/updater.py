@@ -422,7 +422,7 @@ def detect_install_method(root: Path | None = None) -> dict:
     """Validate whether this installation supports automated self-update."""
     base = (Path(root) if root is not None else REPO_ROOT).resolve()
     manual = [
-        "Back up your database (TROUBADOUR_DB_PATH) and Android signing key (data/android/release.jks).",
+        "Back up your database (TROUBADOUR_DB_PATH) and the Android signing key in your Android directory (TROUBADOUR_ANDROID_DIR, default data/android/release.jks).",
         "Pull or download the new verified release tag from GitHub Releases.",
         "Update Python dependencies (pip install -r requirements.txt) and restart the Troubadour service.",
         "If you distribute the Android app, rebuild it with scripts/build_android.sh.",
