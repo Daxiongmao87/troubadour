@@ -6,9 +6,9 @@ fix bumps the patch.
 ## [Unreleased]
 
 ### Testing (patch)
-- Make the WebSocket reconnect journey wait for the real close handshake
-  before advancing its fake clock, still check timing, replay cursor and
-  banner clearance, and report missing attempts without indexing errors.
+- Gate the busy-edit journey on live streaming and verify real Stop and persisted Stopped, not normal completion.
+- Wait for the real WebSocket close handshake before advancing the reconnect journey's fake clock; check timing, replay cursor and banner clearance,
+  and report missing attempts without indexing errors.
 
 ### Project recovery (patch)
 - Back off failed project worker checks, show the last error and consecutive
