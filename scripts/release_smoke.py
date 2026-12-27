@@ -6,9 +6,11 @@ import os
 from pathlib import Path
 import re
 import secrets
+import site
 import socket
 import subprocess
 import sys
+import sysconfig
 import tarfile
 import tempfile
 
@@ -129,7 +131,11 @@ async def boot(restart, source):
 
 # The archive is a `git archive` of the whole commit, tests/ included; what keeps
 # the checkout off the import path is -I plus cwd=source, so server, agentcore
-# and sandboxctl resolve inside the extracted tree.
+# and sandboxctl resolve inside the extracted tree. -I also drops the user
+# site-packages, where this host keeps the server dependencies, and the phase
+# children get a disposable HOME, so main() passes this interpreter's
+# site-packages directories to CHILD explicitly instead of relying on either.
+# probe()'s import-origin check is the backstop for a leaked checkout.
 CHILD = """
 import asyncio
 import os
@@ -137,6 +143,11 @@ import runpy
 import sys
 
 sys.path.insert(0, os.getcwd())
+# Insert ahead of the system dist-packages, not at the end: a stale system
+# typing_extensions would otherwise shadow the user-site one pydantic needs.
+for entry in reversed(sys.argv[4].split(os.pathsep)):
+    if entry and entry not in sys.path:
+        sys.path.insert(1, entry)
 smoke = runpy.run_path(sys.argv[1])
 asyncio.run(smoke['boot'](sys.argv[2] == 'restart', sys.argv[3]))
 """
@@ -161,11 +172,22 @@ def main():
                    TROUBADOUR_SEARCH="off", TROUBADOUR_CRON_ENABLED="false",
                    TROUBADOUR_NIGHTLY_ENABLED="false", TROUBADOUR_HEARTBEAT_ENABLED="false",
                    TROUBADOUR_SMOKE_PASSWORD=secrets.token_urlsafe())
+        # -I keeps the checkout off the import path but drops the user
+        # site-packages, and the disposable HOME hides them anyway, so hand
+        # CHILD this interpreter's site-packages directories explicitly.
+        site_dirs = [sysconfig.get_paths()["purelib"]]
+        try:
+            user_site = site.getusersitepackages()
+        except Exception:
+            user_site = ""
+        if user_site:
+            site_dirs.append(user_site)
         for phase in ("initial", "restart"):
             try:
                 completed = subprocess.run(
                     [sys.executable, "-I", "-c", CHILD,
-                     str(Path(__file__).resolve()), phase, str(source)],
+                     str(Path(__file__).resolve()), phase, str(source),
+                     os.pathsep.join(site_dirs)],
                     check=False, cwd=source, env=env, timeout=PHASE_TIMEOUT_S,
                     capture_output=True, text=True)
             except subprocess.TimeoutExpired as exc:

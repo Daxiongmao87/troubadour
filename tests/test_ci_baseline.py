@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 from pathlib import Path
@@ -21,6 +22,12 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work / "scripts").mkdir()
+        # The extracted steps call `python`, the alias setup-python provides on
+        # GitHub runners. Point a shim at this interpreter so the suite runs on
+        # hosts that only have python3.
+        shim = work / "bin"
+        shim.mkdir()
+        os.symlink(sys.executable, shim / "python")
         # Match the inventory the gate sees when it checks the SHA-bound reports.
         (work / "tests").mkdir()
         (work / "tests/test_example.py").write_text("print('PASS fast')\n")
@@ -52,7 +59,8 @@ def main():
             else:
                 base.write_text(json.dumps(before))
             proposed.write_text(json.dumps(after))
-            env = dict(PATH=os.environ["PATH"], GITHUB_SHA=sha, RUNNER_TEMP=tmp,
+            env = dict(PATH=str(shim) + os.pathsep + os.environ["PATH"],
+                       GITHUB_SHA=sha, RUNNER_TEMP=tmp,
                        FAST=report("fast", failing), BROWSER=report("browser", False))
             result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=tmp,
                                     env=env, capture_output=True, text=True)
