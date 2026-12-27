@@ -142,7 +142,7 @@ def main() -> int:
             return min(hits)
 
         ln_verify = stmt_line("_verify_tag_signature(repo, tag)", "verification")
-        ln_checkout = stmt_line('"checkout", "--detach", target_rev', "checkout")
+        ln_checkout = stmt_line('"checkout", "--no-overwrite-ignore", "--detach", target_rev', "checkout")
         ln_pip = stmt_line('"-m", "pip", "install"', "pip install")
         ln_migrate = stmt_line("_run_migrations(db_path, repo)", "migrations")
         ln_build = stmt_line("[str(build_script)]", "APK rebuild invocation")

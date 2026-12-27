@@ -206,8 +206,8 @@ fix bumps the patch.
   referenced.
 
 ### Server updates (patch)
-- The manual-update backup guidance now names the Android signing key by
-  the configured `TROUBADOUR_ANDROID_DIR` (default `data/android/release.jks`).
+- The manual-update backup guidance now names the Android signing key by the configured `TROUBADOUR_ANDROID_DIR` (default `data/android/release.jks`).
+- Self-update permits noncolliding untracked files, still refuses tracked edits by default, and refuses checkout or rollback rather than overwrite an untracked or ignored file.
 
 ### Nodes (patch)
 - A node whose connection keeps dropping now backs off between reconnect

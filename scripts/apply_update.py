@@ -586,7 +586,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         # 3. Checkout verified tag
         step("checkout", 45, f"Checking out {tag}…",
              log_line=f"Checking out verified commit {target_rev[:12]}")
-        co = _run_cmd(["git", "-C", str(repo), "checkout", "--detach", target_rev], repo, timeout=60)
+        co = _run_cmd(["git", "-C", str(repo), "checkout", "--no-overwrite-ignore", "--detach", target_rev], repo, timeout=60)
         if co.returncode != 0:
             raise RuntimeError(f"git checkout failed: {(co.stderr or co.stdout).strip()[:200]}")
         checked_out = True
@@ -752,7 +752,7 @@ def _apply_update_locked(repo: Path, tag: str, job_id: str) -> int:
         rollback_warnings: list[str] = []
         if checked_out and prev_rev:
             try:
-                rb_git = _run_cmd(["git", "-C", str(repo), "checkout", "--detach", prev_rev], repo, timeout=60)
+                rb_git = _run_cmd(["git", "-C", str(repo), "checkout", "--no-overwrite-ignore", "--detach", prev_rev], repo, timeout=60)
                 if rb_git.returncode != 0:
                     rollback_errors.append(f"git rollback failed: {rb_git.stderr.strip()[:120]}")
                 else:
