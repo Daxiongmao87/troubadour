@@ -128,6 +128,12 @@ function rewindStub() {
       if (!node) continue;
       node.dataset.eventSeq = ev.seq;
       if (ev.type === 'card') node.inert = true;
+      if (ev.type === 'approval_request') {
+        node.inert = true;
+        /* Keep the decision chip a settled card shows; drop only live controls. */
+        node.querySelectorAll('.approval__actions button, .approval__actions input')
+          .forEach((c) => c.remove());
+      }
       body.appendChild(node);
     }
   });
@@ -371,7 +377,7 @@ function rewindRecall() {
   if (document.querySelector('.menu, .overlay')) return false;
   const v = rewindView();
   for (let i = v.kept.length - 1; i >= 0; i -= 1) {
-    if (v.kept[i].type !== 'user_message') continue;
+    if (!rewindTyped(v.kept[i])) continue;
     return rewindCan(v.kept[i], v) ? rewindStartEdit(v.kept[i]) : false;
   }
   return false;
