@@ -302,13 +302,15 @@ class SchemaMixin:
                 reviewed_round INTEGER NOT NULL DEFAULT 0,
                 reviewed_after_seq INTEGER NOT NULL DEFAULT 0,
                 interval_anchor INTEGER NOT NULL DEFAULT 0,
-                retry_after REAL NOT NULL DEFAULT 0
+                retry_after REAL NOT NULL DEFAULT 0,
+                retry_prompt_chars INTEGER, retry_route TEXT
             );
             CREATE TABLE IF NOT EXISTS project_questions (
                 id INTEGER PRIMARY KEY,
                 project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                 worker_seq INTEGER NOT NULL, question TEXT NOT NULL, blocking INTEGER NOT NULL,
                 answer TEXT, delivered INTEGER NOT NULL DEFAULT 0, retry_after REAL NOT NULL DEFAULT 0,
+                retry_prompt_chars INTEGER, retry_route TEXT,
                 UNIQUE(project_id, worker_seq));
             CREATE TABLE IF NOT EXISTS project_periodic_reviews (
                 project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -700,6 +702,10 @@ class SchemaMixin:
             "ALTER TABLE project_supervision ADD COLUMN reviewed_after_seq INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE project_supervision ADD COLUMN interval_anchor INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE project_supervision ADD COLUMN retry_after REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE project_supervision ADD COLUMN retry_prompt_chars INTEGER",
+            "ALTER TABLE project_supervision ADD COLUMN retry_route TEXT",
+            "ALTER TABLE project_questions ADD COLUMN retry_prompt_chars INTEGER",
+            "ALTER TABLE project_questions ADD COLUMN retry_route TEXT",
             "ALTER TABLE projects ADD COLUMN stint INTEGER NOT NULL "
             "DEFAULT 1",
             "ALTER TABLE projects ADD COLUMN stint_checks INTEGER NOT "

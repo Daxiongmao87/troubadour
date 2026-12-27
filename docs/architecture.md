@@ -662,6 +662,13 @@ alone does not start a sandbox or keep one alive.
   A preempted periodic review or worker question stays pending for the next
   scheduler tick without error backoff. A blocking question still holds its
   worker until it has an answer.
+  If a project review or worker-question prompt overflows the endpoint,
+  the retry retains a smaller measured request budget across scheduler
+  ticks and restarts. It does not send the same prompt to a fallback model
+  first. A successful review clears the temporary bound; deferred evidence
+  remains eligible for the next review. A question is not cut to fit: if the
+  reduced prompt cannot fit, it remains pending instead of being resent
+  unchanged. A changed model route or window can try afresh.
 - **Project model routing** applies to supervision turns. Set an account
   default in *Sharing the model* or override it on an active project. The
   next worker turn, periodic review and explicit worker question read the
