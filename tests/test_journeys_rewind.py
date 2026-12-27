@@ -9,6 +9,8 @@ the chat it runs on.
 import sys
 import time
 
+import requests
+
 from journey_kit import Env, edge, run
 
 from agentcore.rewind import drop_rewound
@@ -35,7 +37,7 @@ def seed(store, uid, chat):
 
 
 def make(group):
-    steps = [{"content": SLOW}] if group == "busy" else STEPS
+    steps = [{"content": SLOW, "hold_after_first_content": True}] if group == "busy" else STEPS
     return Env(seed=seed, steps=steps, stream_delay=0.05, chunk=6)
 
 
@@ -166,27 +168,55 @@ def edit_while_running(ctx):
     ta = page.locator(".composer__ta")
     ta.fill("slow one")
     page.keyboard.press("Enter")
-    assert wait(page, f"() => ({MAIN})().includes('slow one') && document.querySelector('.chat--busy')")
+    # The fixture holds after the first actual content chunk, so even a
+    # delayed runner cannot mistake normal completion for an active turn.
+    busy = "() => !!state.busy[state.chatId] && !!document.querySelector('.chat--busy')"
+    assert wait(page, f"() => ({MAIN})().includes('slow one') && ({busy})()")
+    assert wait(page, """() => {
+        const live = document.querySelector('.bubble--agent.bubble--stream .b__body');
+        return live && live.textContent.includes('slow r');
+    }"""), "original reply is streaming"
     ta.focus()
     page.keyboard.press("ArrowUp")
     assert ta.input_value() == "slow one"
     ta.fill("slow one, fixed")
-    rewinds = len([e for e in events(ctx) if e["type"] == "rewind"])
-    page.keyboard.press("Enter")
+    before = events(ctx)
+    n = len(before)
+    with page.expect_response(lambda r: r.request.method == "POST"
+                              and r.url.endswith("/rewind")) as rejected:
+        page.keyboard.press("Enter")
+    assert rejected.value.status == 409, "real server refusal"
     assert wait(page, "() => document.querySelector('.rw-note[role=alert]')"), "inline alert"
-    page.wait_for_timeout(700)
-    evs = events(ctx)
-    assert page.locator(".rw-note button", has_text="Stop the turn").count() == 1
-    assert not any(e["type"] == "interrupted" for e in evs), "nothing stopped"
-    assert len([e for e in evs if e["type"] == "rewind"]) == rewinds
+    stop = page.locator(".rw-note button", has_text="Stop the turn")
+    assert stop.count() == 1 and page.evaluate(busy), "original turn still busy"
+    assert not any(e["type"] in ("user_message", "rewind", "interrupted", "error", "assistant_message")
+                   for e in events(ctx)[n:]), "nothing written or stopped"
     assert ta.input_value() == "slow one, fixed", "text kept"
     ctx.shot(page, "refused")
-    n = len(evs)
-    page.locator(".rw-note button", has_text="Stop the turn").click()
+    assert page.evaluate(busy), "original turn still running immediately before Stop"
+    with page.expect_response(lambda r: r.request.method == "POST"
+                              and r.url.endswith("/stop")) as accepted:
+        stop.click()
+    assert accepted.value.ok and accepted.value.json().get("stopped") is True, "Stop accepted"
+    # Permit the next model chunk only after the real Stop response. This
+    # exercises the real stream cancellation check without relying on sleeps.
+    release = requests.post(f"http://127.0.0.1:{ctx.env.fake_port}/v1/chat/completions/release",
+                            timeout=5)
+    release.raise_for_status()
     assert turn_end(ctx, n, 15), "Stop ended the turn"
-    assert not page.locator(".rw-note").count(), "note gone"
+    suffix = events(ctx)[n:]
+    terminal = suffix[-1]
+    assert terminal["type"] == "assistant_message" and terminal["payload"].get("harness") is True \
+        and terminal["payload"].get("text") == "Stopped.", terminal
+    assert not any(e["type"] in ("user_message", "rewind") or
+                   e["payload"].get("text", "").strip() == SLOW.strip()
+                   for e in suffix), "no edit, rewind or full normally completed reply"
+    assert wait(page, f"() => !({busy})() && !document.querySelector('.rw-note')"), "idle, alert gone"
+    assert wait(page, f"() => ({MAIN})().includes('Stopped.')"), "visible Stopped reply"
+    assert ta.input_value() == "slow one, fixed", "draft remains available to retry"
     assert not page.errors
-    return True, "409 shown inline with Stop, turn untouched, text kept, Stop ends it"
+    ctx.shot(page, "stopped")
+    return True, "real 409; held stream still busy; real Stop accepted; persisted/visible Stopped, draft kept"
 
 
 @edge("J03-E34")

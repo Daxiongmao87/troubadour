@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 app = FastAPI(telemetry={"tracing": False, "metrics": False, "logs": False})
 _lock = threading.Lock()
 _step = 0
+_stream_release = asyncio.Event()
 
 
 def _steps() -> list[dict[str, Any]]:
@@ -81,11 +82,18 @@ async def _sse(message: dict[str, Any]):
     streams in FAKE_STREAM_CHUNK pieces spaced by FAKE_STREAM_DELAY_S;
     tool_calls arrive whole in one delta (arguments not fragmented)."""
     delay = float(os.environ.get("FAKE_STREAM_DELAY_S", "0"))
+    hold = bool(message.get("hold_after_first_content"))
     for channel in ("reasoning_content", "content"):
         text = message.get(channel) or ""
         for piece in (_chunks(text) if text else []):
             yield "data: " + json.dumps(
                 {"choices": [{"delta": {channel: piece}}]}) + "\n\n"
+            if hold and channel == "content":
+                # Opt-in test barrier: the browser observes a genuine partial
+                # response before it acts; the remaining chunks cannot finish
+                # a turn just because the test runner was slow.
+                hold = False
+                await _stream_release.wait()
             if delay:
                 await asyncio.sleep(delay)
     calls = message.get("tool_calls")
@@ -129,10 +137,18 @@ async def completions(request: Request):
     return _reply(message)
 
 
+@app.post("/v1/chat/completions/release")
+async def release_stream():
+    """Release an opt-in held fixture stream, never a production endpoint."""
+    _stream_release.set()
+    return {"ok": 1}
+
+
 @app.post("/v1/chat/completions/reset")
 async def reset() -> dict[str, int]:
     """Rewind the script to the first step."""
     global _step
     with _lock:
         _step = 0
+    _stream_release.clear()
     return {"ok": 1}
