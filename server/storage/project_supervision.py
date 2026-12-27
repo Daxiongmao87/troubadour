@@ -55,10 +55,13 @@ class ProjectSupervisionMixin:
         )]
 
     @_rolls_back
-    def project_supervision_defer(self, project_id, until):
+    def project_supervision_defer(self, project_id, until, *, prompt_chars=None, route=None):
         self._conn.execute(
-            "UPDATE project_supervision SET retry_after = ? WHERE project_id = ?",
-            (until, project_id),
+            """UPDATE project_supervision SET retry_after = ?,
+                retry_prompt_chars = COALESCE(?, retry_prompt_chars),
+                retry_route = COALESCE(?, retry_route)
+                WHERE project_id = ?""",
+            (until, prompt_chars, route, project_id),
         )
         self._conn.commit()
 
@@ -91,7 +94,8 @@ class ProjectSupervisionMixin:
                 pending_round = CASE WHEN pending_round <= ? THEN NULL ELSE pending_round END,
                 pending_after_seq = CASE WHEN pending_round <= ? THEN NULL ELSE pending_after_seq END,
                 interval_anchor = CASE WHEN ? IS NULL THEN interval_anchor ELSE worker_rounds END,
-                interval_turns = COALESCE(?, interval_turns), retry_after = 0
+                interval_turns = COALESCE(?, interval_turns), retry_after = 0,
+                retry_prompt_chars = NULL, retry_route = NULL
               WHERE project_id = ?
             """,
             (reviewed_round, cursor, reviewed_round, reviewed_round, interval, interval, pid),
@@ -199,7 +203,8 @@ class ProjectSupervisionMixin:
         # Keep each project's explicit questions in order, including after a retry.
         return [dict(row) for row in self._conn.execute(
             """SELECT q.id AS request_id, q.project_id, q.worker_seq AS pending_after_seq,
-                      q.question, q.blocking, p.user_id, p.title, p.ask, p.spec, p.chat_id,
+                      q.question, q.blocking, q.retry_prompt_chars, q.retry_route,
+                      p.user_id, p.title, p.ask, p.spec, p.chat_id,
                       COALESCE(s.worker_rounds, 0) AS pending_round, 0 AS reviewed_after_seq
                FROM project_questions q JOIN projects p ON q.project_id=p.id
                LEFT JOIN project_supervision s ON s.project_id=p.id
@@ -210,9 +215,13 @@ class ProjectSupervisionMixin:
                ORDER BY q.id""", (now,))]
 
     @_rolls_back
-    def project_question_defer(self, request_id, until):
-        self._conn.execute("UPDATE project_questions SET retry_after=? WHERE id=? AND answer IS NULL",
-                           (until, request_id))
+    def project_question_defer(self, request_id, until, *, prompt_chars=None, route=None):
+        self._conn.execute(
+            """UPDATE project_questions SET retry_after=?,
+                retry_prompt_chars=COALESCE(?, retry_prompt_chars),
+                retry_route=COALESCE(?, retry_route)
+                WHERE id=? AND answer IS NULL""",
+            (until, prompt_chars, route, request_id))
         self._conn.commit()
 
     @_rolls_back
@@ -222,7 +231,7 @@ class ProjectSupervisionMixin:
         if not chat or not chat["internal"] or chat["kind"] != "agent" or not answer.strip():
             return False
         changed = self._conn.execute(
-            """UPDATE project_questions SET answer=?
+            """UPDATE project_questions SET answer=?, retry_prompt_chars=NULL, retry_route=NULL
                 WHERE id=? AND project_id=? AND answer IS NULL AND EXISTS (
                   SELECT 1 FROM projects WHERE id=? AND user_id=? AND chat_id=?
                     AND status IN ('running','queued','review','waiting'))""",
