@@ -1,6 +1,7 @@
 """Background alignment checks; never substitutes for independent acceptance."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -8,7 +9,8 @@ import time
 from contextlib import closing
 
 from agentcore import client, llm_gate
-from agentcore.context import _budget, _ratio, _request_chars, _window
+from agentcore.context import (_budget, _ratio, _request_chars, _window,
+                               _looks_like_context_error, _RETRY_SLACK)
 from agentcore.loop_subagent import _fallback_eligible, project_cfg
 
 from . import config, work_cycle_engine
@@ -53,15 +55,26 @@ def _sanitize(value, cfg):
     return value
 
 
-def _review_messages(store, target, cfg, prompt):
+def _review_messages(store, target, cfg, prompt, char_limit=None):
     def messages():
         return [{"role": "system", "content": _SYSTEM},
                 {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}]
 
     token_budget, chars_per_token = _budget(cfg)
-    char_budget = token_budget * chars_per_token if token_budget is not None else None
+    ordinary_budget = token_budget * chars_per_token if token_budget is not None else None
+    char_budget = ordinary_budget
+    if char_limit is not None:
+        char_budget = min(char_budget, char_limit) if char_budget is not None else char_limit
+    read_evidence = cfg.get("cross_chat_reads", True)
     evidence = {"events": [], "omitted_at_or_before_seq": None, "omitted_count": 0}
-    prompt["evidence"] = evidence
+    if char_limit is not None and read_evidence:
+        # Reserve the largest possible omission metadata before allocating
+        # evidence; actual omitted seq/count cannot exceed this snapshot's seq.
+        seq = target["pending_after_seq"]
+        evidence["omitted_at_or_before_seq"] = seq if len(str(seq)) >= 4 else None
+        evidence["omitted_count"] = seq
+    prompt["evidence"] = (evidence if read_evidence else
+                          {"access": "Worker transcript disabled in Settings. Do not infer its contents."})
     if char_budget is not None:
         marker = " [truncated to fit review context]"
         note = "Context budget trimmed metadata fields."
@@ -86,14 +99,12 @@ def _review_messages(store, target, cfg, prompt):
             _, field, shorter = max(candidates)
             prompt[field] = shorter
             trimmed = True
-    if not cfg.get("cross_chat_reads", True):
-        prompt["evidence"] = {"access": "Worker transcript disabled in Settings. Do not infer its contents."}
-        cursor = target["pending_after_seq"]
-        return messages(), cursor
     used = _request_chars(cfg, messages())
     baseline = used
     if char_budget is not None and used > char_budget:
         raise ValueError("project review metadata does not fit the configured context window")
+    if not read_evidence:
+        return messages(), target["pending_after_seq"]
     omitted: list[int] = []
     deferred: list[int] = []
     with closing(store.project_supervision_evidence(
@@ -116,12 +127,15 @@ def _review_messages(store, target, cfg, prompt):
             chars = len(json.dumps(item, ensure_ascii=False)) + 2
             if char_budget is not None and used + chars > char_budget:
                 omitted.append(row["seq"])
-                if baseline + chars <= char_budget:
+                # A temporary recovery shrink must not mark evidence as
+                # permanently seen if it fits at the normal review budget.
+                if ordinary_budget is None or baseline + chars <= ordinary_budget:
                     deferred.append(row["seq"])
                 continue
             evidence["events"].append(item)
             used += chars
     evidence["events"].reverse()
+    evidence["omitted_at_or_before_seq"], evidence["omitted_count"] = None, 0
     if omitted:
         evidence["omitted_at_or_before_seq"] = min(omitted)
         evidence["omitted_count"] = len(omitted)
@@ -135,6 +149,25 @@ def _review_messages(store, target, cfg, prompt):
     else:
         cursor = target["pending_after_seq"]
     return messages(), cursor
+
+
+def _review_with_retry_budget(store, entry, cfg, prompt, strict_limit):
+    """Try the existing recovery margin, then the strict smaller bound.
+
+    An indivisible question or essential metadata may fit the smaller bound
+    but not the margin. These are local assembly attempts, not model retries.
+    """
+    if strict_limit is None:
+        return _review_messages(store, entry, cfg, prompt)
+    target = min(strict_limit, int((strict_limit + 1) * _RETRY_SLACK))
+    for limit in dict.fromkeys((target, strict_limit)):
+        try:
+            messages, cursor = _review_messages(store, entry, cfg, dict(prompt), limit)
+        except ValueError:
+            continue
+        if _request_chars(cfg, messages) <= limit:
+            return messages, cursor
+    raise ValueError("reduced review prompt does not fit; not resent")
 
 
 def _verdict(value, cfg):
@@ -159,6 +192,17 @@ def _verdict(value, cfg):
     return (verdict, guidance, interval)
 
 
+def _retry_route(cfg):
+    """Identify the route/budget, without storing endpoint credentials."""
+    def endpoint(route):
+        return [route.get("base_url"), route.get("model")]
+    identity = [endpoint(cfg), endpoint(cfg.get("_fallback") or {}),
+                endpoint(cfg.get("_overflow") or {}), _window(cfg),
+                cfg.get("max_output_tokens"), cfg.get("compact_margin_tokens"),
+                cfg.get("compact_chars"), cfg.get("cross_chat_reads", True)]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
 def _review_chat(cfg, messages):
     transport = dict(cfg)
     transport.pop("_redact_main_key", None)
@@ -166,7 +210,7 @@ def _review_chat(cfg, messages):
     try:
         return client.chat(transport, messages)
     except client.LLMError as exc:
-        if not fallback or not _fallback_eligible(exc):
+        if not fallback or _looks_like_context_error(exc) or not _fallback_eligible(exc):
             raise
         # Reviews make one text-only call, with no tools or streamed output.
         # Only the explicitly selected fallback policy authorizes a retry.
@@ -207,6 +251,7 @@ class PeriodicReviewer:
     def run(self, entry, stop):
         engine, pid, uid = self.engine, entry["project_id"], entry["user_id"]
         store = engine.store
+        route, failed_chars = None, None
         try:
             project = store.project_get_for(uid, pid)
             question = entry.get("request_id")
@@ -237,8 +282,19 @@ class PeriodicReviewer:
             if question:
                 prompt.update(reason="explicit worker question", request_id=question,
                               question=_safe(entry["question"], cfg), blocking=bool(entry["blocking"]))
-            messages, cursor = _review_messages(store, entry, cfg, prompt)
-            result = _review_chat(cfg, messages)
+            route = _retry_route(cfg)
+            char_limit = (entry.get("retry_prompt_chars")
+                          if entry.get("retry_route") == route else None)
+            messages, cursor = _review_with_retry_budget(store, entry, cfg, prompt, char_limit)
+            sent_chars = _request_chars(cfg, messages)
+            try:
+                result = _review_chat(cfg, messages)
+            except client.LLMError as exc:
+                if _looks_like_context_error(exc):
+                    # The next request must be strictly smaller than the
+                    # actual refusal, even if the margin cannot be reached.
+                    failed_chars = int(sent_chars) - 1
+                raise
             verdict, guidance, interval = _verdict(result.get("content"), cfg)
             if not stop.is_set() and not store.paused(uid):
                 if question:
@@ -259,9 +315,11 @@ class PeriodicReviewer:
                 try:
                     until = time.time() + config.BACKGROUND_BACKOFF_S
                     if entry.get("request_id"):
-                        store.project_question_defer(entry["request_id"], until)
+                        store.project_question_defer(entry["request_id"], until,
+                            prompt_chars=failed_chars, route=route if failed_chars is not None else None)
                     else:
-                        store.project_supervision_defer(pid, until)
+                        store.project_supervision_defer(pid, until,
+                            prompt_chars=failed_chars, route=route if failed_chars is not None else None)
                 except Exception:  # noqa: BLE001 - a fence may also prevent persistence
                     log.warning("could not defer periodic review for project %s", pid)
         finally:
