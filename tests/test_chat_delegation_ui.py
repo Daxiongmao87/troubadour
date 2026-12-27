@@ -6,7 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from journey_kit import Env, VIEWPORTS
+from journey_kit import Env, VIEWPORTS, coverage_path, record
 from playwright.sync_api import expect, sync_playwright
 
 PARENT = "Parent-private history sentinel 64D9"
@@ -174,7 +174,16 @@ if __name__ == "__main__":
     os.environ["TROUBADOUR_SUBAGENT_ENABLED"] = "true"
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        for size in VIEWPORTS.values():
-            for fail in (False, True):
-                run(browser, size, fail)
+        for fail, edge_id in ((False, "J03-E35"), (True, "J03-E36")):
+            path = coverage_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                for size in VIEWPORTS.values():
+                    run(browser, size, fail)
+            except Exception:
+                with path.open("a") as cov:
+                    cov.write(record(edge_id, "fail", "delegation UI assertion failed") + "\n")
+                raise
+            with path.open("a") as cov:
+                cov.write(record(edge_id, "pass", "real HTTP child and transcript", ["d", "m"]) + "\n")
         browser.close()
