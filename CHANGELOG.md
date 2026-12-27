@@ -10,6 +10,11 @@ fix bumps the patch.
   before advancing its fake clock; still check reconnect timing, exact replay
   cursor and banner clearance. Report missing attempts without indexing errors.
 
+### Agent context (patch)
+- Keep in-progress assistant text and the newest tool-call batch intact when
+  fitting a model request. Prune earlier tool output first, distinguish the
+  losses in the transcript, and report an irreducible oversized request.
+
 ### Project recovery (patch)
 - Back off failed project worker checks, show the last error and consecutive
   failures in Projects, and restore normal scheduling after a successful turn.
