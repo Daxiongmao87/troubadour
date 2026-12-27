@@ -33,6 +33,7 @@ import requests  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from server import updater  # noqa: E402
+from _update_local_files import INCOMING, LOCAL_BYTES, check_local_file_guards, check_rollback_file_guard  # noqa: E402
 
 RESULTS: list[tuple[str, bool, str]] = []
 SHOTS = ROOT / "shots" / "issue43"
@@ -190,6 +191,7 @@ def test_out_of_process_updater() -> None:
         # Prepare v1.1.0 (clean upgrade + web change -> triggers android rebuild)
         (work / "pyproject.toml").write_text('[project]\nname = "troubadour"\nversion = "1.1.0"\n')
         (work / "web" / "app.js").write_text("// v1.1.0\n")
+        (work / INCOMING).write_text("new release file\n")
         git(work, "add", ".")
         git(work, "commit", "-m", "v1.1.0")
         git(work, "tag", "v1.1.0")
@@ -212,7 +214,7 @@ def test_out_of_process_updater() -> None:
         # Reset working checkout to v1.0.0
         git(work, "checkout", "--detach", rev_v100)
 
-        base_env = dict(os.environ)
+        base_env = {k: v for k, v in os.environ.items() if k != "TROUBADOUR_UPDATE_ALLOW_DIRTY"}
         base_env.update({
             # This fixture creates UNSIGNED local tags, and release-tag
             # signature verification is required by default (#52 review: the
@@ -282,17 +284,18 @@ def test_out_of_process_updater() -> None:
               r_fetch_fail.returncode == 1 and db_path.stat().st_ino == db_ino_before,
               f"rc={r_fetch_fail.returncode} ino={db_ino_before}->{db_path.stat().st_ino}")
 
-        # 1. Successful update v1.0.0 -> v1.1.0
+        scratch = check_local_file_guards(work, upd_dir / "state.json", base_env, git, check)
         r_ok = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "apply_update.py"),
              "--repo", str(work), "--tag", "v1.1.0", "--job-id", "job-ok"],
             env=base_env, capture_output=True, text=True, timeout=60,
         )
         st_ok = json.loads((upd_dir / "state.json").read_text())
-        check("out-of-process update v1.0.0 -> v1.1.0 succeeds",
+        check("out-of-process update v1.0.0 -> v1.1.0 succeeds without altering a scratch file",
               r_ok.returncode == 0 and st_ok.get("status") == "succeeded"
-              and updater.installed_version(work) == "1.1.0",
+              and updater.installed_version(work) == "1.1.0" and scratch.read_bytes() == LOCAL_BYTES,
               f"rc={r_ok.returncode} status={st_ok.get('status')} ver={updater.installed_version(work)}")
+        scratch.unlink()
         check("successful update creates DB backup & triggers APK rebuild preserving signing key",
               bool(st_ok.get("backup_path")) and Path(st_ok["backup_path"]).is_file()
               and android_marker.is_file()
@@ -449,8 +452,7 @@ def test_out_of_process_updater() -> None:
               f"rc={r_w.returncode} status={st_w.get('status')} live={rows_after} "
               f"archived={rows_arch} warned={warned}")
 
-        # Same write, but the archive can't be written (a directory in its
-        # place); restoring anyway would delete it with no copy (#102 review).
+        # Archive blocked by a directory: restoring anyway would delete the write (#102 review).
         git(work, "checkout", "--detach", rev_v100)
         blocker = upd_dir / "backups" / "job-arc-fail" / "pre-rollback-live.db"
         blocker.mkdir(parents=True, exist_ok=True)
@@ -466,6 +468,7 @@ def test_out_of_process_updater() -> None:
               and not st_af.get("pre_rollback_backup"),
               f"rc={r_af.returncode} phase={st_af.get('phase')} live={rows_af} error={str(st_af.get('error', ''))[:300]}")
         build_write.unlink(missing_ok=True)
+        check_rollback_file_guard(work, upd_dir / "state.json", base_env, git, check, rev_v100)
     finally:
         health_srv.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
