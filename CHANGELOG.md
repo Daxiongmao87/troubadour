@@ -37,6 +37,8 @@ fix bumps the patch.
 ### Model context recovery (patch)
 - Recognise llama.cpp context-overflow errors, calibrate from reported tokens
   and compact before one smaller retry instead of ending the turn immediately.
+- Shrink project reviewer prompts after context overflow; preserve pending
+  questions and deferred evidence across scheduler ticks and restarts.
 
 ### Chat (patch)
 - Keep the recording panel and draft after microphone denial, explain how to
