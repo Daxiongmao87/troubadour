@@ -470,7 +470,7 @@ def detect_install_method(root: Path | None = None) -> dict:
         }
     try:
         st = subprocess.run(
-            ["git", "-C", str(base), "status", "--porcelain"],
+            ["git", "-C", str(base), "status", "--porcelain", "--untracked-files=no"],
             capture_output=True, text=True, timeout=10,
         )
         if st.returncode != 0:
@@ -485,7 +485,7 @@ def detect_install_method(root: Path | None = None) -> dict:
             return {
                 "method": "git",
                 "supported": False,
-                "reason": "Local uncommitted modifications exist in the installation checkout; resolve them before updating.",
+                "reason": "Tracked files have uncommitted changes in the installation checkout; resolve them before updating.",
                 "manual_guidance": manual,
             }
         rem = subprocess.run(
