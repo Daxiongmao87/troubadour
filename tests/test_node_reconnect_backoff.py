@@ -6,9 +6,12 @@ whenever run_once() returned without an exception - including a connection
 that was established and dropped at once. A flapping link therefore produced
 a connect roughly every second: a self-hosted instance's node audit recorded
 10,046 node.connect events in 4h (median gap 1.0 s) against a normal rate
-under 25/day, with 28 failed node operations racing the same window. This
-suite is red on that commit for exactly that mechanism and pins what
-replaces it:
+under 25/day, with 28 failed node operations racing the same window. The
+defect evidence is that measurement, not this suite's red on 1bcc8dc: the
+suite exits 1 there by AttributeError on the new RECONNECT_* constants
+before any behavioural assertion runs - the red is structural, as recorded
+in the PR body's red_before_green. The suite pins what replaces the
+behaviour:
 
 1. five minutes of immediate drops yields a bounded connect count (<= 10
    for every seed - the worst case measured exactly 10 over 5000 seeds -
@@ -117,17 +120,17 @@ def test_flap_window_is_bounded():
         random.seed(seed)
         make_daemon(stop, flap).run_forever()
         counts.append(len(stop.waits))
-    check("gh #260: 5 minutes of immediate drops stays at <= 10 connects for all 50 seeds",
+    check("gh #666: 5 minutes of immediate drops stays at <= 10 connects for all 50 seeds",
           max(counts) <= 10,
           f"max={max(counts)} mean={sum(counts) / len(counts):.1f} counts={counts}")
     stop = FakeStop(300.0)
     random.seed(260)
     make_daemon(stop, flap).run_forever()
-    check("gh #260: every reconnect delay sits inside [min/2, max]",
+    check("gh #666: every reconnect delay sits inside [min/2, max]",
           all(client_mod.RECONNECT_BACKOFF_MIN_S / 2 - _EPS <= w
               <= client_mod.RECONNECT_BACKOFF_MAX_S + _EPS for w in stop.waits),
           f"waits={stop.waits}")
-    check("gh #260: the cap still forces multiple growth steps (not one long sleep)",
+    check("gh #666: the cap still forces multiple growth steps (not one long sleep)",
           min(counts) >= 3, f"counts={counts}")
 
 
@@ -151,7 +154,7 @@ def test_sustained_session_resets_backoff():
         make_daemon(stop, session).run_forever()
     finally:
         client_mod.time = old_time
-    check("gh #260: a sustained session resets the backoff to the minimum",
+    check("gh #666: a sustained session resets the backoff to the minimum",
           len(stop.waits) == 3
           and stop.waits[2] <= client_mod.RECONNECT_BACKOFF_MIN_S + _EPS,
           f"waits={stop.waits}")
@@ -168,7 +171,7 @@ def test_exception_path_keeps_backing_off():
     # The count bound is the pacing bound, not the flap bound: at the old 30 s
     # cap a 5-minute window holds ~17 waits (worst case ~23 at minimum jitter)
     # - the pre-#260 behaviour, and far from the ~300 of the 1/s loop.
-    check("gh #260: an unreachable server keeps the old 30 s outage cap - every wait inside [min/2, 30 s], bounded pacing",
+    check("gh #666: an unreachable server keeps the old 30 s outage cap - every wait inside [min/2, 30 s], bounded pacing",
           3 <= len(stop.waits) < 25
           and all(client_mod.RECONNECT_BACKOFF_MIN_S / 2 - _EPS <= w
                   <= client_mod.RECONNECT_OUTAGE_MAX_S + _EPS
@@ -209,10 +212,10 @@ def test_outage_recovery_within_old_bound():
         finally:
             client_mod.time = old_time
         cap = client_mod.RECONNECT_OUTAGE_MAX_S
-        check(f"gh #260: recovery after a {outage_s / 60:.0f} min outage is within the old {cap:.0f} s bound",
+        check(f"gh #666: recovery after a {outage_s / 60:.0f} min outage is within the old {cap:.0f} s bound",
               state["recovery"] is not None and state["recovery"] <= cap + _EPS,
               f"recovery={state['recovery']}")
-        check(f"gh #260: every wait around the {outage_s / 60:.0f} min outage is <= the outage cap",
+        check(f"gh #666: every wait around the {outage_s / 60:.0f} min outage is <= the outage cap",
               all(w <= cap + _EPS for w in stop.waits),
               f"max_wait={max(stop.waits)}")
 
@@ -226,7 +229,7 @@ def test_delay_carries_jitter():
     random.seed(264)
     b = client_mod.RECONNECT_BACKOFF_MIN_S * 8.0  # 16 s, mid-growth
     draws = [d._reconnect_delay(b) for _ in range(200)]
-    check("gh #260: the delay carries equal jitter inside [b/2, b] and varies across draws",
+    check("gh #666: the delay carries equal jitter inside [b/2, b] and varies across draws",
           all(b / 2 - _EPS <= x <= b + _EPS for x in draws)
           and len(set(draws)) > 10
           and max(draws) - min(draws) > b / 4,
@@ -241,7 +244,7 @@ def test_revocation_halts_and_clears():
 
     d = make_daemon(stop, revoked)
     d.run_forever()
-    check("gh #260: revocation still clears the token and halts",
+    check("gh #666: revocation still clears the token and halts",
           d.keystore.cleared == ["https://nodes.invalid"] and not stop.waits,
           f"cleared={d.keystore.cleared} waits={stop.waits}")
 
