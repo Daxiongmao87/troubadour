@@ -701,6 +701,16 @@ alone does not start a sandbox or keep one alive.
   `GET /api/chats?include_internal=1` and agent `chat.list`/`chat.read` tools;
   user-facing alerts surface only on explicit escalation (`[notify: feed]` /
   `[notify: urgent]`) or actionable failures/approvals.
+- **In-chat delegation:** with the existing operator opt-in
+  `TROUBADOUR_SUBAGENT_ENABLED=true`, normal chats can call `subagent.spawn`
+  without creating a project. The full delegated task is the first durable
+  user event of a new internal agent chat, not the parent's history or just
+  the truncated title. The child shares account settings and the existing
+  endpoint routing/approval policy, but receives its own transcript context.
+  A delegated child cannot spawn another child; project worker routing is
+  unchanged. The calling turn receives the result or a failure, with an
+  **Open transcript** button in its activity drawer. The button opens the
+  child's task and result without navigating away from the calling chat.
 - A **proactive** dial and quiet hours decide whether and when the agent may
   start a conversation -- and never decide whether a reply you asked for can
   reach you. That is gh #70, below.
