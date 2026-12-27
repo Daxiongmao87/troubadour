@@ -151,7 +151,7 @@ TOOL_SCHEMAS = [
         {"path": _P, "title": _P, "caption": _P}, ["path"]),
     _fn("secret.exec", "Run sandbox cmd with stored secret id piped to stdin (masked in output).",
         {"id": _P, "cmd": _P}, ["id", "cmd"]),
-    _fn("subagent.spawn", "Run a subtask in a side chat (depth 1).",
+    _fn("subagent.spawn", "Delegate a bounded task to a separate chat and return its result (no nesting).",
         {"task": _P}, ["task"]),
     _fn("project.add", "Start a project (a whole body of work, not one task; "
         "add follow-up work to an existing project with project.note). Check "
@@ -252,6 +252,8 @@ def _tool_schemas(cfg):
     if cfg.get("_event_task"):
         return []
     drop = set() if cfg.get("cross_chat_reads", 1) else (set(_CHAT_TOOLS) | {"project.evidence"})
+    if cfg.get("_delegated_child"):
+        drop.add("subagent.spawn")
     if cfg.get("_web") is None:
         drop |= _WEB_TOOLS
     schemas = [s for s in TOOL_SCHEMAS if s["function"]["name"] not in drop]
@@ -844,6 +846,8 @@ def _execute(user_id, name, args, store, sandbox, cfg, chat_id):
     if name == "subagent.spawn":
         if not SUBAGENT_ENABLED:
             return False, "subagents disabled"
+        if cfg.get("_delegated_child"):
+            return False, "nested subagent delegation is not available"
         return _subagent(user_id, a["task"], store, sandbox, cfg)
     if name.startswith("project."):
         if not SUBAGENT_ENABLED:
@@ -910,9 +914,7 @@ def _subagent(user_id, task, store, sandbox, cfg):
     from .loop import run_turn, subagent_cfg
     chat = store.chat_create(user_id, task[:60], "agent", internal=True)
     seen = []
-    # gh #22: the last closing row the subagent's turn wrote, so a turn
-    # that ended on an error reports that error to the parent instead
-    # of "(no answer)".
+    # gh #22: report the child's terminal error, not "(no answer)".
     last_end: list = [None]
 
     def emit(t, p):
@@ -922,7 +924,7 @@ def _subagent(user_id, task, store, sandbox, cfg):
         if t in ("assistant_message", "error"):
             last_end[0] = (t, p)
 
-    sub_cfg = subagent_cfg(cfg)
+    sub_cfg = dict(subagent_cfg(cfg), _delegated_child=True)
     if cfg.get("_desktop_broker") is not None:
         sub_cfg["_desktop_broker"] = cfg["_desktop_broker"]
         sub_cfg["_desktop_role"] = "subagent"
@@ -933,24 +935,20 @@ def _subagent(user_id, task, store, sandbox, cfg):
         if cfg.get("_project"):
             sub_cfg["_desktop_project_id"] = cfg["_project"]
     try:
+        # run_turn builds its context from persisted chat events.
+        emit("user_message", {"text": task})
         run_turn(user_id, chat["id"], task, store=store,
                  sandbox=sandbox, cfg=sub_cfg, emit=emit,
                  gate=cfg.get("_gate"), depth=1)
     except Exception as exc:  # noqa: BLE001 - the transcript must close
-        # gh #22: run_turn raises on a transport failure and leaves the
-        # closing row to its caller. The engine and the supervisor write
-        # one; this call site wrote none, so the hidden transcript ended
-        # mid-turn and the next boot rewrote it as "interrupted".
+        # gh #22: run_turn leaves the closing row to its caller.
         said = f"subagent failed: {exc!r}"[:400]
         emit("error", {"text": said})
     finally:
         if sub_cfg.get("_desktop_broker") is not None:
             sub_cfg["_desktop_broker"].release_holder(
                 user_id, sub_cfg["_desktop_holder"])
-    # Name the transcript so the person can open what the subagent did:
-    # it lives in a hidden agent chat, and the parent turn used to show
-    # them only this answer. The UI turns the trailing marker into an
-    # "Open transcript" link.
+    # The UI turns the trailing internal-chat marker into an Open transcript link.
     mark = f"\n[agent chat {chat['id']}]"
     if last_end[0] is not None and last_end[0][0] == "error":
         # gh #22: a turn that ended on an error is a failed call, and the

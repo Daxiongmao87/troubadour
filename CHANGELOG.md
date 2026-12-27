@@ -50,6 +50,8 @@ fix bumps the patch.
   and compact before one smaller retry instead of ending the turn immediately.
 
 ### Chat (patch)
+- Persist the full delegated subagent task in its own chat before inference;
+  return the result or failure to the caller and prevent recursive delegation.
 - Keep the recording panel and draft after microphone denial, explain how to
   grant access and retry. The Android shell requests only audio capture for
   its configured origin, using the OS microphone permission.

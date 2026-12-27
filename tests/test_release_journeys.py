@@ -449,8 +449,8 @@ def main():
 
     # --- the inventory this checkout publishes -------------------------------
     inventory = j.edge_inventory(Path(__file__).resolve().parents[1])
-    check("the checkout documents 196 edges in 13 flows",
-          len(inventory) == 196 and len(set(inventory.values())) == 13)
+    check("the checkout documents 198 edges in 13 flows",
+          len(inventory) == 198 and len(set(inventory.values())) == 13)
     check("every edge id names the flow it is filed under",
           all(edge.split("-")[0] == flow.split("-")[0] for edge, flow in inventory.items()))
 
