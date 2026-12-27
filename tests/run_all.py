@@ -189,10 +189,13 @@ def _log_has_bind_error(log_path) -> bool:
 def _log_shows_running(log_path, port) -> bool:
     """Uvicorn prints this only after it has bound the port, so it proves the
     log's process owns the socket, unlike an HTTP answer, which a neighbour's
-    server on the same port gives too."""
+    server on the same port gives too. The bind address is whatever
+    TROUBADOUR_BIND the child inherited (0.0.0.0 by default), so match the
+    port, not the host."""
     try:
         with open(log_path, errors="replace") as fh:
-            return f"Uvicorn running on http://0.0.0.0:{port}" in fh.read()
+            return re.search(r"Uvicorn running on http://\S+:" + re.escape(str(port))
+                             + r"(?:\s|$)", fh.read()) is not None
     except OSError:
         return False
 

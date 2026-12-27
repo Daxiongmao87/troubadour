@@ -73,6 +73,28 @@ def _check_running_line_accepts_answer():
         stranger.shutdown()
 
 
+def _check_running_line_nondefault_bind():
+    stranger, port = _stranger()
+    log_path = os.path.join(tempfile.mkdtemp(prefix="runall-test-"), "server.log")
+    script = (
+        "import time\n"
+        f"print('INFO:     Uvicorn running on http://127.0.0.1:{port} "
+        "(Press CTRL+C to quit)', flush=True)\n"
+        "time.sleep(30)\n")
+    srv = _fake(script, log_path)
+    try:
+        try:
+            result = run_all.wait_for_base(srv, port, log_path, timeout=10)
+        except SystemExit as exc:
+            return False, f"SystemExit: {exc}"
+        return result is True, f"wait_for_base returned {result!r}"
+    finally:
+        if srv.poll() is None:
+            srv.kill()
+        srv.wait()
+        stranger.shutdown()
+
+
 def _check_clean_exit_exits():
     log_path = os.path.join(tempfile.mkdtemp(prefix="runall-test-"), "server.log")
     srv = _fake("import sys; sys.exit(3)", log_path)
@@ -91,6 +113,8 @@ CHECKS = [
      _check_bind_error_returns_bind),
     ("live process plus its own running line accepts the answer",
      _check_running_line_accepts_answer),
+    ("live process plus a non-default bind running line accepts the answer",
+     _check_running_line_nondefault_bind),
     ("clean exit without a bind error exits loudly", _check_clean_exit_exits),
 ]
 
