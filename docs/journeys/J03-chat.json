@@ -555,6 +555,36 @@
     "P3",
     "P4"
    ]
+  },
+  {
+   "id": "J03-E35",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "Normal chat delegates a bounded task, then the owner opens its transcript",
+   "expected_before_capture": "The calling chat resumes with the child result. Expanding activity and opening the transcript shows the full delegated task and its result, not the parent transcript; closing returns to the same calling chat.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
+  },
+  {
+   "id": "J03-E36",
+   "from": "J03-V02",
+   "to": "J03-V02",
+   "trigger": "The delegated child endpoint fails, then the owner opens its transcript",
+   "expected_before_capture": "The calling chat receives a failed tool result instead of hanging. The transcript shows the full task and child error; closing returns to the calling chat.",
+   "oracle": [
+    "structural",
+    "pixel"
+   ],
+   "personas": [
+    "P1",
+    "P3"
+   ]
   }
  ]
 }
