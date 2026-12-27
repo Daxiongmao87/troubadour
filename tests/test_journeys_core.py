@@ -938,6 +938,7 @@ not_run({"J03-E29": "owned by tests/test_extension_management.py"})
 not_run({eid: "owned by tests/test_journeys_rewind.py" for eid in (
     "J03-E30", "J03-E31", "J03-E32", "J03-E33", "J03-E34")})
 not_run({"J03-E28": "owned by tests/test_extension_safe_ui.py"})
+not_run({eid: "owned by tests/test_chat_delegation_ui.py" for eid in ("J03-E35", "J03-E36")})
 
 
 if __name__ == "__main__":
