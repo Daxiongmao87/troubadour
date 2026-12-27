@@ -17,7 +17,12 @@ the harness and not the product:
   importing ``_tbbase``) get ``TB_BASE`` pointing at a throwaway server with
   its own DB, sandbox root and a docker stub that answers ``inspect`` and
   ``port``. They never see the live :8123 service. Suites that boot their own
-  server (e2e among them) get no ``TB_BASE``.
+  server (e2e among them) get no ``TB_BASE``. The base server proves it is
+  ours before any suite runs: ``wait_for_base`` only accepts an HTTP answer
+  while the process is alive and its log shows no bind error, and a bind
+  failure retries on the next free block instead of borrowing a neighbour's
+  server. The block scan starts at a random offset so concurrent runners do
+  not all try the same first block.
 * **A clean environment.** The base server's ``TROUBADOUR_*`` settings are not
   inherited (two processes sharing one SQLite file broke UNIQUE constraints).
 * **Port blocks.** Each suite owns ten consecutive free ports (``TB_PORT`` is
@@ -37,6 +42,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import signal
 import subprocess
@@ -91,8 +97,8 @@ def fail_name(line: str) -> str:
     return rest.split(":", 1)[0].strip()[:160] or "(unnamed)"
 
 
-def free_blocks(n: int) -> list[int]:
-    used, blocks, base = listening(), [], FIRST_BLOCK
+def free_blocks(n: int, start: int = FIRST_BLOCK) -> list[int]:
+    used, blocks, base = listening(), [], start
     while len(blocks) < n:
         if not any(p in used for p in range(base, base + BLOCK)):
             blocks.append(base)
@@ -169,16 +175,50 @@ def reported_attempt(attempts):
     return 0
 
 
+BIND_ERRORS = ("address already in use", "Errno 98", "Error binding")
+
+
+def _log_has_bind_error(log_path) -> bool:
+    try:
+        with open(log_path, errors="replace") as fh:
+            return any(marker in fh.read() for marker in BIND_ERRORS)
+    except OSError:
+        return False
+
+
+def _log_shows_running(log_path, port) -> bool:
+    """Uvicorn prints this only after it has bound the port, so it proves the
+    log's process owns the socket, unlike an HTTP answer, which a neighbour's
+    server on the same port gives too."""
+    try:
+        with open(log_path, errors="replace") as fh:
+            return f"Uvicorn running on http://0.0.0.0:{port}" in fh.read()
+    except OSError:
+        return False
+
+
 def wait_for_base(srv, port, log_path, timeout=120):
-    """A fresh database on busy storage can take over 30s to initialize."""
+    """Wait for our own base server: True when it answers, "bind" when it failed
+    to bind (the caller retries on another block), and exit on any other startup
+    failure. An HTTP answer alone proves nothing: a concurrent runner's server on
+    the same port answers too, and can answer while our process is still
+    importing, before its bind attempt fails. The answer only counts once the
+    process is alive, its log shows no bind error, and the log shows this
+    process bound the port. A fresh database on busy storage can take over
+    30s to initialize."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if srv.poll() is not None:
+            if _log_has_bind_error(log_path):
+                return "bind"
             sys.exit(f"base server exited before readiness (rc={srv.returncode}); see {log_path}")
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1):
-                if srv.poll() is None:
-                    return
+                if (srv.poll() is None and not _log_has_bind_error(log_path)
+                        and _log_shows_running(log_path, port)):
+                    return True
+                if _log_has_bind_error(log_path):
+                    return "bind"
         except OSError:
             pass
         time.sleep(0.25)
@@ -209,22 +249,34 @@ def main() -> int:
     with open(base_dir + "/bin/docker", "w") as f:
         f.write(DOCKER_STUB)
     os.chmod(base_dir + "/bin/docker", 0o755)
-    blocks = free_blocks(len(suites) + 1)
-    base_port, blocks = blocks[0], blocks[1:]
-
-    srv_env = dict(os.environ, PATH=base_dir + "/bin:" + os.environ["PATH"],
-                   TROUBADOUR_ENV_FILE="", TROUBADOUR_DISK_FLOOR_GB="1", DISK_FLOOR_GB="1",
-                   TROUBADOUR_PORT=str(base_port), TROUBADOUR_DB_PATH=base_dir + "/d.db",
-                   TROUBADOUR_SEARCH="off",       # no suite reaches real search engines
-                   TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS="127.0.0.1,localhost",  # test fake_llm listens on loopback
-                   TROUBADOUR_SANDBOX_ROOT=base_dir + "/sand", TROUBADOUR_CRON_ENABLED="false",
-                   TROUBADOUR_NIGHTLY_ENABLED="false", TROUBADOUR_SANDBOX_MODE="elastic",
-                   TMPDIR=tmp)
-    server_log = base_dir + "/server.log"
-    with open(server_log, "w") as log:
-        srv = subprocess.Popen([sys.executable, "-m", "server.main"], cwd=ROOT,
-                               env=srv_env, stdout=log, stderr=subprocess.STDOUT)
-    wait_for_base(srv, base_port, server_log)
+    # Start the scan at a random offset so concurrent runners do not all try the
+    # same first block; a bind failure retries on the next candidate below.
+    MAX_BASE_ATTEMPTS = 8
+    base_start = FIRST_BLOCK + random.SystemRandom().randrange(0, 200) * BLOCK
+    candidates = free_blocks(len(suites) + 1 + MAX_BASE_ATTEMPTS, start=base_start)
+    srv = None
+    for base_index, base_port in enumerate(candidates[:MAX_BASE_ATTEMPTS]):
+        srv_env = dict(os.environ, PATH=base_dir + "/bin:" + os.environ["PATH"],
+                       TROUBADOUR_ENV_FILE="", TROUBADOUR_DISK_FLOOR_GB="1", DISK_FLOOR_GB="1",
+                       TROUBADOUR_PORT=str(base_port), TROUBADOUR_DB_PATH=base_dir + "/d.db",
+                       TROUBADOUR_SEARCH="off",       # no suite reaches real search engines
+                       TROUBADOUR_ALLOWED_PRIVATE_LLM_HOSTS="127.0.0.1,localhost",  # test fake_llm listens on loopback
+                       TROUBADOUR_SANDBOX_ROOT=base_dir + "/sand", TROUBADOUR_CRON_ENABLED="false",
+                       TROUBADOUR_NIGHTLY_ENABLED="false", TROUBADOUR_SANDBOX_MODE="elastic",
+                       TMPDIR=tmp)
+        server_log = base_dir + "/server.log"
+        with open(server_log, "w") as log:
+            srv = subprocess.Popen([sys.executable, "-m", "server.main"], cwd=ROOT,
+                                   env=srv_env, stdout=log, stderr=subprocess.STDOUT)
+        if wait_for_base(srv, base_port, server_log) is True:
+            break
+        if srv.poll() is None:
+            srv.kill()
+            srv.wait()
+        print(f"base server failed to bind on {base_port}; trying next block", flush=True)
+    else:
+        sys.exit(f"base server failed to bind on {MAX_BASE_ATTEMPTS} port blocks; see {server_log}")
+    blocks = candidates[base_index + 1: base_index + 1 + len(suites)]
     print("base server on", base_port, "logs in", out, flush=True)
 
     def log_path(name, attempt):
