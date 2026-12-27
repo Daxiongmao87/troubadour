@@ -134,7 +134,7 @@
    "from": "J07-V02",
    "to": "J07-V02",
    "trigger": "view a mixed list",
-   "expected_before_capture": "status shown once per row (group title not repeated as chip text)",
+   "expected_before_capture": "status shown once per row (group title not repeated as chip text); a retrying worker shows its consecutive failures and underlying error",
    "oracle": [
     "pixel"
    ],
