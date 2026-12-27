@@ -1,4 +1,5 @@
 """REST API per contract. Auth = cookie session; 401 otherwise."""
+import logging
 import re
 import shutil
 import time
@@ -15,6 +16,7 @@ from .deps import engine, manager, store, vault
 from .db import StoreError, WriteFencedError
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger("troubadour.routes")
 
 KIND_TYPES = {"md": "text/markdown", "txt": "text/plain",
               "html": "text/html", "json": "application/json",
@@ -45,10 +47,19 @@ def _err_or_raise(exc: Exception, status: int):
     into the ordinary 404 "not found" instead. Only that exception is
     re-raised -- a StoreError's message is this app's own and is safe to
     show, which is the whole point of the store raising it.
+
+    Any other exception (gh #661) -- an OSError naming a file under the
+    sandbox, a sqlite3 error, a TypeError from a library -- carries text
+    this app did not write, so it answers a fixed message instead, the
+    same rule account_routes._err_or_raise follows. The traceback goes to
+    the server log so the fault is not hidden from the operator.
     """
     if isinstance(exc, (WriteFencedError, OverflowError)):
         raise exc
-    return _err(status, str(exc))
+    if isinstance(exc, StoreError):
+        return _err(status, str(exc))
+    log.warning("request failed with %s", type(exc).__name__, exc_info=exc)
+    return _err(status, "could not complete this request")
 
 
 @router.post("/greeting")
