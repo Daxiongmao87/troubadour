@@ -61,6 +61,16 @@ from `TROUBADOUR_NODES_BIN_DIR/<platform>/` without per-instance compilation.
    Nodes** closes the socket immediately (`4001`) and rejects future
    connections until explicit re-enrollment.
 
+Reconnect delays start at 2 s and double per attempt, with equal jitter so a
+fleet of nodes does not reconnect in lockstep. Two caps apply, because the two
+failure modes are different problems. A connection that is established and then
+drops at once grows to 120 s: only a session that stays up for 60 s counts as
+proof the link is healthy again, so a flapping link stops hammering the server.
+A server that never answers at all keeps the older 30 s cap, so a node still
+comes back promptly after a server restart or update instead of waiting out a
+long flap delay. Revocation and expiry are unaffected: they clear the token and
+halt the daemon.
+
 ## Updating a paired node manually
 
 Settings → Nodes shows the last version reported on connection. An offline

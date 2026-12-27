@@ -7,12 +7,12 @@ fix bumps the patch.
 
 ### Testing (patch)
 - Make the WebSocket reconnect journey wait for the real close handshake
-  before advancing its fake clock; still check reconnect timing, exact replay
-  cursor and banner clearance. Report missing attempts without indexing errors.
+  before advancing its fake clock, still check timing, replay cursor and
+  banner clearance, and report missing attempts without indexing errors.
 
 ### Project recovery (patch)
 - Back off failed project worker checks, show the last error and consecutive
-  failures in Projects, and restore normal scheduling after a successful turn.
+  failures, restoring normal scheduling after a successful turn.
 
 ### Chat (minor)
 - Add `POST /api/chats/{id}/rewind`: withdraw a chat from one of your own
@@ -20,7 +20,7 @@ fix bumps the patch.
   (`regen`). The log stays append-only; a `rewind` event hides the withdrawn
   turns from the model's history, compaction, the agent's `chat.read`,
   `chat.recall` and `chat.read_at`, and card answers, and the model is told
-  that the withdrawn turns' actions were not undone. See
+  their actions were not undone. See
   [docs/chat-rewind.md](docs/chat-rewind.md).
 - Add **Edit & resend** on your own chat messages and **Regenerate** on the
   agent's replies, next to Copy. Up arrow in an empty composer recalls your
@@ -42,12 +42,11 @@ fix bumps the patch.
 - Keep the recording panel and draft after microphone denial, explain how to
   grant access and retry. The Android shell requests only audio capture for
   its configured origin, using the OS microphone permission.
-- Refuse a rewind or a message whose ids are not whole numbers. `POST
+- Refuse rewinds or messages whose ids are not whole numbers: `POST
   /api/chats/{id}/rewind` read `to_seq: true` as message 1 and `2.9` as
-  message 2, so it could withdraw turns from a message the caller never
-  named; it now answers 400. An attachment id of `true` or `1.9` was read
-  as upload 1, on a rewind and on a normal send; such an id, or one too
-  large for the database, is now "attachment not found".
+  message 2; it now answers 400. An attachment id of `true` or `1.9` was
+  read as upload 1; such an id, or one too large for the database, is now
+  "attachment not found".
 - Answer an attachment id too large for the database with "not found" instead
   of an internal error: `GET /api/attachments/{id}/raw` now answers 404, and
   saving such a value as the agent avatar in Settings answers 400 with the
@@ -55,11 +54,10 @@ fix bumps the patch.
 
 ### Server (patch)
 - Stop quoting the server's own error text when a request fails for a reason
-  other than one of this app's checks. A failed file write or database call
-  on routes such as saving a memory file or deleting a chat answered with the
-  operating system's or database's wording, which could include a file path
-  on the server. It now answers "could not complete this request" and logs
-  the details on the server.
+  other than one of this app's checks: a failed file write or database call
+  answered with the operating system's or database's wording, which could
+  include a file path on the server. It now answers "could not complete
+  this request" and logs the details on the server.
 - Answer an id too large for the database with the ordinary "not found" on
   every route that takes one, instead of an internal error or a message
   quoting the database. A path accepts any integer, but the database holds
@@ -70,7 +68,7 @@ fix bumps the patch.
 
 ### Dependency audit (patch)
 - Except CVE-2026-137940 from the dependency audit until a fixed Pillow is
-  released. It needs Pillow's `ImageMath`, which Troubadour does not use.
+  released: it needs Pillow's `ImageMath`, which Troubadour does not use.
 
 ### Web usability (patch)
 - Keep the app background inert and suppress chat-delete keyboard Undo while
@@ -208,9 +206,13 @@ fix bumps the patch.
   referenced.
 
 ### Server updates (patch)
-- The manual-update backup guidance now names the Android signing key by the
-  configured Android directory (`TROUBADOUR_ANDROID_DIR`, default
-  `data/android/release.jks`) instead of only the hardcoded default path.
+- The manual-update backup guidance now names the Android signing key by
+  the configured `TROUBADOUR_ANDROID_DIR` (default `data/android/release.jks`).
+
+### Nodes (patch)
+- A node whose connection keeps dropping now backs off between reconnect
+  attempts (up to 120 s) instead of trying about once a second; an
+  unreachable server is still retried within 30 s.
 
 ## [1.1.1] - 2026-12-21
 
