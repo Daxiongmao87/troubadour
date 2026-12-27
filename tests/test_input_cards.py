@@ -251,6 +251,8 @@ def test_http_and_ui():
             # Desktop 1280px light: fill long values, submit, observe live settle + agent reply + reload
             dctx = br.new_context(viewport={"width": 1280, "height": 820}, service_workers="block")
             dctx.add_cookies([{"name": "tb_session", "value": cookie, "url": env.base}])
+            # WebView 83 lacks this API. Exercise both render and live/replayed settlement.
+            dctx.add_init_script("delete Object.hasOwn")
             dpg = dctx.new_page()
             dpg.goto(env.base, wait_until="domcontentloaded")
             dpg.wait_for_selector(".chat-card .card__form", timeout=15000)
