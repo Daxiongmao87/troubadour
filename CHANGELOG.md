@@ -10,6 +10,12 @@ fix bumps the patch.
 - Wait for the real WebSocket close handshake before advancing the reconnect journey's fake clock; check timing, replay cursor and banner clearance,
   and report missing attempts without indexing errors.
 
+### Documentation (patch)
+- Document a cross-instance encrypted peer mailbox design and offline two-client
+  proof of concept, including owner-granted sharing, identity pinning and receipts.
+  No runtime integration or new app dependency. See
+  [the peer mailbox spike](docs/spikes/peer-mailbox/README.md).
+
 ### Project recovery (patch)
 - Back off failed project worker checks, show the last error and consecutive
   failures, restoring normal scheduling after a successful turn.
