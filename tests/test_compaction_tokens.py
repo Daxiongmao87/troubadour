@@ -401,6 +401,86 @@ try:
           f"calls={len(ep.turn_calls)} forced={len(forced)} "
           f"types={sorted({t for t, _ in evs})}")
 
+    # #626: llama.cpp returns the concrete request and slot token counts.
+    llama_message = ("LLM HTTP 400: request (30000 tokens) exceeds the "
+                     "available context size (14000 tokens)")
+    llama_type = 'LLM HTTP 400: {"error":{"type":"exceed_context_size_error"}}'
+    check("4d llama.cpp message and error type recognised",
+          context._looks_like_context_error(llama_message)
+          and context._looks_like_context_error(llama_type)
+          and not context._looks_like_context_error("LLM HTTP 400: invalid key"))
+
+    class LlamaEndpoint(ToolEndpoint):
+        def __init__(self, failures, error):
+            super().__init__(rounds=0)
+            self.failures, self.error = failures, error
+            self.ratios = []
+
+        def chat(self, cfg, messages, tools=None, on_delta=None, **kw):
+            if tools is None:
+                return super().chat(cfg, messages, tools, on_delta, **kw)
+            self.ratios.append(context._ratio(cfg))
+            if len(self.ratios) <= self.failures:
+                self.turn_calls.append(json.loads(json.dumps(messages)))
+                raise client.LLMError(self.error)
+            result = super().chat(cfg, messages, tools, on_delta, **kw)
+            result["usage"] = {}  # isolate calibration from the failed call
+            return result
+
+    for failures, error, tag in ((1, llama_message, "message"),
+                                 (2, llama_message, "repeat"),
+                                 (1, llama_type, "type")):
+        uid = new_user(f"llama-{tag}@x.io")
+        store.settings_record_ratio(uid, "m", 8.0)
+        cid = store.chat_create(uid, tag)["id"]
+        seed(cid, 8, size=1300)
+        endpoint = LlamaEndpoint(failures, error)
+        client.chat = endpoint.chat
+        # Even explicit endpoint fallback must not bypass context recovery.
+        evs = run(uid, cid, "recover", endpoint, context_window=14000,
+                  token_ratio=8.0, max_output_tokens=1000,
+                  compact_margin_tokens=500,
+                  _fallback={"base_url": "http://other/v1",
+                             "api_key": "k", "model": "other"})
+        forced = [p for t, p in evs if t == "status" and
+                  "compacting and retrying" in p.get("text", "")]
+        check(f"4e llama {tag}: one forced retry is smaller",
+              len(endpoint.turn_calls) == 2 and len(forced) == 1
+              and endpoint._size(endpoint.turn_calls[1]) <
+              endpoint._size(endpoint.turn_calls[0])
+              and endpoint.ratios[1] < endpoint.ratios[0]
+              and bool(summaries(cid)),
+              f"calls={len(endpoint.turn_calls)} forced={len(forced)} "
+              f"summaries={len(summaries(cid))}")
+        check(f"4f llama {tag}: terminal outcome respects retry ceiling",
+              any(t == "error" for t, _ in evs) == (failures == 2)
+              and any(t == "assistant_message" for t, _ in evs) ==
+              (failures == 1))
+        saved = store.settings_token_ratio(uid)
+        check(f"4g llama {tag}: only numeric measurement calibrates model",
+              (saved["m"] < 8.0 if tag != "type" else saved["m"] == 8.0)
+              and "other" not in saved, str(saved))
+
+    uid = new_user("llama-overflow-route@x.io")
+    cfg = {"model": "main", "_overflow": {"model": "other"},
+           "token_ratio": 8.0, "context_window": 32000}
+    # With no route identity, don't corrupt the primary model's EMA.
+    observe = getattr(context, "_observe_context_error", None)
+    bound = getattr(context, "_context_retry_bound", None)
+    if observe is not None:
+        observe(store, uid, cfg, [], llama_message, 60000)
+    check("4h unidentifiable overflow route does not calibrate main",
+          observe is not None and store.settings_token_ratio(uid) == {})
+    error = client.LLMError(llama_message)
+    error.model = "other"
+    if observe is not None and bound is not None:
+        counts = observe(store, uid, cfg, [], error, 60000)
+        bound(cfg, [], 60000, counts)
+    check("4i exact reported ratio and slot apply to actual model and retry",
+          store.settings_token_ratio(uid) == {"other": 2.0}
+          and cfg["token_ratio"] == 1.6 and cfg["context_window"] == 14000,
+          str(store.settings_token_ratio(uid)))
+
     # 5. gh #60: what a fold measured goes to the log, and the
     #    transcript keeps one sentence with no numbers in it -- whatever
     #    the window's source was. The resting "not detected" state lives

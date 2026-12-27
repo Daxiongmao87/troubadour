@@ -30,6 +30,10 @@ fix bumps the patch.
 - Show the Stop button after a regenerate started on another device or tab;
   a rewind now counts as a turn start in the browser.
 
+### Model context recovery (patch)
+- Recognise llama.cpp context-overflow errors, calibrate from reported tokens
+  and compact before one smaller retry instead of ending the turn immediately.
+
 ### Chat (patch)
 - Refuse a rewind or a message whose ids are not whole numbers. `POST
   /api/chats/{id}/rewind` read `to_seq: true` as message 1 and `2.9` as

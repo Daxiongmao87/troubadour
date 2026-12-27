@@ -104,6 +104,11 @@ status message and a failed tool result.
    folds update rather than rewrite (`agentcore/fold.py`, `agentcore/summary.py`).
    A `rewind` event withdraws a chat's tail from the same replay without
    deleting it, for edit and regenerate ([chat rewind](chat-rewind.md)).
+   A context-overflow refusal (including llama.cpp's message and
+   `exceed_context_size_error` type) triggers one forced compaction and
+   smaller resend when compaction is enabled. A second context overflow
+   surfaces the error. Numeric llama.cpp counts calibrate the model's
+   stored chars/token estimate; a generic refusal only tightens this turn.
    Capability discovery (`agentcore/client.py:discover_capabilities`) probes
    `/models` for both context windows and output limits without fabricating
    unknown ceilings, and `agentcore/budgets.py` handles `finish_reason=length`

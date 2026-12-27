@@ -12,8 +12,9 @@ import uuid
 import time
 
 from . import account_settings, budgets, cards, client, llm_gate, node_frame, prompts, skills as skills_mod, tools, vision
-from .context import (_budget, _looks_like_context_error, _observe_ratio,
-                      _ratio, _request_chars, _RECALIBRATE, _RETRY_SLACK,
+from .context import (_looks_like_context_error, _observe_ratio,
+                      _context_retry_bound, _observe_context_error,
+                      _ratio, _request_chars, _RETRY_SLACK,
                       _window)
 from . import chat_images
 from .fit import _fit, _FIT_STATUS
@@ -461,7 +462,13 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     "row": "Images removed: this model endpoint does not "
                            "accept them"})
                 continue
-            if (cfg.get("_fallback") and not fell_back
+            context_error = _looks_like_context_error(exc)
+            counts = (_observe_context_error(store, user_id, cfg, messages,
+                                             exc, schema_chars)
+                      if context_error else None)
+            can_recover = (not depth and cfg.get("compact_enabled", True)
+                           and context_error)
+            if (not can_recover and cfg.get("_fallback") and not fell_back
                     and not tools_ran and _fallback_eligible(exc)):
                 fb = cfg["_fallback"]
                 cfg["base_url"] = fb["base_url"]
@@ -479,33 +486,12 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 emit("status", {"text": "subagent endpoint failed — "
                                         "used main model"})
                 continue
-            if (not depth and cfg.get("compact_enabled", True)
-                    and not ctx_recovery_used
-                    and _looks_like_context_error(exc)):
-                # gh #58 forced one fold and one resend here, and a fold
-                # that could not land raised instead of looping. gh #62
-                # reads the same 400 as the measurement it is: this array
-                # of this many chars did not fit this window, so this
-                # account's real chars-per-token is at most chars/window.
-                # Adopting that ceiling tells the fit what to cut; the
-                # retry target is what makes the cut provably large
-                # enough. Both are turn-local on purpose: one rejection
-                # is a ceiling, not a sample, so neither enters the
-                # persisted EMA.
+            if can_recover and not ctx_recovery_used:
+                # #58/#62/#626: one fold and resend, sized against the
+                # rejection. A generic refusal supplies only a bound;
+                # numeric llama.cpp errors also calibrate the persisted EMA.
                 ctx_recovery_used = True
-                window, budget = _window(cfg), _budget(cfg)[0]
-                if window and budget:
-                    ceiling = (_request_chars(cfg, messages, schema_chars)
-                               / window)
-                    cfg["token_ratio"] = max(
-                        min(_ratio(cfg), ceiling * _RECALIBRATE), 1.0)
-                # The target is chosen after the ceiling is adopted, not
-                # before: the room the retry aims at is a product of the
-                # ratio the endpoint just corrected.
-                # The tightened target is aimed at every rung of the
-                # ladder, floor pieces included: the ratio adopted
-                # above is the endpoint's own measurement, so a cut it
-                # demands is its price, not our margin.
+                _context_retry_bound(cfg, messages, schema_chars, counts)
                 fit_slack = _RETRY_SLACK
                 log.warning("chat=%s endpoint refused the request as "
                             "context_length_exceeded; adopting its "

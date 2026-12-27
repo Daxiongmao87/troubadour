@@ -63,13 +63,52 @@ except Exception:  # noqa: BLE001 -- agentcore standalone fallback
 # across OpenAI-compatible servers; the reactive fold keys on this.
 _CONTEXT_ERR = re.compile(
     r"context[_ -]?length|context window|too many tokens|"
-    r"maximum context|prompt is too long|exceeds the (?:model|context)",
+    r"maximum context|prompt is too long|exceeds the (?:model|context)|"
+    r"exceeds the available context size|exceed_context_size_error",
     re.IGNORECASE)
 
 
 def _looks_like_context_error(text) -> bool:
     """True when an LLMError text is the window blowing up (gh #58)."""
     return bool(_CONTEXT_ERR.search(str(text)))
+
+
+_LLAMA_CONTEXT_COUNTS = re.compile(
+    r"request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)",
+    re.IGNORECASE)
+
+
+def _observe_context_error(store, user_id, cfg, messages, error, schema_chars):
+    """A numeric llama.cpp rejection supplies an actual request token count.
+
+    Generic context errors supply only an upper bound; never enter those
+    into the persisted EMA as though they were measurements. Attribute a
+    measured error to the model that answered, including overflow routing.
+    """
+    match = _LLAMA_CONTEXT_COUNTS.search(str(error))
+    if match is None:
+        return None
+    requested, available = map(int, match.groups())
+    if not 0 < available < requested:
+        return None
+    actual_model = getattr(error, "model", None)
+    if actual_model is not None or not cfg.get("_overflow"):
+        measured_cfg = dict(cfg, model=actual_model or cfg.get("model"))
+        _observe_ratio(store, user_id, measured_cfg, messages,
+                       {"prompt_tokens": requested}, schema_chars)
+    return requested, available
+
+
+def _context_retry_bound(cfg, messages, schema_chars, counts):
+    """Tighten only this turn; use measured request/slot sizes when known."""
+    if counts:
+        requested, available = counts
+        cfg["context_window"] = min(_window(cfg) or available, available)
+    else:
+        requested = _window(cfg)
+    if requested and _budget(cfg)[0]:
+        ceiling = _request_chars(cfg, messages, schema_chars) / requested
+        cfg["token_ratio"] = max(min(_ratio(cfg), ceiling * _RECALIBRATE), 1.0)
 
 
 def _window(cfg) -> int:
