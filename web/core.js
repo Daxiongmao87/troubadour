@@ -327,19 +327,6 @@ window.onbeforeunload = (e) => {
   if (memDirty()) { e.preventDefault(); e.returnValue = ''; }
 };
 
-/* The one owner of the theme switch: the sidebar button and the
-   Settings checkbox both call it. */
-function setTheme(dark) {
-  state.theme = dark ? 'dark' : 'light';
-  localStorage.setItem('tb-theme', state.theme);
-  document.documentElement.classList.toggle('dark', dark);
-  document.querySelectorAll('.theme-toggle').forEach((b) => {
-    b.setAttribute('aria-pressed', String(dark));
-    b.replaceChildren(icon(dark ? 'sun' : 'moon', { size: 17 }));
-    b.title = dark ? 'Switch to light mode' : 'Switch to dark mode';
-  });
-}
-
 /* ---------------- auth ---------------- */
 
 /* `notice` is a one-line reason shown above the form: a session that
@@ -589,7 +576,15 @@ function connectWs(opts = {}) {
   const ws = new WebSocket(
     `${proto}://${location.host}/ws/chat/${chatId}?after=${after}`);
   state.ws = ws;
-  ws.onmessage = (ev) => handleEvent(JSON.parse(ev.data));
+  // The server sends its stream snapshot after persisted replay and before
+  // forwarding new hub events. Catch-up should not read old replies aloud.
+  let replayDone = false;
+  ws.onmessage = ({ data }) => {
+    if (state.ws !== ws) return;
+    const frame = JSON.parse(data);
+    handleEvent(frame, { announce: replayDone });
+    if (frame.type === 'stream_snapshot') replayDone = true;
+  };
   /* gh #65: a fresh socket is the moment the busy picture can have gone
      stale -- the server died mid-turn, or a turn finished while the tab
      had no connection. Re-take the authoritative flag and repaint the
@@ -700,7 +695,7 @@ function liveBusy(chatId, busy) {
   busyFrames.set(id, Symbol());
 }
 
-function handleEvent(ev) {
+function handleEvent(ev, { announce = false } = {}) {
   /* gh #23/#24: transient frames bypass dedupe/history (seq null, never
      stored): deltas paint the stream bubble, queue frames own the rows. */
   if (['assistant_delta', 'block_start', 'block_delta', 'block_end', 'stream_snapshot']
@@ -814,6 +809,7 @@ function handleEvent(ev) {
   if (!handleEvent.pause && ev.chat_id === state.chatId
       && state.view === 'chat') {
     appendEvent(ev);
+    if (announce && !document.hidden) announceChatEvent(ev);
     if (countsAsUnread(ev) && !document.hidden && typeof markChatRead === 'function') {
       markChatRead(ev.chat_id);
     }

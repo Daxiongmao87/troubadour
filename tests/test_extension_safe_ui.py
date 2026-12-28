@@ -5,9 +5,29 @@ import requests
 from journey_kit import Env, edge, run
 from playwright.sync_api import expect, sync_playwright
 
+def open_extensions(page, width):
+    if width <= 600:
+        page.get_by_role("button", name="Open the chat list").press("Enter")
+    page.get_by_role("button", name="Settings", exact=True).press("Enter")
+    page.get_by_role("navigation", name="Settings sections").get_by_role(
+        "button", name="Extensions", exact=True).press("Enter")
+    return page.locator("#settings-extensions")
+
+
+def return_to_chat(page):
+    page.locator('.header__tabs [data-tab="chat"]').press("Enter")
+    page.locator(".composer__ta").wait_for()
+
+
+def chat_status(page):
+    return page.locator(".composer .extension-status")
+
+
 shots = Path(__file__).resolve().parents[1] / "shots" / "extension-safe"
 shots.mkdir(exist_ok=True, parents=True)
-env = Env(seed=lambda store, uid, chat: store.claim_greeting(uid)).start()
+env = Env(seed=lambda store, uid, chat: store.claim_greeting(uid),
+          steps=[{"role": "assistant", "content": "Still working on the reply. " * 60}],
+          stream_delay=0.1, chunk=8).start()
 try:
     url = env.base + "/api/extensions/safe"
     assert requests.post(url, json={"safe": True}).status_code == 401
@@ -37,27 +57,45 @@ try:
                 page.add_init_script(f"localStorage.setItem('tb-theme','{theme}')")
                 page.goto(env.base, wait_until="networkidle")
                 key = f"{width}-{theme}"
-                pause = page.get_by_role("button", name="Pause extensions", exact=True)
-                pause.wait_for()
+                assert not page.locator(".composer .extension-actions").count()
+                expect(chat_status(page)).to_have_text("")
                 page.screenshot(path=shots / f"{key}-chat.png")
+                if key == "375-dark":
+                    draft = page.locator(".composer__ta")
+                    draft.fill("Keep the current turn going.")
+                    draft.press("Enter")
+                    expect(page.get_by_role("button", name="Stop the running turn")).to_be_visible()
+                    page.locator(".composer__file").set_input_files({
+                        "name": "draft-note.txt", "mimeType": "text/plain", "buffer": b"Draft attachment",
+                    })
+                    expect(page.get_by_text("draft-note.txt", exact=True)).to_be_visible()
                 page.locator(".composer__ta").fill("Keep this draft")
+                settings = open_extensions(page, width)
+                pause = settings.get_by_role("button", name="Pause extensions", exact=True)
                 pause.press("Enter")
-                page.get_by_text("Extensions paused", exact=True).wait_for()
+                settings.get_by_text("Extensions paused", exact=True).wait_for()
+                return_to_chat(page)
+                expect(chat_status(page)).to_have_text("Extensions paused")
+                assert not page.locator(".composer .extension-actions").count()
                 assert page.locator(".composer__ta").input_value() == "Keep this draft"
+                if key == "375-dark":
+                    expect(page.get_by_text("draft-note.txt", exact=True)).to_be_visible()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.screenshot(path=shots / f"{key}-paused.png")
                 page.reload()
-                page.get_by_text("Extensions paused", exact=True).wait_for()
-                page.get_by_role("button", name="Manage", exact=True).click()
-                resume = page.get_by_role("button", name="Resume extensions", exact=True)
+                expect(chat_status(page)).to_have_text("Extensions paused")
+                settings = open_extensions(page, width)
+                resume = settings.get_by_role("button", name="Resume extensions", exact=True)
                 resume.wait_for()
-                assert resume.evaluate("e => e.getBoundingClientRect().top < innerHeight")
+                expect(resume).to_be_in_viewport()
                 page.screenshot(path=shots / f"{key}-settings.png")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 resume.click()
-                pause.wait_for()
+                expect(settings.get_by_role("button", name="Pause extensions")).to_be_enabled()
                 assert not env.store.extension_state(env.uid)[0]
-                # Simulate a persisted pause whose worker cancellation could not be confirmed.
+
+                # A persisted pause with unconfirmed worker cancellation must
+                # offer Retry and Check progress, not Resume.
                 def stopping(route):
                     if route.request.method == "POST":
                         route.fulfill(status=409, json={"detail": "Worker cancellation unconfirmed"})
@@ -66,13 +104,29 @@ try:
 
                 page.route("**/api/extensions/*", stopping)
                 pause.click()
-                page.locator("#settings-extensions").get_by_role("button", name="Retry").click()
-                progress = page.get_by_role("button", name="Check progress", exact=True)
+                settings.get_by_role("button", name="Retry").click()
+                progress = settings.get_by_role("button", name="Check progress", exact=True)
                 progress.wait_for()
                 assert not resume.count()
                 progress.click()
-                page.get_by_text("Stopping extensions…", exact=True).wait_for()
-                print("PASS", key, "keyboard, draft, reload, resume, reflow")
+                settings.get_by_text("Stopping extensions…", exact=True).wait_for()
+                return_to_chat(page)
+                expect(chat_status(page)).to_have_text("Stopping extensions…")
+                assert not page.locator(".composer .extension-actions").count()
+                page.unroute("**/api/extensions/*", stopping)
+                page.route("**/api/extensions/safe", lambda route: route.fulfill(status=503))
+                page.evaluate("window.dispatchEvent(new Event('focus'))")
+                expect(chat_status(page)).to_have_text("Extension status unavailable")
+                assert not page.locator(".composer .extension-actions").count()
+                page.unroute("**/api/extensions/safe")
+                page.route("**/api/extensions/*", lambda route: route.fulfill(
+                    json={"safe": True, "active": 0, "admin": True, "packages": []}))
+                page.evaluate("window.dispatchEvent(new Event('focus'))")
+                expect(chat_status(page)).to_have_text("Paused by administrator")
+                settings = open_extensions(page, width)
+                settings.get_by_text("Paused by administrator", exact=True).wait_for()
+                assert not settings.get_by_role("button", name="Resume extensions").count()
+                print("PASS", key, "keyboard, draft, reload, reflow, progress, error and administrator")
                 ctx.close()
         browser.close()
 finally:
@@ -104,15 +158,18 @@ def pause_chat(ctx):
     saved.wait_for()
     draft = page.locator(".composer__ta")
     draft.fill("A draft")
-    page.get_by_role("button", name="Pause extensions", exact=True).press("Enter")
-    paused = page.get_by_text("Extensions paused", exact=True)
-    paused.wait_for()
+    settings = open_extensions(page, ctx.size["width"])
+    settings.get_by_role("button", name="Pause extensions", exact=True).press("Enter")
+    settings.get_by_text("Extensions paused", exact=True).wait_for()
+    return_to_chat(page)
+    paused = chat_status(page)
+    expect(paused).to_have_text("Extensions paused")
     expect(saved).to_be_visible()
     expect(saved).to_be_in_viewport(ratio=1)
     ctx.shot(page)
     kept = draft.input_value() == "A draft"
     page.reload()
-    paused.wait_for()
+    expect(paused).to_have_text("Extensions paused")
     expect(saved).to_be_visible()
     expect(saved).to_be_in_viewport(ratio=1)
     ctx.shot(page, "history")
@@ -124,13 +181,16 @@ def resume_settings(ctx):
     with ctx.env.session() as session:
         session.post(ctx.env.base + "/api/extensions/safe", json={"safe": True}).raise_for_status()
     page = ctx.page()
-    page.get_by_role("button", name="Manage", exact=True).click()
-    resume = page.get_by_role("button", name="Resume extensions", exact=True)
+    expect(chat_status(page)).to_have_text("Extensions paused")
+    settings = open_extensions(page, ctx.size["width"])
+    resume = settings.get_by_role("button", name="Resume extensions", exact=True)
     resume.wait_for()
     visible = resume.evaluate("e => e.getBoundingClientRect().top < innerHeight")
     ctx.shot(page)
     resume.click()
-    page.get_by_role("button", name="Pause extensions", exact=True).wait_for()
+    settings.get_by_role("button", name="Pause extensions", exact=True).wait_for()
+    return_to_chat(page)
+    expect(chat_status(page)).to_have_text("")
     return visible and not page.errors and not ctx.env.store.extension_state(ctx.env.uid)[0], "resumed in Settings"
 
 

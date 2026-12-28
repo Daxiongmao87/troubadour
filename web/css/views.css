@@ -227,7 +227,7 @@ html.dark .acceptance-mark--active { border-color: var(--accent-ink); }
 .project-card__top { display: flex; align-items: flex-start; justify-content: space-between;
   gap: var(--s2); flex-wrap: wrap; }
 .project-card > .approval__actions { margin-left: 0; padding-top: var(--s1); }
-.proj-modal__head .copybtn { opacity: 1; height: 30px; padding: 0 var(--s2h); font-size: var(--fs-xs); }
+.proj-modal__head .copybtn { height: 30px; padding: 0 var(--s2h); font-size: var(--fs-xs); }
 .list-item .chip { align-self: flex-start; }
 .group-title { display: flex; align-items: center; gap: var(--s2); margin: var(--s5) 0 var(--s2);
   font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
@@ -396,6 +396,7 @@ button.interest-quote:hover { background: var(--surface-2); text-decoration: non
   background-size: 200% 100%; animation: sk-shimmer 1.3s ease-in-out infinite; }
 .skeleton__row:nth-child(2) { width: 72%; }
 .skeleton__row:nth-child(3) { width: 48%; }
+html.reduce-motion .skeleton__row { animation: none; }
 @keyframes sk-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
 /* long suggestion text: six lines, then a Show more toggle (the agent

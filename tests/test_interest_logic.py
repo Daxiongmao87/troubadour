@@ -122,10 +122,10 @@ for i, text in enumerate([
     say(chat if i % 2 == 0 else chat2, text, ago_days=0)   # one day, exactly
 
 
-def pass_with(reply):
+def pass_with(reply, now=NOW):
     REPLY[:] = reply
     SENT.clear()
-    interests.distill(store, uid, SETTINGS, NOW)
+    interests.distill(store, uid, SETTINGS, now)
 
 
 def rows():
@@ -244,6 +244,42 @@ sour = next(r for r in rows() if "sourdough" in r["topic"])
 check("evidence is capped at 8", len(sour["evidence"]) == 8,
       str(len(sour["evidence"])))
 
+# A busy newer day must not erase the only evidence from an earlier day.
+say(chat, "tabletop map exports earlier visit", ago_days=4)
+for n in range(10):
+    say(chat2, f"tabletop map exports busy day {n}")
+map_messages = store.recent_user_messages(uid)
+old = next(i for i, m in enumerate(map_messages) if m["text"].endswith("earlier visit"))
+burst = [i for i, m in enumerate(map_messages) if "tabletop map exports busy day" in m["text"]]
+witness = {key: map_messages[old][key] for key in ("chat_id", "seq", "created_at")}
+
+def check_recurrence(topic, indices, now=NOW):
+    pass_with([{"topic": topic, "kind": "interest", "strength": "tentative", "evidence": indices}], now)
+    return next(r for r in rows() if r["topic"] == topic)
+
+first = check_recurrence("Virtual tabletop map exports", burst + [old])
+check("first insert keeps the older-day witness and activates across days",
+      first["state"] == "active" and len(first["evidence"]) == 8
+      and witness in first["evidence"], str(first["state"]))
+same_day = check_recurrence("Atlas drafting habits", burst)
+check("a burst on one UTC day stays dormant", same_day["state"] == "dormant")
+one = check_recurrence("Archives for regional maps", [old])
+check("one-day history remains dormant", one["state"] == "dormant")
+two = check_recurrence("Archives for regional maps", burst)
+check("busy-day updates keep a distinct second day",
+      two["state"] == "active" and witness in two["evidence"])
+replay = check_recurrence("Archives for regional maps", burst + burst, NOW + DAY)
+check("replay retains both day witnesses, dedupes and does not refresh expiry",
+      replay["evidence"] == two["evidence"] and replay["expires_at"] == two["expires_at"]
+      and len({(e["chat_id"], e["seq"]) for e in replay["evidence"]}) == 8)
+resp = c.get("/api/interests")
+api_row = next(r for r in resp.json() if r["id"] == first["id"])
+older_ref = next((e for e in api_row["evidence"]
+                  if all(e[key] == value for key, value in witness.items())), {})
+check("retained older-day evidence still opens its original excerpt",
+      resp.status_code == 200 and older_ref.get("excerpt") == "tabletop map exports earlier visit",
+      older_ref.get("excerpt", "missing"))
+
 # --- 6. heal ----------------------------------------------------------------
 a = store.interest_record(uid, "context compaction handling", "open_question",
                           "dormant", [{"chat_id": chat, "seq": 1,
@@ -260,6 +296,16 @@ check("the next pass consolidates them into one row (the older id)",
 check("it holds both rows' evidence and the stronger state",
       left and len(left[0]["evidence"]) == 2 and left[0]["state"] == "active",
       str(left)[:200])
+
+# Consolidation should recognize recurrence even if both aliases were tentative.
+refs = [{key: map_messages[i][key] for key in ("chat_id", "seq", "created_at")} for i in burst]
+store.interest_record(uid, "Practicing stop motion", "interest", "dormant", [witness], NOW)
+store.interest_record(uid, "Stop motion practicing", "interest", "dormant", refs, NOW)
+pass_with([])
+combined = [r for r in rows() if "stop motion" in r["topic"].lower()]
+check("folded tentative aliases retain and act on distinct-day proof",
+      len(combined) == 1 and combined[0]["state"] == "active"
+      and witness in combined[0]["evidence"])
 
 # --- 7. order ---------------------------------------------------------------
 listed = rows()

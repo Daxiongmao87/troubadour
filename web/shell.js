@@ -89,6 +89,34 @@ function paintAgentIdentity(name, avatarId) {
 const TAB_ICONS = { chat: 'chat', feed: 'feed', ideas: 'bulb', goals: 'target',
   library: 'folder', approvals: 'shield', projects: 'layers' };
 
+/* First in the signed-in shell's tab order, but only when both targets
+   exist. Keep app deep links and browser history unchanged. */
+function chatSkipLinks() {
+  const nav = el('nav', 'chat-skip-links');
+  nav.hidden = true;
+  nav.setAttribute('aria-label', 'Skip links');
+  for (const [id, label] of [
+    ['chat-conversation', 'Skip to conversation'],
+    ['chat-composer', 'Skip to composer'],
+  ]) {
+    const link = el('a', null, label);
+    link.href = '#' + id;
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      const target = document.getElementById(id);
+      if (!target) return;
+      if (id === 'chat-conversation') {
+        target.scrollIntoView({ block: 'start' });
+        target.focus({ preventScroll: true });
+      } else {
+        target.focus();
+      }
+    });
+    nav.appendChild(link);
+  }
+  return nav;
+}
+
 const drawerLayout = matchMedia('(max-width: 1023px)');
 function closeChatDrawer() {
   const side = $('.sidebar');
@@ -107,6 +135,7 @@ async function renderShell(draft = null) {
   const app = $('#app');
   app.textContent = '';
   const shell = el('div', 'app-shell' + (state.paneOpen ? ' has-pane' : ''));
+  const skipLinks = chatSkipLinks();
   /* sidebar */
   const side = el('aside', 'sidebar');
   side.setAttribute('aria-label', 'Chats');
@@ -336,7 +365,7 @@ async function renderShell(draft = null) {
     target.scrollTop = 0;
     target.focus({ preventScroll: true });
   };
-  shell.append(skip, side, main);
+  shell.append(skip, skipLinks, side, main);
   /* pane */
   const pane = el('aside', 'pane');
   if (state.paneOpen) pane.classList.add('open');
@@ -447,7 +476,7 @@ async function renderShell(draft = null) {
   if (typeof mountShellBanner === 'function' && connEl) {
     mountShellBanner(connEl, 'conn--floating');
   }
-  draw._list = list; draw._inner = inner;
+  draw._list = list; draw._inner = inner; draw._chatSkipLinks = skipLinks;
   if (state.view === 'chat' && inAndroidApp()) {
     const loading = drawSkeleton();
     loading.setAttribute('role', 'status');
@@ -831,6 +860,8 @@ async function loadChats() {
 }
 
 function draw() {
+  if (draw._releaseChatComposer) draw._releaseChatComposer();
+  if (draw._releaseSettingsAnchor) draw._releaseSettingsAnchor();
   closeChatDrawer();
   paintTitle();
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
@@ -841,6 +872,7 @@ function draw() {
   const cont = $('.content');
   const hasComposer = state.view === 'chat' && !!state.chatId;
   document.body.classList.toggle('has-composer', hasComposer);
+  draw._chatSkipLinks.hidden = !hasComposer;
   if (cont) {
     cont.classList.toggle('content--chat', hasComposer);
   }
@@ -849,6 +881,7 @@ function draw() {
      shrink-to-zero scroll this clear causes fires the listener under
      the NEW view, which would clobber the saved value. */
   const keepScroll = state.view !== 'chat' ? state.tabScroll[state.view] : null;
+  const settingsSection = state.view === 'settings' ? state.pendingSettingsSection : null;
   /* gh #41: same BEFORE-teardown capture for the chat view - the
      shrink-to-zero scroll of the clear fires the listener under the
      NEW view; only capture while the scroller actually scrolls so an
@@ -926,9 +959,14 @@ function draw() {
   });
   failed.finally(() => {
     sk.remove();
-    if (state.view !== 'chat') {
-      const sc = $('.content');
-      if (sc && keepScroll != null) sc.scrollTop = keepScroll;
+    if (generation !== draw.gen || state.view === 'chat') return;
+    // Explicit Settings links beat the remembered offset, even when the
+    // network delays rendering. Resolve the target after the skeleton leaves.
+    const target = settingsSection && document.getElementById(`settings-${settingsSection}`);
+    if (target) {
+      draw._releaseSettingsAnchor = revealSettingsSection(target);
+    } else if (cont && keepScroll != null) {
+      cont.scrollTop = keepScroll;
     }
   });
 }

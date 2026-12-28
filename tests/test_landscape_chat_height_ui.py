@@ -14,7 +14,7 @@ Expected values, written before running:
    The active tab shows its label (touch has no title tooltip), the rest
    are icons. 568x320 (smallest common landscape phone) must hold the same
    row; its transcript height is printed, not gated.
-4. Attach, Mic, Send and Pause extensions inside the viewport and the
+4. Attach, Mic and Send inside the viewport and the
    topmost element at their centre (not clipped or covered).
 5. Jump to latest pill, when shown, sits inside the transcript, above the
    composer.
@@ -61,7 +61,7 @@ PROBE = """() => {
   return {vw, vh, header, composer, bar, tabs,
     transcript: Math.round(composer.top - header.bottom),
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    controls: ['.composer__clip', '.composer__mic', '.composer__send', '.extension-quick button'].map(hit),
+    controls: ['.composer__clip', '.composer__mic', '.composer__send'].map(hit),
     tabsOverlapHeaderButtons: tabs.some(t => others.some(o => overlap(t, o))),
     pill: pill && !pill.hidden ? box('.newmsg') : null};
 }"""
@@ -126,7 +126,7 @@ def landscape(browser, env: Env, dark: bool, w: int = 667, h: int = 375) -> None
           len(act) == 1 and act[0]["labelShown"] and not any(t["labelShown"] for t in tabs if not t["active"]),
           [(t["name"], t["active"], t["labelShown"]) for t in tabs])
     bad = [c for c in p["controls"] if not (c["present"] and c["inView"] and c["onTop"])]
-    check(f"4. [{label}] Attach, Mic, Send, Pause extensions visible and on top", not bad, bad or p["controls"])
+    check(f"4. [{label}] Attach, Mic, Send visible and on top", not bad, bad or p["controls"])
     shot(page, f"landscape-{w}-{theme}.png")
 
     page.evaluate("() => { document.querySelector('.content').scrollTop = 0; }")

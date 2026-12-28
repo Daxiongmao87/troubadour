@@ -406,7 +406,7 @@ SECURITY_JOBS = gate_mod.push_jobs((ROOT / ".github" / "workflows" / "security.y
 # `check_expectations_pinned()` - which the suites call from their fast path -
 # fails in `tests (no browser)` when either list drifts, in either direction.
 EXPECTED_CI_PUSH_JOBS = ["lint", "docs", "tests (no browser)", "tests (browser)",
-                         "tests (desktop X11)", "CI ok", "Quarantine flaky suites",
+                         "tests (desktop X11)", "Sandbox image build", "CI ok", "Quarantine flaky suites",
                          "CI no new failures"]
 EXPECTED_SECURITY_PUSH_JOBS = ["secrets", "dependencies", "static analysis"]
 

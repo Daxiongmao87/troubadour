@@ -117,6 +117,24 @@ function setupBanner() {
   return b;
 }
 
+/* The app header already sits outside .content. Account for the sticky
+   composer inside it, including drafts or attachments that change its height. */
+function trackChatComposer(scroller, composer) {
+  const measure = () => {
+    scroller.style.setProperty('--chat-composer-height', composer.offsetHeight + 'px');
+  };
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(composer);
+  window.addEventListener('resize', measure);
+  return () => {
+    observer.disconnect();
+    window.removeEventListener('resize', measure);
+    scroller.style.removeProperty('--chat-composer-height');
+    draw._releaseChatComposer = null;
+  };
+}
+
 function drawChat(root) {
   root.appendChild(el('h1', 'sr-only', 'Chat'));
   if (!state.chatId) {
@@ -136,6 +154,10 @@ function drawChat(root) {
   if (!state.llmSet) chat.appendChild(setupBanner());
   chat.appendChild(chatbar());
   const scroll = el('div', 'chat__scroll');
+  scroll.id = 'chat-conversation';
+  scroll.tabIndex = -1;
+  scroll.setAttribute('role', 'region');
+  scroll.setAttribute('aria-label', 'Conversation');
   const inner = el('div', 'chat__inner');
   inner.dataset.chatId = state.chatId;
   scroll.appendChild(inner);
@@ -163,6 +185,7 @@ function drawChat(root) {
   const cInner = el('div', 'composer__inner');
   const box = el('div', 'composer__box');
   const ta = el('textarea', 'composer__ta');
+  ta.id = 'chat-composer';
   ta.placeholder = composerHint();
   ta.setAttribute('aria-label', 'Message your agent');
   ta.rows = 1;
@@ -478,12 +501,14 @@ function drawChat(root) {
   ta.oninput = () => { grow(); saveChatDraft(chatId, ta.value, pending); refreshSend(); };
   renderTray();
   restoringDraft = false;
-  cInner.append(tray, panel, box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'));
+  cInner.append(tray, panel, box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'),
+    extensionChatStatus());
   comp.appendChild(cInner);
-  const footer = el('div', 'composer__footer');
-  footer.append(cInner.querySelector('.composer__hint'), extensionControl(false));
-  cInner.appendChild(footer);
-  chat.append(scroll, pill, comp);
+  // Keep the live region mounted outside the history and token renderers.
+  const announcer = el('div', 'chat__announcer sr-only');
+  announcer.setAttribute('aria-live', 'polite');
+  announcer.setAttribute('aria-atomic', 'true');
+  chat.append(scroll, pill, comp, announcer);
   /* Keep the pill clear of the composer however tall it is (footer button,
      staged attachments, a multiline draft): the CSS bottom is only the
      fallback until the composer has been measured. */
@@ -494,6 +519,7 @@ function drawChat(root) {
   }
   root.textContent = '';
   root.append(el('h1', 'sr-only', 'Chat'), chat);
+  draw._releaseChatComposer = trackChatComposer(root.closest('.content'), comp);
   if (ta.value) grow();
   /* gh #74: rows the server has never seen ride across redraws; the
      engine's queue is refetched below and owns the rest. */
@@ -754,6 +780,44 @@ function renderChat(done) {
   };
   step();
 }
+// One diagnostic per unknown type in this page, including transcript replay.
+const warnedEventTypes = new Set();
+
+function unsupportedEventRow(ev) {
+  const kind = String(ev.type);
+  if (!warnedEventTypes.has(kind)) {
+    warnedEventTypes.add(kind);
+    // The counter is local. Event text stays out of diagnostic output.
+    console.warn('Unsupported chat event:', warnedEventTypes.size);
+  }
+  const row = el('div', 'bubble bubble--system bubble--unsupported');
+  row.title = kind;
+  row.tabIndex = 0; // The row is reachable without a pointer.
+  row.appendChild(el('div', 'b__body', 'Unsupported event'));
+  const date = new Date(ev.created_at * 1000);
+  if (Number.isFinite(ev.created_at) && Number.isFinite(date.getTime())) {
+    const meta = el('div', 'b__meta b__meta--on-demand');
+    const time = el('time', null, date.toLocaleTimeString());
+    time.dateTime = date.toISOString();
+    meta.appendChild(time);
+    row.appendChild(meta);
+  }
+  return row;
+}
+
+function announceChatEvent(ev) {
+  const live = $('.chat__announcer');
+  if (!live) return;
+  const p = ev.payload || {};
+  const text = ev.type === 'assistant_message' ? 'Assistant reply ready.'
+    : ev.type === 'notice' ? [p.title || 'Update', p.text].filter(Boolean).join('. ') : '';
+  // Use a fresh addition even if consecutive replies have the same status.
+  if (text) {
+    live.textContent = '';
+    live.appendChild(el('span', null, text));
+  }
+}
+
 /* gh #20: one appended node per live event; a full renderChat() on every
    WS event re-rendered every bubble (markdown included) per token. */
 function appendEvent(ev) {

@@ -8,6 +8,29 @@ function groupLede(text) {
   return el('p', 'settings-group__lede', text);
 }
 
+/* Loading groups above a deep link can move its destination by more
+   than a viewport. Keep it in place until someone takes over navigation. */
+function revealSettingsSection(target) {
+  const scroll = () => target.scrollIntoView({ block: 'start' });
+  scroll();
+  const heading = target.querySelector('h2, h3');
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
+  const observer = new ResizeObserver(scroll);
+  observer.observe(target.parentElement);
+  observer.observe(target);
+  const events = ['pointerdown', 'keydown', 'wheel', 'focusin'];
+  const release = () => {
+    observer.disconnect();
+    for (const type of events) document.removeEventListener(type, release, true);
+    if (draw._releaseSettingsAnchor === release) draw._releaseSettingsAnchor = null;
+  };
+  for (const type of events) document.addEventListener(type, release, true);
+  return release;
+}
+
 async function drawSettings(root) {
   const gen = draw.gen;
   const s = await api('/api/settings');
@@ -125,11 +148,7 @@ async function drawSettings(root) {
   rf.appendChild(rlab);
   const rea = el('select');
   rea.id = 'set-reason';
-  ['off', 'collapsed', 'expanded'].forEach((v) => {
-    const o = el('option', null, v); o.value = v;
-    if ((s.show_reasoning || 'collapsed') === v) o.selected = true;
-    rea.appendChild(o);
-  });
+  fillReasoningOptions(rea, s.show_reasoning);
   rf.appendChild(rea);
   selGrid.appendChild(rf);
   /* gh #45: whether image attachments ride the model call. */
@@ -199,6 +218,20 @@ async function drawSettings(root) {
   cb.onchange = () => setTheme(cb.checked);
   sw.append(cb, el('span', 'toggle'), el('span', 'switch__label', 'Dark mode'));
   g2.appendChild(sw);
+  const motionField = el('div', 'field');
+  const motionLabel = el('label', null, 'Reduce motion');
+  const motion = el('select');
+  motion.id = motionLabel.htmlFor = 'settings-motion';
+  ['Follow system', 'On', 'Off'].forEach((label, i) => {
+    const option = el('option', null, label);
+    option.value = motionChoices[i];
+    motion.appendChild(option);
+  });
+  motion.value = motionMode;
+  motion.onchange = () => setMotion(motion.value);
+  motionField.append(motionLabel, motion, el('div', 'field__hint',
+    'On reduces transitions and keeps loading effects and headlines still.'));
+  g2.appendChild(motionField);
   /* gh #1: host-side secret vault. The API exposes names only, and
      this UI follows: values are typed into password fields, sent once,
      and never re-rendered. Rotate replaces the value; delete revokes. */
@@ -869,7 +902,7 @@ async function drawSettings(root) {
   const gsys = typeof systemSettingsGroup === 'function' ? systemSettingsGroup() : null;
   const gapp = androidSettingsGroup();
   const groups = [g1, gag, gpro, gint, g3, gsec, ...(gacc ? [gacc] : []), ...(gnot ? [gnot] : []), ...(gnod ? [gnod] : []), ...(gsys ? [gsys] : []), gapp, recordingSettingsGroup(), g2];
-  groups.splice(1, 0, extensionControl(true));
+  groups.splice(1, 0, extensionControl());
   const layout = el('div', 'settings-layout');
   const rail = el('nav', 'settings-nav');
   rail.setAttribute('aria-label', 'Settings sections');
@@ -935,12 +968,9 @@ async function drawSettings(root) {
   if (state.pendingSettingsSection) {
     const section = document.getElementById(`settings-${state.pendingSettingsSection}`);
     state.pendingSettingsSection = null;
+    /* The shell scrolls there once the view has rendered (#493). */
     if (railBtns.has(section)) {
-      const align = () => { if (section.isConnected && state.view === 'settings') jump(section); };
-      requestAnimationFrame(align);
-      /* Content above the target can grow after the first paint (async
-         groups), clamping the first scroll short; land again once settled. */
-      setTimeout(align, 500);
+      activate(section);
     }
   }
   load('MEMORY');

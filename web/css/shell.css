@@ -22,6 +22,17 @@ summary { min-height: var(--s6); }
 }
 .skip-link:focus { transform: none; }
 
+.chat-skip-links {
+  position: fixed; inset: var(--s3) auto auto var(--s3); z-index: 31;
+  display: flex; flex-wrap: wrap; gap: var(--s2);
+  max-width: calc(100% - 2 * var(--s3));
+  padding: var(--s2); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.chat-skip-links:not(:focus-within) { clip-path: inset(50%); }
+.chat-skip-links a { padding: var(--s1) var(--s2); }
+
 .sidebar {
   width: var(--sidebar-w);
   flex: 0 0 var(--sidebar-w);
@@ -343,7 +354,10 @@ html.dark .header__toggle[aria-pressed="true"] { color: var(--accent-ink); }
 
 /* gh #21: with a chat open the composer stays pinned at the scroller
    bottom while history scrolls beneath it. */
-.content.content--chat { padding-bottom: 0; }
+.content.content--chat { padding-bottom: 0;
+  scroll-padding-block-start: var(--s1);
+  scroll-padding-block-end: calc(var(--chat-composer-height, 0px) + var(--s1));
+}
 .content--chat .content__inner { min-height: 100%; display: flex;
   flex-direction: column; max-width: calc(var(--chat-w) + 2 * var(--s6)); }
 .content--chat .chat { flex: 1 1 auto; min-height: 0; height: auto; }
@@ -541,7 +555,7 @@ html.dark .feed-ticker__glyph[data-tone="success"] { color: var(--glyph-success)
 .feed-ticker__pause { color: var(--muted); }
 .feed-ticker__item:focus-visible { outline-offset: -2px; }
 .feed-ticker-target { outline: 2px solid var(--primary); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .feed-ticker__pause { display: none; } }
+html.reduce-motion .feed-ticker__pause { display: none; }
 
 /* Isolated project desktop session selector (#79) */
 .pane__sessions { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s2) var(--s3h);

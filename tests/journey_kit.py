@@ -50,6 +50,17 @@ def edge_ids(prefix="") -> list[str]:
     return [e for e in out if e.startswith(prefix)]
 
 
+def install_journey_docker_stub(tmp: Path) -> Path:
+    """Provide the synthetic sandbox commands for a private browser fixture."""
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(
+        '#!/usr/bin/env bash\nif [[ "$*" == *"ffmpeg -nostdin"* ]]; then cat >/dev/null; echo out_time_us=1000000; echo progress=end; exit 0; fi\ncase "$1" in inspect) echo running;;'
+        ' port) echo "6080/tcp -> 127.0.0.1:1";; *) exit 0;; esac\n')
+    (bin_dir / "docker").chmod(0o755)
+    return bin_dir
+
+
 class Env:
     """One private server + scripted LLM + temp DB, torn down on exit.
 
@@ -81,12 +92,7 @@ class Env:
         self.procs: list[subprocess.Popen] = []
 
     def start(self) -> "Env":
-        bin_dir = self.tmp / "bin"
-        bin_dir.mkdir()
-        (bin_dir / "docker").write_text(
-            '#!/usr/bin/env bash\nif [[ "$*" == *"ffmpeg -nostdin"* ]]; then cat >/dev/null; echo out_time_us=1000000; echo progress=end; exit 0; fi\ncase "$1" in inspect) echo running;;'
-            ' port) echo "6080/tcp -> 127.0.0.1:1";; *) exit 0;; esac\n')
-        (bin_dir / "docker").chmod(0o755)
+        bin_dir = install_journey_docker_stub(self.tmp)
         fenv = dict(os.environ, FAKE_STEPS=json.dumps(self._steps),
                     FAKE_STREAM_DELAY_S=str(self._delay),
                     FAKE_STREAM_CHUNK=str(self._chunk))

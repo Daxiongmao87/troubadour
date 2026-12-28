@@ -21,15 +21,14 @@ _NEVER = 253402300799  # 9999-12-31
 class InterestsMixin:
     """What the agent has inferred from chats (gh #56/#69)."""
 
-    #: Evidence kept per interest (newest first); an older message adds
-    #: nothing the newer ones do not already show.
+    #: Keep the newest evidence plus a different-day witness when needed.
     INTEREST_EVIDENCE_MAX = 8
 
     INTEREST_TTL_S = 30 * 86400
 
-    @staticmethod
-    def _merge_evidence(old, new):
-        """Union two evidence lists by (chat, seq), newest first, capped."""
+    @classmethod
+    def _merge_evidence(cls, old, new, *, kind):
+        """Keep the newest unique refs without erasing proof of repetition."""
         seen, out = set(), []
         for item in sorted(list(new) + list(old),
                            key=lambda e: (e["created_at"], e["seq"]),
@@ -38,7 +37,14 @@ class InterestsMixin:
             if key not in seen:
                 seen.add(key)
                 out.append(item)
-        return out[:InterestsMixin.INTEREST_EVIDENCE_MAX]
+        kept = out[:cls.INTEREST_EVIDENCE_MAX]
+        if kind != "watch" and len(out) > len(kept) and cls._evidence_days(kept) == 1:
+            day = int(kept[0]["created_at"]) // 86400
+            witness = next((ref for ref in out[len(kept):]
+                            if int(ref["created_at"]) // 86400 != day), None)
+            if witness is not None:
+                kept[-1] = witness
+        return kept
 
     @staticmethod
     def _evidence_days(evidence):
@@ -49,10 +55,10 @@ class InterestsMixin:
         """Record a grounded interest, merging with what the row already holds.
 
         A row seen again keeps its history: evidence is unioned (newest
-        first, capped), expiry follows the newest message, a "tentative"
-        re-derivation never demotes an active row, and a dormant topic
-        whose evidence spans two distinct days is promoted -- repetition
-        over time is what separates an interest from a passing mention.
+        first, capped, retaining a different-day witness), expiry follows
+        the newest message, and a "tentative" re-derivation never demotes an
+        active row. For non-watches, two distinct UTC days of evidence can
+        make a topic active on its first or a later observation.
         A watch with no page to read stays dormant (nothing to watch).
         An explicit retirement is preserved.
         """
@@ -62,16 +68,19 @@ class InterestsMixin:
                 "WHERE user_id = ? AND topic = ? AND kind = ?",
                 (user_id, topic, kind)).fetchone()
             if row is None:
+                merged = self._merge_evidence([], evidence, kind=kind)
+                if kind != "watch" and self._evidence_days(merged) >= 2:
+                    state = "active"
                 self._conn.execute(
                     "INSERT INTO interests (user_id, topic, kind, state, "
                     "evidence, created_at, expires_at, source) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (user_id, topic, kind, state,
-                     json.dumps(self._merge_evidence([], evidence)), now,
+                     json.dumps(merged), now,
                      max(e["created_at"] for e in evidence) + self.INTEREST_TTL_S,
                      source))
             elif row["state"] != "retired":
-                merged = self._merge_evidence(json.loads(row["evidence"]), evidence)
+                merged = self._merge_evidence(json.loads(row["evidence"]), evidence, kind=kind)
                 new_source = source or row["source"]
                 promotable = kind != "watch" and self._evidence_days(merged) >= 2
                 new_state = ("active" if "active" in (row["state"], state)
@@ -97,17 +106,18 @@ class InterestsMixin:
         """
         with self._lock:
             rows = {r["id"]: r for r in self._conn.execute(
-                "SELECT id, state, evidence, source, expires_at FROM interests "
+                "SELECT id, kind, state, evidence, source, expires_at FROM interests "
                 "WHERE user_id = ? AND id IN (?, ?) AND state != 'retired'",
                 (user_id, keep_id, drop_id)).fetchall()}
             if len(rows) != 2:
                 return False
-            merged = self._merge_evidence(json.loads(rows[keep_id]["evidence"]),
-                                          json.loads(rows[drop_id]["evidence"]))
-            state = ("active" if "active" in (rows[keep_id]["state"],
-                                              rows[drop_id]["state"])
-                     else "dormant")
             kept = rows[keep_id]
+            dropped = rows[drop_id]
+            merged = self._merge_evidence(json.loads(kept["evidence"]),
+                                          json.loads(dropped["evidence"]), kind=kept["kind"])
+            promotable = kept["kind"] != "watch" and self._evidence_days(merged) >= 2
+            state = ("active" if "active" in (kept["state"], dropped["state"])
+                     or promotable else "dormant")
             # a topic the owner stated keeps its own, long expiry
             expires = (kept["expires_at"] if kept["source"] == "owner"
                        else max((e["created_at"] for e in merged), default=0)
