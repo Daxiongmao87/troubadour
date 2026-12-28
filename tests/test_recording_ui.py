@@ -32,6 +32,20 @@ def run(browser, width, dark):
         page.evaluate("dark => setTheme(dark)", dark)
         shots = Path(__file__).resolve().parents[1] / "shots"
         shots.mkdir(exist_ok=True)
+        # The default is Voice without opening any menu. General audio is an
+        # optional device preference, changed in Settings and persisted over reload.
+        if dark:
+            page.evaluate("nav('settings')")
+            page.get_by_role("button", name="Recording", exact=True).click(timeout=3000)
+            pref = page.get_by_label("Recording profile")
+            assert pref.input_value() == "voice"
+            pref.select_option("general")
+            page.screenshot(path=shots / f"recording-preference-{width}-{dark}.png")
+            page.reload(wait_until="networkidle")
+            page.evaluate("nav('settings')")
+            page.get_by_label("Recording profile").wait_for()
+            assert page.get_by_label("Recording profile").input_value() == "general"
+            page.evaluate("nav('chat')")
         box = page.locator(".composer__ta")
         text = "What is this sound?" if dark else ""
         box.fill(text)
@@ -39,6 +53,11 @@ def run(browser, width, dark):
             "name": "unsupported.flac", "mimeType": "audio/flac", "buffer": b"invalid"})
         assert not page.locator(".attach-chip").count() and not uploads, "unsupported audio staged"
         page.evaluate("""() => {
+          const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+          navigator.mediaDevices.getUserMedia = options => {
+            window.captureOptions = options.audio;
+            return open(options);
+          };
           window.MediaRecorder = class extends MediaRecorder {
             constructor(...args) { super(...args); window.testRecorder = this; }
           };
@@ -48,17 +67,22 @@ def run(browser, width, dark):
                 "name": "clip.ogg", "mimeType": "audio/ogg", "buffer": b"local audio fixture"})
             page.get_by_text("clip.ogg", exact=False).wait_for()
         page.get_by_role("button", name="Record audio").click()
-        if dark:
-            page.get_by_label("Recording profile").select_option("general")
-        page.get_by_role("button", name="Start recording").click()
+        assert not page.get_by_label("Recording profile").count(), "mic opened a chooser"
+        assert not page.get_by_role("button", name="Start recording").count(), "second start required"
         page.get_by_role("button", name="Stop recording").wait_for()
+        assert page.evaluate("captureOptions.channelCount.ideal") == (2 if dark else 1)
+        assert page.evaluate("captureOptions.sampleRate.ideal") == (48000 if dark else 24000)
+        assert page.evaluate("captureOptions.noiseSuppression") == (not dark)
+        assert page.evaluate("captureOptions.autoGainControl") == (not dark)
+        assert page.evaluate("captureOptions.echoCancellation") == (not dark)
         page.evaluate("testRecorder.dispatchEvent(new Event('error'))")
         page.get_by_text("Recording interrupted.", exact=False).wait_for()
         page.wait_for_function("testRecorder.stream.getTracks().every(t => t.readyState === 'ended')")
         assert not page.locator(".recording audio").count() and box.input_value() == text
         page.screenshot(path=shots / f"interrupted-{width}-{dark}.png")
+        page.get_by_role("button", name="Retry recording").click()
         for attempt in range(2):
-            page.get_by_role("button", name="Start recording").click()
+            page.get_by_role("button", name="Stop recording").wait_for()
             page.wait_for_function("() => document.querySelector('.recording time')?.textContent > '0:00'")
             # A flat line cannot span both halves of the input range.
             page.wait_for_function("""() => {
@@ -107,7 +131,6 @@ def run(browser, width, dark):
           };
         }""")
         page.get_by_role("button", name="Record audio").click()
-        page.get_by_role("button", name="Start recording").click()
         page.get_by_role("button", name="Stop recording").wait_for()
         page.evaluate("document.querySelector('.composer').remove()")
         page.wait_for_function("() => captured.readyState === 'ended'")
