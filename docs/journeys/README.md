@@ -180,6 +180,11 @@ chat, ticker, identity, card, and sandbox gaps above. See
 
 ### Reconcile existing edges
 
+- **J09-E16** covers fixed worker defaults and opt-in promotion as well as
+  legacy routing. **J07-E12** retains the route override and now also
+  covers visible promotion history. The [worker scheduler test](../../tests/test_project_model_promotion.py)
+  checks the actual next model round with completed tool evidence preserved.
+
 - **J09-E12** now matches the fourteen groups in the runner. Check the rail,
   keyboard jumps and memory editor feedback with
   [the Settings UI suite](../../tests/test_settings_polish.py).
