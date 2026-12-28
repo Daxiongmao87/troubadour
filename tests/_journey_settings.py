@@ -201,7 +201,8 @@ def quiet_hours(ctx):
 
 def project_route(ctx):
     defaults = {"project_routing": "", "user_first": "pause",
-                "llm_concurrency": 0, "subagent_concurrency": 0}
+                "llm_concurrency": 0, "subagent_concurrency": 0,
+                "project_worker_default": "", "project_promotion": False}
     _call(ctx, "settings", defaults)
     page = _settings(ctx)
 
@@ -218,7 +219,7 @@ def project_route(ctx):
         page.reload()
         page.wait_for_selector(".settings-priority")
 
-    modes = section().locator("option").evaluate_all("rows => rows.map(r => r.value)")
+    modes = section().locator(".project-routing option").evaluate_all("rows => rows.map(r => r.value)")
     assert modes == ["", "main", "subagent", "overflow", "fallback"], modes
     for mode in modes[1:]:
         section().locator(".project-routing").select_option(mode)
@@ -235,14 +236,33 @@ def project_route(ctx):
     limits = section().get_by_role("spinbutton")
     expect(limits.nth(0)).to_have_value("3")
     expect(limits.nth(1)).to_have_value("2")
-    expect(section().get_by_role("checkbox")).not_to_be_checked()
+    expect(section().get_by_role("checkbox", name="Your chat comes first")).not_to_be_checked()
     expect(section().locator(".project-routing")).to_have_value("fallback")
+    model = section().get_by_label("Default project worker model")
+    promotion = section().get_by_label("Allow project worker promotion")
+    expect(model).to_have_value("")
+    expect(promotion).not_to_be_checked()
+    expect(promotion).to_be_disabled()
+    for mode in ("main", "subagent"):
+        model.select_option(mode)
+        expect(section().locator(".project-routing")).to_be_disabled()
+        promotion.check()
+        save()
+        reopen()
+        expect(model).to_have_value(mode)
+        expect(promotion).to_be_checked()
     section().scroll_into_view_if_needed()
     ctx.shot(page)
     stored = _call(ctx, "settings")
     got = [stored[key] for key in defaults]
+    model.select_option("")
+    expect(promotion).not_to_be_checked()
+    expect(section().locator(".project-routing")).to_be_enabled()
+    save()
+    reopen()
+    assert _call(ctx, "settings")["project_promotion"] is False
     _call(ctx, "settings", defaults)
-    return got == ["fallback", "off", 3, 2] and not page.errors, json.dumps(got)
+    return got == ["fallback", "off", 3, 2, "subagent", True] and not page.errors, json.dumps(got)
 
 
 def node_release(ctx):
