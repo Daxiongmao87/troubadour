@@ -5,6 +5,93 @@
 
 /* ---------------- chat ---------------- */
 
+/* Per-chat composer draft persistence (#243): keeps unsent text and staged
+   attachment chips across tab switches, chat switches, and web reloads for
+   the signed-in user only. Local un-uploaded media files stay in memory only;
+   uploaded attachment metadata rides in sessionStorage too. */
+const CHAT_DRAFTS_KEY = 'tb-chat-drafts';
+const chatDrafts = new Map();
+
+function draftOwner() {
+  return (state.user && state.user.email) ? String(state.user.email) : '';
+}
+
+function readStoredDrafts(who) {
+  try {
+    const raw = sessionStorage.getItem(CHAT_DRAFTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.who !== who || typeof parsed.drafts !== 'object') return {};
+    return parsed.drafts || {};
+  } catch (e) { return {}; }
+}
+
+function writeStoredDrafts(who, drafts) {
+  try {
+    const keys = Object.keys(drafts);
+    if (!who || !keys.length) sessionStorage.removeItem(CHAT_DRAFTS_KEY);
+    else sessionStorage.setItem(CHAT_DRAFTS_KEY, JSON.stringify({ who, drafts }));
+  } catch (e) { /* private mode or storage full: in-memory map stands */ }
+}
+
+function saveChatDraft(chatId, text, atts) {
+  const who = draftOwner();
+  if (!who || !chatId) return;
+  const key = `${who}:${chatId}`;
+  const cleanText = typeof text === 'string' ? text : '';
+  const memAtts = Array.isArray(atts) ? atts.map((a) => ({ ...a })) : [];
+  const storedAtts = memAtts
+    .filter((a) => !a.local && a.id != null)
+    .map((a) => ({ id: a.id, name: a.name, mime: a.mime || '', size: a.size | 0 }));
+  if (!cleanText && !memAtts.length) chatDrafts.delete(key);
+  else chatDrafts.set(key, { text: cleanText, attachments: memAtts });
+  const stored = readStoredDrafts(who);
+  if (!cleanText && !storedAtts.length) delete stored[String(chatId)];
+  else stored[String(chatId)] = { text: cleanText, attachments: storedAtts };
+  writeStoredDrafts(who, stored);
+}
+
+function loadChatDraft(chatId) {
+  const who = draftOwner();
+  if (!who || !chatId) return null;
+  const mem = chatDrafts.get(`${who}:${chatId}`);
+  if (mem) return mem;
+  const stored = readStoredDrafts(who)[String(chatId)];
+  if (!stored) return null;
+  return {
+    text: typeof stored.text === 'string' ? stored.text : '',
+    attachments: Array.isArray(stored.attachments) ? stored.attachments : [],
+  };
+}
+
+function clearChatDraft(chatId) {
+  saveChatDraft(chatId, '', []);
+}
+
+function clearAllChatDrafts() {
+  chatDrafts.clear();
+  try { sessionStorage.removeItem(CHAT_DRAFTS_KEY); } catch (e) { /* private mode */ }
+}
+
+/* Single-flight stop guard (#244): prevents duplicate /stop requests and
+   drives the immediate disabled/aria-busy state on the Stop button until
+   the turn settles or /stop fails. */
+let stoppingChatId = null;
+
+window.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return;
+  if (state.view !== 'chat' || !state.chatId || !state.busy[state.chatId]) return;
+  const isEsc = e.key === 'Escape' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+  const isCtrlDot = e.key === '.' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+  if (!isEsc && !isCtrlDot) return;
+  if (isEsc && (document.querySelector('.overlay')
+      || document.querySelector('.sidebar.open')
+      || document.querySelector('.menu'))) return;
+  if (isEsc && e.target && e.target.tagName === 'SELECT') return;
+  e.preventDefault();
+  if (typeof state.triggerStop === 'function') state.triggerStop();
+});
+
 /* Narrow phones cannot fit the full composer hint beside the three
    action buttons: a short hint keeps the placeholder on one line. */
 const compactComposer = matchMedia('(max-width: 374px)');
@@ -80,6 +167,8 @@ function drawChat(root) {
   ta.setAttribute('aria-label', 'Message your agent');
   ta.rows = 1;
   const send = el('button', 'composer__send', '➤');
+  const stopBtn = el('button', 'composer__stop composer__stop-extra', '■');
+  stopBtn.type = 'button';
   /* gh #45: paperclip picks files. Non-audio files upload immediately to
      POST /api/uploads (extension allow-list + size cap are server-side)
      and waits as a removable chip until the send carries its id. */
@@ -98,6 +187,7 @@ function drawChat(root) {
   const tray = el('div', 'attach-tray');
   tray.hidden = true;
   const pending = [];
+  let restoringDraft = false;
   const mic = el('button', 'composer__clip composer__mic');
   mic.title = 'Record audio';
   mic.setAttribute('aria-label', mic.title);
@@ -143,14 +233,18 @@ function drawChat(root) {
       tray.appendChild(chip);
     });
     tray.hidden = pending.length === 0;
+    if (!restoringDraft) saveChatDraft(chatId, ta.value, pending);
     refreshSend();
   };
   clip.onclick = () => fileIn.click();
-  fileIn.onchange = async () => {
+  /* gh #249: the paperclip, a paste and a drop stage files the same way.
+     Not while an audio upload holds the composer (clip disabled). */
+  const stage = async (files) => {
+    if (clip.disabled || !files.length) return;
     picking = true;
     refreshSend();
     try {
-      for (const f of Array.from(fileIn.files)) {
+      for (const f of files) {
         if (!here()) return;
         const ext = f.name.slice(f.name.lastIndexOf('.')).toLowerCase();
         if (mediaExtensions.includes(ext)) {
@@ -163,30 +257,142 @@ function drawChat(root) {
         }
       }
     } finally {
-      fileIn.value = '';
       picking = false;
       renderTray();
     }
   };
+  fileIn.onchange = () => stage(Array.from(fileIn.files)).finally(() => { fileIn.value = ''; });
+  // a pasted screenshot can arrive nameless; name it by its type
+  const named = (f) => (f.name ? f : new File([f], `pasted.${(f.type.split('/')[1] || 'png')}`, { type: f.type }));
+  ta.addEventListener('paste', (e) => {
+    const files = Array.from(e.clipboardData?.files || []);
+    if (!files.length) return; // plain text pastes as usual
+    e.preventDefault();
+    stage(files.map(named));
+  });
+  /* Drop target: the whole chat column. Enter/leave fire for every child,
+     so a depth count decides when the highlight goes. */
+  let dragDepth = 0;
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+  const dropOff = () => { dragDepth = 0; chat.classList.remove('chat--drop'); };
+  chat.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth += 1;
+    chat.classList.add('chat--drop');
+  });
+  chat.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = clip.disabled ? 'none' : 'copy';
+  });
+  chat.addEventListener('dragleave', (e) => {
+    if (hasFiles(e) && --dragDepth <= 0) dropOff();
+  });
+  chat.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dropOff();
+    stage(Array.from(e.dataTransfer.files).map(named));
+  });
   /* gh #17: auto-grow with the text, cap 160px then scroll internally */
   const grow = () => {
     ta.style.height = 'auto';
     ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
   };
   const refreshSend = () => {
-    /* gh #29: icon-only primary control - the name flips with the icon */
-    const stopMode = !!state.busy[state.chatId] && !ta.value.trim()
-      && !pending.length && !recording.file;
+    /* gh #29 / #244: keep Stop reachable even when drafting or staging files.
+       When busy with an empty composer, send itself acts as the single Stop
+       control; when busy with draft text or attachments, mount stopBtn beside
+       send so both steering/queueing and stopping stay one click away. */
+    const busy = !!state.busy[state.chatId];
+    if (!busy && stoppingChatId === state.chatId) stoppingChatId = null;
+    const stopping = busy && stoppingChatId === state.chatId;
+    const hasDraft = !!(ta.value.trim() || pending.length || recording.file);
+    const stopMode = busy && !hasDraft;
+    const showExtraStop = busy && hasDraft;
+    const stopLbl = stopping ? 'Stopping the running turn…' : 'Stop the running turn';
     send.disabled = uploading || picking || (recording.busy && !stopMode);
     send.textContent = stopMode ? '■' : '➤';
     send.classList.toggle('composer__stop', stopMode);
-    const lbl = uploading ? 'Uploading audio' : stopMode ? 'Stop the running turn' : 'Send message';
+    send.classList.toggle('composer__stop--pending', stopMode && stopping);
+    if (stopMode && stopping) {
+      send.setAttribute('aria-disabled', 'true');
+      send.setAttribute('aria-busy', 'true');
+    } else {
+      send.removeAttribute('aria-disabled');
+      send.removeAttribute('aria-busy');
+    }
+    const lbl = uploading ? 'Uploading audio' : stopMode ? stopLbl : 'Send message';
     send.title = lbl;
     send.setAttribute('aria-label', lbl);
+    if (showExtraStop) {
+      stopBtn.classList.toggle('composer__stop--pending', stopping);
+      if (stopping) {
+        stopBtn.setAttribute('aria-disabled', 'true');
+        stopBtn.setAttribute('aria-busy', 'true');
+      } else {
+        stopBtn.removeAttribute('aria-disabled');
+        stopBtn.removeAttribute('aria-busy');
+      }
+      stopBtn.title = stopLbl;
+      stopBtn.setAttribute('aria-label', stopLbl);
+      if (stopBtn.parentNode !== box) box.insertBefore(stopBtn, send);
+    } else if (stopBtn.parentNode === box) {
+      const hadFocus = document.activeElement === stopBtn || stopBtn.contains(document.activeElement);
+      stopBtn.remove();
+      if (hadFocus && ta.isConnected) ta.focus({ preventScroll: true });
+    }
     rewindSync(chat);   /* #259: no Edit/Regenerate while a turn runs */
   };
   state.refreshSend = refreshSend;
   state.composer = { ta, pending, renderTray };   /* #259: chat-rewind.js */
+  const triggerStop = () => {
+    const cid = state.chatId;
+    if (!cid || !state.busy[cid] || stoppingChatId === cid) return;
+    /* gh #65 / #244: Stop answers for what it did and disables immediately
+       while in flight so duplicate /stop requests cannot stack. */
+    memGuard(async () => {
+      if (!state.busy[cid] || stoppingChatId === cid) return;
+      stoppingChatId = cid;
+      refreshSend();
+      if (typeof setStatus === 'function') setStatus('status', 'stopping…');
+      try {
+        const r = await api('/api/chats/' + cid + '/stop', { method: 'POST' });
+        if (!r?.stopped) toast('nothing was running');
+        else if (state.busy[cid]) toast('stopping the turn');
+        if (!r?.stopped) {
+          if (stoppingChatId === cid) stoppingChatId = null;
+          await loadChats();
+          refreshSend();
+        }
+      } catch (e) {
+        if (stoppingChatId === cid) stoppingChatId = null;
+        refreshSend();
+        toast(String(e.message || e), { error: true });
+      }
+    });
+  };
+  state.triggerStop = triggerStop;
+  stopBtn.onclick = () => triggerStop();
+  state.recallToComposer = (text, atts) => {
+    if (!here()) return;
+    const cur = ta.value;
+    ta.value = cur.trim() ? (text ? `${text}\n${cur}` : cur) : (text || '');
+    if (Array.isArray(atts) && atts.length) {
+      for (const a of atts) {
+        if (a && a.id && !pending.some((p) => p.id === a.id)) {
+          pending.push({ id: a.id, name: a.name || 'file' });
+        }
+      }
+      renderTray();
+    }
+    grow();
+    saveChatDraft(chatId, ta.value, pending);
+    refreshSend();
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  };
   const submit = async () => {
     if (uploading || picking || recording.busy || !here()) return;
     const text = ta.value.trim();
@@ -237,39 +443,41 @@ function drawChat(root) {
     recording.discard();
     ta.value = '';
     pending.length = 0;
+    clearChatDraft(chatId);
     renderTray();
     grow();
   };
   ta.onkeydown = (e) => {
     // Enter confirms an input-method candidate before it can send a message.
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
-    /* #259: Esc leaves an edit; Up on an empty composer recalls the last message. */
-    else if (e.key === 'Escape' && rewindCancel()) e.preventDefault();
-    else if (e.key === 'ArrowUp' && !ta.value && !pending.length && !recording.file
-             && rewindRecall()) e.preventDefault();
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); return; }
+    /* #259: Esc leaves an edit; Up on an empty composer recalls the last message.
+       A message still queued is recalled first (#246). */
+    if (e.key === 'Escape' && rewindCancel()) { e.preventDefault(); return; }
+    if (e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+        && !ta.value && !pending.length && !recording.file) {
+      const mine = state.queued.filter((x) => (!x.chat || x.chat === state.chatId) && !x.sending);
+      const last = mine[mine.length - 1];
+      if (last) { e.preventDefault(); recallQueuedItem(last); }
+      else if (rewindRecall()) e.preventDefault();
+    }
   };
   send.onclick = () => {
-    if (send.classList.contains('composer__stop')) {
-      /* gh #65: Stop answers for what it did. Discarding the response
-         left the button lying about an inert press, which is the same
-         defect as the stale flag that produced it. */
-      memGuard(async () => {
-        try {
-          const r = await api('/api/chats/' + state.chatId + '/stop',
-            { method: 'POST' });
-          toast(r && r.stopped ? 'stopping the turn'
-            : 'nothing was running');
-          // Acknowledgement only signals cancellation. The live terminal
-          // event ends the turn. A reconnect refreshes missed frames.
-          if (!r?.stopped) await loadChats();
-        } catch (e) { toast(String(e.message || e), { error: true }); }
-      });
-    } else submit();
+    if (send.classList.contains('composer__stop')) triggerStop();
+    else submit();
   };
+  restoringDraft = true;
+  const savedDraft = loadChatDraft(chatId);
+  if (savedDraft) {
+    if (savedDraft.text) ta.value = savedDraft.text;
+    if (savedDraft.attachments && savedDraft.attachments.length) {
+      pending.push(...savedDraft.attachments.map((a) => ({ ...a })));
+    }
+  }
   box.append(clip, mic, ta, send, fileIn);
-  ta.oninput = () => { grow(); refreshSend(); };
-  refreshSend();
+  ta.oninput = () => { grow(); saveChatDraft(chatId, ta.value, pending); refreshSend(); };
+  renderTray();
+  restoringDraft = false;
   cInner.append(tray, panel, box, el('p', 'composer__hint', 'Enter to send · Shift+Enter newline'));
   comp.appendChild(cInner);
   const footer = el('div', 'composer__footer');
@@ -286,6 +494,7 @@ function drawChat(root) {
   }
   root.textContent = '';
   root.append(el('h1', 'sr-only', 'Chat'), chat);
+  if (ta.value) grow();
   /* gh #74: rows the server has never seen ride across redraws; the
      engine's queue is refetched below and owns the rest. */
   state.queued = state.queued.filter((e) => e.sending || e.failed || e.offline);
@@ -294,37 +503,15 @@ function drawChat(root) {
   state.replyTarget = null;
   const evidenceSeq = state.evidenceSeq;
   state.evidenceSeq = null;
-  // Retry only the history read. Remounting the composer would discard
-  // typed text, attachments and any recording the user is reviewing.
-  async function loadHistory() {
-    let fetchInfo, q;
-    try {
-      [fetchInfo, q] = await Promise.all([fetchEvents(),
-        api(`/api/chats/${qcid}/queued`).catch(() => [])]);
-    } catch (error) {
-      if (!here()) return;
-      const retry = el('button', 'btn btn--primary', 'Try again');
-      const notice = emptyState('alert', "Couldn’t load chat history",
-        'Check your connection and try again. Your draft will stay in place.', retry);
-      notice.setAttribute('role', 'alert');
-      retry.onclick = () => {
-        notice.remove();
-        ta.focus({ preventScroll: true });
-        loadHistory();
-      };
-      scroll.prepend(notice);
-      return;
-    }
-    if (!here()) return;
-    /* gh #24 reload parity: live engine queue paints the same rows;
-       gh #74: unsent local rows are kept and paint on their chat. */
-    state.queued = (Array.isArray(q) ? q : []).concat(state.queued);
-    const jumpBottom = !!(fetchInfo && fetchInfo.hadNew) || !!state.chatForceBottom[qcid];
-    delete state.chatForceBottom[qcid];
+  /* Paint state.events for qcid and restore the reader's place: the
+     reply/evidence target, the bottom when jumpBottom, else the saved
+     offset. */
+  function paint(jumpBottom) {
     if (jumpBottom) {
       delete state.chatScroll[qcid];
       try { sessionStorage.removeItem('tb-cs-' + qcid); } catch (e) { /* ignore */ }
     }
+    scroll.querySelector('.chat-start')?.remove();
     renderChat(() => {
       if (state.llmSet && !inner.childElementCount && !state.busy[qcid]) {
         const intro = emptyState('chat', 'Start a conversation',
@@ -357,6 +544,53 @@ function drawChat(root) {
       sc.scrollTop = saved != null ? saved : sc.scrollHeight;
       pillSync();
     });
+  }
+  // Retry only the history read. Remounting the composer would discard
+  // typed text, attachments and any recording the user is reviewing.
+  async function loadHistory() {
+    /* gh #247: a chat already loaded in this page has its events in
+       state.events. Paint them now and gap-fill behind the paint, instead
+       of showing nothing until /events and /queued answer. */
+    const cached = !!state.chatLoaded[qcid];
+    if (cached) {
+      const force = !!state.chatForceBottom[qcid];
+      delete state.chatForceBottom[qcid];
+      paint(force);
+    }
+    let fetchInfo, q;
+    try {
+      [fetchInfo, q] = await Promise.all([fetchEvents(),
+        api(`/api/chats/${qcid}/queued`).catch(() => [])]);
+    } catch (error) {
+      if (!here()) return;
+      // the painted transcript stands; the socket's resume gap-fills later
+      if (cached) return;
+      const retry = el('button', 'btn btn--primary', 'Try again');
+      const notice = emptyState('alert', "Couldn’t load chat history",
+        'Check your connection and try again. Your draft will stay in place.', retry);
+      notice.setAttribute('role', 'alert');
+      retry.onclick = () => {
+        notice.remove();
+        ta.focus({ preventScroll: true });
+        loadHistory();
+      };
+      scroll.prepend(notice);
+      return;
+    }
+    if (!here()) return;
+    /* gh #24 reload parity: live engine queue paints the same rows;
+       gh #74: unsent local rows are kept and paint on their chat. */
+    state.queued = (Array.isArray(q) ? q : []).concat(state.queued);
+    if (cached) {
+      // events that arrived while away (or during the fetch) jump to the
+      // bottom as before; otherwise only the engine's queue is new
+      if (fetchInfo && fetchInfo.hadNew) paint(true);
+      else renderQueued();
+      return;
+    }
+    const jumpBottom = !!(fetchInfo && fetchInfo.hadNew) || !!state.chatForceBottom[qcid];
+    delete state.chatForceBottom[qcid];
+    paint(jumpBottom);
   }
   loadHistory();
 }
@@ -510,6 +744,7 @@ function renderChat(done) {
     if (wasBottom) pinOrPill(sc, true);
     filling = false;
     renderStreamBlocks();
+    if (typeof syncWorkingIndicator === 'function') syncWorkingIndicator();
     queueSettled();
     renderQueued();
     pinOrPill(sc, wasBottom);
@@ -559,6 +794,7 @@ function streamAppend(ev) {
   if (state.showReason === 'off') return;
   const inner = $('.chat__inner');
   if (!inner) return;
+  if (typeof clearWorkingIndicator === 'function') clearWorkingIndicator();
   const sc = $('.content');
   const wasBottom = atBottom(sc);
   const think = !!(ev.payload && ev.payload.channel === 'reasoning');
@@ -579,6 +815,7 @@ function thinkCls(think) {
 }
 
 function streamClear() {
+  if (typeof clearWorkingIndicator === 'function') clearWorkingIndicator();
   if (state.streamNode) state.streamNode.remove();
   state.streamNode = null;
   if (state.streamThink) state.streamThink.remove();
@@ -592,264 +829,6 @@ function insertAboveQueued(inner, node) {
   const first = inner.querySelector('.queued-row');
   if (first) inner.insertBefore(node, first);
   else inner.appendChild(node);
-}
-
-/* gh #24: messages sent while a turn runs wait as pending rows below
-   the live output. Rows mirror engine state: a queued frame adds one;
-   cancel (unqueued) or the drain echo (user_message carrying qid)
-   removes it; drawChat refetches the snapshot so a reload matches. */
-function queueSet(ev) {
-  if (!state.chatId || ev.chat_id !== state.chatId) return;
-  const p = ev.payload || {};
-  state.queued = state.queued.filter((i) => i.qid !== p.qid);
-  state.queued.push({ qid: p.qid, text: p.text,
-                      attachments: p.attachments || [],
-                      chat: ev.chat_id });
-  renderQueued();
-}
-
-function queueDel(qid) {
-  const n = state.queued.length;
-  state.queued = state.queued.filter((i) => i.qid !== qid);
-  if (state.queued.length !== n) renderQueued();
-}
-
-/* gh #114: while history is loading (fetch paused) or filling, the echo
-   must not retire the local row — the bubble is not painted yet. The
-   history paint owns the transition and queueSettled retires the row in
-   the same frame its bubble lands. */
-function queueEcho(qid) {
-  if (handleEvent.pause || filling) return;
-  queueDel(qid);
-}
-
-/* gh #114: a persisted user_message carrying the client qid is now on
-   screen; drop its pending row so the message is painted once. */
-function queueSettled() {
-  if (!state.queued.length) return;
-  const ids = new Set();
-  for (const ev of state.events) {
-    if (ev.chat_id === state.chatId && ev.type === 'user_message'
-        && ev.payload && ev.payload.qid != null) ids.add(ev.payload.qid);
-  }
-  if (!ids.size) return;
-  state.queued = state.queued.filter((i) => !ids.has(i.qid));
-}
-
-/* gh #74: the local pending row. The frame carries a client qid so the
-   echo — the direct user_message or the busy queued frame — retires
-   this exact row; if neither lands inside the window, the row says
-   failed and offers Retry instead of letting the message evaporate. */
-const SEND_TIMEOUT_MS = 8000;
-function sendFrame(text, atts) {
-  if (!state.ws || state.ws.readyState !== 1) return false;
-  const qid = Date.now() * 100 + Math.floor(Math.random() * 100);
-  const frame = { type: 'user_message', text, qid };
-  if (atts.length) frame.attachments = atts.map((a) => a.id);
-  state.ws.send(JSON.stringify(frame));
-  state.queued.push({ qid, text, attachments: atts.slice(),
-                      sending: true, chat: state.chatId });
-  renderQueued();
-  setTimeout(() => {
-    const it = state.queued.find((x) => x.qid === qid);
-    if (it && it.sending) {
-      it.sending = false;
-      it.failed = true;
-      renderQueued();
-    }
-  }, SEND_TIMEOUT_MS);
-  return true;
-}
-
-/* gh #74: the bounded form of the old 6×300 ms blind retry — the send
-   fires the moment the fresh socket actually opens. */
-function waitSocket(ms) {
-  return new Promise((res) => {
-    const t0 = Date.now();
-    const iv = setInterval(() => {
-      if (state.ws && state.ws.readyState === 1) {
-        clearInterval(iv); res(true);
-      } else if (Date.now() - t0 > ms) {
-        clearInterval(iv); res(false);
-      }
-    }, 100);
-  });
-}
-
-function renderQueued() {
-  const inner = $('.chat__inner');
-  if (!inner) return;
-  inner.querySelectorAll('.queued-row').forEach((n) => n.remove());
-  /* gh #74: a row that lands below the fold is a message the user
-     cannot see they sent. Chase the bottom only when the view was
-     already pinned there; a scrolled-up reader keeps their place. */
-  const sc = $('.content');
-  const pinned = !!sc
-    && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
-  const act = (path, method) => api(path, { method }).catch((e) => {
-    if (!/not queued/.test(e.message)) toast(e.message, { error: true });
-  });
-  for (const item of state.queued) {
-    /* gh #74: unsent local rows ride across chat switches inside the
-       module-level list; only the owning chat paints them. */
-    if (item.chat && item.chat !== state.chatId) continue;
-    const cls = 'queued-row'
-      + (item.offline ? ' queued-row--offline' : '')
-      + (item.sending ? ' queued-row--sending' : '')
-      + (item.failed ? ' queued-row--failed' : '');
-    const row = el('div', cls);
-    row.append(el('div', 'queued-row__text', item.text));
-    /* gh #45: the queued frame carries attachment rows; the pending
-       row names them so a mid-turn send shows what rides with it. */
-    if (item.attachments && item.attachments.length) {
-      row.append(el('div', 'queued-row__atts',
-        item.attachments.map((a) => a.name).join(', ')));
-    }
-    const acts = el('div', 'queued-row__acts');
-    if (item.offline) {
-      acts.append(el('span', 'queued-row__meta', 'waiting for a connection'));
-      const drop = el('button', 'queued-row__btn', '✕');
-      drop.title = 'Do not send this message';
-      drop.onclick = () => outboxDrop(item.qid);
-      acts.append(drop);
-    } else if (item.sending) {
-      acts.append(el('span', 'queued-row__meta', 'sending…'));
-    } else if (item.failed) {
-      acts.append(el('span', 'queued-row__meta', 'not delivered'));
-      const retry = el('button', 'queued-row__btn', 'Retry');
-      retry.title = 'Send this message again';
-      retry.onclick = () => {
-        state.queued = state.queued.filter((x) => x !== item);
-        if (!sendFrame(item.text, item.attachments || [])) {
-          state.queued.push(item);
-          setConn('reconnecting…');
-          toast('still offline — the message waits here',
-            { error: true });
-          renderQueued();
-        }
-      };
-      const drop = el('button', 'queued-row__btn', '✕');
-      drop.title = 'Drop this undelivered message';
-      drop.onclick = () => {
-        state.queued = state.queued.filter((x) => x !== item);
-        renderQueued();
-      };
-      acts.append(retry, drop);
-    } else {
-      const send = el('button', 'queued-row__btn', 'Send now');
-      send.title = 'Stop this turn and send it next';
-      send.onclick = () => act(
-        `/api/chats/${state.chatId}/queue/${item.qid}/force`, 'POST');
-      const kill = el('button', 'queued-row__btn', '✕');
-      kill.title = 'Cancel this queued message';
-      kill.onclick = () => act(
-        `/api/chats/${state.chatId}/queue/${item.qid}`, 'DELETE');
-      acts.append(send, kill);
-    }
-    row.append(acts);
-    inner.appendChild(row);
-  }
-  if (pinned && sc) sc.scrollTop = sc.scrollHeight;
-}
-
-/* The outbox: messages written with no connection. They live in
-   localStorage (so a reload or a closed app keeps them), belong to the
-   account that wrote them (by email: /api/me carries no id), show as "waiting for a connection" rows, and
-   are sent in order the moment a socket opens -- the open chat's over its
-   own socket, any other chat's over a short side socket. An item leaves
-   storage before it is sent and returns if the send cannot happen, so a
-   crash mid-flush can lose the send attempt, never duplicate it. */
-function outboxRead() {
-  try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); }
-  catch (e) { return []; }
-}
-
-function outboxWrite(list) {
-  try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(list)); }
-  catch (e) { /* storage full or private mode: the rows stay in memory */ }
-}
-
-function outboxAdd(chat, text, atts) {
-  outboxWrite([...outboxRead(), {
-    oid: Date.now() * 100 + Math.floor(Math.random() * 100), chat, text,
-    attachments: (atts || []).map((a) => ({ id: a.id, name: a.name })),
-    who: state.user && state.user.email }]);
-  outboxPaint();
-}
-
-function outboxDrop(oid) {
-  outboxWrite(outboxRead().filter((o) => o.oid !== oid));
-  outboxPaint();
-}
-
-function outboxPaint() {
-  state.queued = state.queued.filter((x) => !x.offline);
-  const who = state.user && state.user.email;
-  for (const o of outboxRead()) {
-    if (!who || o.who !== who) continue;
-    state.queued.push({ qid: o.oid, text: o.text, chat: o.chat,
-      attachments: o.attachments || [], offline: true });
-  }
-  renderQueued();
-}
-
-function outboxFrame(o) {
-  const f = { type: 'user_message', text: o.text };
-  if (o.attachments && o.attachments.length) {
-    f.attachments = o.attachments.map((a) => a.id);
-  }
-  return f;
-}
-
-/* Send one other chat's waiting messages over a socket of its own; after=
-   the far future, so the server replays nothing back. */
-function outboxSide(chat, items) {
-  return new Promise((resolve) => {
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    let ws;
-    try {
-      ws = new WebSocket(`${proto}://${location.host}/ws/chat/${chat}`
-        + `?after=${Number.MAX_SAFE_INTEGER}`);
-    } catch (e) { resolve(false); return; }
-    let settled = false;
-    const end = (ok) => { if (!settled) { settled = true; resolve(ok); } };
-    const timer = setTimeout(() => { end(false); try { ws.close(); } catch (e) { /* gone */ } }, 8000);
-    ws.onopen = () => {
-      clearTimeout(timer);
-      items.forEach((o) => ws.send(JSON.stringify(outboxFrame(o))));
-      end(true);
-      setTimeout(() => ws.close(), 1500);
-    };
-    ws.onerror = () => { clearTimeout(timer); end(false); };
-  });
-}
-
-let outboxBusy = false;
-async function outboxFlush() {
-  if (outboxBusy || !state.user) return;
-  const all = outboxRead();
-  const mine = all.filter((o) => o.who === state.user.email);
-  if (!mine.length) return;
-  outboxBusy = true;
-  outboxWrite(all.filter((o) => o.who !== state.user.email));
-  const back = [];
-  try {
-    const chats = [...new Set(mine.map((o) => o.chat))];
-    for (const chat of chats) {
-      const items = mine.filter((o) => o.chat === chat);
-      if (chat === state.chatId && state.ws && state.ws.readyState === 1) {
-        for (const o of items) {
-          if (!sendFrame(o.text, o.attachments || [])) back.push(o);
-        }
-      } else if (!(await outboxSide(chat, items))) {
-        back.push(...items);
-      }
-    }
-  } finally {
-    if (back.length) outboxWrite([...outboxRead(), ...back]);
-    outboxBusy = false;
-    outboxPaint();
-  }
 }
 
 /* gh #20: placeholder rows painted synchronously; draw() removes them

@@ -75,6 +75,11 @@ check("10b token-only color-mix, transparent/currentColor and unitless line-heig
       kinds(".a { color: color-mix(in srgb, var(--danger) 35%, transparent); }\n"
             ".b { color: currentColor; background: transparent; line-height: 1.5; }\n"
             ".c { content: \"red 4px\"; font-family: var(--font); }") == [])
+check("10d an apostrophe in a comment does not hide the rules after it",
+      kinds("/* the row's edge */\n.a { padding: 4px; }\n/* the agent's slot */")
+      == [(2, "px")])
+check("10e a comment opener inside a string does not hide the rules after it",
+      kinds(".a { content: \"/*\"; }\n.b { padding: 4px; }") == [(2, "px")])
 check("10c uppercase px in a checked property is flagged",
       kinds(".a { border-radius: 4PX; }") == [(1, "px")])
 

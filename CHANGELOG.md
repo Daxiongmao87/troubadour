@@ -5,6 +5,10 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Dependencies (patch)
+- Update starlette to 1.11.2, fastapi to 0.168.4, uvicorn to 0.58.0,
+  python-multipart to 0.0.37 and playwright to 1.66.1.
+
 ### Testing (patch)
 - Gate the busy-edit journey on live streaming and verify real Stop and persisted Stopped, not normal completion.
 - Wait for the real WebSocket close handshake before advancing the reconnect journey's fake clock; check timing, replay cursor and banner clearance,
@@ -110,12 +114,92 @@ fix bumps the patch.
 - Keep the Feed ticker's "Unlimited" placeholder whole on phones now that form
   text is 16px: the recency input sizes with its text and leaves room for its
   spin buttons.
+- Preserve per-chat composer draft text and staged uploaded attachments across
+  tab switches, chat switches, and browser reloads (cleared on send and
+  sign-out).
+- Show live working status in the chat header and an in-transcript
+  working indicator during model time-to-first-token, and surface the
+  active tool step inline in the collapsed activity summary while a turn
+  runs.
+- Add mobile/tablet `scroll-margin-top` on focusable controls in Settings so
+  keyboard focus (`Shift+Tab` and nearest-scroll reveals) always lands clear of
+  the sticky horizontal `.settings-nav` bar.
+- Keep the Jump to latest pill centred on the chat column at tablet widths
+  (768-1023 px) when the Sandbox pane is open; it sat 196 px to the right,
+  over the pane's edge.
+- Keep the chat Jump to latest pill centred on the chat column when the
+  Sandbox pane is open on desktop; a stale `.shell` selector meant the
+  pane-aware centring rule never applied, leaving the pill ~196px off.
+- Give the chat transcript more room on landscape phones: below 520 px tall
+  in landscape the section tabs move from the bottom bar into the header as
+  44 px icons (the current tab keeps its name), so a 667x375 screen shows
+  192 px of conversation instead of 134 px.
+- Show edge chevrons over a fade on the header section tabs while some are
+  cut off (768-850 px wide with the Sandbox pane open), so a mouse can reach
+  Library, Approvals and Projects; keyboard Tab order is unchanged.
+- Fix the stylesheet token check so an apostrophe in a CSS comment no longer
+  hides the declarations after it; the one raw value it had hidden, the
+  Approvals badge line height, now uses `--lh-xs`.
+- Returning to a chat already open in this page (from Approvals, Feed,
+  Settings or another chat) paints its transcript at once and catches up
+  with the server in the background, instead of showing nothing until the
+  history request answers. Saved scroll position is kept; messages that
+  arrived while away still jump to the bottom.
+- Paste an image (a screenshot from the clipboard) into the message box, or
+  drag files onto the chat, to attach them the same way the paperclip does:
+  same allowed types, same error messages, same removable chips. A dashed
+  "Drop files to attach" outline shows while files are over the chat, and
+  pasting text works as before.
+- Keep the chat Stop button reachable beside Send while drafting or staging
+  files during a running turn, add `Esc` and `Ctrl/Cmd+.` shortcuts to stop a
+  running turn, and mark Stop pending (aria-disabled, aria-busy) while
+  cancellation is in flight without dropping keyboard focus.
+- Let users recall queued chat messages back into the composer via `Edit` or
+  `ArrowUp` on an empty composer, add descriptive `aria-label`s to queued,
+  failed and offline cancel buttons, and retain keyboard focus when cancelling
+  or dropping a queued row.
 - Keep the chat Jump to latest pill clear of the composer on phones and
   whenever the composer grows (staged attachments, a multiline draft), so it
   never covers the message box or its focus ring.
+- A sent message that has had no echo for 8 seconds while the connection is open now says "no confirmation yet" with Retry, instead of "not delivered": the server may already have it, and Retry is safe because it re-sends the same id. A closed connection still says "not delivered", and the label switches as soon as the connection drops or returns.
+- A message sent while the agent is mid-turn now reaches the model at its next
+  request instead of after the whole turn: it is stored and shown in order as
+  soon as the next tool round starts. Several waiting messages join as one user turn. Messages with attachments,
+  from schedules, or sent while paused still queue until the turn ends. The
+  activity group above a steering message now settles instead of spinning.
+- Pressing Retry on a message that did not show as delivered no longer sends
+  it twice when the server had already received it and only the confirmation
+  was late: Retry re-sends the original message id and the server ignores an
+  id it already holds.
 - Raise chat attachment-remove targets to 24x24 px on desktop and 44x44 px on
   mobile, label them `Remove <filename>`, and retain keyboard focus across
   attachment removal and Jump-to-latest activation.
+- Raise the dark-mode solid danger and warn fills to WCAG AA: solid danger
+  buttons, error-toast glyphs, the composer stop glyph and tab badges take
+  the deepened --danger-fill (white ink 5.26:1, >= 3.0:1 against every dark
+  surface), and the sandbox pane's Take-control button keeps the bright warn
+  fill with dark ink (10.12:1). Light-mode ratios are unchanged.
+- Render Settings -> Event tasks API failures as alert error toasts
+  (`role="alert"`) and preserve keyboard focus across Refresh, Pause,
+  Resume, Test, and Delete redraws.
+- Keep keyboard focus in Goals after Move to Tracking/Goals, New goal Add,
+  and failed Delete rollback instead of dropping to the page body.
+- Keep keyboard focus in Settings -> Interests after Add, Remove and
+  Show all redraw the list: the add input takes focus back, a removed row
+  passes it to the adjacent visible row's Remove button (or the add input
+  when the list empties), and Show all lands on the first revealed row's
+  control.
+- Give mobile action menu items and navbar update indicators the 44 px touch
+  floor, and style important chat notice borders with defined accent tokens.
+- Keep keyboard focus in Settings -> Access & invites, Agent avatar reset,
+  and Saved card templates across policy changes, revokes, resets, and deletes.
+- Upload a picture as the agent avatar from Settings → Agent without the
+  internal-error crash: the header and preview avatars repaint and the
+  Reset avatar button appears.
+- Keep keyboard focus in Settings after deleting a scheduled task or a
+  custom skill: it moves to the row that takes the deleted one's place (the
+  previous row when it was last), or to Add when no task is left, unless
+  you have already moved focus elsewhere.
 - Keep keyboard focus on the inline chat approval card after Deny, Allow
   or Allow always settles it, returning to the clicked button if the
   decision fails.

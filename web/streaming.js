@@ -36,6 +36,8 @@ function streamFrame(event) {
     const block = current.blocks.get(p.block_id);
     if (event.type === 'block_start') {
       current.blocks.set(p.block_id, { ...p, text: '' });
+      syncLiveHeaderStatus(event);
+      if (p.kind !== 'thinking' || state.showReason !== 'off') clearWorkingIndicator();
     } else if (block && event.type === 'block_end') {
       if (p.discard) forgetStreamBlock(current, p.block_id, { prune: true });
       else Object.assign(block, p, { ended: true });
@@ -142,6 +144,7 @@ function renderStreamBlocks() {
       if (typeof detachStreamMachinery === 'function') detachStreamMachinery(block.block_id, { prune: true });
       continue;
     }
+    clearWorkingIndicator();
     if (!block.node || !block.node.isConnected) {
       block.node = BLOCK_RENDERERS[block.kind]?.(block);
       if (!block.node) continue;
@@ -241,4 +244,109 @@ function actLiveStats(g) {
     elapsedMs = Math.max(elapsedMs, Date.now() - g.startedAtMs);
   }
   return { totalWords, elapsedMs, hasLive };
+}
+
+function fmtActWords(n) {
+  const w = Math.max(0, Math.round(Number(n) || 0));
+  if (w >= 1000) return (w / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+  return `${w}w`;
+}
+
+function fmtActElapsed(ms) {
+  const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return r ? `${m}m${r}s` : `${m}m`;
+}
+
+function actSyncStep(g) {
+  if (!g || !g.mStep) return '';
+  const text = g.status === 'running' ? String(g.activeStep || '').trim() : '';
+  if (text) {
+    g.mStep.textContent = text;
+    g.mStep.title = text;
+    g.mStep.hidden = false;
+    return text;
+  }
+  g.activeStep = '';
+  g.mStep.textContent = '';
+  g.mStep.removeAttribute('title');
+  g.mStep.hidden = true;
+  return '';
+}
+
+function clearWorkingIndicator() {
+  document.querySelectorAll('.turn-working').forEach((n) => n.remove());
+}
+
+function clearStoppingToast() {
+  document.querySelectorAll('#toasts .toast').forEach((t) => {
+    if (t.textContent === 'stopping the turn') t.remove();
+  });
+}
+
+const ACTIVE_STATUS_RE = /^(working|thinking|writing|running\s)/i;
+
+function syncWorkingIndicator() {
+  const busy = !!(state.chatId && state.busy[state.chatId]);
+  const stEl = $('.avatar__status');
+  const curStatus = stEl ? (stEl.textContent || '').trim() : '';
+  if (!busy) {
+    clearWorkingIndicator();
+    if (ACTIVE_STATUS_RE.test(curStatus)) setStatus('ready', 'ready');
+    return;
+  }
+  if (curStatus.toLowerCase() === 'ready') setStatus('status', 'working…');
+  if (state.view !== 'chat' || filling) return;
+  const inner = $('.chat__inner');
+  if (!inner) return;
+  const live = liveBlocks.get(state.chatId);
+  const hasVisibleOutput = !!(state.streamNode || state.streamThink
+    || (live && live.blocks.size)
+    || (exGroup && exGroup.det.isConnected && exGroup.status === 'running'));
+  if (hasVisibleOutput) {
+    clearWorkingIndicator();
+    return;
+  }
+  if (inner.querySelector('.turn-working')) return;
+  const sc = $('.content');
+  const wasBottom = atBottom(sc);
+  const row = el('div', 'turn-working');
+  row.setAttribute('role', 'status');
+  row.setAttribute('aria-live', 'polite');
+  const spin = el('span', 'turn-working__spin');
+  spin.setAttribute('aria-hidden', 'true');
+  spin.appendChild(icon('loader', { size: 13 }));
+  row.append(spin, el('span', 'turn-working__text', 'Working…'));
+  insertAboveQueued(inner, row);
+  pinOrPill(sc, wasBottom);
+}
+
+function syncLiveHeaderStatus(ev) {
+  if (!ev || ev.chat_id !== state.chatId) return;
+  const p = ev.payload || {};
+  if (ev.type === 'user_message') {
+    clearStoppingToast();
+    setStatus('status', 'working…');
+    syncWorkingIndicator();
+  } else if (ev.type === 'tool_call') {
+    clearWorkingIndicator();
+    setStatus('status', `running ${p.name || 'tool'}…`);
+  } else if (ev.type === 'tool_result') {
+    setStatus('status', 'working…');
+  } else if (ev.type === 'block_start') {
+    if (p.kind === 'tool') setStatus('status', `running ${p.name || 'tool'}…`);
+    else if (p.kind === 'thinking') setStatus('status', 'thinking…');
+    else if (p.kind === 'text') setStatus('status', 'writing…');
+  } else if (ev.type === 'status') {
+    setStatus('status', p.text || 'working…');
+  } else if (ev.type === 'error') {
+    clearWorkingIndicator();
+    setStatus('error', p.text || '');
+  } else if (ev.type === 'assistant_message' || ev.type === 'interrupted') {
+    clearWorkingIndicator();
+    clearStoppingToast();
+    setStatus('ready', 'ready');
+  }
 }

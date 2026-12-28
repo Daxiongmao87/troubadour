@@ -68,7 +68,10 @@ network except the calls you configure.
   reach the model and available to reopen later in the same chat), and replay-exact resume after a reload or a dropped
   connection. **Edit & resend** on your own messages (or the Up arrow in an empty
   message box) and **Regenerate** on a reply rewind the chat and ask again; see
-  `docs/chat-rewind.md`.
+  `docs/chat-rewind.md`. Paste or drop images and files into the chat to
+  attach them. `Esc` or `Ctrl/Cmd+.` stops a running turn. A message sent
+  mid-turn reaches the model at its next request, a queued message can be
+  recalled to the composer, and unsent drafts are kept per chat.
 - **Audio attachments.** In a secure browser, tap the microphone to start
   recording immediately (Voice by default). Change the browser-local profile
   to General audio in Settings → Recording if desired. Stop to listen, delete or

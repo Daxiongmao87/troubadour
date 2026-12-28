@@ -801,7 +801,7 @@ Older clients still receive `now` and `items`.
 
 One interface, several shells. `web/sw.js` (a service worker) keeps the
 interface and the last data seen usable when the server is slow or unreachable;
-messages sent meanwhile wait in a device-side outbox (`web/chat.js`) and are sent
+messages sent meanwhile wait in a device-side outbox (`web/chat-queue.js`) and are sent
 when a socket opens. The Android app (`android/`) is a thin shell around the
 same `web/`, bundled into the APK and served under the origin of whatever server
 the person connected it to (the address is asked on first launch, never built

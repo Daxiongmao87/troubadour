@@ -5,7 +5,7 @@
 @media (min-width: 1024px) {
   /* Center jump-to-latest over .main rather than the full viewport (sidebar-aware). */
   .newmsg { left: calc(var(--sidebar-w) + (100vw - var(--sidebar-w)) / 2); }
-  .shell.has-pane .newmsg { left: calc(var(--sidebar-w) + (100vw - var(--sidebar-w) - var(--pane-w)) / 2); }
+  .app-shell.has-pane .newmsg { left: calc(var(--sidebar-w) + (100vw - var(--sidebar-w) - var(--pane-w)) / 2); }
 }
 
 @media (max-width: 1180px) {
@@ -17,6 +17,9 @@
 }
 
 @media (min-width: 768px) and (max-width: 1023px) {
+  /* the sidebar is a drawer here but the pane still docks (gh #255):
+     centre the pill over what is left of the chat column */
+  .app-shell.has-pane .newmsg { left: calc((100vw - var(--pane-w)) / 2); }
   .header { padding: 0 var(--s3); gap: var(--s1h); }
   .tab { padding: 0 var(--s2); gap: var(--s1); font-size: var(--fs-sm); }
 }
@@ -43,7 +46,13 @@
   .settings-nav { position: sticky; top: calc(-1 * var(--s6)); z-index: 12; flex-direction: row; overflow-x: auto;
     scrollbar-width: none; background: var(--bg); border-bottom: 1px solid var(--border);
     padding: var(--s2) 0; margin-bottom: var(--s2); }
+  /* WCAG 2.2 SC 2.4.11: keep keyboard focus & nearest-scroll targets in
+     .settings-body clear of the sticky horizontal .settings-nav (~61px) plus
+     field label/focus-ring clearance, without affecting sticky .settings-nav. */
   .settings-group { scroll-margin-top: 72px; }
+  .settings-body :is(a, button, input, select, textarea, summary, [tabindex]) {
+    scroll-margin-top: 92px;
+  }
   .settings-nav::-webkit-scrollbar { display: none; }
   .settings-nav button { white-space: nowrap; flex: 0 0 auto; }
   .settings-nav button:focus-visible { outline-offset: -2px; }
@@ -58,7 +67,7 @@
   .header { padding: 0 var(--s2); gap: var(--s1); }
   .header__title { display: block; }
   .header__updates { gap: var(--s0); }
-  .header__update-btn { width: 36px; height: 36px; }
+  .header__update-btn { width: 44px; height: 44px; }
   /* seven tabs cannot share a 375 px header, and a half-cut label is
      worse than none: the strip becomes a bottom bar, icon over label, the
      one thumb-reachable place on a phone */
@@ -70,6 +79,8 @@
     padding: var(--s1) 1px; /* token-exempt: seven tabs share 375 px; a wider side pad truncates a label */
     border-radius: var(--radius-sm); font-size: var(--fs-2xs); }
   .tab .icon { width: 21px; height: 21px; }
+  /* gh #256: the bottom bar fits all seven; no edge chevrons here */
+  .header__tabs.has-prev .tabs-more, .header__tabs.has-next .tabs-more { display: none; }
   .tab__label { font-size: var(--fs-3xs); font-weight: 600; letter-spacing: -0.01em; max-width: 100%;
     overflow: hidden; text-overflow: ellipsis; }
   .tab__badge { position: absolute; top: 1px; left: 50%; margin: 0 0 0 var(--s1h); min-width: 16px;
@@ -94,6 +105,7 @@
   .settings-nav { top: calc(-1 * var(--s4)); }
   .btn--icon, .btn--sm.btn--icon { min-width: 44px; }
   .feed-react, .feed__more { min-width: 44px; min-height: 44px; }
+  .menu button { min-height: 44px; display: flex; align-items: center; }
   .chatbar__sel { min-height: 44px; }
   .chatbar__help { min-width: 44px; min-height: 44px; }
   /* Text-entry controls get the same 44px mobile floor as action buttons;
@@ -110,6 +122,7 @@
   .settings-nav button, .memory-tabs button, .settings-body .btn { min-height: 44px; }
   .cron-history summary { padding: var(--s3h) 0; min-height: 44px; }
   .codeblock__copy, .queued-row__btn { height: auto; min-width: 44px; min-height: 44px; }
+  .queued-row__text { flex: 1 1 100%; }
   .card__choice-opt, .card__checkbox { min-height: 44px; }
   .switch, .settings-body .switch { min-height: 44px; }
   .file-card__dl, a.b__attach__dlbtn, .lightbox a.b__attach__dlbtn { width: 44px; height: 44px; }
@@ -154,11 +167,35 @@
   .project-verdicts--compact { max-height: 8.5rem; }
 }
 
+/* gh #248: a landscape phone (667x375) lost 58 px of its 375 to the bottom
+   tab bar, leaving the transcript 134 px. With the header row wide enough
+   for seven 44 px icons, the tabs move back into it; the label stays the
+   accessible name (sr-only), the title gives the tooltip. orientation keeps
+   a portrait phone whose keyboard shortens the viewport on the bottom bar. */
+@media (max-width: 767px) and (max-height: 520px) and (orientation: landscape) {
+  .header__title { display: none; }
+  .header__tabs { position: static; display: flex; justify-content: center; height: auto;
+    padding: 0; border-top: 0; background: transparent; overflow-x: auto; }
+  .tab { flex: 0 0 44px; min-width: 44px; min-height: 44px; padding: 0; }
+  .tab .icon { width: 20px; height: 20px; }
+  .tab__label { position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  /* a touch screen never shows the title tooltip, so the active tab keeps
+     its word (Material/Nets: label the active destination when the rest
+     are icons) */
+  .tab.is-active { flex: 0 0 auto; flex-direction: row; gap: var(--s1h); padding: 0 var(--s3); }
+  .tab.is-active .tab__label { position: static; width: auto; height: auto; overflow: visible;
+    clip: auto; font-size: var(--fs-sm); }
+  .main { padding-bottom: env(safe-area-inset-bottom); }
+  .newmsg { bottom: calc(104px + env(safe-area-inset-bottom)); }
+  .composer__footer .composer__hint { display: none; }
+}
+
 @media (max-width: 400px) {
   .content { padding: var(--s3) var(--s2h) var(--s5); }
   .settings-nav { top: calc(-1 * var(--s3)); }
   .composer__ta { min-height: 44px; }
-  .composer__send, .composer__clip { width: 44px; height: 44px; }
+  .composer__send, .composer__stop-extra, .composer__clip { width: 44px; height: 44px; }
   .brand__name { font-size: var(--fs-lg); }
 }
 

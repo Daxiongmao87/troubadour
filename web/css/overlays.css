@@ -29,8 +29,10 @@
 .pane__retry { margin-left: auto; }
 .pane__chip[data-state="failed"] { color: var(--danger); }
 /* gh #59: taken control is a live state; filled, warn-toned like the header chip */
+/* gh #231: ink comes from --on-warn-fill - dark keeps the bright --warn fill
+   with dark ink (10.1:1); light stays white on #914d00 (6.4:1). */
 .pane__takeover.is-on, .pane__takeover.is-on:not(:disabled):hover {
-  background: var(--warn); border-color: var(--warn); color: var(--on-fill); }
+  background: var(--warn); border-color: var(--warn); color: var(--on-warn-fill); }
 .pane__controls { padding: var(--s3) var(--s4); display: flex; flex-wrap: wrap; gap: var(--s2); }
 
 /* ---------------- Activity panel ---------------- */
@@ -71,7 +73,7 @@ body.has-composer .toasts { bottom: 108px; }
 .toast--error { background: var(--card); color: var(--text); border: 1px solid var(--danger);
   border-left-width: 4px; }
 .toast--error::before { content: "!"; flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%;
-  background: var(--danger); color: var(--on-fill); font-weight: 800; font-size: var(--fs-sm); display: inline-flex;
+  background: var(--danger-fill); color: var(--on-fill); font-weight: 800; font-size: var(--fs-sm); display: inline-flex;
   align-items: center; justify-content: center; }
 .toast__action { display: inline-flex; align-items: center; justify-content: center;
   min-width: 24px; min-height: 24px; border: none; background: transparent; color: var(--toast-action);

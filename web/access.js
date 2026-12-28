@@ -17,6 +17,14 @@ const REG_MODE_HINT = {
   closed: 'Web registration is turned off; create accounts with python -m server.adduser.',
 };
 
+/* Restore focus after an async section redraw/hide only when focus dropped
+   to document.body or stayed inside the section (never steal external focus). */
+function restoreSectionFocus(section, target) {
+  const active = document.activeElement;
+  if (active !== document.body && !(section && section.contains(active))) return;
+  if (target && target.isConnected) focusAndReveal(target);
+}
+
 function accessSettingsGroup() {
   const g = el('div', 'settings-group settings-access');
   g.appendChild(el('h2', null, 'Access & invites'));
@@ -63,12 +71,15 @@ function accessSettingsGroup() {
           cfg.can_invite = next.can_invite;
           mHint.textContent = REG_MODE_HINT[next.registration_mode] || '';
           toast('Access policy saved');
-          load();
+          await load();
+          restoreSectionFocus(g, g.querySelector('#set-reg-mode'));
         } catch (err) {
           mSel.value = cfg.registration_mode;
-          toast(String(err.message || err), { error: true });
-        } finally {
           mSel.disabled = false;
+          toast(String(err.message || err), { error: true });
+          restoreSectionFocus(g, mSel);
+        } finally {
+          if (mSel.isConnected) mSel.disabled = false;
         }
       };
       modeField.append(mLab, mSel, mHint);
@@ -169,7 +180,7 @@ function accessSettingsGroup() {
           labelIn.value = '';
           toast('Invite link created');
           const refreshed = await api('/api/invites');
-          paintInvites(listWrap, refreshed.items || [], load);
+          paintInvites(listWrap, refreshed.items || [], load, g);
         } catch (err) {
           toast(String(err.message || err), { error: true });
         } finally {
@@ -182,7 +193,7 @@ function accessSettingsGroup() {
     }
 
     const listWrap = el('div', 'invite-list');
-    paintInvites(listWrap, (inv && inv.items) || [], load);
+    paintInvites(listWrap, (inv && inv.items) || [], load, g);
     body.appendChild(listWrap);
   };
 
@@ -259,8 +270,13 @@ function agentIdentitySection(s) {
       if (typeof paintAgentIdentity === 'function') paintAgentIdentity(curName, null);
       syncPreview();
       toast('Avatar reset to letter');
-    } catch (err) { toast(String(err.message || err), { error: true }); }
-    resetBtn.disabled = false;
+      resetBtn.disabled = false;
+      restoreSectionFocus(sec, upBtn);
+    } catch (err) {
+      resetBtn.disabled = false;
+      toast(String(err.message || err), { error: true });
+      restoreSectionFocus(sec, resetBtn);
+    }
   };
   syncPreview();
   const ctrls = el('div', 'identity-row__ctrls');
@@ -310,7 +326,10 @@ function savedCardsSection() {
         });
         ov.remove();
         toast('Template saved');
-        refresh();
+        await refresh();
+        const savedRow = [...list.querySelectorAll('.invite-row')]
+          .find((r) => r.dataset.tplName === tpl.name);
+        restoreSectionFocus(sec, savedRow && savedRow.querySelector('.btn--ghost'));
       } catch (err) {
         save.disabled = false;
         toast(String(err.message || err), { error: true });
@@ -330,11 +349,14 @@ function savedCardsSection() {
     catch (_err) { list.appendChild(el('div', 'field__hint', 'Could not load saved card templates.')); return; }
     const items = (data && data.items) || [];
     if (!items.length) {
-      list.appendChild(el('div', 'field__hint', 'No saved card templates yet.'));
+      const emptyHint = el('div', 'field__hint', 'No saved card templates yet.');
+      emptyHint.tabIndex = -1;
+      list.appendChild(emptyHint);
       return;
     }
-    items.forEach((tpl) => {
+    items.forEach((tpl, idx) => {
       const row = el('div', 'invite-row');
+      row.dataset.tplName = tpl.name;
       const info = el('div', 'invite-row__info');
       info.appendChild(el('div', 'invite-row__head', tpl.name));
       if (tpl.description) info.appendChild(el('div', 'list-item__meta', tpl.description));
@@ -344,14 +366,21 @@ function savedCardsSection() {
       const del = el('button', 'btn btn--sm btn--danger-ghost', 'Delete');
       del.type = 'button';
       del.onclick = async () => {
+        const nextName = (items[idx + 1] || items[idx - 1])?.name || null;
         del.disabled = true;
         try {
           await api(`/api/card-templates/${encodeURIComponent(tpl.name)}`, { method: 'DELETE' });
           toast('Template deleted');
-          refresh();
+          await refresh();
+          const rows = [...list.querySelectorAll('.invite-row')];
+          const nextRow = (nextName && rows.find((r) => r.dataset.tplName === nextName)) || rows[0];
+          const target = (nextRow && nextRow.querySelector('.btn--danger-ghost'))
+            || list.querySelector('.field__hint');
+          restoreSectionFocus(sec, target);
         } catch (err) {
           del.disabled = false;
           toast(String(err.message || err), { error: true });
+          restoreSectionFocus(sec, del);
         }
       };
       row.append(info, edit, del);
@@ -362,7 +391,7 @@ function savedCardsSection() {
   return sec;
 }
 
-function paintInvites(wrap, items, reload) {
+function paintInvites(wrap, items, reload, group) {
   wrap.textContent = '';
   if (!items.length) {
     wrap.appendChild(el('p', 'field__hint', 'No invite links created yet.'));
@@ -385,15 +414,26 @@ function paintInvites(wrap, items, reload) {
     if (it.status === 'active') {
       const rev = el('button', 'btn btn--sm btn--danger-ghost', 'Revoke');
       rev.type = 'button';
+      rev.dataset.inviteId = String(it.id);
       rev.onclick = async () => {
+        const activeIds = items.filter((x) => x.status === 'active').map((x) => x.id);
+        const pos = activeIds.indexOf(it.id);
+        const nextId = activeIds[pos + 1] ?? activeIds[pos - 1] ?? null;
         rev.disabled = true;
         try {
           await api(`/api/invites/${it.id}`, { method: 'DELETE' });
           toast('Invite revoked');
-          reload();
+          await reload();
+          const scope = group || wrap;
+          const target = (nextId != null && scope.querySelector(`button[data-invite-id="${nextId}"]`))
+            || scope.querySelector('button[data-invite-id]')
+            || scope.querySelector('#invite-label')
+            || scope.querySelector('#set-reg-mode');
+          restoreSectionFocus(scope, target);
         } catch (err) {
           rev.disabled = false;
           toast(String(err.message || err), { error: true });
+          restoreSectionFocus(group || wrap, rev);
         }
       };
       row.appendChild(rev);

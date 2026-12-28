@@ -112,7 +112,11 @@ def g(group):
 def open_chat(ctx, pg, title):
     pg.wait_for_selector(".sidebar", state="attached", timeout=10000)
     if ctx.vp == "m":
-        pg.click(".hamburger")
+        # open the drawer only if it is not already open (a second tap would
+        # close it), then wait until the thread list is really on screen (#233)
+        if not pg.evaluate("!!document.querySelector('.sidebar.open')"):
+            pg.click(".hamburger")
+        pg.wait_for_selector(f".sidebar.open .thread__title:text-is('{title}')", state="visible", timeout=15000)
     already = pg.evaluate(
         "(t) => { const c = (state.chats || []).find((x) => x.title === t);"
         " return !!(c && state.view === 'chat' && state.chatId === c.id); }",
@@ -639,6 +643,9 @@ def j03_e13(ctx):
 def j03_e14(ctx):
     pg = ctx.page(); pg.wait_for_selector(".composer__ta")
     pg.wait_for_selector(".bubble", timeout=5000)
+    # history paints in chunks: count only once it has finished, or late
+    # seeded bubbles look like "sent" ones (#233)
+    pg.wait_for_function("typeof filling !== 'undefined' && !filling")
     before = pg.locator(".bubble--user").count()
     pg.click(".composer__ta"); pg.keyboard.type("a"); pg.keyboard.press("Shift+Enter"); pg.keyboard.type("b")
     v = pg.input_value(".composer__ta")

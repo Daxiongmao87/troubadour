@@ -68,7 +68,10 @@ def _blank_comments(text: str) -> str:
     """Comments and quoted strings become spaces, newlines kept, line numbers match."""
     def blank(match):
         return re.sub(r"[^\n]", " ", match.group(0))
-    return COMMENT.sub(blank, STRING.sub(blank, text))
+    # one left-to-right pass: an apostrophe inside a comment ("row's") must
+    # not open a string that runs to the next comment's apostrophe and hides
+    # every declaration in between, nor a "/*" inside a string open a comment
+    return re.sub(f"{COMMENT.pattern}|{STRING.pattern}", blank, text, flags=re.S)
 
 
 def check_text(text: str) -> list[tuple[int, str, str, str]]:

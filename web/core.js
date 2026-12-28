@@ -601,9 +601,11 @@ function connectWs(opts = {}) {
     setConn('');
     outboxFlush();
     loadChats().then(() => state.refreshSend?.()).catch(() => {});
+    repaintFailed(); // #240: a failed row's label reads the socket state
   };
   ws.onclose = (ev) => {
     if (state.ws !== ws || !state.chatId) return;
+    repaintFailed();
     if (ev.code === WS_SIGNED_OUT) {
       state.user = null;
       renderAuth('Your session ended. Sign in again to continue.');
@@ -825,11 +827,8 @@ function handleEvent(ev) {
      "That turn ended before it finished" under the avatar for good; only
      a recent row may speak, and a finished reply says "ready" again. */
   const fresh = Date.now() / 1000 - (ev.created_at || 0) < 30;
-  if (fresh && !handleEvent.pause) {
-    if (ev.type === 'status' || ev.type === 'error' || ev.type === 'interrupted')
-      setStatus(ev.type, ev.payload?.text || '');
-    else if (ev.type === 'assistant_message') setStatus('ready', 'ready');
-  }
+  if (fresh && !handleEvent.pause && typeof syncLiveHeaderStatus === 'function')
+    syncLiveHeaderStatus(ev);
 }
 handleEvent.seen = new Set();
 

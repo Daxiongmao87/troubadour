@@ -74,7 +74,8 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin, EngineRewind
         with a stored error and the turn never starts.
         qid (gh #74) is the client's optimistic-row id: a valid one is
         kept so the queued frame or the echo retires exactly that row;
-        absent or malformed, the engine allocates its own.
+        absent or malformed, the engine allocates its own. A qid already
+        queued or stored in this chat is not run twice (#251: Retry).
         """
         text = (text or "").strip()
         chat = self.store.chat_get(user_id, chat_id)
@@ -94,6 +95,9 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin, EngineRewind
         item = None
         refusal = None
         refused_queued = False
+        if source == "user" and qid is not None and self._qid_seen(
+                chat_id, qid):
+            return
         with self._lock:
             if chat_id in self._busy:
                 if qid is None:
@@ -375,6 +379,10 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin, EngineRewind
             from agentcore.loop import subagent_cfg
             cfg = subagent_cfg(cfg, allow_main_fallback=False)
         cfg["_stop"] = self._stops.get(chat_id)
+        if source == "user":
+            # A message typed while this turn runs joins it at the next
+            # tool round instead of waiting for the turn to end.
+            cfg["_steer"] = lambda: self.steer_drain(user_id, chat_id)
         # A turn the person started has the model first; everything the
         # engine starts on its own (a scheduled task, a check-in, a project
         # report) yields to it. Subagents inherit this through the cfg.
@@ -493,6 +501,44 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin, EngineRewind
                     chat_id, "attachment copy to sandbox failed: "
                              f"{exc!r}"[:200])
 
+
+    def steer_drain(self, user_id: int, chat_id: int) -> list[str]:
+        """Fold queued plain user messages into the turn that is running.
+
+        Called by the agent loop at each round boundary (cfg["_steer"]).
+        Takes the LEADING queued items that are human-typed (source "user")
+        and carry no attachments, echoes each one as the stored
+        user_message (with its qid, so the browser's pending row retires)
+        and returns their texts for the loop to append before its next
+        model call. Anything else stays queued and runs after the turn as
+        before: attachments need the per-turn sandbox copy and image
+        attach, engine-sourced items yield to the turn, and FIFO order is
+        never broken. Nothing is taken while the agent is paused or the
+        write fence is up.
+        """
+        if self.store.paused(user_id) or self._fence_refusal() is not None:
+            return []
+        taken: list[dict] = []
+        with self._lock:
+            q = self._queue.get(chat_id) or []
+            while (q and q[0].get("source", "user") == "user"
+                   and not q[0].get("attachments")
+                   and q[0]["user_id"] == user_id):
+                taken.append(q.pop(0))
+            if not q:
+                self._queue.pop(chat_id, None)
+        done: list[str] = []
+        for i, item in enumerate(taken):
+            try:
+                self.emit(chat_id, "user_message",
+                          {"text": item["text"], "qid": item["qid"]})
+            except Exception:  # noqa: BLE001 - keep what was not echoed queued
+                with self._lock:
+                    self._queue.setdefault(chat_id, [])[0:0] = taken[i:]
+                log.exception("steering echo failed")
+                break
+            done.append(item["text"])
+        return done
 
     def _release(self, chat_id: int) -> None:
         nxt = None

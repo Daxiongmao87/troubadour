@@ -16,11 +16,13 @@ def check(browser, env, app):
         message = "A draft\nwith café & <text>"
         box.fill(message)
         page.reload(wait_until="domcontentloaded")
-        expect(box).to_have_value(message if app else "")
-        print("PASS", "app restores text" if app else "browser remains unchanged")
+        # #243: an unsent draft survives a reload in a browser as well as the app
+        expect(box).to_have_value(message)
+        print("PASS", "app restores text" if app else "browser restores text")
         if not app:
             return
         assert page.evaluate("sessionStorage.getItem('tb-reload-draft')") is None
+        box.fill("")  # #243 keeps a draft per chat: leave only the next one
         # Force a non-default chat. A fallback to the first chat would misplace the draft.
         original = page.evaluate("state.chatId")
         page.locator(".sidebar__new").click()
@@ -45,6 +47,8 @@ def check(browser, env, app):
         for kind in ("account", "chat"):
             box.fill(message)
             page.evaluate("""kind => addEventListener('pagehide', () => {
+                // drop the web draft (#243) so only the app handoff is on test
+                sessionStorage.removeItem('tb-chat-drafts');
                 const key = 'tb-reload-draft';
                 const record = JSON.parse(sessionStorage.getItem(key));
                 if (kind === 'account') record.who = 'other@example.invalid';

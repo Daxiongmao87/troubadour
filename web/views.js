@@ -17,11 +17,22 @@ function goalMenu(anchor, x) {
   const mv = el('button', null,
     x.section === 'goal' ? 'Move to Tracking' : 'Move to Goals');
   mv.onclick = async () => {
+    const keepFocus = document.activeElement === mv || m.contains(document.activeElement);
     m.remove();
     const to = x.section === 'goal' ? 'tracking' : 'goal';
     try { await api(`/api/goals/${x.id}`, { body: { section: to } }); }
-    catch (e) { anchor.focus(); toast(e.message, { error: true }); return; }
-    if (state.view === 'goals') draw();
+    catch (e) {
+      if (keepFocus && (document.activeElement === document.body || document.activeElement === anchor)
+          && anchor.isConnected) focusAndReveal(anchor);
+      toast(e.message, { error: true });
+      return;
+    }
+    if (state.view === 'goals') {
+      if (keepFocus && (document.activeElement === document.body || document.activeElement === anchor)) {
+        afterNextFocus(`.goal-row[data-goal-id="${x.id}"] .goal__del`, '.page-head__actions button');
+      }
+      draw();
+    }
   };
   const rename = el('button', null, 'Rename…');
   rename.onclick = () => {
@@ -59,16 +70,20 @@ function goalMenu(anchor, x) {
     if (del.dataset.c) {
       m.remove();
       const holder = row.parentElement;
+      const sec = holder.parentElement;
       const next = row.nextElementSibling;
       optimistic(() => {
         row.remove();
         if (!holder.querySelector('.goal-row')) holder.appendChild(emptyGoals(x.section));
         const target = next || holder.querySelector('.goal-row');
         (target ? target.querySelector('.goal__del')
-          : holder.parentElement.querySelector('.page-head__actions button')).focus();
+          : sec.querySelector('.page-head__actions button')).focus();
       }, () => api(`/api/goals/${x.id}`, { method: 'DELETE' }), () => {
+        const active = document.activeElement;
+        const inGoals = active === document.body || (sec && sec.contains(active));
         holder.querySelector('.empty--section')?.remove();
         holder.insertBefore(row, next && holder.contains(next) ? next : null);
+        if (inGoals && anchor.isConnected) focusAndReveal(anchor);
       });
     } else {
       del.dataset.c = '1'; del.textContent = 'Confirm delete?';
@@ -133,9 +148,13 @@ async function drawGoals(root) {
       { key: 'done', label: 'Done', type: 'checkbox', value: false },
     ], async (vals) => {
       if (!vals.title || !vals.title.trim()) throw new Error('Enter a title for your goal.');
-      await api('/api/goals', { body: { title: vals.title.trim(),
+      const created = await api('/api/goals', { body: { title: vals.title.trim(),
         subtitle: vals.subtitle || '', section: vals.section || 'goal',
         done: !!vals.done } });
+      const sel = created && created.id
+        ? `.goal-row[data-goal-id="${created.id}"] .goal__del`
+        : '.page-head__actions button';
+      afterNextFocus(sel, '.page-head__actions button');
       draw();
     });
   };
@@ -151,6 +170,7 @@ async function drawGoals(root) {
       const rows = (goals || []).filter((x) => x.section === key);
       rows.forEach((x) => {
         const r = el('div', 'goal-row' + (x.done ? ' is-done' : ''));
+        r.dataset.goalId = String(x.id);
         const lab = el('label');
         const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!x.done;
         cb.setAttribute('aria-label', `Done: ${x.title}`);
@@ -181,6 +201,7 @@ async function drawGoals(root) {
       sec.appendChild(g);
     });
   root.appendChild(sec);
+  applyPendingFocus(root);
 }
 
 /* gh #34: in-app preview for text artifacts. The card keeps its raw
@@ -866,134 +887,4 @@ async function drawApprovals(root) {
       'When your agent needs permission, you can respond here or in chat.'));
   }
   root.appendChild(sec);
-}
-
-// Show inferred interests with links to the conversations that support them.
-/* How an interest reads in the list: the kind in words, and what makes a
-   dormant one dormant. */
-const INTEREST_KIND = { interest: 'Interest', open_question: 'Open question',
-  watch: 'Watching' };
-const INTEREST_SHOWN = 6;
-
-/* The Interests group of Settings. One row per topic: the topic as the
-   row's text, a meta line (kind, state, when it last came up), the
-   evidence folded away under "From N messages" as quoted lines you can
-   click through to, and Remove. A long list shows the newest few first. */
-async function drawInterests(group) {
-  /* what you want to hear about, in your own words: the Feed researches
-     these first (the topics your chats suggest come after) */
-  const addForm = el('form', 'interest-add');
-  const addLabel = el('label', null, 'Add something you want to hear about');
-  const addId = 'interest-add-input';
-  addLabel.htmlFor = addId;
-  const addInput = el('input');
-  addInput.id = addId;
-  addInput.maxLength = 120;
-  addInput.autocomplete = 'off';
-  addInput.placeholder = 'e.g. open-weight models';
-  const addBtn = el('button', 'btn btn--primary btn--sm', 'Add');
-  addBtn.type = 'submit';
-  const addRow = el('div', 'field__row');
-  addRow.append(addInput, addBtn);
-  addForm.append(addLabel, addRow, el('div', 'field__hint',
-    'Your Feed looks these up on the web and writes about what is new, with the source. '
-    + 'Topics from your chats are researched after yours.'));
-  addForm.onsubmit = async (e) => {
-    e.preventDefault();
-    const topic = addInput.value.trim();
-    if (!topic) { addInput.focus(); return; }
-    addBtn.disabled = true;
-    try {
-      await api('/api/interests', { method: 'POST', body: { topic } });
-    } catch (error) {
-      addBtn.disabled = false;
-      toast(error.message, { error: true });
-      return;
-    }
-    addForm.remove();
-    list.remove();
-    await drawInterests(group);
-  };
-  group.appendChild(addForm);
-  const list = el('div', 'interest-list');
-  group.appendChild(list);
-  const empty = () => el('p', 'field__hint',
-    'No interests yet. Add one above, or they appear after your agent has read a few of your chats overnight.');
-  try {
-    const rows = await api('/api/interests');
-    if (!rows.length) list.appendChild(empty());
-    rows.forEach((row, index) => {
-      const item = el('article', 'interest-row');
-      if (index >= INTEREST_SHOWN) item.hidden = true;
-      const main = el('div', 'interest-row__main');
-      main.appendChild(el('div', 'interest-row__topic', row.topic));
-      const meta = el('div', 'interest-row__meta');
-      const dormant = row.state !== 'active';
-      const status = el('span', 'chip' + (dormant ? '' : ' chip--allow'),
-        dormant ? 'Dormant' : 'Active');
-      if (dormant) {
-        status.title = 'Seen once so far. It becomes active when it comes up on another day.';
-      }
-      meta.append(el('span', 'chip', row.source === 'owner' ? 'You asked for this'
-        : (INTEREST_KIND[row.kind] || row.kind)), status);
-      const last = Math.max(0, ...row.evidence.map((e) => e.created_at));
-      if (last) {
-        meta.appendChild(el('span', 'interest-row__when', `last mentioned ${ago(last)}`));
-      }
-      main.appendChild(meta);
-      if (row.evidence.length) {
-        const more = el('details', 'interest-row__evidence');
-        more.appendChild(el('summary', null,
-          `From ${row.evidence.length} message${row.evidence.length === 1 ? '' : 's'}`));
-        row.evidence.forEach((source) => {
-          const chat = state.chats.find((c) => c.id === source.chat_id);
-          const text = source.excerpt
-            ? `“${source.excerpt}”` : '(this message is gone)';
-          const line = el(chat ? 'button' : 'div', 'interest-quote' + (chat ? ' linkbtn' : ''));
-          line.appendChild(el('span', 'interest-quote__text', text));
-          line.appendChild(el('span', 'interest-quote__src',
-            `${source.chat_title || 'a deleted chat'} · ${ago(source.created_at)}`));
-          if (chat) {
-            line.type = 'button';
-            line.onclick = () => memGuard(() => {
-              state.chatId = chat.id;
-              state.evidenceSeq = source.seq;
-              connectWs();
-              state.view = 'chat';
-              draw();
-            });
-          }
-          more.appendChild(line);
-        });
-        main.appendChild(more);
-      }
-      item.appendChild(main);
-      const remove = el('button', 'btn btn--sm btn--danger-ghost', 'Remove');
-      remove.setAttribute('aria-label', `Remove interest ${row.topic}`);
-      remove.onclick = async () => {
-        remove.disabled = true;
-        try {
-          await api(`/api/interests/${row.id}`, { method: 'DELETE' });
-          item.remove();
-          if (!list.querySelector('.interest-row')) list.prepend(empty());
-        } catch (error) {
-          remove.disabled = false;
-          toast(error.message, { error: true });
-        }
-      };
-      item.appendChild(remove);
-      list.appendChild(item);
-    });
-    if (rows.length > INTEREST_SHOWN) {
-      const all = el('button', 'btn btn--sm btn--ghost interest-list__all',
-        `Show all ${rows.length}`);
-      all.onclick = () => {
-        list.querySelectorAll('.interest-row[hidden]').forEach((r) => { r.hidden = false; });
-        all.remove();
-      };
-      group.appendChild(all);
-    }
-  } catch (error) {
-    list.appendChild(el('p', 'field__hint', error.message));
-  }
 }
