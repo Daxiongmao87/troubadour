@@ -4,129 +4,23 @@ All notable changes to Troubadour. The project follows [Semantic Versioning](htt
 while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
+
 ### Contributor checks
 - **Sandbox image build (#513).** Build the image in CI when speech files, sandbox scripts,
   dependencies or the build workflow change. CI only. No version change.
-### Settings
-- **Open the app (#493).** A direct link to Android app settings opens
-  that section instead of restoring an unrelated Settings scroll position. Patch.
-### Chat
-- **Copy controls (#461).** Transcript and fenced-code copy buttons are
-  visible without hovering and confirm a successful copy for about one second. Patch.
-### Chat
-- **Keyboard focus (#462).** Tabbing through chat keeps the focused
-  transcript control above the composer, even as drafts grow. Patch.
-### Accessibility
-- **Mobile navigation (#319).** Bottom tabs keep a 44 px touch-target
-  height instead of inheriting the smaller mobile button minimum. Patch.
+- **Waiver review queue (#574).** Duplicate events for the same pull request
+  and head commit wait rather than cancelling in-flight or pending waiver
+  checks. CI only. No version change.
 
-### Accessibility
+### Feed (patch)
+- **Interest evidence across days (#596).** A burst of messages on one day no
+  longer erases the only citation from another day. Repeated non-watch
+  interests can become active on the first pass. Patch.
+
+### Appearance (minor)
 - **Reduce motion (#359).** Choose Follow system, On, or Off in Appearance.
   The browser remembers the choice and keeps the caret, loading placeholders,
   and scrolling headlines still when motion is reduced. Minor.
-### Web usability
-- **Extension Safe Mode (#613).** Pause or resume extensions in Settings.
-  Chat reports account-wide status without a button and keeps your draft when
-  you return from Settings. Patch.
-
-## [1.1.1] - 2026-12-21
-
-### Release verification (patch)
-- File or update one expiring quarantine issue when a suite passes only after a
-  CI retry; only the main-push quarantine job may write issues.
-
-### Web usability (patch)
-- Label the owner server update indicator as manual-update-required when the
-  installation cannot self-update, instead of offering an update with no apply
-  action.
-
-## [1.1.0] - 2026-12-17
-
-### Desktop and transcription fixes (patch)
-- On KDE Wayland, pointer control now requires `kscreen-doctor` to detect
-  display changes. Without it, sharing is view-only.
-- Stop the transcription worker and decoder inside the sandbox before the
-  host timeout so the next recording can use the transcription lock.
-
-### Android (patch)
-
-- Keep unsent chat text when the Android app reloads a newer server interface.
-  Show a loading indicator while the initial chat list opens.
-- Require a project-signed Android APK and verify its certificate and version
-  for every GitHub release. Server builds keep their independent signing keys.
-
-### Release verification (patch)
-- Tell TalkBack why Android setup failed when focus returns to the server
-  address field.
-- The Android walk taps a Feed post, an approval, a project notice and a chat
-  notice and requires each exact destination (J13-E17), and closes the app before
-  checking that an unsent message is kept (J13-E11).
-- Check that saved extension results still show their source after pausing
-  extensions and reloading chat (J03-E28).
-- On Android, show the unreachable server address, Retry and Change server
-  when the app opens offline with no saved data (J13-E13).
-- Reject server archives and Android packages missing a script or stylesheet
-  referenced by the web entry page.
-- Stop a timed-out test suite's process group on POSIX, keep every attempt's
-  log and report the exit status and counts from the same attempt.
-- Keep the Wayland remote-desktop node alive after repeated portal stream
-  queries on libportal 0.7.x and notice display changes.
-- Wait for activity groups to update before checking their layout on slow systems.
-- Require the tagged server archive to boot and restart before publication.
-  A different archive digest blocks the release (#501).
-- Walk the Android journey on the tagged commit before publication, even when
-  no Android file changed, and refuse a walk with any edge not run (#504).
-- Keep the Android browser check from tapping the tab bar instead of the link
-  behind it, and close the keyboard before looking for the app offer (#493).
-- Give every accepted release failure a last day, at most 14 days ahead, and check
-  the list on every CI run (#505).
-- Excuse no failing suite on main, and ask for the complete CI result and static
-  analysis before a merge (#506).
-- Check what GitHub already holds before a release job builds or pushes. Running
-  it again leaves an intact release alone and refuses a damaged one (#508).
-- Wait for a desktop that Docker restarted with the host before giving out its
-  address. Opening it in the first seconds after a reboot could fail.
-- Walk the Android app's https connection, its checking state and its refusal of
-  an untrusted certificate, and check that changing servers also changes whose
-  notifications arrive.
-
-### Web usability (patch)
-- Recheck the latest stable version before starting a server update. Remove
-  stale offers when the release is withdrawn or the check fails.
-- Keep the Ideas draft after a failed save and prevent late responses from
-  drawing a second form or replacing another view.
-- Load scheduled tasks on demand when an upgrade leaves an older page cached.
-- Open the project, chat, approval or Feed named by a notification when the
-  Android app was closed in the background before the tap.
-- Make the three chat approval choices and project actions at least 44 px tall
-  on phones.
-- Deliver immediate approval decisions to the waiting turn and show the
-  request before its resolution in the transcript.
-- Show how to start an empty chat and retry a failed history load without losing
-  a draft. Let Enter confirm input method selections without sending.
-- Keep sign-up fields and focus intact while checking an invitation. Wrap long
-  invite names and show progress while signing in or creating an account.
-- Keep keyboard focus inside the mobile chat list, return it on dismissal and
-  make its controls easier to tap. When deleting the active chat, switch the
-  connection too and keep the row hidden during Undo.
-- Keep the offline notice in place when a background check reads a saved copy.
-- Say when the desktop stopped while its pane is open, disable Take control and
-  offer Start. An always-on desktop starts again by itself.
-- Connect dialog labels to their fields.
-- Save completed goals and moves to Tracking. Keep goal menus in view, offer
-  a starting point in empty Projects and Library views, and show a retry
-  action when Approvals cannot load.
-- Move focus to the selected Settings section, flag unsaved memory edits and
-  keep the current file selected if another file fails to load.
-- Hide the next-run time while a scheduled task is paused, and restore the
-  server's fresh time when it is resumed.
-### Chat
-- **Keyboard skip links (#349).** Tab into an open chat to reveal links
-  that move focus directly to the conversation or message composer. Minor.
-
-### Card tests
-- **Android preview comparison (#178).** Check progressive cards, local
-  input and touch targets in a debug WebView. Test only. No version change.
 
 ### Dependencies (patch)
 - Update starlette to 1.11.2, fastapi to 0.168.4, uvicorn to 0.58.0,
@@ -136,6 +30,8 @@ fix bumps the patch.
 - Gate the busy-edit journey on live streaming and verify real Stop and persisted Stopped, not normal completion.
 - Wait for the real WebSocket close handshake before advancing the reconnect journey's fake clock; check timing, replay cursor and banner clearance,
   and report missing attempts without indexing errors.
+- Run the browser's earlier-photo recall journey with the same synthetic sandbox
+  as the other chat journeys. Test only. No version change.
 
 ### Documentation (patch)
 - Document a cross-instance encrypted peer mailbox design and offline two-client
@@ -175,6 +71,8 @@ fix bumps the patch.
   longer shows Allow or Deny buttons.
 - Show the Stop button after a regenerate started on another device or tab;
   a rewind now counts as a turn start in the browser.
+- **Keyboard skip links (#349).** Tab into an open chat to reveal links
+  that move focus directly to the conversation or message composer. Minor.
 
 ### Model context recovery (patch)
 - Recognise llama.cpp context-overflow errors, calibrate from reported tokens
@@ -194,15 +92,25 @@ fix bumps the patch.
   message 2; it now answers 400. An attachment id of `true` or `1.9` was
   read as upload 1; such an id, or one too large for the database, is now
   "attachment not found".
+- Answer an attachment id too large for the database with "not found" instead
+  of an internal error: `GET /api/attachments/{id}/raw` now answers 404, and
+  saving such a value as the agent avatar in Settings answers 400 with the
+  usual validation message.
 - Stop the agent's `chat.read` from repeating messages on the next page. When
   a page filled up, its `next_after` cursor pointed back past every row the
   page had skipped (tool calls, status rows, messages withdrawn by a rewind),
   so the next page showed lines the agent had already read. The cursor now
   resumes right after the last row the page used.
-- Answer an attachment id too large for the database with "not found" instead
-  of an internal error: `GET /api/attachments/{id}/raw` now answers 404, and
-  saving such a value as the agent avatar in Settings answers 400 with the
-  usual validation message.
+- **Reasoning labels (#364).** Show Hidden, Collapsed, and Expanded in chat
+  and Settings without changing saved values. Patch.
+- **Unknown chat events (#456).** Show a neutral transcript line with the
+  event type in its tooltip and one warning per type per page. Patch.
+- **Chat transcript accessibility (#458).** Add message headings and announce
+  finished live replies once, without announcing streamed tokens or history. Patch.
+- **Copy controls (#461).** Transcript and fenced-code copy buttons are
+  visible without hovering and confirm a successful copy for about one second. Patch.
+- **Keyboard focus (#462).** Tabbing through chat keeps the focused
+  transcript control above the composer, even as drafts grow. Patch.
 
 ### Server (patch)
 - Stop quoting the server's own error text when a request fails for a reason
@@ -427,6 +335,13 @@ fix bumps the patch.
   screens instead of clipping it.
 - In the Make it real modal, show only the fields the selected outcome uses
   (the schedule for a scheduled task, the page URL for a watched page).
+- **Open the app (#493).** A direct link to Android app settings opens
+  that section instead of restoring an unrelated Settings scroll position. Patch.
+- **Mobile navigation (#319).** Bottom tabs keep a 44 px touch-target
+  height instead of inheriting the smaller mobile button minimum. Patch.
+- **Extension Safe Mode (#613).** Pause or resume extensions in Settings.
+  Chat reports account-wide status without a button and keeps your draft when
+  you return from Settings. Patch.
 
 ### Chat (patch)
 - Deleting a chat now removes its uploaded files as well as their rows.
@@ -447,64 +362,6 @@ fix bumps the patch.
   unreachable server is still retried within 30 s.
 
 ## [1.1.1] - 2026-12-21
-### Feed
-- **Interest evidence across days (#596).** A burst of messages on one day no
-  longer erases the only citation from another day. Repeated non-watch
-  interests can become active on the first pass. Patch.
-- **Extension Safe Mode (#169).** Pause from chat and resume in Settings
-  across the account, including in the Android web interface. Overlapping
-  changes are rejected while workers stop. Minor.
-- **Package SDK (#170).** Validate text packages and keep immutable versions
-  per account. No execution or activation. Minor.
-- **Isolated extension tests (#169, #170).** Verify approved account tools
-  in a disposable worker with persistent suspension and cancellation.
-  No new chat tools. Minor.
-### Agent skills
-- **Recorded attachments (#161).** Include a sandbox file reference on
-  audio-only and mixed turns and provide built-in audio guidance.
-  Inspect posted audio tracks with FFprobe in the sandbox. Transcribe
-  English speech locally with Moonshine Tiny in the updated sandbox image.
-  The configured model receives the transcript. Minor.
-### Fixed
-- **Unknown chat events (#456).** Show a neutral transcript line with the
-  event type in its tooltip and one warning per type per page. Patch.
-- **Legacy project cap reviews (#24).** Resume projects parked solely by
-  retired limits on normal startup without losing history or bypassing review
-  or approval for other projects. Patch.
-- **Project review routing (#24).** Honor project and account model routing
-  for periodic reviews and worker questions. Patch.
-- **Preempted project reviews (#24).** Resume periodic reviews and worker
-  questions on the next scheduler tick after yielding to foreground chat. Patch.
-- **Chat transcript accessibility (#458).** Add message headings and announce
-  finished live replies once, without announcing streamed tokens or history. Patch.
-- **Node service migration paths (#140).** Preserve interpreter and
-  installation paths when generating systemd, LaunchAgent and Windows logon
-  task entries across migrations; write Windows task scripts with a UTF-8
-  BOM and escape PowerShell single-quote variants for non-ASCII paths. Patch.
-- **Settings product-name spelling (#363).** Spell the product name
-  Troubadour in the settings page lede. Patch.
-- **Reasoning labels (#364).** Show Hidden, Collapsed, and Expanded in chat
-  and Settings without changing saved values. Patch.
-- **Desktop readiness probe (#149).** `SandboxManager._vncd_ready` now waits
-  for the RFB greeting over a bounded one-second socket instead of parsing
-  `ss`/`netstat`, which the slim sandbox image does not install. Patch.
-- **Node update hardening (#401).** Cap and time out release downloads and
-  extraction against a compromised server, fall back to the bootstrap
-  installation when the active release is missing or corrupt, refuse
-  updates for a paused node, and accept standard ZIP directory entries.
-  Patch.
-- **Release gate follow-ups (#76).** A cancelled run is re-run before its
-  waiver is called stale, a skipped job on a failed run blocks instead of
-  being treated as a gate defect, publishing explicitly requires gate success
-  and reports its outcome, a moved tag directs to a new tag, CLI output keeps
-  UTF-8 and single audit/refusal lines, and the workflow catalog is read once
-  per invocation. CI only. Patch.
-- **Event intake hardening (#398).** Bound JSON nesting explicitly (100
-  levels) instead of relying on the interpreter recursion threshold, and
-  length-check capabilities before hashing. Patch.
-### Test maintenance
-- Run the browser's earlier-photo recall journey with the same synthetic sandbox
-  as the other chat journeys. Test only. No version change.
 
 ### Release verification (patch)
 - File or update one expiring quarantine issue when a suite passes only after a
@@ -519,229 +376,6 @@ fix bumps the patch.
 
 [Read the 1.1.0 release notes](docs/changelog/1.1.0.md).
 
-- **Main's red checks (`#77`):** six suites still asserted that a routine cron run posts a Feed digest on the anchor chat; since `#38` it runs quietly in an internal channel, and they now assert that. `chats_list` binds its internal-chat filter as a query parameter (Bandit B608), and the sandbox's in-container `/tmp` paths are marked for Bandit with the reason (B108). `.github/ci-baseline.json` drops every entry this fixes. Patch.
-- **Stop returns to Send after interruption (`#191`).** A delayed list of chats
-  could put Stop back after the final event arrived. New live turn events now
-  take precedence over an older snapshot for that chat. Patch.
-- **An agent-driven name or avatar change now reaches every open surface
-  (`#65`):** `identity_updated` was published only to the socket subscribed to
-  the chat where the agent happened to call `identity.set` / `persona.write`,
-  and being transient it is never stored, so no reconnect or reload could
-  recover it either. One tab repainted and everything else -- a second window,
-  the Android app -- kept the old face until it was restarted. The frame is now
-  addressed to the account instead of the chat: `server/fanout.py` resolves the
-  chat's owner from the stored row (`Store.chat_owner`) and publishes to every
-  one of that user's chats with a live subscriber, the shape `chat_renamed`
-  already used, still transient (no stored row, no unread, no Feed row, and a
-  different user's socket gets nothing). Because a broadcast is still one-shot,
-  the shell's existing 8-second poll also re-reads `/api/me` and repaints only
-  on a difference (`refreshAgentIdentity`, `web/core.js`), which heals a surface
-  that was offline at the instant of the change; an answer the service worker
-  served from the device's saved copy is skipped, because painting it would
-  move a correct header backward. A healed header is now also announced
-  through a polite live region (WCAG 4.1.3) -- `paintAgentIdentity` rewrites
-  the avatar control's accessible name, so on a screen reader the change was
-  otherwise as silent as it was on a second tab. If the audience cannot be
-  read, the frame still goes to the chat that emitted it, so a store read that
-  fails degrades to the old one-tab repaint rather than to no repaint.
-  `docs/architecture.md` states the per-process limit of the hub for
-  multi-worker deployments. Tests: `tests/test_identity_broadcast.py` (two
-  clients on two chats, a cross-tenant control, the `chat_renamed` audience
-  that now shares this path, and the failed-audience fallback) and
-  `tests/test_identity_propagation_ui.py` (the issue's acceptance steps:
-  repaint without reload, a fresh `/api/me` agreeing with the DB, the avatar
-  still matching the DB after a socket reconnect, the announcement, and a
-  saved `/api/me` never repainting the header back to the old identity, the
-  announcement on the tab that heals only through the poll, one `/api/me` per
-  focus event, and the vanished-chat fallback. The announcement says only what
-  the header actually shows -- an unnamed agent renders as `Assistant`, so
-  there is no separate "no name" state to announce and the branch that claimed
-  otherwise is gone. The heal-on-visible now rides the shell's single
-  `visibilitychange` handler instead of registering a second one.
-  `docs/architecture.md` also prices the poll (one settings-row read per
-  visible surface per tick) so an operator can weigh an `ETag`/304 or a
-  cross-tab debounce instead of rediscovering the cost. Two defects the review
-  rounds turned up are fixed in the same entry: the identity poll used to raise
-  the app-wide "showing what was saved" banner on a request the user never made
-  (a background self-heal now reads the offline flag off its own response
-  without touching the banner), and `publish_user` returned CHATS with a
-  subscriber while documented as sockets -- it now sums subscribers, which is
-  what `hub.publish` actually reaches. The visibility gate also gained a
-  bounded escape hatch: a hidden tab whose heal attempt failed keeps retrying
-  (3 tries) instead of sitting stale until the next focus, and stops the moment
-  a read lands, so a background tab cannot wake every tick during a long
-  outage. Patch.
-- **Reply alerts (#146).** A background tab or a delayed read receipt no
-  longer clears a newer reply that the browser has not shown. Patch.
-- **Remote nodes report the release they were downloaded from (troubadour-ops `#7`):**
-  the node daemon sent its built-in `VERSION` ("1.0.0") when enrolling and in
-  its hello, so after a version bump Settings -> Nodes would still show v1.0.0.
-  It now reports the version in its package's `instance.json`, which the server
-  stamps from `pyproject.toml`; `VERSION` is only the fallback for a checkout run
-  (`tests/test_node_version.py`). Patch.
-- **Sandbox desktop sign-in (#158).** The viewer now answers the packaged
-  noVNC password dialog when it opens. A late response is discarded after
-  changing sessions or leaving the viewer. Patch.
-- **A desktop auto-frame no longer tells the model the user sees it (`#5`):**
-  the harness caption on an auto-attached frame (`agentcore/loop.py`)
-  claimed "the user sees this same frame in their UI" even when the frame
-  never reached the transcript — only an explicit screenshot is published
-  for the owner, an auto-frame reaches the model only. The caption now
-  states the truth for each case, and the explicit screenshot is published
-  before the frame is attached so the claim reflects the actual publish
-  result. Regression suite: `tests/test_provenance.py` (new check
-  `auto_frame_does_not_claim_ui_visibility`, red before the fix, and
-  `published_frame_claims_ui_visibility` pinning the explicit case).
-- **Node screen permissions (#135).** Sharing and control have separate
-  grants. The optional foreground panel shows screen requests and lets the
-  local user pause or stop the node. Minor.
-- **Node screenshots (#135).** Ask before sharing a screen with the model
-  provider. Send the image as a vision input and keep only the frame metadata
-  in chat history. Minor.
-- **Observed screen actions (#130).** Accept one click or typed action after a
-  screen observation with separate approval; map preview coordinates using the
-  selected display's scale and signed origin and require a fresh verifying
-  screenshot. Minor.
-- **Attended X11 node actions (#133).** With the foreground panel open, capture
-  an attended Linux X11 screen and perform one locally confirmed click or
-  typed action on an active unlocked session with unchanged display layout.
-  Minor.
-- **Attended Wayland portal sessions (#134).** Use ScreenCast/RemoteDesktop
-  portals in the foreground panel to select one monitor, capture on demand
-  through PipeWire/GStreamer, and allow one locally confirmed stream-local
-  click on an unchanged portal observation. Experimental; no persistent
-  restore token and no keyboard input. Minor.
-- **Attended macOS Quartz sessions (#132).** In the foreground panel on
-  macOS 14+, use ScreenCaptureKit for attended capture and Quartz CGEvent
-  for one locally confirmed click, with separate Screen Recording and
-  Accessibility checks. Experimental and not physically verified on device.
-  Minor.
-- **`.env.example` digest waits matched the source again:** it set
-  `TROUBADOUR_NIGHTLY_WAIT_S=120` and `TROUBADOUR_CRON_WAIT_S=60` while
-  `server/config.py` defaults both to 7200, so a server started from a copied
-  `.env.example` gave up on a still-running nightly or cron digest after one or
-  two minutes instead of two hours. An existing `.env` keeps its own values.
-- **Attachment storage (#162).** Clean up failed composer uploads, reject
-  inaccessible chat targets and recheck ownership before sandbox copy.
-  Decode media in the account sandbox and check duration before indexing.
-  Rebuild the sandbox image for FFmpeg. Patch.
-- **External links are no longer read as workspace files (`#47`):** the chat
-  file-card extractor (`web/preview.js`) and the project deliverables
-  extractor (`server/file_preview.py`) blank every `http(s)://` link, found
-  the way the chat renders links (Markdown destinations, bare URLs with their
-  trailing punctuation peeled, table pipes as cell edges), before looking for
-  workspace paths, so a link such as
-  `https://example.com/workspace/index.html` (bare, as a Markdown link
-  destination, or in a query or fragment) no longer probes
-  `/api/files/resolve` or shows a card for a same-named local file. Genuine
-  workspace paths next to links still resolve under the same owner scoping.
-  Regression suites: `tests/test_workspace_path_extract.py` (both extractors,
-  red before the fix) and journey J03-E24 (`tests/test_external_links_ui.py`).
-- **Project reports and reviews** now require the current task revision.
-  Rejected stale writes and malformed batches leave evidence unchanged.
-  Dependent tasks wait for revised inputs to be accepted again. Minor.
-- **Project artifact revisions (#127).** Managers can report a replacement
-  for an accepted artifact and reopen its dependent work without discarding
-  the results of independent tasks. Minor.
-- **Project assignment changes (#127).** Reassign an unstarted task and
-  see its owner, artifact and plan changes in the work cycle. Minor.
-- **Worker comparison (#128).** Measure general and specialist text drafts
-  with one application slot and check overlap separately with two. Research only. No version bump.
-- **Work cycle editing.** Managers can add tasks, split unstarted work,
-  change dependencies and retire unused tasks with a recorded reason. Minor.
-- **Project specialists (#126).** Assign independent text drafts to roles with separate context and pass accepted handoffs to a verifier. Requests fit the model context window; a failed draft is skipped with a note while other roles continue. Minor.
-- **Server boots on a fresh install again:** FastAPI's built-in OpenTelemetry
-  instrumentation is switched off (`telemetry=` on `FastAPI()`; Troubadour
-  configures no OpenTelemetry). `opentelemetry-api` 1.46.0, which FastAPI
-  pulls in with no upper bound, made FastAPI 0.165.0 treat telemetry as
-  configured and then fail every request with a 500. The test LLM stub
-  (`scripts/fake_llm.py`) gets the same switch, since the e2e and browser
-  suites talk to it.
-- **Android streaming (#158).** WebView 83 can parse the streaming module.
-  Keep the complete live preview as in #209. The Android resource report
-  compares cold launches, app memory and desktop connections on three
-  emulator images.
-- **Vision `auto` learns when the model cannot see (`#6`):** after an endpoint
-  refuses images, the rest of the turn attaches no frame (a second desktop
-  action used to attach one, get refused again and fail the turn). A refusal
-  that says the model takes no images at all is remembered for an hour per
-  account, API key, base URL and model, so later turns send no images and
-  tell the model it cannot see because the endpoint does not accept images;
-  a request-specific refusal (too many images, an unsupported format or MIME
-  type, an image too large) is not. Only the error's message is read, not
-  the rest of its JSON envelope. The
-  cached `GET /models` discovery now also reads whether the model takes images
-  (`architecture.input_modalities` or `modality`, `supports_vision`,
-  `capabilities`); a model listed as text only gets the "cannot see" prompt
-  from its first request. Vision `on` and `off` are never changed by either.
-- Workers waiting for a busy model during a chat keep their place when a
-  request slot opens. New chat requests still go first (#143).
-- **A tool call written as plain text no longer ends the turn (`#21`):** the
-  agent gets one resend that carries its own text and a note naming the
-  mistake, and the note is stored as a kept engine row so later turns know the
-  call never ran. A second plain-text tool call in the same turn ends on a
-  terminal `error` row that says what happened and to resend, instead of a
-  bare `status` row; the model's text is kept on the stored row for review.
-- **Manual node updates (#138, #140).** Settings shows the last reported
-  version after a reconnect without resetting permission edits. Paired devices
-  include instructions for replacing older packages. Patch.
-- **Every way a turn ends writes a closing row (`#22`):** the system prompt now
-  says tools run only as structured calls and to say so in words when one
-  cannot be made; `subagent.spawn` closes its transcript with an `error` row
-  when its turn raises, and reports a turn that ended on an error to the parent
-  instead of "(no answer)"; the boot heal looks past `notice` rows, so a
-  finished chat that last received a notice is no longer rewritten as an
-  interrupted turn at every restart. `tests/test_turn_tails.py` pins the class:
-  every `return` in `run_turn` follows a terminal emit, and every `run_turn`
-  call site writes an `error` row if it raises.
-- CI rejects release known-failures changes when the last base author matches the PR author (#201). No version bump.
-- **Secrets scan for this change (`#43`):** `security.yml` passes
-  `GITLEAKS_CONFIG: .gitleaks.toml`, and `.gitleaksignore` lists by fingerprint
-  the two inert fixture-password findings left in this change's own commit
-  history.
-- **Desktop journey check.** Wait for the session label to reflect the
-  selected project before reading it. Test only, no version bump.
-### Contributor checks
-- **Pull request evidence (#182).** CI checks the issue links and evidence
-  block on edits and pushes. The hook installer adds conventional subject
-  checks for local commits. Minor.
-- **Waiver review queue (#574).** Duplicate events for the same pull request
-  and head commit wait rather than cancelling in-flight or pending waiver
-  checks. CI only. No version change.
-### Documentation
-- CI now publishes suite counts and retry outcomes for the tested commit.
-  The regression check rejects missing or mismatched results (#183).
-- Non-release-affecting: a `docs` CI check (`scripts/check_docs.py`, standard
-  library only, also run by the pre-commit hook) fails a change whose relative
-  links or `#anchors` do not resolve, whose docs name a repository path that
-  does not exist, whose built-in docs skill lists a missing file, whose
-  `.env.example` omits a setting the runtime reads (or names one nothing reads,
-  or shows a value other than the source default), or whose journey maps are
-  not well-formed graphs. It replaces the hook's inline journey-graph check.
-  `.env.example` now documents the 34 settings it was missing (sandbox limits
-  and mode, private model hosts, background retry and cool-down, projects,
-  heartbeat and others) and every invite-only registration mode; the docs
-  skill no longer lists `docs/personas.md`, which is not in the repository (the
-  personas are in `docs/journeys/README.md`).
-- **OpenUI compatibility study (#174).** The standalone parser check under
-  `docs/spikes/openui/` compares streamed and complete responses. It does not
-  change the shipped app or its dependencies. No version change (`docs`).
-### Event tasks
-- **Event tasks in Settings (#167).** Check local delivery, see the most
-  recent run, test with a sample, pause or resume tasks and delete a trigger. Minor.
-- **Event storage (#166).** The server can record and deduplicate scoped
-  trigger deliveries across restarts. This adds storage only. No new
-  network endpoint or background task is active.
-- **Sandbox listeners (#164).** Watch a public JSON event stream, or
-  check for changes on a specified interval when push is unavailable.
-  The local sender resumes from its checkpoint after restart. Minor.
-- **Local event tasks (#163).** With local delivery enabled, ask the agent
-  to register a task and approve it once. Sandbox scripts can submit a
-  JSON object with `troubadour trigger fire`. Each evaluation runs without
-  tools and can request a notification. Minor.
-- **Signed event webhooks (#165).** Register an external sender without
-  a running sandbox listener. A signed delivery receives a durable run ID
-  and retries keep that ID. Minor.
 ## [1.0.0] - 2026-12-02
 
 [Read the 1.0.0 release notes](docs/changelog/1.0.0.md).
