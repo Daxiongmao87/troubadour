@@ -210,6 +210,7 @@ def settings_put(body: dict, request: Request):
                             "cross_chat_reads", "context_window",
                             "subagent_base_url", "subagent_api_key", "subagent_model",
                             "user_first", "llm_concurrency", "project_routing",
+                            "project_worker_default", "project_promotion",
                             "subagent_concurrency", "scrolling_headlines",
                             "scrolling_headlines_chars", "scrolling_headlines_days",
                             "show_feed_count",
