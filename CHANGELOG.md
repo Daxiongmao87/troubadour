@@ -5,6 +5,8 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-28
+
 ### Contributor checks
 - **Sandbox image build (#513).** Build the image in CI when speech files, sandbox scripts,
   dependencies or the build workflow change. CI only. No version change.
