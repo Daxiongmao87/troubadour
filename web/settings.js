@@ -816,7 +816,7 @@ async function drawSettings(root) {
   const gnod = typeof nodesSettingsGroup === 'function' ? nodesSettingsGroup() : null;
   const gsys = typeof systemSettingsGroup === 'function' ? systemSettingsGroup() : null;
   const gapp = androidSettingsGroup();
-  const groups = [g1, gag, gpro, gint, g3, gsec, ...(gacc ? [gacc] : []), ...(gnot ? [gnot] : []), ...(gnod ? [gnod] : []), ...(gsys ? [gsys] : []), gapp, g2];
+  const groups = [g1, gag, gpro, gint, g3, gsec, ...(gacc ? [gacc] : []), ...(gnot ? [gnot] : []), ...(gnod ? [gnod] : []), ...(gsys ? [gsys] : []), gapp, recordingSettingsGroup(), g2];
   groups.splice(1, 0, extensionControl(true));
   const layout = el('div', 'settings-layout');
   const rail = el('nav', 'settings-nav');
