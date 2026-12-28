@@ -612,7 +612,7 @@ def j09_e20(ctx):
         route.fulfill(json=node)
 
     pg.context.route("**/api/nodes/42", save)
-    go(ctx, pg, "settings")
+    go(ctx, pg, "settings"); settings.screen_standing_policy(ctx, pg)
     pg.locator(".node-perms summary").click()
     view = pg.locator('[data-node-perm="desktop"]')
     control = pg.locator('[data-node-perm="desktop_control"]')
