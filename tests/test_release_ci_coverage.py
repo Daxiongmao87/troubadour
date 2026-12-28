@@ -63,8 +63,9 @@ def main() -> int:
           and 'TB_TEST_DESKTOP_IMAGE=$(cat "$RUNNER_TEMP/desktop.id")' in fast
           and 'TB_TEST_MISSING_DESKTOP: "1"' in browser
           and all(key in doc for key in ("TB_TEST_DESKTOP_IMAGE", "TB_TEST_MISSING_DESKTOP")))
+    # the browser job alone: later jobs (the sandbox image build) are not it
     check("the only browser Docker build is the PR viewer comparison",
-          browser.count("docker build") == 1
+          browser.split("\n  desktop:", 1)[0].count("docker build") == 1
           and "docker build -t viewer-test -f scripts/Dockerfile.sandbox scripts/" in ci
           and "if: github.event_name == 'pull_request'" in ci
           and "git show HEAD^1:web/sandbox.js" in ci)

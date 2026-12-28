@@ -1,8 +1,6 @@
 """Regression tests for gh #70: every transcript row can be copied.
 
-Mechanism pinned (red on HEAD, where the only copy control in the app
-is the code-block button inside markdown.js's makeCodeBlock and no row
-carries a .copybtn):
+Mechanism pinned across the real transcript and clipboard:
   1. Each row type - user/assistant messages, tool_call, tool_result,
      thinking, system, error - renders one copy control, and the string
      it writes to the clipboard is the row's SOURCE, byte-identical:
@@ -15,12 +13,9 @@ carries a .copybtn):
      removed, the click still reports Copied via the execCommand
      fallback. Content of that copy is not provable headless (gh #70's
      own NOT VERIFIED note); the label feedback is what is pinned.
-  4. Feedback is the shipped Copied->Copy label flip (1.5 s), no new
-     pattern.
-  5. Tap-accessibility: at 1280 px the controls reveal on hover or
-     focus (computed opacity 0 -> 1); at 375 px they are visible
-     without any hover state, because touch has neither hover nor
-     long-press-friendly selection for a 340 px scroll region.
+  4. Successful copy changes the label for about one second (#461).
+  5. At 1280 px and 375 px, row and fenced-code copy controls are
+     visible without hovering; the fenced control does not cover code.
 
 Rows under test are seeded through the Store for the deterministic
 types (tool_call/tool_result/thinking/system/error need an LLM turn
@@ -52,7 +47,7 @@ BASE = f"http://127.0.0.1:{PORT}"
 USER_MD = ("**bold** and `code` in a user turn\n\n"
            "| key | value |\n|---|---|\n| a | 1 |")
 ASSIST_MD = ("Here is a table:\n\n| col1 | col2 |\n|---|---|\n| x | y |\n"
-             "\nDone **fine**")
+             "\nDone **fine**\n\n```text\ncopy this fenced code\n```")
 THINK = "pondering alpha bravo charlie\ndeep second line"
 ARGS = {"cmd": "ls -la /home/guest/workspace", "cwd": None}
 ARGS_PRETTY = json.dumps(ARGS, indent=2)
@@ -187,15 +182,20 @@ def main():
               " error)", counts == {"tools": 2, "think": 1, "sys": 1,
                                     "err": 1}, str(counts))
 
-        # -- hover reveal before anything mutates the labels ------------
-        op0 = pg.eval_on_selector(".bubble--system .copybtn",
-                                  "e => getComputedStyle(e).opacity")
-        pg.locator(".bubble--system").first.hover()
-        pg.wait_for_timeout(150)
-        op1 = pg.eval_on_selector(".bubble--system .copybtn",
-                                  "e => getComputedStyle(e).opacity")
-        check("gh #70: copy control reveals on hover at desktop width",
-              op0 == "0" and op1 == "1", f"rest={op0} hover={op1}")
+        # #461 supersedes #70's hover-to-reveal behavior. Check every
+        # rendered row control with the pointer outside the transcript.
+        pg.mouse.move(0, 0)
+        ops = pg.locator(".chat__inner .copybtn").evaluate_all(
+            "nodes => nodes.map(e => getComputedStyle(e).opacity)")
+        check("#461 desktop pointer: rendered row copy controls are visible at rest",
+              bool(ops) and all(op == "1" for op in ops), str(ops))
+        sys_btn = pg.locator(".bubble--system .copybtn")
+        tone = sys_btn.evaluate("e => getComputedStyle(e).color")
+        sys_btn.hover()
+        pg.wait_for_timeout(200)  # let the shared button-color transition finish
+        hover_tone = sys_btn.evaluate("e => getComputedStyle(e).color")
+        check("#461 copy stays understated until the pointer reaches it",
+              hover_tone != tone, f"rest={tone} hover={hover_tone}")
 
         # -- seeded rows, clipboard byte-compare -------------------------
         copy_one(pg, pg.locator(".tool").nth(0).locator(".copybtn"),
@@ -232,13 +232,49 @@ def main():
         copy_one(pg, pg.locator(".bubble--agent .copybtn").last, ASSIST_MD,
                  "assistant_message (raw markdown)")
 
-        # -- feedback flip -------------------------------------------------
+        # Fenced code uses a separate copy row, never covering the text.
+        pg.mouse.move(0, 0)
+        code_copy = pg.locator(".codeblock__copy").last
+        code = pg.locator(".codeblock").last
+        cp, pre = code_copy.bounding_box(), code.bounding_box()
+        check("#461 fenced copy is visible without hover and doesn't cover code",
+              cp and pre and cp["y"] + cp["height"] <= pre["y"]
+              and code_copy.evaluate("e => getComputedStyle(e).opacity") == "1",
+              f"button={cp} code={pre}")
+        copy_one(pg, code_copy, "copy this fenced code", "fenced code")
+
+        # Control the browser clock rather than relying on a loaded CI
+        # worker to sleep for exactly the confirmation display interval.
         ub = pg.locator(".bubble--user .copybtn").last
+        user_label = "() => document.querySelector('.bubble--user .copybtn').textContent"
+        pg.wait_for_function(f"() => ({user_label})() === 'Copy'")
+        # Real clipboard bytes were already checked above. A resolved
+        # write here separates label timing from platform clipboard IPC.
+        pg.evaluate("() => Object.defineProperty(navigator, 'clipboard',"
+                    " { value: {writeText: () => Promise.resolve()}, configurable: true })")
+        pg.clock.install()
+        ub.click()
+        pg.wait_for_function(f"() => ({user_label})() === 'Copied'")
+        pg.clock.run_for(800)
         flipped = ub.text_content() == "Copied"
-        pg.wait_for_timeout(1700)
+        pg.clock.run_for(300)
         back = ub.text_content() == "Copy"
-        check("feedback is the Copied->Copy label flip (gh #70 req 6)",
-              flipped and back, f"flipped={flipped} back={back}")
+        check("#461 Copy shows Copied for about one second",
+              flipped and back, f"after 0.8s={flipped} reset by 1.1s={back}")
+
+        # A new success owns its own confirmation interval. The
+        # preceding click's timer cannot erase the more recent result.
+        pg.wait_for_function(f"() => ({user_label})() === 'Copy'")
+        ub.click()
+        pg.wait_for_function(f"() => ({user_label})() === 'Copied'")
+        pg.clock.run_for(550)
+        ub.click()
+        pg.clock.run_for(550)
+        recent = ub.text_content() == "Copied"
+        pg.clock.run_for(550)
+        check("#461 clicking again restarts the visible confirmation",
+              recent and ub.text_content() == "Copy")
+        pg.evaluate("() => { delete navigator.clipboard; }")
 
         # -- keyboard reach -------------------------------------------------
         ab = pg.locator(".bubble--agent .copybtn").last
@@ -249,7 +285,7 @@ def main():
         ab = pg.locator(".bubble--agent .copybtn").last
         ab.focus()
         pg.keyboard.press("Enter")
-        pg.wait_for_timeout(200)
+        pg.wait_for_function("() => document.activeElement?.textContent === 'Copied'")
         check("Enter on a focused copy button copies (keyboard reach)",
               ab.text_content() == "Copied", ab.text_content())
 
@@ -264,9 +300,11 @@ def main():
               " Copied via the execCommand path (gh #70 req 2)",
               ub.text_content() == "Copied", ub.text_content())
 
-        pg.locator(".bubble--agent").last.hover()
-        pg.wait_for_timeout(150)
+        pg.mouse.move(0, 0)
         pg.screenshot(path="/tmp/tb70_desktop.png")
+        pg.evaluate("() => document.documentElement.classList.add('dark')")
+        pg.screenshot(path="/tmp/tb70_desktop_dark.png")
+        pg.evaluate("() => document.documentElement.classList.remove('dark')")
 
         # -- touch widths: controls visible without hover ------------------
         # Same-page resize, the test_compaction_pixel precedent: at 375
@@ -279,6 +317,12 @@ def main():
         check("gh #70: at 375 px the copy controls are visible with no"
               " hover state (tap-accessible)", mop == "1", f"op={mop}")
         pg.screenshot(path="/tmp/tb70_mobile.png")
+        pg.evaluate("() => document.documentElement.classList.add('dark')")
+        pg.screenshot(path="/tmp/tb70_mobile_dark.png")
+        pg.evaluate("() => { document.execCommand = () => false; }")
+        ub.click()
+        check("#461 a failed fallback copy does not claim success",
+              ub.text_content() == "Failed", ub.text_content())
         b.close()
         return 0
     finally:

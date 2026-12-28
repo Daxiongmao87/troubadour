@@ -36,10 +36,16 @@ html.dark .chat.chat--drop::after { color: var(--accent-ink); }
 .bubble--agent .b__body > :last-child { margin-bottom: 0; }
 .b__meta { font-size: var(--fs-xs); color: var(--muted-2); padding: 0 var(--s1h);
   display: flex; align-items: center; gap: var(--s2); min-height: 20px; }
-.copybtn, .rwbtn { height: 22px; min-height: var(--s6); padding: 0 var(--s2); font-size: var(--fs-xs); font-weight: 600; border-radius: var(--radius-xs); }
+.copybtn, .rwbtn { height: 22px; min-height: var(--s6); padding: 0 var(--s2); font-size: var(--fs-xs); font-weight: 600;
+  border-radius: var(--radius-xs); color: var(--muted); }
+.copybtn:hover, .rwbtn:hover { color: var(--text); }
 .b__meta .copybtn, .b__meta .rwbtn { padding: 0 var(--s1h); height: 20px; border-color: transparent;
   background: transparent; color: var(--muted); }
 .b__meta .copybtn:hover, .b__meta .rwbtn:hover { color: var(--text); background: var(--surface-2); }
+.b__meta.b__meta--on-demand { visibility: hidden; justify-content: center; }
+.bubble:hover > .b__meta--on-demand, .bubble:focus-within > .b__meta--on-demand {
+  visibility: visible;
+}
 
 /* markdown inside a bubble */
 .b__body code { background: var(--surface-2); border-radius: var(--radius-2xs); padding: var(--s0) var(--s1);
@@ -53,9 +59,8 @@ html.dark .chat.chat--drop::after { color: var(--accent-ink); }
 .b__body a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 .bubble--user .b__body a { color: inherit; }
 
-/* fenced code: its own surface, scrolls inside, Copy sits on the wrapper
-   (see markdown.js makeCodeBlock) so it never overlaps the code */
-.codeblock-wrap { position: relative; margin: var(--s2h) 0; max-width: 100%; }
+/* Keep a visible copy control above the scrollable code, not on top of it. */
+.codeblock-wrap { display: flex; flex-direction: column; margin: var(--s2h) 0; max-width: 100%; }
 pre.codeblock {
   margin: 0; padding: var(--s3) var(--s3h); max-width: 100%;
   background: var(--surface); border: 1px solid var(--border);
@@ -64,21 +69,12 @@ pre.codeblock {
 }
 pre.codeblock code { background: none; padding: 0; font: inherit; }
 .codeblock__copy {
-  position: absolute; top: 7px; right: 7px;
+  align-self: flex-end; margin-bottom: var(--s1);
   height: 24px; padding: 0 var(--s2); border: 1px solid var(--border-strong);
   border-radius: var(--radius-xs); background: var(--bg); color: var(--muted);
-  font: 600 var(--fs-xs) var(--font); cursor: pointer; box-shadow: var(--shadow-1);
-  opacity: 0; transition: opacity 0.12s;
+  font: 600 var(--fs-xs) var(--font); cursor: pointer;
 }
-.codeblock-wrap:hover .codeblock__copy, .codeblock__copy:focus-visible { opacity: 1; }
 .codeblock__copy:hover { color: var(--text); }
-/* touch: no hover to reveal it, so Copy gets its own slim row above the
-   code instead of overlapping the first line */
-@media (hover: none) {
-  .codeblock-wrap { display: flex; flex-direction: column; }
-  .codeblock__copy { position: static; opacity: 1; align-self: flex-end; margin-bottom: var(--s1);
-    box-shadow: none; }
-}
 
 /* blockquote: a bar and quiet text - it was unstyled, so a quote read as
    a mis-indented paragraph */
@@ -100,14 +96,6 @@ table.md__tbl th { background: var(--surface); font-weight: 650; font-size: var(
   color: var(--muted); }
 table.md__tbl tr:last-child td { border-bottom: none; }
 table.md__tbl tbody tr:hover td { background: var(--surface); }
-
-/* gh #70: per-row copy controls. Hidden at rest on pointer devices and
-   revealed by hover or keyboard focus; always visible on touch. */
-.copybtn, .rwbtn { opacity: 0; transition: opacity 0.12s; }
-.copybtn:focus, .copybtn:focus-visible, .rwbtn:focus, .rwbtn:focus-visible { opacity: 1; }
-.bubble:hover .rwbtn, .bubble:hover .copybtn, .tool:hover .copybtn, .think:hover .copybtn,
-.actgroup:hover > summary .copybtn { opacity: 1; }
-@media (hover: none), (max-width: 767px) { .copybtn, .rwbtn { opacity: 1; } }
 
 /* gh #73 + chat presentation pass: quiet opt-in verbosity bar and refined
    exchange-top activity disclosures. Collapsed activity sits as a compact,
@@ -164,10 +152,12 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
 @media (prefers-reduced-motion: reduce) {
   .actgroup__state--running .icon, .turn-working__spin .icon { animation: none; }
 }
+html.reduce-motion .actgroup__state--running .icon { animation: none; }
+html.reduce-motion .turn-working__spin .icon { animation: none; }
 .actgroup__drawer { border-top: 1px solid var(--border); padding-top: var(--s2); margin-top: var(--s0); }
 .actgroup__bar { display: flex; align-items: center; justify-content: space-between;
   gap: var(--s2); margin-bottom: var(--s1h); font-size: var(--fs-xs); color: var(--muted); }
-.actgroup__bar .copybtn { opacity: 1; height: 24px; padding: 0 var(--s2); font-size: var(--fs-2xs); }
+.actgroup__bar .copybtn { height: 24px; padding: 0 var(--s2); font-size: var(--fs-2xs); }
 .actgroup__fail { margin-bottom: var(--s1h); }
 .actgroup__fail:empty { display: none; margin-bottom: 0; }
 .actgroup__fail div { color: var(--danger); font-size: var(--fs-xs); font-weight: 550;
@@ -296,6 +286,7 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
 .bubble--stream .b__body { white-space: pre-wrap; }
 .bubble--stream .b__body::after { content: '\258D'; margin-left: var(--s0);
   color: var(--primary); animation: stream-caret 1s steps(2, start) infinite; }
+html.reduce-motion .bubble--stream .b__body::after { animation: none; }
 @keyframes stream-caret { 50% { opacity: 0; } }
 
 /* ---------------- Approval cards ---------------- */
@@ -357,14 +348,12 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
 .composer__send.composer__stop, .composer__stop-extra { background: var(--danger-fill); }
 .composer__send.composer__stop--pending, .composer__stop-extra.composer__stop--pending { opacity: 0.6; cursor: progress; }
 .composer__hint { font-size: var(--fs-xs); color: var(--muted-2); margin: var(--s1h) 0 0; text-align: center; }
-/* Core Safe Mode control stays reachable while a response streams. */
+/* Extension management is in Settings; chat only reports account state. */
 .extension-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
-.composer__footer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; column-gap: var(--s3); }
-.composer__footer .composer__hint { margin: 0; }
-.extension-quick .extension-actions { justify-content: center; }
 @media (max-width: 600px) {
-  .composer__footer .composer__hint { display: none; }
+  .composer__hint { display: none; }
 }
+.extension-chat-status { text-align: center; margin: var(--s1h) 0 0; }
 .extension-status { color: var(--muted); font-size: var(--fs-sm); }
 .extension-item { border-top: 1px solid var(--border); padding-block: var(--s3); overflow-wrap: anywhere; }
 .extension-item .extension-actions button { margin-inline-start: auto; }

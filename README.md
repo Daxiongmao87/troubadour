@@ -131,6 +131,10 @@ network except the calls you configure.
   of a time-limited ticker. Pending requests remain visible. Older posts
   keep their unread state in the Feed. Overflowing headlines loop until
   paused, hovered or focused. Reduced motion keeps the list still.
+- **Reduce motion.** Go to **Settings → Appearance → Reduce motion**.
+  **Follow system** (the default) responds to your device's setting. **On**
+  stops decorative motion such as blinking and shimmer; **Off** allows it
+  even if the device requests less motion. Your choice stays in this browser.
 - **Memory you can read and edit.** `MEMORY`, `SOUL`, `IDENTITY`, `AGENTS`,
   `TOOLS`, `USER`, `PROACTIVE_PREFERENCES` and `HEARTBEAT` are plain files the
   agent reads at the start of every conversation.
@@ -142,6 +146,10 @@ network except the calls you configure.
   When a chat error includes **Open Settings**, use it to review the model
   endpoint or project routing configuration. Unrelated errors do not offer this
   shortcut.
+- **Reasoning display.** Choose Hidden, Collapsed, or Expanded in chat or Settings.
+  In the transcript, screen-reader heading navigation moves between messages.
+  The chat announces when the finished reply is ready, without reading streamed
+  tokens or replayed history.
 - **Works on a bad connection.** The interface and the last data you saw stay
   usable when the server is slow or unreachable, and messages you send meanwhile
   wait in an outbox and go out by themselves.
@@ -154,6 +162,10 @@ network except the calls you configure.
   [`android/README.md`](android/README.md).
 - **No build step.** The front end is vanilla HTML, CSS and JavaScript served
   from `web/`.
+
+Chat history shows **Unsupported event** if it contains an event this client
+does not recognize. On a pointer device, hover the row for its technical type;
+hover or focus the row to see its timestamp.
 
 ### Working with recorded attachments
 

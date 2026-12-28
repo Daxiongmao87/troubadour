@@ -135,7 +135,8 @@ def run_combo(browser, env, width, height, dark):
           last_roles)
 
     order = page.evaluate("""() => [...document.querySelectorAll('.chat__inner .bubble')]
-      .map(b => (b.className.includes('--user') ? 'U:' : 'A:') + b.textContent.trim().slice(0, 20))""")
+      .map(b => (b.className.includes('--user') ? 'U:' : 'A:')
+        + (b.querySelector('.b__body') || b).textContent.trim().slice(0, 20))""")
     idx = {k: next((i for i, v in enumerate(order) if k in v), -1)
            for k in ("A: please", "round one", "steer: short", "round two", "all done")}
     check(f"[{label}] order is A, round one, steer, round two, all done",

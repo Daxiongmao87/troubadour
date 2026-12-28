@@ -659,6 +659,17 @@ alone does not start a sandbox or keep one alive.
   workers. Queued workers keep their arrival order. With no limit, background
   requests on that endpoint pause through the chat turn and its grace period.
   A different endpoint is unaffected.
+- **Small project context windows can end a tool-heavy turn early.** The
+  request fitter trims older tool output first, then some of the prompt if
+  needed. If it still cannot fit the request, it tells the worker transcript
+  that it is sending without tool definitions and lets the model answer in
+  text. This does not mark the project complete or erase completed calls
+  and results. It is a context fallback, not a tool-round or stint cap.
+  At 16,384 tokens the long-worker regression reaches the fallback; the
+  same scripted workload finishes all 80 rounds at 24,000. These are
+  fixture results, not a required minimum or a guarantee. If you see the
+  notice in your project transcript, use a larger context window that your
+  selected worker model and endpoint actually support.
   A preempted periodic review or worker question stays pending for the next
   scheduler tick without error backoff. A blocking question still holds its
   worker until it has an answer.
@@ -677,7 +688,12 @@ alone does not start a sandbox or keep one alive.
   indefinitely, and a successful turn clears the failure state and restores
   normal scheduling. Foreground preemption does not count as failure or success.
 - **The nightly review** distils interests from recent chats, writes Feed posts
-  and tidies memory.
+  and tidies memory. For non-watch interests, evidence from two UTC days
+  can make an interest active on the first or a later pass. If a burst of
+  recent messages would otherwise erase all evidence of a second day, the
+  keeper retains its newest citation from that other day within the existing
+  evidence limit. Expiry follows the newest message, not the review time.
+  An explicit watch still uses the existing source rules.
 - **Idle automatic chat naming (`server/chat_titles.py`):** an asynchronous
   background chore identifies visible side chats with default or
   first-message-derived titles (`title_source IN ('default', 'first_message')`)

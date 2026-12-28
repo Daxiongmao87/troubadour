@@ -7,6 +7,7 @@ from playwright.sync_api import expect
 
 import _journey_crons as crons
 import _journey_settings as settings
+from _journey_tab_targets import check_tab_targets
 from journey_kit import Env, edge, not_run, run
 
 TAB_VIEWS = ["chat", "feed", "ideas", "goals", "library", "approvals", "projects"]
@@ -860,12 +861,9 @@ def j11_e01(ctx):
             and "btn" in order[2] and order[3] == "linkbtn"), str(seen)
 
 
-@edge("J11-E02", vps=("d",))
+@edge("J11-E02")
 def j11_e02(ctx):
-    pg = ctx.page(reduced=True); go(ctx, pg, "settings")
-    d = pg.evaluate("parseFloat(getComputedStyle(document.querySelector('.toggle')).transitionDuration)")
-    return d < 0.01, f"toggle transition {d}s"
-
+    return settings.reduce_motion(ctx)
 
 @edge("J11-E03", vps=("d",))
 def j11_e03(ctx):
@@ -906,12 +904,9 @@ def j11_e05(ctx):
     return r["body"] >= 4.5 and r["title"] >= 4.5 and r["btn"] >= 4.5 and r["muted"] >= 3, json.dumps({k: round(v, 2) for k, v in r.items()})
 
 
-@edge("J11-E06", vps=("m",))
+@edge("J11-E06")
 def j11_e06(ctx):
-    pg = ctx.page(); pg.wait_for_selector(".composer__send")
-    m = pg.evaluate("""() => ({ send: document.querySelector('.composer__send').getBoundingClientRect().height,
-      tab: Math.min(...[...document.querySelectorAll('.tab')].map(t => t.getBoundingClientRect().height)) })""")
-    return m["send"] >= 40 and m["tab"] >= 44, json.dumps(m)
+    return check_tab_targets(ctx, len(TAB_VIEWS))
 
 
 @edge("J11-E07", vps=("d",))
