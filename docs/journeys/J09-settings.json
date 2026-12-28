@@ -209,8 +209,8 @@
    "id": "J09-E20",
    "from": "J09-V01",
    "to": "J09-V01",
-   "trigger": "open permissions for an interactive device and grant screen sharing, then control, then turn off sharing",
-   "expected_before_capture": "disclose the model provider and require sharing before control. Turning sharing off revokes both grants.",
+   "trigger": "open the standing screen approval setting (off by default), opt in and back out, then grant screen sharing and control for an interactive device and turn off sharing",
+   "expected_before_capture": "disclose the model provider, persist account opt-in only on explicit change and restore off; per-node sharing is still required before control. Turning sharing off revokes both grants.",
    "oracle": [
     "structural",
     "pixel"
