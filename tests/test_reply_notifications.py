@@ -669,7 +669,16 @@ def test_docs() -> None:
         check("docs say a socket is not the suppression test",
               "hub.count" in text and "last_read_seq" in text, "the two tests")
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        check("CHANGELOG records it", "#70" in changelog, "CHANGELOG.md")
+        archive = "docs/changelog/1.1.0.md"
+        # The published release was archived per CONTRIBUTING. Keep proving
+        # that the historical note is reachable from the top-level changelog.
+        check("CHANGELOG links the published 1.1.0 notes",
+              f"[Read the 1.1.0 release notes]({archive})" in changelog,
+              "CHANGELOG.md")
+        notes = (ROOT / archive).read_text(encoding="utf-8")
+        check("CHANGELOG records it in the linked release notes",
+              "A completed reply can finally notify you (gh #70)" in notes,
+              archive)
     guarded("docs: the rule is written down", run)
 
 
