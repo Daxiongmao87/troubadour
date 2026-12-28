@@ -872,7 +872,7 @@ async function drawApprovals(root) {
         const allow = el('button', 'btn btn--sm btn--primary', 'Allow');
         allow.onclick = () => decide('allow_once');
         acts.appendChild(allow);
-        if (a.class !== 'sensitive-write') {
+        if (a.class !== 'sensitive-write' || a.allow_always === true) {
           const always = el('button', 'btn btn--sm btn--ghost', 'Allow always');
           always.onclick = () => decide('always');
           acts.appendChild(always);
