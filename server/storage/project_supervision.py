@@ -74,7 +74,7 @@ class ProjectSupervisionMixin:
 
     @_rolls_back
     def project_supervision_settle(self, target, manager_chat, verdict, guidance, interval,
-                                   cursor=None):
+                                   cursor=None, promotion=None):
         """A newer trigger can queue during a review. Never clear it by accident."""
         pid, uid = target["project_id"], target["user_id"]
         reviewed_round = target["pending_round"]
@@ -104,6 +104,18 @@ class ProjectSupervisionMixin:
             "INSERT INTO project_periodic_reviews (project_id, reviewed_round, verdict, guidance) VALUES (?, ?, ?, ?)",
             (pid, reviewed_round, verdict, guidance),
         )
+        if promotion is not None and self._project_model_promotion_allowed(target, *promotion):
+            stint, to_model, reason, seq = promotion
+            # This write belongs to the decorated review settlement itself.
+            # It shares the cursor, review row and manager event's commit.
+            self._conn.execute(
+                """UPDATE project_model_runs SET promoted_model=?, promotion_reason=?,
+                           reviewed_round=?, worker_seq=?
+                    WHERE project_id=? AND stint=? AND worker_chat=?
+                      AND start_seq < ? AND initial_role='subagent' AND promotion_enabled=1
+                      AND promoted_model IS NULL""",
+                (to_model, reason, reviewed_round, seq, pid, stint, row["chat_id"], seq),
+            )
         self.events_append(
             manager_chat, "assistant_message",
             {"text": verdict, "reviewed_round": reviewed_round, "worker_seq": cursor},
@@ -261,7 +273,8 @@ class ProjectSupervisionMixin:
                FROM project_questions WHERE project_id=?""", (pid,)).fetchone()
         return {**dict(row), **dict(reviews), **dict(questions), "state": state,
                 "waiting": self.project_awaiting_answer(pid),
-                "verdict": self.project_supervision_last_verdict(pid)}
+                "verdict": self.project_supervision_last_verdict(pid),
+                "model_run": self.project_model_run(project["user_id"], pid, project["stint"])}
 
     def project_review_history(self, uid, pid):
         return [dict(row) for row in self._conn.execute(
