@@ -313,6 +313,9 @@ fix bumps the patch.
 - The manual-update backup guidance now names the Android signing key by the configured `TROUBADOUR_ANDROID_DIR` (default `data/android/release.jks`).
 - Self-update permits noncolliding untracked files, still refuses tracked edits by default, and refuses checkout or rollback rather than overwrite an untracked or ignored file.
 
+### Nodes (minor)
+- Optional standing screen approval for live chats, off by default and scoped to device, screen operation and provider; local permissions and confirmation remain in force.
+
 ### Nodes (patch)
 - A node whose connection keeps dropping now backs off between reconnect
   attempts (up to 120 s) instead of trying about once a second; an
