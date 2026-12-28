@@ -252,10 +252,10 @@ class ProjectSupervisor:
             if p is None or p["status"] in ("cancelled", "done",
                                             "review", "stakeholder_review"):
                 return
-            from agentcore.loop_subagent import project_cfg
+            from agentcore.project_model import worker_route, refresh_worker_route
             try:
                 main = self._cfg(uid)
-                cfg = project_cfg(main, p.get("model_routing"))
+                cfg = worker_route(main, p, self.store)
             except ValueError as exc:
                 # A routing setting that lacks its endpoint is a
                 # configuration problem, not a broken project: defer the
@@ -307,6 +307,7 @@ class ProjectSupervisor:
             stop_ev = self._stops.get(chat_id)
             cfg["_stop"] = stop_ev
             cfg["_project"] = pid
+            cfg["_project_model_refresh"] = lambda: refresh_worker_route(main, p, self.store)
             cfg["_awaiting_answer"] = lambda: self.store.project_awaiting_answer(pid)
             cfg["_completed_round"] = lambda: self.store.project_supervision_finish_round(
                 uid, pid, chat_id)
