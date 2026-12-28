@@ -408,6 +408,15 @@ class ChatsMixin:
             (chat_id,)).fetchone()
         return int(row[0] or 0)
 
+    def user_message_has_qid(self, chat_id, qid):
+        """True when this chat already stores a user_message carrying the
+        client's qid (#251: a Retry whose first send only had a late echo)."""
+        row = self._conn.execute(
+            "SELECT 1 FROM events WHERE chat_id = ? AND type = 'user_message'"
+            " AND json_extract(payload, '$.qid') = ? LIMIT 1",
+            (chat_id, int(qid))).fetchone()
+        return row is not None
+
     def events_after(self, chat_id, after_seq=0, limit=None):
         sql = ("SELECT id, chat_id, seq, type, payload, created_at "
                "FROM events WHERE chat_id = ? AND seq > ? "

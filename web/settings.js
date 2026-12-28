@@ -564,7 +564,8 @@ async function drawSettings(root) {
      with fs.write appears here and in its prompt unprompted. The
      checkbox PUTs `enabled`; disabled skills leave the catalog. */
   const sks = el('div', 'settings-skills');
-  sks.appendChild(el('h3', null, 'Skills'));
+  const skHead = el('h3', null, 'Skills');
+  sks.appendChild(skHead);
   const skList = el('div', 'skill-list');
   sks.appendChild(skList);
   sks.appendChild(el('div', 'field__hint',
@@ -624,10 +625,13 @@ async function drawSettings(root) {
         del.onclick = async () => {
           if (!armed) { armed = true; del.textContent = 'Sure?'; return; }
           try {
+            const at = [...skList.querySelectorAll('.skill-row')].indexOf(row);
             await api('/api/skills/' + encodeURIComponent(r.skill_id),
               { method: 'DELETE' });
             toast('skill deleted');
-            renderSkills();
+            await renderSkills();
+            refocusAfterRowRemoved(skList, '.skill-row',
+              ['.btn--danger-ghost', '.btn'], at, skHead);
           } catch (e) {
             toast(String(e.message || e), { error: true });
           }
@@ -837,7 +841,24 @@ async function drawSettings(root) {
   gint.appendChild(groupLede('Topics your agent has picked up from your '
     + 'chats. It uses them to write Feed posts and, when Proactive allows, '
     + 'to check in. Remove one and it stays removed, even reworded.'));
-  drawInterests(gint);
+  /* settings-interests.js can be missing from an index.html the service
+     worker served from cache during an upgrade - the same failure the
+     scheduled section guards against above - so load it on demand. */
+  if (typeof drawInterests !== 'function') {
+    await new Promise((resolve) => {
+      const script = el('script');
+      script.src = 'settings-interests.js';
+      script.onload = script.onerror = () => { script.remove(); resolve(); };
+      document.head.appendChild(script);
+    });
+    if (gen !== draw.gen) return;
+  }
+  if (typeof drawInterests === 'function') {
+    drawInterests(gint);
+  } else {
+    gint.appendChild(el('p', 'field__hint',
+      'Interests could not be loaded. Reload the page to try again.'));
+  }
 
   /* a section rail: the form is long, so each group is one click away and
      the rail follows the scroll (a sticky column on desktop, a scrolling

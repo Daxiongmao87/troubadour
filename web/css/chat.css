@@ -1,7 +1,17 @@
 /* Troubadour web UI - the chat: transcript rows, markdown, tool and
    approval cards, activity groups, the composer, attachments. */
 
-.chat { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.chat { display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative; }
+/* gh #249: files dragged over the chat column; the outline names the drop
+   and lets the pointer through to the drop handler */
+.chat.chat--drop::after {
+  content: 'Drop files to attach'; position: absolute; inset: var(--s2); z-index: 5;
+  display: flex; align-items: center; justify-content: center; pointer-events: none;
+  border: 2px dashed var(--primary); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  color: var(--primary); font-weight: 600; font-size: var(--fs-md);
+}
+html.dark .chat.chat--drop::after { color: var(--accent-ink); }
 .chat__scroll { flex: 1 1 auto; overflow-y: auto; padding: var(--s5) 0 var(--s4); min-height: 0; }
 .chat__inner { max-width: var(--chat-w); margin: 0 auto; display: flex;
   flex-direction: column; gap: var(--s4); }
@@ -134,15 +144,25 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
 .actgroup__metric .icon { flex: 0 0 auto; opacity: 0.85; }
 .actgroup__metric--error { color: var(--danger); font-weight: 650; }
 .actgroup__metric--error .icon { opacity: 1; }
+.actgroup__step { flex: 0 1 auto; min-width: 0; max-width: 180px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
+.actgroup__step[hidden] { display: none; }
 .actgroup__state { display: inline-flex; align-items: center; justify-content: center;
   margin-left: auto; flex: 0 0 auto; color: var(--muted); }
 .actgroup__state--running .icon { animation: act-spin 0.9s linear infinite; color: var(--primary); }
 .actgroup__state--done { color: var(--success); }
 .actgroup__state--error { color: var(--danger); }
 .actgroup__state--cancelled { color: var(--muted); }
+.turn-working { align-self: flex-start; display: inline-flex; align-items: center;
+  gap: var(--s2); min-height: 32px; padding: var(--s1) var(--s3);
+  border: 1px solid var(--border); border-radius: var(--pill);
+  background: var(--surface); color: var(--muted); font-size: var(--fs-xs);
+  font-weight: 550; line-height: 1.4; }
+.turn-working__spin { display: inline-flex; align-items: center; color: var(--primary); }
+.turn-working__spin .icon { animation: act-spin 0.9s linear infinite; }
 @keyframes act-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .actgroup__state--running .icon { animation: none; }
+  .actgroup__state--running .icon, .turn-working__spin .icon { animation: none; }
 }
 .actgroup__drawer { border-top: 1px solid var(--border); padding-top: var(--s2); margin-top: var(--s0); }
 .actgroup__bar { display: flex; align-items: center; justify-content: space-between;
@@ -158,6 +178,7 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
   .actgroup { padding: 0 var(--s2); }
   .actgroup > summary { gap: var(--s1h); }
   .actgroup__count { gap: var(--s1h); }
+  .actgroup__step { max-width: 120px; }
 }
 .actgroup__list > :nth-child(n+26) { display: none; }
 .actgroup--all .actgroup__list > :nth-child(n+26) { display: block; }
@@ -180,7 +201,8 @@ table.md__tbl tbody tr:hover td { background: var(--surface); }
 .bubble--notice { align-self: stretch; max-width: 100%; background: var(--surface-2);
   border-left: 3px solid var(--border); border-radius: var(--radius-sm);
   padding: var(--s2) var(--s3); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.bubble--notice-important { border-left-color: var(--accent); }
+.bubble--notice-important { border-left-color: var(--primary); }
+html.dark .bubble--notice-important { border-left-color: var(--accent-ink); }
 .entity-ref--resolved { display: inline-block; padding: 0 var(--s1h); border-radius: var(--radius-xs);
   background: var(--primary-soft); color: var(--primary); font-weight: 600;
   text-decoration: none; font-size: var(--fs-inline); line-height: 1.45; }
@@ -317,22 +339,23 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
 .composer__ta { flex: 1 1 auto; border: none; background: transparent; color: var(--text);
   resize: none; max-height: 160px; min-height: 28px; padding: var(--s1h) var(--s1); line-height: 1.45; }
 .composer__ta:focus { outline: none; }
-.composer__send {
+.composer__send, .composer__stop-extra {
   flex: 0 0 auto; border: none; background: var(--primary); color: var(--primary-ink);
   border-radius: var(--radius-sm); width: 38px; height: 38px;
   display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
-.composer__send:not(:disabled):hover { background: var(--primary-hover); }
+.composer__send:not(:disabled):not([aria-disabled="true"]):hover { background: var(--primary-hover); }
 /* the button's text stays the glyph the suites and assistive tech read
    (a label sits on aria-label); the picture is a CSS mask so it takes the
    button's colour and stays crisp */
-.composer__send { font-size: 0; position: relative; }
-.composer__send::before { content: ""; width: 20px; height: 20px; background: currentColor;
+.composer__send, .composer__stop-extra { font-size: 0; position: relative; }
+.composer__send::before, .composer__stop-extra::before { content: ""; width: 20px; height: 20px; background: currentColor;
   -webkit-mask: var(--ico-send) center / contain no-repeat; mask: var(--ico-send) center / contain no-repeat; }
-.composer__send.composer__stop::before {
+.composer__send.composer__stop::before, .composer__stop-extra::before {
   -webkit-mask-image: var(--ico-stop); mask-image: var(--ico-stop); width: 16px; height: 16px; }
 .composer__send:disabled { opacity: 0.4; cursor: not-allowed; }
-.composer__send.composer__stop { background: var(--danger); }
+.composer__send.composer__stop, .composer__stop-extra { background: var(--danger-fill); }
+.composer__send.composer__stop--pending, .composer__stop-extra.composer__stop--pending { opacity: 0.6; cursor: progress; }
 .composer__hint { font-size: var(--fs-xs); color: var(--muted-2); margin: var(--s1h) 0 0; text-align: center; }
 /* Core Safe Mode control stays reachable while a response streams. */
 .extension-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
@@ -397,12 +420,12 @@ details.b__attach__text summary a.b__attach__dlbtn { margin-left: var(--s2); }
 .queued-row__atts { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--s0); overflow-wrap: anywhere; }
 
 /* gh #24 / #74: a queued message is a dimmed draft awaiting its turn */
-.queued-row { display: flex; align-items: center; gap: var(--s2); margin: var(--s1) 0;
+.queued-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: var(--s1) 0;
   padding: var(--s2) var(--s3); border: 1px dashed var(--border-strong); border-radius: var(--radius-sm);
   background: var(--surface); color: var(--muted); }
 .queued-row__text { flex: 1 1 auto; min-width: 0; font-size: var(--fs-md); white-space: pre-wrap;
   word-wrap: break-word; }
-.queued-row__acts { flex: 0 0 auto; display: flex; gap: var(--s1h); }
+.queued-row__acts { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: var(--s1h); margin-left: auto; }
 .queued-row__btn { height: 26px; padding: 0 var(--s2h); border-radius: var(--radius-xs); border: 1px solid var(--border-strong);
   background: var(--bg); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
 .queued-row__btn:hover { color: var(--text); background: var(--surface-2); }

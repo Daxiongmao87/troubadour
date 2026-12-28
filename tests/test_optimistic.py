@@ -281,7 +281,11 @@ def main():
         pg.wait_for_selector(".modal__card", timeout=4000)
         pg.locator(".modal__card input").first.fill("OPT74 cron edited")
         pg.locator(".modal__card .btn--primary").click()
-        pg.wait_for_timeout(800)
+        try:  # #262: wait for the patched row, not a fixed 800 ms; a
+            # refetch-driven render would put its GET on the wire first
+            pg.locator(".cron-row:has-text('OPT74 cron edited')").first.wait_for(timeout=10000)
+        except Exception:
+            pass  # reported by the check below as rows=0
         gets = [u for (m, u) in reqs[mark:]
                 if m == "GET" and "/api/crons" in u]
         txt = (pg.locator(".cron-row:has-text('OPT74 cron edited')"
@@ -296,11 +300,27 @@ def main():
         pg.wait_for_timeout(500)
         send("slow one")
         pg.wait_for_selector(".composer__stop", timeout=6000)
+        # #240: a queued plain message now joins the running turn at its next
+        # model round and its row retires then, and renderQueued rebuilds rows
+        # on every change, so a locator read after wait_for can race the row
+        # away. Record every state the row passes through from before the
+        # send, then judge the history.
+        pg.evaluate("""() => {
+          window.__q2 = [];
+          const seen = () => document.querySelectorAll('.queued-row').forEach((r) => {
+            if (!r.textContent.includes('slow two')) return;
+            window.__q2.push({cls: r.className, sendnow: [...r.querySelectorAll('button')]
+              .some((b) => b.textContent.includes('Send now'))});
+          });
+          new MutationObserver(seen).observe(document.querySelector('.chat__inner'),
+            {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
+        }""")
         send("slow two")
-        pg.wait_for_timeout(600)
-        qrow = pg.locator(".queued-row", has_text="slow two").first
-        sendnow = qrow.locator("button:has-text('Send now')").count()
-        qcls = qrow.get_attribute("class") or ""
+        pg.wait_for_function("() => window.__q2.some((s) => s.sendnow)", timeout=6000)
+        hist = pg.evaluate("window.__q2")
+        queued = [h for h in hist if h["sendnow"]]
+        sendnow = len(queued)
+        qcls = queued[0]["cls"] if queued else ""
         pg.wait_for_selector(".bubble--user:has-text('slow two')",
                              timeout=25000)
         idx = pg.evaluate(
@@ -313,8 +333,8 @@ def main():
         check("gh #74: across a busy turn the queued row keeps the "
               "queued controls (not sending/failed) and FIFO holds",
               sendnow >= 1 and "--sending" not in qcls
-              and "--failed" not in qcls and 0 <= i1 < i2,
-              f"sendnow={sendnow} cls={qcls!r} i=({i1},{i2})")
+              and not any("--failed" in h["cls"] for h in hist) and 0 <= i1 < i2,
+              f"sendnow={sendnow} cls={qcls!r} states={len(hist)} i=({i1},{i2})")
 
         # -- 9: mobile width: the pending row fits 390 ------------------------
         m = b.new_context(bypass_csp=True, service_workers="block", viewport={"width": 390, "height": 780})

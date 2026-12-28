@@ -129,6 +129,7 @@ class SchemaMixin:
                 UNIQUE (chat_id, seq),
                 FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
             );
+            CREATE INDEX IF NOT EXISTS events_user_qid ON events (chat_id, json_extract(payload, '$.qid')) WHERE type = 'user_message';
             CREATE TABLE IF NOT EXISTS approvals (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -430,7 +431,6 @@ class SchemaMixin:
             );
             CREATE INDEX IF NOT EXISTS nodes_user_idx ON nodes(user_id);
             CREATE INDEX IF NOT EXISTS nodes_token_idx ON nodes(token_hash);
-
             CREATE TABLE IF NOT EXISTS node_update_policy (
                 node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
                 automatic INTEGER NOT NULL DEFAULT 0,

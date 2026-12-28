@@ -83,10 +83,13 @@ def main() -> None:
             """(cid) => {
               const inner = document.querySelector('.chat__inner');
               inner.lastElementChild.__mark = 'keep';
-              window.__before = inner.childElementCount;
+              // the turn's working row (#245) is status, not a message
+              const rows = () => inner.querySelectorAll(
+                ':scope > :not(.turn-working)').length;
+              window.__before = rows();
               handleEvent({ chat_id: cid, seq: 999, type: 'user_message',
                 payload: { text: 'live' }, created_at: Date.now() / 1000 });
-              window.__after = inner.childElementCount;
+              window.__after = rows();
               window.__kept = inner.children[window.__before - 1]?.__mark;
             }""", chat_id)
         grew = page.evaluate("__after - __before")

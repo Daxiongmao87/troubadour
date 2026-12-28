@@ -1,5 +1,24 @@
 /* Scheduled tasks settings section, split from settings.js to keep that
    file under the 1000-line limit (CONTRIBUTING.md). */
+/* A Settings list row was deleted and its list rebuilt: the button that had
+   focus left the DOM, so focus fell to <body>. Move it to the row now at
+   the deleted row's position (the next one, else the last), preferring the
+   first matching button in `btnSels`; an emptied list lands on `fallback`.
+   Does nothing when the user has already moved focus elsewhere. */
+function refocusAfterRowRemoved(list, rowSel, btnSels, index, fallback) {
+  const a = document.activeElement;
+  if (a && a !== document.body && a.isConnected) return;
+  const rows = [...list.querySelectorAll(rowSel)];
+  const row = rows[Math.min(index, rows.length - 1)];
+  const btn = row && btnSels.map((s) => row.querySelector(s)).find(Boolean);
+  const target = btn || fallback;
+  if (!target) return;
+  if (target.tabIndex < 0) target.tabIndex = -1;
+  /* 'center', not 'nearest': on phones the sticky .settings-nav would
+     otherwise cover a target that is merely inside the viewport. */
+  focusAndReveal(target, 'center');
+}
+
 function buildScheduledSection() {
   /* Scheduled (crons) subsection inside Agent group */
   const sched = el('div', 'settings-scheduled');
@@ -113,8 +132,11 @@ function buildScheduledSection() {
       del.onclick = () => {
         confirmModal('Delete this scheduled task?', 'Delete', async () => {
           await queueRow(async () => {
+            const at = [...cronList.querySelectorAll('.cron-row')].indexOf(row);
             await api(`/api/crons/${c.id}`, { method: 'DELETE' });
-            renderCrons();
+            await renderCrons();
+            refocusAfterRowRemoved(cronList, '.cron-row',
+              ['[data-action="delete"]'], at, cronAdd);
           });
         }, 'Cancel');
       };

@@ -214,6 +214,30 @@ async function renderShell(draft = null) {
     b.onclick = () => nav(t);
     tabs.appendChild(b);
   });
+  /* gh #256: beside a docked pane the strip can be narrower than its
+     seven tabs (768-850 px), and a hidden scrollbar gives a mouse no way
+     to the rest. Edge chevrons appear only while tabs are cut off. Tab
+     already scrolls a focused tab into view, so they stay out of the tab
+     order and out of the accessibility tree. */
+  const edge = (dir) => {
+    const b = el('button', `tabs-more tabs-more--${dir}`);
+    b.append(icon('chevron', { size: 16 }));
+    b.tabIndex = -1;
+    b.setAttribute('aria-hidden', 'true');
+    b.title = dir === 'prev' ? 'Earlier sections' : 'More sections';
+    b.onclick = () => tabs.scrollBy({
+      left: (dir === 'prev' ? -1 : 1) * tabs.clientWidth * 0.8, behavior: 'smooth' });
+    return b;
+  };
+  tabs.prepend(edge('prev'));
+  tabs.append(edge('next'));
+  const syncMore = () => {
+    const max = tabs.scrollWidth - tabs.clientWidth;
+    tabs.classList.toggle('has-prev', tabs.scrollLeft > 1);
+    tabs.classList.toggle('has-next', tabs.scrollLeft < max - 1);
+  };
+  tabs.addEventListener('scroll', syncMore, { passive: true });
+  new ResizeObserver(syncMore).observe(tabs);
   const av = el('button', 'avatar');
   /* gh #48/#28: the header slot is the agent's, not the user's
      (the under-avatar identity); tapping it opens the agent's day. */
@@ -283,7 +307,7 @@ async function renderShell(draft = null) {
   content.addEventListener('scroll', () => {
     if (content.scrollTop === 0
         && content.scrollHeight <= content.clientHeight) return;
-    if (state.view === 'chat' && state.chatId) {
+    if (state.view === 'chat' && state.chatId && !filling) {
       if (atBottom(content)) {
         delete state.chatScroll[state.chatId];
         try { sessionStorage.removeItem('tb-cs-' + state.chatId); } catch (e) { /* ignore */ }
@@ -740,6 +764,7 @@ async function loadChats() {
   }
   state.busy = Object.fromEntries(state.chats.map((c) => [c.id, !!c.busy]));
   state.refreshSend?.();
+  if (typeof syncWorkingIndicator === 'function') syncWorkingIndicator();
   const list = draw._list;
   if (!list) return;
   const active = document.activeElement;
@@ -828,6 +853,8 @@ function draw() {
      shrink-to-zero scroll of the clear fires the listener under the
      NEW view; only capture while the scroller actually scrolls so an
      already-collapsed frame can never write 0 over the truth. */
+  /* Nor while a fill is running (gh #247 paints before the fetch): a
+     half-painted transcript sits at 0, which is not where the reader is. */
   /* ...and only when the page holds that chat. state.view already names
      the NEW view when draw() runs, so on a Feed -> Chat switch the
      scroller still holds the Feed: a Feed taller than the viewport used
@@ -835,7 +862,7 @@ function draw() {
      a chat -> chat switch wrote the old chat's offset into the new
      chat's slot. draw.shown is what the scroller actually holds. */
   const shown = draw.shown;
-  if (cont && shown && shown.view === 'chat' && shown.chatId
+  if (cont && shown && shown.view === 'chat' && shown.chatId && !filling
       && cont.scrollHeight > cont.clientHeight) {
     if (atBottom(cont)) {
       delete state.chatScroll[shown.chatId];

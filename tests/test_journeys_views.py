@@ -134,7 +134,8 @@ def j05_e02(ctx):
 def j05_e03(ctx):
     pg = ctx.page(); go(ctx, pg, "feed")
     b0 = int(pg.text_content("[data-tab=feed] .tab__badge") or 0)
-    pg.locator(".feed-row--unseen").first.click(); pg.wait_for_timeout(900)
+    pg.locator(".feed-row--unseen").first.click()  # gh #257: wait for the decrement (up to 10 s), not 900 ms
+    pg.evaluate("n => new Promise((r) => { const t0 = Date.now(); (function f() { const v = Number(document.querySelector('[data-tab=feed] .tab__badge')?.textContent || 0); if (v === n || Date.now() - t0 > 10000) r(); else setTimeout(f, 50); })(); })", b0 - 1)
     b1 = int(pg.text_content("[data-tab=feed] .tab__badge") or 0)
     return b1 == b0 - 1, f"badge {b0} -> {b1}"
 
@@ -158,7 +159,7 @@ def j05_e05(ctx):
     items = [t.strip() for t in pg.locator(".menu button").all_text_contents()]
     pg.click(".menu .danger"); pg.wait_for_selector(".toast__action", timeout=4000)
     gone = pg.locator(f".feed-title:text-is('{title}')").count() == 0
-    pg.click(".toast__action"); pg.wait_for_timeout(1200)
+    pg.click(".toast__action"); pg.wait_for_selector(f".feed-title:text-is('{title}')", state="attached", timeout=8000)
     back = pg.locator(f".feed-title:text-is('{title}')").count() == 1
     return items == ["Report post", "Delete"] and gone and back, \
         f"menu={items} removed={gone} restored={back}"
@@ -250,10 +251,9 @@ def j05_e12(ctx):
     said = "write about this again" in pg.text_content(".toasts")
     gone = pg.locator(f".feed-title:text-is('{title}')").count() == 0
     never = title in ctx.env.session().get(f"{ctx.env.base}/api/feed").text
-    pg.click(".toast__action"); pg.wait_for_timeout(1200)
+    pg.click(".toast__action"); pg.wait_for_selector(f".feed-title:text-is('{title}')", state="attached", timeout=8000)
     back = pg.locator(f".feed-title:text-is('{title}')").count() == 1
-    return said and gone and back and not never, \
-        f"toast={said} removed={gone} server-dropped={not never} restored={back}"
+    return said and gone and back and not never, f"toast={said} removed={gone} server-dropped={not never} restored={back}"
 
 
 # --------------------------------------------------------------------- J06
@@ -559,7 +559,7 @@ def j09_e06(ctx):
     pg.locator(".settings-secrets").scroll_into_view_if_needed()
     ins = pg.locator(".settings-secrets input")
     ins.nth(0).fill("api_token"); ins.nth(1).fill("sup3r-s3cret-value")
-    pg.click(".settings-secrets .btn--primary"); pg.wait_for_timeout(1000)
+    pg.click(".settings-secrets .btn--primary"); pg.wait_for_selector(".vault-row__name:text-is('api_token')", state="attached", timeout=8000)
     pg.reload(); go(ctx, pg, "settings")
     body = pg.text_content(".settings-secrets")
     return "api_token" in body and "sup3r-s3cret-value" not in body, "name listed, value never rendered"

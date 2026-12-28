@@ -78,6 +78,7 @@ function takeReloadDraft() {
 }
 
 async function forgetLocal() {
+  if (typeof clearAllChatDrafts === 'function') clearAllChatDrafts();
   try { sessionStorage.removeItem(RELOAD_DRAFT); } catch (e) { /* private mode */ }
   try { localStorage.removeItem(OUTBOX_KEY); } catch (e) { /* private mode */ }
   try {

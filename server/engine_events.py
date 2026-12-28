@@ -95,6 +95,24 @@ class EngineEventsMixin:
             payload["queued"] = True
         self.emit(chat_id, "write_fenced", payload)
 
+    def _qid_seen(self, chat_id: int, qid: int) -> bool:
+        """#251: a re-sent qid is a no-op that re-tells the client its
+        outcome. Queued: re-emit the queued frame. Stored: retire the
+        pending row with an unqueued frame."""
+        with self._lock:
+            q = next((i for i in self._queue.get(chat_id, [])
+                      if i["qid"] == qid), None)
+        if q is not None:
+            payload = {"qid": qid, "text": q["text"]}
+            if q.get("attachments"):  # #263: the same frame as the original
+                payload["attachments"] = q["attachments"]
+            self.emit(chat_id, "queued", payload)
+            return True
+        if self.store.user_message_has_qid(chat_id, qid):
+            self.emit(chat_id, "unqueued", {"qid": qid})
+            return True
+        return False
+
     def _emit_error_or_fenced(self, chat_id: int, text: str, *, action: str | None = None) -> None:
         """Report a turn failure as a stored ``error``, or transiently
         when the fence refuses the store write (#97, #110 review

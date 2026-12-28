@@ -161,6 +161,23 @@ summary { min-height: var(--s6); }
   overflow-x: auto; scrollbar-width: none; align-items: center;
 }
 .header__tabs::-webkit-scrollbar { display: none; }
+/* gh #256: edge chevrons over a fade, only while tabs are cut off. Sticky
+   keeps them at the strip's edges as it scrolls; the negative margin
+   lays them over the neighbouring tab instead of adding width. */
+.tabs-more {
+  display: none; position: sticky; z-index: 1; flex: 0 0 auto;
+  width: 32px; height: 36px; padding: 0; border: none; cursor: pointer;
+  align-items: center; color: var(--text);
+}
+.tabs-more--prev { left: 0; margin-right: calc(-1 * var(--s8));
+  justify-content: flex-start; background: linear-gradient(to right, var(--bg) 55%, transparent); }
+.tabs-more--next { right: 0; margin-left: calc(-1 * var(--s8));
+  justify-content: flex-end; background: linear-gradient(to left, var(--bg) 55%, transparent); }
+.tabs-more--prev .icon { transform: rotate(90deg); }
+.tabs-more--next .icon { transform: rotate(-90deg); }
+.header__tabs.has-prev .tabs-more--prev,
+.header__tabs.has-next .tabs-more--next { display: inline-flex; }
+.tabs-more:hover { color: var(--primary); }
 .tab {
   position: relative;
   display: inline-flex; align-items: center; gap: var(--s1h);
@@ -177,7 +194,7 @@ html.dark .tab.is-active { color: var(--accent-ink); }
 .tab__badge {
   min-width: 18px; padding: 0 var(--s1); margin-left: var(--s0);
   border-radius: var(--pill); background: var(--danger); color: var(--on-fill);
-  font-size: var(--fs-2xs); font-weight: 700; line-height: 18px;
+  font-size: var(--fs-2xs); font-weight: 700; line-height: var(--lh-xs);
   display: inline-block; text-align: center;
 }
 html.dark .tab__badge { background: var(--danger-fill); }
@@ -427,7 +444,9 @@ div.section__title, .section__title--sub {
 .btn--danger-ghost { background: var(--bg); border-color: var(--border-strong); color: var(--muted); }
 .btn--danger-ghost:not(:disabled):hover { color: var(--danger); border-color: var(--danger);
   background: var(--danger-soft); }
-.btn--danger { background: var(--danger); color: var(--on-fill); }
+/* gh #231: solid danger fills use --danger-fill, not --danger - dark deepens
+   the fill for white ink while --danger stays the bright text token. */
+.btn--danger { background: var(--danger-fill); color: var(--on-fill); }
 .btn--sm { height: 30px; padding: 0 var(--s2h); font-size: var(--fs-sm); border-radius: var(--radius-sm); }
 .btn--icon { width: 34px; padding: 0; }
 .btn--sm.btn--icon { width: 30px; }

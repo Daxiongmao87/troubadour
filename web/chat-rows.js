@@ -243,20 +243,6 @@ function exInsertMachinery(node, ins) {
   ins(node);
 }
 
-function fmtActWords(n) {
-  const w = Math.max(0, Math.round(Number(n) || 0));
-  if (w >= 1000) return (w / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
-  return `${w}w`;
-}
-
-function fmtActElapsed(ms) {
-  const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return r ? `${m}m${r}s` : `${m}m`;
-}
-
 function actStopClock(g) {
   if (g && g.clock) {
     clearInterval(g.clock);
@@ -397,8 +383,9 @@ function actHead(target) {
     g.mState.setAttribute('aria-label', g.mState.title);
   }
 
+  const stepTxt = typeof actSyncStep === 'function' ? actSyncStep(g) : '';
   g.sum.setAttribute('aria-label',
-    `Agent activity: ${toolsN} tool calls, ${count ? g.mVision.title + ', ' : ''}${errN} errors, ${totalWords} thinking words, ${timeTxt}, ${st}. Activate to expand details.`);
+    `Agent activity: ${toolsN} tool calls, ${count ? g.mVision.title + ', ' : ''}${errN} errors, ${totalWords} thinking words, ${timeTxt}, ${stepTxt ? stepTxt + ', ' : ''}${st}. Activate to expand details.`);
   g.more.hidden = g.n <= ACT_CAP
     || g.det.classList.contains('actgroup--all');
   if (!g.more.hidden) g.more.textContent = `+${g.n - ACT_CAP} more`;
@@ -422,12 +409,18 @@ function actAddStep(ev) {
     const k = p.name || 'tool';
     g.counts[k] = (g.counts[k] || 0) + 1;
     g.toolCalls += 1;
+    g.lastTool = k;
+    g.activeStep = `Running ${k}…`;
+  } else if (ev.type === 'tool_result') {
+    const doneTool = p.name || g.lastTool;
+    g.activeStep = doneTool ? `Ran ${doneTool}…` : 'Thinking…';
   } else if (ev.type === 'thinking' && state.showReason !== 'off') {
     g.thinks += 1;
     g.ms += p.ms || 0;
     const rawWords = typeof p.words === 'number' ? p.words
       : (String(p.text || '').trim() ? String(p.text || '').trim().split(/\s+/).length : 0);
     g.thinkWords += rawWords;
+    if (!g.activeStep) g.activeStep = 'Thinking…';
   } else if (ev.type === 'status') {
     g.chatter += 1;
   }
@@ -470,19 +463,23 @@ function actMetric(name, iconName, initVal) {
 
 function ensureExchangeGroup(ins, opts = {}) {
   if (exGroup && exGroup.det.isConnected) return exGroup;
+  if (typeof clearWorkingIndicator === 'function') clearWorkingIndicator();
   const det = el('details', 'actgroup');
   if (revealAll || state.showReason === 'expanded') det.open = true;
   const [mTools, mToolsVal] = actMetric('tools', 'hammer', '0');
   const [mErr, mErrVal] = actMetric('errors', 'alert', '0');
   const [mThink, mThinkVal] = actMetric('thinking', 'brain', '0w');
   const [mTime, mTimeVal] = actMetric('elapsed', 'clock', '0s');
+  const mStep = el('span', 'actgroup__step');
+  mStep.dataset.metric = 'step';
+  mStep.hidden = true;
   const mState = el('span', 'actgroup__state');
   mState.dataset.metric = 'state';
 
   const g = {
     det, sum: null, cnt: el('span', 'actgroup__count'),
-    mTools, mToolsVal, mErr, mErrVal, mThink, mThinkVal, mTime, mTimeVal, mState,
-    fail: el('div', 'actgroup__fail'), list: null, more: null,
+    mTools, mToolsVal, mErr, mErrVal, mThink, mThinkVal, mTime, mTimeVal, mStep, mState,
+    activeStep: '', lastTool: '', fail: el('div', 'actgroup__fail'), list: null, more: null,
     texts: [], n: 0, ms: 0, spanMs: 0, frozenMs: null,
     firstEvTs: 0, lastEvTs: 0, startedAtMs: opts.live ? Date.now() : 0,
     status: opts.live ? 'running' : 'done', clock: null,
@@ -492,7 +489,7 @@ function ensureExchangeGroup(ins, opts = {}) {
   const sum = el('summary', 'actgroup__sum');
   g.sum = sum;
   g.cnt.append(mTools, mErr, mThink, mTime);
-  sum.append(g.cnt, mState);
+  sum.append(g.cnt, mStep, mState);
 
   const drawer = el('div', 'actgroup__drawer');
   const bar = el('div', 'actgroup__bar');
@@ -565,10 +562,13 @@ function updateStreamMachinery(block) {
     exGroup.liveBlocks.set(block.block_id, {
       kind: 'thinking', words: block.words ?? count, ms: elapsed, ended: !!block.ended,
     });
+    if (!block.ended) exGroup.activeStep = 'Thinking…';
   } else if (block.kind === 'tool') {
     exGroup.liveBlocks.set(block.block_id, {
       kind: 'tool', ended: !!block.ended,
     });
+    if (block.name) exGroup.lastTool = block.name;
+    if (!block.ended) exGroup.activeStep = `Preparing ${block.name || 'tool'}…`;
   }
   actHead(exGroup);
 }
@@ -594,10 +594,7 @@ function detachStreamMachinery(blockId, opts = {}) {
    Returns true when the grouping layer consumed the event. */
 function ingestRun(ev, ins, opts = {}) {
   if (ev.type === 'assistant_progress') return commitProgress(ev);
-  if (ev.type === 'user_message') {
-    exReset();
-    return false;
-  }
+  if (ev.type === 'user_message') { exSettle('done'); exReset(); return false; }
   if (!isNoisyRun(ev)) return false;
   if (ev.type === 'thinking' && state.showReason === 'off') return true;
   if (exGroup && exGroup.det.isConnected) {
@@ -680,7 +677,8 @@ function shortcutsOverlay() {
   card.appendChild(el('h3', null, 'Keyboard shortcuts'));
   /* A description list keeps each key with its description (.shortcuts). */
   const list = el('dl', 'shortcuts');
-  [['Alt+A', 'Open or close every activity group'],
+  [['Esc / Ctrl+.', 'Stop a running agent turn'],
+    ['Alt+A', 'Open or close every activity group'],
     ['Ctrl/Cmd+Z', 'Undo a deleted chat while its Undo toast is showing'],
     ['Up arrow', 'In an empty message box: edit and resend your last message'],
     ['Esc', 'Cancel an edit and put your draft back']].forEach(([key, what]) => {

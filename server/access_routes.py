@@ -128,11 +128,12 @@ def invites_revoke(invite_id: int, request: Request):
 
 
 @router.post("/agent/avatar")
-async def agent_avatar_upload(request: Request, file: UploadFile = File(...)):
+def agent_avatar_upload(request: Request, file: UploadFile = File(...)):
     """Upload an image file and set it as the signed-in account's agent avatar."""
     user = user_from_request(request)
     try:
-        saved = await uploads.save_upload(user["id"], file)
+        saved = uploads.save_upload(user["id"], file.filename or "avatar",
+                                    file.file)
     except uploads.UploadError as exc:
         return _err(400, str(exc))
     if not str(saved.get("mime") or "").startswith("image/"):
