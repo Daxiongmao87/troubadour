@@ -129,7 +129,8 @@ def project_supervision(project_id: int, request: Request):
     if not store.project_get_for(uid, project_id):
         return _err(404, "project not found")
     return {"reviews": store.project_review_history(uid, project_id),
-            "questions": store.project_questions(uid, project_id)}
+            "questions": store.project_questions(uid, project_id),
+            "model_runs": store.project_model_history(uid, project_id)}
 
 
 @router.get("/projects/{project_id}/cycle")
