@@ -226,7 +226,7 @@ def run_combo(browser, env, width, height, dark):
         elif view == "settings":
             groups = ["LLM endpoint", "Extensions", "Agent", "Proactive", "Interests",
                       "Memory files", "Secrets", "Access & invites", "Notifications",
-                      "Nodes", "System", "Android app", "Appearance"]
+                      "Nodes", "System", "Android app", "Recording", "Appearance"]
             missing = [g for g in groups if (2, g) not in by]
             subs = ["Agent identity", "Subagent model (optional)",
                     "Sharing the model", "Skills", "Sandbox desktop", "Scheduled"]
