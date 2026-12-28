@@ -454,7 +454,7 @@ function projectRow(p, grouped = false) {
       try {
         await api(`/api/projects/${p.id}/routing`, { method: 'POST', body: { mode: routing.value } });
         p.model_routing = routing.value;
-        toast('Saved for the next worker turn');
+        toast(p.supervision && p.supervision.model_run ? 'Saved for the next worker stint' : 'Saved for the next worker turn');
       } catch (e) {
         routing.value = p.model_routing || '';
         toast(String(e.message || e), { error: true });

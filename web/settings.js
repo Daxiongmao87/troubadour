@@ -516,12 +516,43 @@ async function drawSettings(root) {
     + 'the subagent when main is busy. Fallback retries on main after an eligible '
     + 'subagent error. Change individual workers in Projects.'));
   pri.appendChild(field);
+  const modelDefault = el('select');
+  modelDefault.setAttribute('aria-label', 'Default project worker model');
+  for (const [value, title] of [['', 'Use existing routing'], ['main', 'Agent model'], ['subagent', 'Subagent model']]) {
+    const opt = el('option', null, title);
+    opt.value = value;
+    modelDefault.appendChild(opt);
+  }
+  modelDefault.value = s.project_worker_default || '';
+  const modelField = el('label', 'field', 'Default project worker model');
+  modelField.append(modelDefault, el('div', 'field__hint',
+    'A fixed model stays selected throughout a worker stint. Subagent defaults to agent if not configured. '
+    + 'Existing explicit project routing overrides still apply to new stints.'));
+  pri.appendChild(modelField);
+  const promote = el('input');
+  promote.type = 'checkbox';
+  promote.setAttribute('aria-label', 'Allow project worker promotion');
+  promote.checked = !!s.project_promotion;
+  const promoteField = el('label', 'switch');
+  promoteField.append(promote, el('span', 'toggle'), document.createTextNode(' Allow the manager to promote struggling project workers'));
+  pri.appendChild(promoteField);
+  pri.appendChild(el('div', 'field__hint', 'Off by default. With a fixed subagent default, the agent can promote a worker '
+    + 'once per stint based on observed evidence. The reason is recorded in Projects. '
+    + 'Disabling promotion prevents new decisions; existing promotions are not reversed.'));
+  function modelPolicyChange() {
+    promote.disabled = !modelDefault.value;
+    if (promote.disabled) promote.checked = false;
+    routing.disabled = !!modelDefault.value;
+  }
+  modelDefault.onchange = modelPolicyChange;
+  modelPolicyChange();
   const psave = el('button', 'btn btn--primary btn--sm settings-save', 'Save');
   psave.onclick = async () => {
     const num = (i) => (i.value.trim() === '' ? 0 : Number(i.value));
     try {
       await api('/api/settings', { method: 'PUT', body: {
-        project_routing: routing.value, user_first: ufcb.checked ? 'pause' : 'off',
+        project_routing: routing.value, project_worker_default: modelDefault.value,
+        project_promotion: promote.checked, user_first: ufcb.checked ? 'pause' : 'off',
         llm_concurrency: num(lim), subagent_concurrency: num(slim) } });
       toast('saved');
     } catch (e) { toast(String(e.message || e), { error: true }); }

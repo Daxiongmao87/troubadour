@@ -93,6 +93,7 @@ class SettingsMixin:
         out["scrolling_headlines"] = bool(out["scrolling_headlines"])
         out["scrolling_headlines_chars"] = int(out["scrolling_headlines_chars"] or 0)
         out["show_feed_count"] = bool(out.get("show_feed_count", 1))
+        out.update(self.project_model_policy(user_id))
         return out
 
     def feed_prompt_get(self, user_id):
@@ -154,6 +155,8 @@ class SettingsMixin:
             raise StoreError("scrolling_headlines must be true or false")
         if "show_feed_count" in fields and type(fields["show_feed_count"]) is not bool:
             raise StoreError("show_feed_count must be true or false")
+        if "project_promotion" in fields and type(fields["project_promotion"]) is not bool:
+            raise StoreError("project_promotion must be true or false")
         for k, v in fields.items():
             if k in ("paused", "cross_chat_reads", "scrolling_headlines", "show_feed_count"):
                 vals[k] = bool(v)
@@ -168,6 +171,10 @@ class SettingsMixin:
                 "show_reasoning must be off, collapsed or expanded")
         if vals["vision"] not in ("off", "auto", "on"):
             raise StoreError("vision must be off, auto or on")
+        if vals["project_worker_default"] not in ("", "main", "subagent"):
+            raise StoreError("unknown project worker default")
+        if vals["project_promotion"] and not vals["project_worker_default"]:
+            raise StoreError("choose a fixed worker default before enabling promotion")
         if vals["project_routing"] not in PROJECT_MODES:
             raise StoreError("unknown project routing mode")
         if vals["user_first"] not in ("pause", "off"):
@@ -306,6 +313,12 @@ class SettingsMixin:
                  1 if vals.get("show_feed_count", True) else 0,
                  vals["agent_name"], vals["agent_avatar"],
                  user_id))
+            if "project_worker_default" in fields or "project_promotion" in fields:
+                self._conn.execute(
+                    """INSERT INTO project_model_policy(user_id, default_model, promotion)
+                       VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET
+                       default_model=excluded.default_model, promotion=excluded.promotion""",
+                    (user_id, vals["project_worker_default"], int(vals["project_promotion"])))
             if _setup == "profile" and _profile:
                 self._setup_memory(user_id, _profile)
             self._conn.commit()

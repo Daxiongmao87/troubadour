@@ -111,8 +111,27 @@ def worker_route(ctx):
     page.reload()
     page.wait_for_selector(".project-card")
     expect(route).to_have_value("")
+    # A persisted manager decision uses the same real Projects listing and
+    # review history; the scheduler test verifies the actual model switch.
+    store.settings_put(uid, {"project_worker_default": "subagent", "project_promotion": True})
+    project = store.project_get(pid)
+    chat, stint = project["chat_id"], project["stint"]
+    assert store.project_model_begin(uid, pid, chat, stint, "subagent", "helper")
+    store.events_append(chat, "assistant_message", {"text": "Observed repeated failed checks"})
+    for _ in range(3):
+        store.project_supervision_finish_round(uid, pid, chat)
+    entry = next(r for r in store.project_supervision_due(time.time()) if r["project_id"] == pid)
+    assert store.project_supervision_settle(entry, store.internal_channel(uid, "Fixture review"),
+        "Observed struggle", "", None, promotion=(stint, "fake", "Repeated failed checks", store.events_last_seq(chat)))
+    page.reload()
+    row = page.locator(f".project-card[data-id='{pid}']")
+    expect(row.get_by_text("Promoted from helper to fake · Repeated failed checks", exact=True)).to_be_visible()
+    row.get_by_text("Manager reviews and questions", exact=True).click()
+    expect(row.get_by_text(f"Stint {stint} · Promoted from helper to fake · Repeated failed checks", exact=True)).to_be_visible()
+    ctx.shot(page)
+    store.settings_put(uid, {"project_worker_default": "", "project_promotion": False})
     ok = override == ("main", "fake") and inherited == ("", "helper") and not page.errors
-    return ok, f"override={override} inherited={inherited}"
+    return ok, f"override={override} inherited={inherited}; promotion record visible"
 
 
 def command_line(*steps):

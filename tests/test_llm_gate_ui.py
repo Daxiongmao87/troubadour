@@ -54,7 +54,7 @@ try:
                 page.evaluate("nav('settings')")
                 page.wait_for_selector(".settings-priority", timeout=15000)
                 sec = page.locator(".settings-priority")
-                cb = sec.locator("input[type=checkbox]")
+                cb = sec.get_by_role("checkbox", name="Your chat comes first")
                 nums = sec.locator("input[type=number]")
                 check("1. a 'Sharing the model' section: chat first on by default, two blank limits",
                       "Sharing the model" in sec.text_content() and cb.is_checked()

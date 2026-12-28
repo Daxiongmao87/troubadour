@@ -328,7 +328,16 @@ function appendSupervision(parent, project) {
   }
   parent.appendChild(el('div', 'list-item__meta', 'Manager · ' + manager.join(' · ')));
   if (s.verdict) parent.appendChild(el('div', 'list-item__sub', 'Last review · ' + s.verdict));
-  if (!s.questions && !s.reviews) return;
+  if (s.model_run) {
+    const m = s.model_run;
+    parent.appendChild(el('div', 'list-item__meta', 'Worker model choice · '
+      + (m.promoted_model != null || m.initial_role === 'main' ? 'Agent model' : 'Subagent model')));
+    if (m.promoted_model != null) {
+      parent.appendChild(el('div', 'list-item__sub',
+        'Promoted from ' + m.initial_model + ' to ' + m.promoted_model + ' · ' + m.promotion_reason));
+    }
+  }
+  if (!s.questions && !s.reviews && !s.model_run) return;
   const details = el('details', 'project-checklist');
   const body = el('div');
   details.append(el('summary', null, 'Manager reviews and questions'), body);
@@ -338,6 +347,11 @@ function appendSupervision(parent, project) {
     try {
       const history = await api('/api/projects/' + project.id + '/supervision');
       body.replaceChildren();
+      for (const m of history.model_runs || []) {
+        if (m.promoted_model != null) body.append(el('p', null,
+          'Stint ' + m.stint + ' · Promoted from ' + m.initial_model + ' to ' + m.promoted_model
+          + ' · ' + m.promotion_reason));
+      }
       for (const r of history.reviews) {
         body.append(el('p', null, 'Round ' + r.reviewed_round + ' · ' + r.verdict));
         if (r.guidance) body.append(el('p', null, 'Guidance · ' + r.guidance));

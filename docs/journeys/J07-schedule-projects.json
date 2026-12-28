@@ -230,8 +230,8 @@
    "id": "J07-E12",
    "from": "J07-V02",
    "to": "J07-V02",
-   "trigger": "choose a project worker route then restore Account default",
-   "expected_before_capture": "the active project saves the override and clearing it restores inheritance",
+   "trigger": "choose a project worker route then restore Account default; inspect a promoted fixed worker",
+   "expected_before_capture": "the project saves the override and clearing it restores inheritance; the card and manager review history show the recorded model promotion reason",
    "oracle": [
     "structural"
    ],

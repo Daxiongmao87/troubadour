@@ -326,8 +326,8 @@
    "id": "J09-E16",
    "from": "J09-V01",
    "to": "J09-V01",
-   "trigger": "choose a project model routing mode in Sharing the model and save",
-   "expected_before_capture": "settings retain the account route and leave other sharing controls usable",
+   "trigger": "choose a legacy project routing mode or fixed worker model and opt-in promotion in Sharing the model and save",
+   "expected_before_capture": "settings retain the account route, fixed default and opt-in; legacy mode disables promotion and other sharing controls remain usable",
    "oracle": [
     "structural"
    ],
