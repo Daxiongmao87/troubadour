@@ -180,9 +180,13 @@ chat, ticker, identity, card, and sandbox gaps above. See
 
 ### Reconcile existing edges
 
-- **J09-E12** now matches the thirteen groups in the runner. Check the rail,
+- **J09-E12** now matches the fourteen groups in the runner. Check the rail,
   keyboard jumps and memory editor feedback with
   [the Settings UI suite](../../tests/test_settings_polish.py).
+- **J03-E11** one-tap capture, the optional Recording preference, review and
+  permission retry are exercised with real synthetic microphone input by
+  [recording UI](../../tests/test_recording_ui.py) and
+  [permission recovery](../../tests/test_recording_permission.py).
 - **J04-E09** now returns to the pending state. The
   [core suite](../../tests/test_journeys_core.py) checks the Feed, both badges
   and the pending row in Approvals.
