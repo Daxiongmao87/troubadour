@@ -16,6 +16,7 @@ from .base import (
     _rolls_back,
 )
 from .extensions import EXTENSION_SCHEMA
+from .project_models import PROJECT_SCHEMA
 
 
 class SchemaMixin:
@@ -255,71 +256,7 @@ class SchemaMixin:
                 created_at REAL NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
-            CREATE TABLE IF NOT EXISTS projects (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                chat_id INTEGER NOT NULL,
-                title TEXT NOT NULL,
-                spec TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'queued',
-                next_check_at REAL NOT NULL DEFAULT 0,
-                checks INTEGER NOT NULL DEFAULT 0,
-                -- retired worker caps: nothing reads these any more. Kept
-                -- (always 0) so a database written by this version still
-                -- opens in the previous one (rollback after an update).
-                max_turns INTEGER NOT NULL DEFAULT 0,
-                budget_chars INTEGER NOT NULL DEFAULT 0,
-                spent_chars INTEGER NOT NULL DEFAULT 0,
-                last_report TEXT,
-                error TEXT,
-                failure_streak INTEGER NOT NULL DEFAULT 0,
-                created_at REAL NOT NULL,
-                started_at REAL,
-                finished_at REAL,
-                manager_chat_id INTEGER,
-                stint INTEGER NOT NULL DEFAULT 1,
-                stint_checks INTEGER NOT NULL DEFAULT 0,
-                stint_chars INTEGER NOT NULL DEFAULT 0,
-                review_reason TEXT,
-                notified_at REAL NOT NULL DEFAULT 0,
-                prev_report TEXT,
-                ask TEXT,
-                archived REAL NOT NULL DEFAULT 0,
-                stall_count INTEGER NOT NULL DEFAULT 0,
-                audit_objection TEXT,
-                criteria TEXT,
-                proposal TEXT,
-                stakeholder_note TEXT,
-                review_rounds INTEGER NOT NULL DEFAULT 0,
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-            );
-            CREATE TABLE IF NOT EXISTS project_supervision (
-                project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
-                interval_turns INTEGER NOT NULL DEFAULT 3 CHECK (interval_turns > 0),
-                worker_rounds INTEGER NOT NULL DEFAULT 0,
-                pending_round INTEGER,
-                pending_after_seq INTEGER,
-                reviewed_round INTEGER NOT NULL DEFAULT 0,
-                reviewed_after_seq INTEGER NOT NULL DEFAULT 0,
-                interval_anchor INTEGER NOT NULL DEFAULT 0,
-                retry_after REAL NOT NULL DEFAULT 0,
-                retry_prompt_chars INTEGER, retry_route TEXT
-            );
-            CREATE TABLE IF NOT EXISTS project_questions (
-                id INTEGER PRIMARY KEY,
-                project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-                worker_seq INTEGER NOT NULL, question TEXT NOT NULL, blocking INTEGER NOT NULL,
-                answer TEXT, delivered INTEGER NOT NULL DEFAULT 0, retry_after REAL NOT NULL DEFAULT 0,
-                retry_prompt_chars INTEGER, retry_route TEXT,
-                UNIQUE(project_id, worker_seq));
-            CREATE TABLE IF NOT EXISTS project_periodic_reviews (
-                project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-                reviewed_round INTEGER NOT NULL,
-                verdict TEXT NOT NULL,
-                guidance TEXT NOT NULL,
-                delivered INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (project_id, reviewed_round)
-            );
+            """ + PROJECT_SCHEMA + """
             /* gh #93: one row per acceptance, snapshotting the evidence
                claimed at submit time so a later submission cannot rewrite
                what the owner accepted; the owner's mark lives here too. */
