@@ -21,6 +21,13 @@ def project_hooks(emit, cfg, depth, messages):
 
     def begin():
         finish()
+        if not depth and (refresh := cfg.get("_project_model_refresh")):
+            route = refresh()
+            if route and any(cfg.get(k) != route[k] for k in ("base_url", "model", "api_key")):
+                cfg.update(route)
+                cfg.pop("_fallback", None)
+                cfg.pop("_overflow", None)
+                emit("status", {"text": "Project worker promoted to the agent model"})
         if not depth and (guidance := cfg.get("_project_guidance")):
             messages.extend({"role": "system", "content": note} for note in guidance())
 
