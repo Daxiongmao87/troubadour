@@ -127,6 +127,21 @@ def nodes_enroll_poll(body: dict):
     return res
 
 
+@router.get("/api/nodes/screen-policy")
+def screen_policy(request: Request):
+    uid = user_from_request(request)["id"]
+    return {"standing": store.screen_standing_enabled(uid)}
+
+
+@router.put("/api/nodes/screen-policy")
+def screen_policy_put(body: dict, request: Request):
+    uid = user_from_request(request)["id"]
+    if set(body) != {"standing"} or type(body["standing"]) is not bool:
+        return JSONResponse({"detail": "standing must be true or false"}, status_code=400)
+    store.screen_standing_put(uid, body["standing"])
+    return {"standing": store.screen_standing_enabled(uid)}
+
+
 @router.get("/api/nodes")
 def nodes_list(request: Request):
     user = user_from_request(request)
