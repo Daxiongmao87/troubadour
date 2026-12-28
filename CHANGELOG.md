@@ -21,6 +21,10 @@ fix bumps the patch.
   fitting a model request. Prune earlier tool output first, distinguish the
   losses in the transcript, and report an irreducible oversized request.
 
+### Project worker models (minor)
+- Choose a fixed default worker model and opt into one-way manager promotion
+  from subagent to agent on observed evidence; retain the reason in Projects.
+
 ### Project recovery (patch)
 - Back off failed project worker checks, show the last error and consecutive
   failures, restoring normal scheduling after a successful turn.
