@@ -69,8 +69,9 @@ network except the calls you configure.
   connection. **Edit & resend** on your own messages (or the Up arrow in an empty
   message box) and **Regenerate** on a reply rewind the chat and ask again; see
   `docs/chat-rewind.md`.
-- **Audio attachments.** In a secure browser, tap the microphone, choose
-  Voice or General audio, then Start recording. Stop to listen, delete or
+- **Audio attachments.** In a secure browser, tap the microphone to start
+  recording immediately (Voice by default). Change the browser-local profile
+  to General audio in Settings → Recording if desired. Stop to listen, delete or
   re-record. Send with or without typed instructions. The paperclip accepts
   MP3, WAV, Ogg, WebM and MP4. Recordings and selected audio stay in the
   current composer until Send. Leaving the chat or reloading discards them.
