@@ -297,3 +297,16 @@ def node_release(ctx):
         panel.evaluate("(p,n) => p.paint(n)", {**node, **fields})
         ok = ok and label in panel.inner_text() and panel.locator("button").is_visible() == retry
     return ok, "offer, progress, offline, incompatible, failed, verified"
+
+
+def screen_standing_policy(ctx, pg):
+    standing = pg.get_by_role("checkbox", name="Offer Allow always for screen sharing and control")
+    expect(standing).to_be_enabled()
+    expect(standing).not_to_be_checked()
+    assert "configured model provider" in pg.locator(".settings-nodes").inner_text()
+    standing.check()
+    expect(standing).to_be_enabled()
+    assert ctx.env.store.screen_standing_enabled(ctx.env.uid)
+    standing.uncheck()
+    expect(standing).to_be_enabled()
+    assert not ctx.env.store.screen_standing_enabled(ctx.env.uid)
