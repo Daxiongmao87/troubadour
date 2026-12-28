@@ -54,6 +54,7 @@ fix bumps the patch.
 ### Chat (patch)
 - Persist the full delegated subagent task in its own chat before inference;
   return the result or failure to the caller and prevent recursive delegation.
+- Start recording on one microphone tap; optional profile in Settings → Recording.
 - Keep the recording panel and draft after microphone denial, explain how to
   grant access and retry. The Android shell requests only audio capture for
   its configured origin, using the OS microphone permission.
