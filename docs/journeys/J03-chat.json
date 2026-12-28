@@ -238,8 +238,8 @@
    "id": "J03-E11",
    "from": "J03-V02",
    "to": "J03-V08",
-   "trigger": "pick a file or record audio, stop, listen and send with or without a draft",
-   "expected_before_capture": "files have removable chips. Live waveform and timer become local playback with delete and re-record. Audio uploads only on Send. A failed upload keeps the draft for retry. Microphone denial leaves the panel, chosen profile and draft visible; granting access and retrying starts capture without restarting the composer.",
+   "trigger": "pick a file or tap mic once, stop, listen and send with or without a draft",
+   "expected_before_capture": "files have removable chips. One tap starts Voice capture, or General audio if selected in Settings; no chooser or second Start. Live waveform and timer become local playback with delete and re-record. Audio uploads only on Send. A failed upload keeps the draft for retry. Microphone denial leaves the panel, chosen profile and draft visible; granting access and retrying starts capture without restarting the composer.",
    "oracle": [
     "structural",
     "pixel"

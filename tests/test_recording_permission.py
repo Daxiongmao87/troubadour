@@ -20,6 +20,13 @@ def run(browser, width, dark):
         page.on("request", lambda r: uploads.append(r.url) if r.url.endswith("/api/uploads") else None)
         page.goto(env.base, wait_until="networkidle")
         page.evaluate("dark => setTheme(dark)", dark)
+        page.evaluate("nav('settings')")
+        page.get_by_role("button", name="Recording", exact=True).click(timeout=3000)
+        page.get_by_label("Recording profile").select_option("general")
+        shots = Path(__file__).resolve().parents[1] / "shots"
+        shots.mkdir(exist_ok=True)
+        page.screenshot(path=shots / f"recording-preference-{width}-{dark}.png")
+        page.evaluate("nav('chat')")
         box = page.locator(".composer__ta")
         box.fill("Keep this draft")
         page.locator(".composer__file").set_input_files({
@@ -34,7 +41,9 @@ def run(browser, width, dark):
           };
           window.micAttempts = [];
           window.micDenied = true;
+          window.micProfiles = [];
           navigator.mediaDevices.getUserMedia = async opts => {
+            micProfiles.push(opts.audio.channelCount.ideal);
             try {
               if (window.micDenied) throw new DOMException("Permission denied", "NotAllowedError");
               const s = await open(opts);
@@ -52,8 +61,6 @@ def run(browser, width, dark):
         if width == 375:
             page.evaluate("window.inAndroidApp = () => 'test-shell'")
         page.get_by_role("button", name="Record audio").click()
-        page.get_by_label("Recording profile").select_option("general")
-        page.get_by_role("button", name="Start recording").click()
         page.wait_for_function("() => micAttempts.length === 1")
         assert page.evaluate("micAttempts") == ["NotAllowedError"], page.evaluate("micAttempts")
         panel = page.locator(".recording")
@@ -63,12 +70,10 @@ def run(browser, width, dark):
         page.wait_for_function("() => micContexts.every(c => c.state === 'closed')")
         retry = page.get_by_role("button", name="Retry microphone")
         assert retry.is_visible() and retry.evaluate("b => b === document.activeElement")
-        assert page.get_by_label("Recording profile").input_value() == "general"
+        assert "General audio" in panel.inner_text() and not panel.locator("select").count()
         assert box.input_value() == "Keep this draft" and not uploads
         assert page.get_by_text("clip.ogg", exact=False).is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        shots = Path(__file__).resolve().parents[1] / "shots"
-        shots.mkdir(exist_ok=True)
         page.screenshot(path=shots / f"microphone-denied-{width}-{dark}.png")
         retry.click()
         page.wait_for_function("() => micAttempts.length === 2")
@@ -80,6 +85,7 @@ def run(browser, width, dark):
         retry.click()
         page.get_by_role("button", name="Stop recording").wait_for()
         assert page.evaluate("micAttempts") == ["NotAllowedError", "NotAllowedError", "granted"]
+        assert page.evaluate("micProfiles") == [2, 2, 2]
         page.wait_for_function("() => document.querySelector('.recording time')?.textContent > '0:00'")
         page.get_by_role("button", name="Stop recording").click()
         panel.locator("audio").wait_for()
@@ -89,7 +95,6 @@ def run(browser, width, dark):
         assert not panel.is_visible() and page.get_by_role("button", name="Record audio").is_enabled()
         page.evaluate("micDenied = true")
         page.get_by_role("button", name="Record audio").click()
-        page.get_by_role("button", name="Start recording").click()
         retry.wait_for()
         page.get_by_role("button", name="Cancel").click()
         assert not panel.is_visible() and page.get_by_role("button", name="Record audio").is_enabled()

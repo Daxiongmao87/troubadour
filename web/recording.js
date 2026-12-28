@@ -2,10 +2,38 @@
    and upload. Only a user gesture can start a microphone stream. */
 'use strict';
 
+const RECORDING_PROFILE_KEY = 'tb-recording-profile';
+
+function recordingProfile() {
+  try { return localStorage.getItem(RECORDING_PROFILE_KEY) === 'general' ? 'general' : 'voice'; }
+  catch (error) { return 'voice'; }
+}
+
+function recordingSettingsGroup() {
+  const group = el('div', 'settings-group');
+  group.append(el('h2', null, 'Recording'),
+    groupLede('Microphone preference for this browser. Tapping the mic starts recording immediately.'));
+  const field = el('div', 'field');
+  const label = el('label', null, 'Recording profile');
+  label.htmlFor = 'recording-profile';
+  const select = el('select');
+  select.id = label.htmlFor;
+  select.append(new Option('Voice (default)', 'voice'), new Option('General audio', 'general'));
+  select.value = recordingProfile();
+  select.onchange = () => {
+    try { localStorage.setItem(RECORDING_PROFILE_KEY, select.value); }
+    catch (error) {
+      select.value = recordingProfile();
+      toast('Could not save recording preference.', { error: true });
+    }
+  };
+  field.append(label, select);
+  group.appendChild(field);
+  return group;
+}
+
 function recordingPanel(mic, panel, changed) {
-  const profile = el('select', 'btn btn--sm');
-  profile.setAttribute('aria-label', 'Recording profile');
-  profile.append(new Option('Voice', 'voice'), new Option('General audio', 'general'));
+  let profile = 'voice';
   const status = el('span', 'recording__status');
   status.setAttribute('role', 'status');
   const action = (label, fn) => {
@@ -73,7 +101,7 @@ function recordingPanel(mic, panel, changed) {
     current = null;
     if (!chunks.length) {
       status.textContent = 'No audio captured. Try again.';
-      choose();
+      retryRecording();
       return;
     }
     const type = chunks[0].type || session.recorder.mimeType;
@@ -92,7 +120,7 @@ function recordingPanel(mic, panel, changed) {
     player.focus();
   }
   async function start() {
-    const general = profile.value === 'general';
+    const general = profile === 'general';
     const session = {};
     current = session;
     status.textContent = 'Waiting for microphone…';
@@ -125,7 +153,7 @@ function recordingPanel(mic, panel, changed) {
         if (recorder.state !== 'inactive') recorder.stop();
         release(session);
         status.textContent = 'Recording interrupted. Start again or cancel.';
-        choose();
+        retryRecording();
       };
       recorder.start();
       status.textContent = 'Recording';
@@ -155,12 +183,16 @@ function recordingPanel(mic, panel, changed) {
       ? 'Allow the microphone when Android asks, or open Android Settings → Apps → Troubadour → Permissions → Microphone. Return here and retry.'
       : 'Allow microphone access in your browser’s site permissions, then retry.');
     const retry = action('Retry microphone', start);
-    show(profile, status, retry, action('Cancel', discard));
+    show(profileLabel(), status, retry, action('Cancel', discard));
     retry.focus();
   }
-  function choose() {
-    show(profile, action('Start recording', start), action('Cancel', discard), status);
-    profile.focus();
+  function profileLabel() {
+    return el('span', 'recording__status', profile === 'general' ? 'General audio' : 'Voice');
+  }
+  function retryRecording() {
+    const retry = action('Retry recording', start);
+    show(profileLabel(), status, retry, action('Cancel', discard));
+    retry.focus();
   }
   mic.onclick = () => {
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder || !window.AudioContext) {
@@ -171,8 +203,8 @@ function recordingPanel(mic, panel, changed) {
     window.addEventListener('pagehide', discard);
     observer = new MutationObserver(() => { if (!panel.isConnected) discard(); });
     observer.observe(document.body, { childList: true, subtree: true });
-    status.textContent = 'Stays on this device until Send';
-    choose();
+    profile = recordingProfile();
+    start();
   };
   return { get file() { return file; }, get busy() { return !!current; }, discard };
 }
