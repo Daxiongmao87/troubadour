@@ -132,6 +132,27 @@ provider. Close private windows before allowing it. A standing grant for
 other node operations does not authorize sharing. A background job,
 subagent or text-only chat cannot request a screen this way.
 
+Under **Settings → Nodes → Standing screen approval**, the signed-in
+account can opt in to offering **Allow always** on live chat and Approvals
+cards. This is off by default, including for existing accounts. Enabling
+it does not itself authorize any screen access: approve the first request
+for each node, operation (view or input), and configured endpoint/model.
+View permission never grants input, and neither grant authorizes another
+node, another provider or other node tools. Each permitted capture may
+send a private screen image to that provider. Disabling the option erases
+standing screen grants and invalidates pending standing offers; choose
+**Allow** for a one-time request instead. Turning off node sharing or
+control removes the corresponding standing grants, too. Local attended
+confirmation, leases, fresh frame checks, vision and live-chat restrictions
+still apply. An input already dispatched may have happened before a
+withdrawal; the agent does not claim that it was undone, and discards a
+standing-authorized frame if the grant has been withdrawn before it returns.
+
+The authenticated account's setting is read/written at
+`GET /api/nodes/screen-policy` / `PUT /api/nodes/screen-policy` with
+`{"standing": true}` or `{"standing": false}`. It is not an agent-editable
+setting. The approval decision and its scoped grant commit together.
+
 In **Settings → Nodes → Permissions & allowed paths**, **Share screen**
 allows an approved capture. **Control screen** is a separate grant that
 requires screen sharing and an active input helper. Existing view grants
