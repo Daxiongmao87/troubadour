@@ -290,8 +290,11 @@ execution nodes (`server/storage/nodes.py`, `server/node_broker.py`,
 `docs/remote-nodes.md`) connect outbound over authenticated WebSocket RPC
 (`/ws/nodes`), pair via single-use browser enrollment, enforce dual server+node
 least-privilege permissions, separate screen sharing from input control, and
-exclusive desktop leases, map approved preview click/text actions through the
-selected display's scale and signed origin and require a fresh verifying frame,
+exclusive desktop leases. Optional standing screen approval, off by default,
+stores account opt-in, pending scope and device/operation/provider grants separately
+from generic grants. Scope is checked at consent, dispatch and return; opting out
+clears standing grants. Node permissions and local confirmation remain authoritative.
+Nodes map approved click/text actions through display scale and signed origin, require a fresh verifying frame,
 offer an optional foreground Tk panel that shows screen requests and lets the
 local user pause or stop the node, verify signed node releases before install
 with a per-node automatic policy that queues a check while busy or offline and
