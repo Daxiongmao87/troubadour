@@ -735,7 +735,10 @@ alone does not start a sandbox or keep one alive.
 
 The chat composer keeps selected audio files and the recorded clip in memory.
 In a secure browser, `web/recording.js` opens a MediaRecorder and Web Audio
-analyser on Start. It prefers Opus in WebM or Ogg and falls back to MP4.
+analyser on the microphone tap, with no chooser. Voice is the default;
+Settings → Recording stores the optional General audio preference in this
+browser. Retries preserve the attempted profile. It prefers Opus in WebM or
+Ogg and falls back to MP4.
 Voice requests mono at 24 kHz and 32 kbps with speech processing. General
 requests stereo at 48 kHz and 96 kbps without speech processing. The browser
 chooses the actual capture format. Stop releases the microphone. Leaving the
