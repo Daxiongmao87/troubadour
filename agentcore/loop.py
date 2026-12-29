@@ -799,9 +799,11 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 elif str(args.get("op", "")).strip() == "desktop.input":
                     if len(calls) != 1 or prior_node is None or shot_idx is None:
                         frame_error = "Observe this desktop first, then request one action."
-            decision = "allow"
+            standing_frame = frame and not frame_error and store.screen_grant_check(user_id, args, cfg)
+            decision = "standing" if standing_frame else "allow"
             if (not frame_error and cls != "read"
-                    and (fresh or frame or not store.grant_check(user_id, name))):
+                    and (fresh or (frame and not standing_frame)
+                         or (not frame and not store.grant_check(user_id, name)))):
                 if cls == "sensitive-write" or policy == "cautious":
                     purpose = tools.approval_purpose(user_id, name,
                                                      cards.replay_args(args) if name == cards.NAME
@@ -814,7 +816,9 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                     if name == "trigger.manage" and decision != "allow_once":
                         decision = "deny"
                     if decision == "always":
-                        if fresh or frame:
+                        if frame:
+                            decision = "standing" if store.screen_grant_check(user_id, args, cfg) else "deny"
+                        elif fresh:
                             decision = "deny"
                         else:
                             store.grant_add(user_id, name)
@@ -832,7 +836,7 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 # sees the failure and the log replays well-formed.
                 if frame_error:
                     ok, out = False, frame_error
-                elif decision == "deny" or (frame and decision != "allow_once"):
+                elif decision == "deny" or (frame and decision not in ("allow_once", "standing")):
                     ok, out = False, "user denied"
                 elif name == "trigger.manage" and cls == "sensitive-write":
                     if decision != "allow_once":
@@ -863,7 +867,8 @@ def run_turn(user_id, chat_id, text, *, store, sandbox, cfg, emit,
                 else:
                     ok, out = tools.execute(user_id, name, args,
                                             store, sandbox,
-                                            dict(cfg, _approved_frame=True, _observed_node=prior_node) if frame else cfg,
+                                            dict(cfg, _approved_frame=True, _standing_frame=decision == "standing",
+                                                 _observed_node=prior_node) if frame else cfg,
                                             chat_id)
             except Exception as exc:  # noqa: BLE001
                 ok, out = False, f"no result: {exc!r}"

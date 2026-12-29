@@ -17,7 +17,7 @@ from .base import (
 )
 from .extensions import EXTENSION_SCHEMA
 from .project_models import PROJECT_SCHEMA
-
+from .approvals import SCREEN_APPROVAL_SCHEMA
 
 class SchemaMixin:
     """Creates every table, applies the additive migrations, and heals state a crash left behind (interrupted turns, orphan approvals)."""
@@ -36,7 +36,7 @@ class SchemaMixin:
                 role TEXT NOT NULL DEFAULT 'member',
                 created_at INTEGER NOT NULL
             );
-            """ + EXTENSION_SCHEMA + """
+            """ + EXTENSION_SCHEMA + SCREEN_APPROVAL_SCHEMA + """
             CREATE TABLE IF NOT EXISTS server_config (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,

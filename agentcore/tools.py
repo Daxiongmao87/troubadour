@@ -567,10 +567,12 @@ def approval_purpose(user_id, name, args, store):
     the original name + JSON form verbatim."""
     if name == "node.exec" and str(args.get("op", "")).strip() == "desktop.input":
         return (f"Control node {args.get('node_id')} once and share the resulting screenshot "
-                "with the configured model provider? The screen may contain private information.")
+                "with the configured model provider? The screen may contain private information. "
+                "Allow always, if enabled, applies only to this node and operation.")
     if name == "node.exec" and str(args.get("op", "")).strip() == "desktop.screenshot":
         return (f"Share a screenshot from node {args.get('node_id')} with the configured "
-                "model provider for this turn? It may contain private information.")
+                "model provider for this turn? It may contain private information. "
+                "Allow always, if enabled, applies only to this node and operation.")
     if name == "settings.set":
         return account_settings.purpose(args)
     if name == "persona.write":

@@ -397,6 +397,16 @@ class NodesMixin:
                 "UPDATE nodes SET name = ?, paused = ?, permissions = ? "
                 "WHERE user_id = ? AND id = ?",
                 (name, 1 if paused else 0, json.dumps(perms), user_id, int(node_id)))
+            if not perms.get("desktop"):
+                self._conn.execute("DELETE FROM node_screen_grants WHERE user_id=? AND node_id=?",
+                                   (user_id, node_id))
+                self._conn.execute("DELETE FROM node_screen_requests WHERE user_id=? AND node_id=?",
+                                   (user_id, node_id))
+            elif not perms.get("desktop_control"):
+                self._conn.execute("DELETE FROM node_screen_grants WHERE user_id=? AND node_id=? "
+                                   "AND operation='desktop.input'", (user_id, node_id))
+                self._conn.execute("DELETE FROM node_screen_requests WHERE user_id=? AND node_id=? "
+                                   "AND operation='desktop.input'", (user_id, node_id))
             self._conn.commit()
         return self.node_get(user_id, node_id)
 
@@ -417,6 +427,10 @@ class NodesMixin:
             self._conn.execute(
                 "UPDATE nodes SET revoked_at = ?, paused = 1 WHERE user_id = ? AND id = ?",
                 (now, user_id, int(node_id)))
+            self._conn.execute("DELETE FROM node_screen_grants WHERE user_id=? AND node_id=?",
+                               (user_id, node_id))
+            self._conn.execute("DELETE FROM node_screen_requests WHERE user_id=? AND node_id=?",
+                               (user_id, node_id))
             self._conn.commit()
         return self.node_get(user_id, node_id)
 

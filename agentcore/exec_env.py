@@ -224,7 +224,12 @@ def execute(name: str, args: dict, user_id: int, store, sandbox, cfg: dict) -> t
             holder = f"chat:{cfg['_chat_id']}"
             broker.reserve_node(user_id, nid, holder, desktop=True)
             try:
-                return True, env.run(op, params, cancel_event=cancel_ev, holder=holder)
+                if cfg.get("_standing_frame") and not store.screen_grant_check(user_id, a, cfg):
+                    return False, "Standing screen approval was withdrawn."
+                result = env.run(op, params, cancel_event=cancel_ev, holder=holder)
+                if cfg.get("_standing_frame") and not store.screen_grant_check(user_id, a, cfg):
+                    return False, "Standing screen approval was withdrawn; frame discarded. Input may have completed."
+                return True, result
             finally:
                 broker.release_node(nid, holder)
         res = env.run(op, a.get("params") or {}, cancel_event=cancel_ev, holder=holder)

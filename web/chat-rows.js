@@ -984,7 +984,7 @@ function renderApproval(ev, p) {
   const allow = el('button', 'btn btn--sm btn--primary', 'Allow');
   allow.onclick = () => resolve('allow_once');
   actions.append(deny, allow);
-  if (p.class !== 'sensitive-write') {
+  if (p.class !== 'sensitive-write' || p.allow_always === true) {
     const always = el('button', 'btn btn--sm btn--ghost', 'Allow always');
     always.onclick = () => resolve('always');
     actions.appendChild(always);

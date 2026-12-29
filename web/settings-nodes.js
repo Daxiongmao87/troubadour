@@ -235,7 +235,33 @@ function nodesSettingsGroup() {
     'Presence refreshes every ' + (NODE_PRESENCE_POLL_MS / 1000)
     + ' seconds while this section is visible. If a refresh fails, statuses '
     + 'show as Status unavailable instead of the last known value.');
-  g.append(dlCard, pairCard, batch, listWrap, presenceHint);
+  const screenPolicy = el('div', 'node-box');
+  screenPolicy.appendChild(el('strong', null, 'Standing screen approval'));
+  const toggle = el('input'); toggle.type = 'checkbox'; toggle.disabled = true;
+  const label = el('label', 'node-perm-row'); label.append(toggle,
+    el('span', null, 'Offer Allow always for screen sharing and control'));
+  const hint = el('div', 'field__hint',
+    'Off by default. Each approved capture is sent to your configured model provider. '
+    + 'Allow always is separate for each node, screen view or input operation, and provider. '
+    + 'Turning this off clears standing screen grants. Node permissions and local confirmation still apply.');
+  screenPolicy.append(label, hint);
+  api('/api/nodes/screen-policy', { meta: true }).then(({ value, offline }) => {
+    if (offline) {
+      hint.append(' Current permission unavailable offline; reconnect to change it.');
+      return;
+    }
+    toggle.checked = value.standing === true; toggle.disabled = false;
+  }).catch(e => toast(String(e.message || e), { error: true }));
+  toggle.onchange = async () => {
+    const wanted = toggle.checked; toggle.disabled = true;
+    try {
+      const p = await api('/api/nodes/screen-policy', { method: 'PUT', body: { standing: wanted } });
+      toggle.checked = p.standing === true;
+    } catch (e) {
+      toggle.checked = !wanted; toast(String(e.message || e), { error: true });
+    } finally { toggle.disabled = false; }
+  };
+  g.append(screenPolicy, dlCard, pairCard, batch, listWrap, presenceHint);
   loadNodes();
   return g;
 }

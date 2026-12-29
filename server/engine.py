@@ -849,7 +849,9 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin, EngineRewind
                       important=True, ref_id=approval_id)
             self.emit(chat_id, "approval_request",
                       {"approval_id": approval_id, "tool": tool,
-                       "class": class_, "args": args, "purpose": purpose})
+                       "class": class_, "args": args, "purpose": purpose,
+                       "allow_always": tool == "node.exec" and class_ == "sensitive-write"
+                       and self.store.screen_standing_available(user_id, approval_id, args)})
         # waiting on the person is not using the model: background work
         # must not stay paused behind a card nobody has answered yet
         llm_gate.turn_hold(("chat", chat_id))
@@ -880,7 +882,10 @@ class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin, EngineRewind
         fresh_settings = row["tool"] == "settings.set" and row["class"] == "sensitive-write"
         capture = fresh_settings and row["args"].get("capture_key")
         if row["tool"] == "node.exec" and row["class"] == "sensitive-write" and decision == "always":
-            raise StoreError("screen sharing needs one-time approval")
+            with self._lock:
+                waiting = approval_id in self._pending
+            if not waiting or not self.store.screen_standing_available(user_id, approval_id, row["args"]):
+                raise StoreError("screen sharing needs one-time approval")
         if fresh_settings and decision == "always":
             raise StoreError("this settings change needs one-time approval")
         if secret is not None or (capture and decision == "allow_once"):
