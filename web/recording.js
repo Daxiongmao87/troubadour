@@ -173,6 +173,18 @@ function recordingPanel(mic, panel, changed) {
         permissionDenied();
         return;
       }
+      if (error.name === 'NotReadableError' || error.name === 'AbortError') {
+        // Permission was granted (or already held) but the audio source
+        // could not be opened: the mic is busy, another app holds it, or
+        // the WebView could not route audio. Keeping the panel open with
+        // a retry is the same recovery shape as a denial, without
+        // discarding the draft. (On Android, a missing
+        // MODIFY_AUDIO_SETTINGS surfaces here as NotReadableError.)
+        current = null;
+        release(session);
+        audioUnavailable();
+        return;
+      }
       discard();
       toast(error.message || 'Could not start recording.', { error: true });
     }
@@ -182,6 +194,12 @@ function recordingPanel(mic, panel, changed) {
     status.textContent = 'Microphone access denied. ' + (android
       ? 'Allow the microphone when Android asks, or open Android Settings → Apps → Troubadour → Permissions → Microphone. Return here and retry.'
       : 'Allow microphone access in your browser’s site permissions, then retry.');
+    const retry = action('Retry microphone', start);
+    show(profileLabel(), status, retry, action('Cancel', discard));
+    retry.focus();
+  }
+  function audioUnavailable() {
+    status.textContent = 'The microphone could not be opened. It may be in use by another app, or audio routing failed. Close anything else using the microphone and try again.';
     const retry = action('Retry microphone', start);
     show(profileLabel(), status, retry, action('Cancel', discard));
     retry.focus();
