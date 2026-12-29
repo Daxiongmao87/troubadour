@@ -62,18 +62,21 @@ def rehearse_publish(release):
     notes = next(block for block in run_blocks(release) if "> notes.md" in block)
     for kind, problem in (("commit", ""), ("tag", ""), ("tag", "moved"), ("commit", "moved"),
                           ("tag", "untrusted"), ("tag", "missing"), ("tag", "changed"),
-                          ("tag", "draft"), ("tag", "public"), ("tag", "lookup")):
+                          ("tag", "draft"), ("tag", "public"), ("tag", "lookup"),
+                          ("tag", "extra"), ("tag", "unlisted draft")):
         moved = problem == "moved"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "dist").mkdir()
             (root / "scripts").mkdir()
-            for name in ("release_state.py", "release_artifacts.py"):
+            for name in ("release_state.py", "release_artifacts.py", "release_inventory.py"):
                 (root / "scripts" / name).write_text((ROOT / "scripts" / name).read_text())
             (root / "dist" / "archive").write_text("fixture")
             import hashlib
             (root / "dist" / "SHA256SUMS").write_text(hashlib.sha256(b"fixture").hexdigest() + "  archive\n")
             (root / "dist" / "release.sigstore.json").write_text("example")
+            if problem == "extra":
+                (root / "dist" / "unlisted.txt").write_text("fixture")
             stub = root / "gh"
             stub.write_text("""#!/bin/bash
 set -eu
@@ -99,7 +102,8 @@ case "$*" in
     if [[ $PROBLEM == changed ]]; then
       echo modified > "$5/archive"
       (cd "$5" && sha256sum archive > SHA256SUMS)
-    elif [[ $PROBLEM == missing ]]; then rm "$5/release.sigstore.json"; fi ;;
+    elif [[ $PROBLEM == missing ]]; then rm "$5/release.sigstore.json"
+    elif [[ $PROBLEM == "unlisted draft" ]]; then echo unexpected > "$5/extra.txt"; fi ;;
   "attestation verify SHA256SUMS --bundle release.sigstore.json --repo test/app --signer-workflow test/app/.github/workflows/release.yml --source-ref refs/tags/v1.2.3 --source-digest $COMMIT")
     test -s release.sigstore.json && test "$PROBLEM" != untrusted || exit 92 ;;
   "release edit v1.2.3 --draft=false") ;;
@@ -126,6 +130,9 @@ esac
             elif problem in ("public", "lookup"):
                 check(f"{problem} state found after the build leaves every release alone",
                       result.returncode != 0 and "release " not in calls, calls + result.stderr)
+            elif problem == "extra":
+                check("unlisted build file blocks before any release write",
+                      result.returncode != 0 and "release create" not in calls, result.stderr)
             elif problem:
                 check(f"{problem} release proof blocks publication",
                       result.returncode != 0 and "release download" in calls and "release edit" not in calls,
@@ -136,6 +143,106 @@ esac
                       and "attestation verify SHA256SUMS" in calls
                       and (root / "notes.md").read_text() == env["NOTES"] + "\n",
                       result.stderr)
+
+
+def rehearse_boot_report(boot, release):
+    """Run the actual boot and handoff shell, with a disposable smoke shim."""
+    import hashlib
+    import os
+    import subprocess
+    import tempfile
+    import textwrap
+
+    step = step_bodies(boot)["probe"]
+    handoff = next(block for block in run_blocks(release) if 'boot-report/release-boot.txt' in block)
+    phases = ("PASS initial: database, web assets, sign-in, session expiry, default policy",
+              "PASS restart: database, web assets, sign-in, session expiry, default policy")
+    for problem in ("", "failed boot", "missing restart", "changed archive",
+                    "tampered report", "wrong commit", "unlisted file", "symlink",
+                    "unlisted directory", "symlink asset", "missing listed asset", "duplicate row",
+                    "reserved row", "traversal row"):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "scripts").mkdir()
+            (root / "scripts" / "release_inventory.py").write_bytes(
+                (ROOT / "scripts" / "release_inventory.py").read_bytes())
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            git = bin_dir / "git"
+            git.write_text('#!/bin/bash\nprintf "exact archive"\n')
+            git.chmod(0o700)
+            shim = bin_dir / "python"
+            shim.write_text("""#!/bin/bash
+mkdir -p "$RUNNER_TEMP/venv/bin"
+cat > "$RUNNER_TEMP/venv/bin/pip" <<'SH'
+#!/bin/sh
+exit 0
+SH
+cat > "$RUNNER_TEMP/venv/bin/python" <<'SH'
+#!/bin/bash
+test "$PROBLEM" != "failed boot" || exit 13
+echo "$INITIAL"
+test "$PROBLEM" = "missing restart" || echo "$RESTART"
+if [ "$PROBLEM" = "changed archive" ]; then echo changed >> "$3"; fi
+SH
+chmod +x "$RUNNER_TEMP/venv/bin/"*
+""")
+            shim.chmod(0o700)
+            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.defpath,
+                       RUNNER_TEMP=folder, GITHUB_OUTPUT=str(root / "output"),
+                       VERSION="1.2.3", COMMIT="a" * 40, PROBLEM=problem,
+                       INITIAL=phases[0], RESTART=phases[1])
+            result = subprocess.run(["bash", "-c", textwrap.dedent(step)], cwd=root,
+                                    env=env, capture_output=True, text=True, check=False)
+            if problem in ("failed boot", "missing restart", "changed archive"):
+                check(f"boot evidence refuses {problem}",
+                      result.returncode != 0 and not (root / "output").exists(), result.stderr)
+                continue
+            check(f"boot output exists for {problem or 'success'}",
+                  result.returncode == 0 and (root / "output").is_file(), result.stderr)
+            if result.returncode:
+                continue
+            outputs = dict(line.split("=", 1) for line in (root / "output").read_text().splitlines())
+            dist = root / "dist"
+            dist.mkdir()
+            archive = dist / "troubadour-1.2.3.tar.gz"
+            archive.write_bytes(b"exact archive")
+            (dist / "SHA256SUMS").write_text(
+                f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
+            report_dir = root / "boot-report"
+            report_dir.mkdir()
+            report = report_dir / "release-boot.txt"
+            report.write_bytes((root / "release-boot.txt").read_bytes())
+            if problem == "tampered report":
+                report.write_text("changed")
+            elif problem == "wrong commit":
+                report.write_text(report.read_text().replace("a" * 40, "b" * 40))
+                outputs["report-sha256"] = hashlib.sha256(report.read_bytes()).hexdigest()
+            elif problem == "unlisted file":
+                (dist / "extra.txt").write_text("unexpected")
+            elif problem == "unlisted directory":
+                (dist / "extra").mkdir()
+            elif problem == "symlink asset":
+                archive.rename(root / "archive-copy")
+                archive.symlink_to(root / "archive-copy")
+            elif problem == "missing listed asset":
+                with (dist / "SHA256SUMS").open("a") as manifest:
+                    manifest.write("a" * 64 + "  missing.txt\n")
+            elif problem in ("duplicate row", "reserved row", "traversal row"):
+                with (dist / "SHA256SUMS").open("a") as manifest:
+                    manifest.write("a" * 64 + "  " + {
+                        "duplicate row": archive.name, "reserved row": "release.sigstore.json",
+                        "traversal row": "../escape"}[problem] + "\n")
+            elif problem == "symlink":
+                report.unlink()
+                report.symlink_to(root / "release-boot.txt")
+            env.update(BOOT_SHA256=outputs["sha256"], REPORT_SHA256=outputs["report-sha256"])
+            result = subprocess.run(["bash", "-c", textwrap.dedent(handoff)], cwd=root,
+                                    env=env, capture_output=True, text=True, check=False)
+            check(f"publisher report handoff {'refuses ' + problem if problem else 'accepts exact report'}",
+                  (result.returncode != 0) == bool(problem) and (bool(problem) or
+                    (dist / "release-boot.txt").read_bytes() == report.read_bytes()
+                    and "release-boot.txt" in (dist / "SHA256SUMS").read_text()), result.stderr)
 
 
 def rehearse_outcome(release):
@@ -402,7 +509,7 @@ def main() -> int:
           reader < len(steps) and "python3 scripts/release_state.py\n" in steps[reader]
           and not any(word in s for s in steps[:reader] for word in ("release-build", "release_desktop", "attest@", "gh ")))
     check("an intact public release skips every later step",
-          len(after) == 8 and all("        if: steps.existing.outputs.state != 'published'\n" in s for s in after),
+          len(after) == 10 and all("        if: steps.existing.outputs.state != 'published'\n" in s for s in after),
           repr([s.splitlines()[0] for s in after]))
     check("only gated release builds a project APK and covers it before attestation",
           "PROJECT_KEY" not in dry + gate and "build_project_apk.sh" not in dry + gate
@@ -671,6 +778,14 @@ def main() -> int:
           and compare in release_executed
           and release.index("uses: ./.github/actions/release-build") < release.index(compare)
           < release.index("scripts/release_desktop.py publish") < release.index("uses: actions/attest@"))
+    check("boot report uses exact same-run artifact id and its digest before publishing",
+          "report-id: ${{ steps.report.outputs.artifact-id }}" in boot
+          and "artifact-ids: ${{ needs.archive-boot.outputs.report-id }}" in release
+          and "digest-mismatch: error" in release
+          and "REPORT_SHA256: ${{ needs.archive-boot.outputs.report-sha256 }}" in release
+          and "sha256sum release-boot.txt >> SHA256SUMS" in release
+          and release.index("sha256sum release-boot.txt") < release.index("scripts/release_desktop.py publish"))
+    rehearse_boot_report(boot, release)
     smoke_text = (ROOT / smoke).read_text()
     check("the boot check keeps its password in the phase env and bounds each phase",
           "TROUBADOUR_SMOKE_PASSWORD" in smoke_text and "smoke-password" not in smoke_text

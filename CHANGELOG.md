@@ -5,6 +5,9 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Fixed
+- **Release boot evidence (#501).** Attach the verified read-only boot report to new releases and reject incomplete signed asset inventories before publication. Patch.
+
 ### Nodes (minor)
 - Optional standing screen approval for live chats, off by default and scoped to device, screen operation and provider; local permissions and confirmation remain in force.
 
