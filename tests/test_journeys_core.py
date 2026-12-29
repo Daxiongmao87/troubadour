@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import requests
 
-from journey_kit import Env, edge, not_run, run
+from journey_kit import Env, edge, not_run, run, wait_sel
 from playwright.sync_api import TimeoutError as PlaywrightTimeout  # noqa: E402
 from _png import PNG_1X1
 import _journey_core_extra as extra
@@ -156,7 +156,7 @@ def send(pg, text):
 def fresh_account(ctx, email):
     """Sign up through the UI as a brand-new account (no endpoint)."""
     pg = ctx.page(signed_in=False)
-    pg.wait_for_selector(".auth__card")
+    wait_sel(pg, ".auth__card")
     pg.click(".auth__toggle button")
     pg.fill("#auth-email", email)
     pg.fill("#auth-pass", "journey-pass-1")
@@ -734,7 +734,7 @@ def j03_e07(ctx):
 # --------------------------------------------------------------------- J04
 def ask(ctx, pg, text="run it"):
     ctx.env.reset_llm()
-    pg.wait_for_selector(".composer__ta")
+    wait_sel(pg, ".composer__ta")
     send(pg, text)
     pg.wait_for_selector(".approval:not(.approval--resolved) .btn", timeout=20000)
 

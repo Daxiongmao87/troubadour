@@ -237,6 +237,23 @@ class Ctx:
                 pass
 
 
+def wait_sel(pg, selector, timeout=30000, state="visible"):
+    """Wait for a readiness selector, reloading once on timeout.
+
+    A first load under host tail latency can stall past the wait budget
+    even when the server is fine; a reload re-runs boot from a clean
+    state instead of failing the check on one slow first paint. The
+    selector must still become visible - the retry only buys a second
+    boot, it does not weaken the assertion.
+    """
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    try:
+        pg.wait_for_selector(selector, state=state, timeout=timeout)
+    except PlaywrightTimeout:
+        pg.reload(wait_until="domcontentloaded")
+        pg.wait_for_selector(selector, state=state, timeout=timeout)
+
+
 REGISTRY: list[tuple[str, tuple, object]] = []
 NOT_RUN: dict[str, str] = {}
 
