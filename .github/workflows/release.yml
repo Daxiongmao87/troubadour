@@ -28,6 +28,7 @@ on:
       - scripts/android_stamp.py
       - android/**
       - scripts/release_smoke.py
+      - scripts/release_inventory.py
       - scripts/release_state.py
       - scripts/release_walk.py
       - scripts/Dockerfile.sandbox
@@ -239,6 +240,8 @@ jobs:
       contents: read
     outputs:
       sha256: ${{ steps.probe.outputs.sha256 }}
+      report-sha256: ${{ steps.probe.outputs.report-sha256 }}
+      report-id: ${{ steps.report.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -259,8 +262,24 @@ jobs:
           digest="$(sha256sum "$archive" | cut -d' ' -f1)"
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements.txt
-          "$RUNNER_TEMP/venv/bin/python" -I scripts/release_smoke.py "$archive"
+          "$RUNNER_TEMP/venv/bin/python" -I scripts/release_smoke.py "$archive" \
+            | tee "$RUNNER_TEMP/release-boot.log"
+          test "$digest" = "$(sha256sum "$archive" | cut -d' ' -f1)"
+          # Include only exact success markers, not application log output.
+          {
+            printf 'Commit: %s\nArchive SHA256: %s  troubadour-%s.tar.gz\n' "$COMMIT" "$digest" "$VERSION"
+            grep -Fx 'PASS initial: database, web assets, sign-in, session expiry, default policy' "$RUNNER_TEMP/release-boot.log"
+            grep -Fx 'PASS restart: database, web assets, sign-in, session expiry, default policy' "$RUNNER_TEMP/release-boot.log"
+          } > "$RUNNER_TEMP/release-boot.txt"
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "report-sha256=$(sha256sum "$RUNNER_TEMP/release-boot.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: report
+        with:
+          name: tagged-archive-boot
+          path: ${{ runner.temp }}/release-boot.txt
+          if-no-files-found: error
+          retention-days: 7
 
   github-release:
     name: GitHub release
@@ -306,12 +325,32 @@ jobs:
         with:
           version: ${{ env.VERSION }}
           commit: ${{ env.COMMIT }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.existing.outputs.state != 'published'
+        with:
+          artifact-ids: ${{ needs.archive-boot.outputs.report-id }}
+          path: ${{ runner.temp }}/boot-report
+          digest-mismatch: error
       - name: Require the exact archive tested by the read-only runner
         if: steps.existing.outputs.state != 'published'
         env:
           BOOT_SHA256: ${{ needs.archive-boot.outputs.sha256 }}
+          REPORT_SHA256: ${{ needs.archive-boot.outputs.report-sha256 }}
         run: |
+          set -euo pipefail
           echo "$BOOT_SHA256  dist/troubadour-$VERSION.tar.gz" | sha256sum -c -
+          report="$RUNNER_TEMP/boot-report/release-boot.txt"
+          test -f "$report" && test ! -L "$report"
+          echo "$REPORT_SHA256  $report" | sha256sum -c -
+          # Require precisely the four records from the successful read-only probe.
+          printf '%s\n' "Commit: $COMMIT" "Archive SHA256: $BOOT_SHA256  troubadour-$VERSION.tar.gz" \
+            'PASS initial: database, web assets, sign-in, session expiry, default policy' \
+            'PASS restart: database, web assets, sign-in, session expiry, default policy' \
+            | cmp - "$report"
+          cp "$report" dist/release-boot.txt
+          (cd dist && sha256sum release-boot.txt >> SHA256SUMS)
+          python3 scripts/release_inventory.py dist
+          (cd dist && sha256sum -c SHA256SUMS)
       - name: Build the unsigned project APK from the gated checkout
         if: steps.existing.outputs.state != 'published'
         run: bash scripts/build_project_apk.sh "$VERSION" "$RUNNER_TEMP/unsigned.apk"
@@ -345,6 +384,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SKIP_DESKTOP_PUBLISH: ${{ vars.TROUBADOUR_SKIP_DESKTOP_PUBLISH }}
         run: |
+          python3 scripts/release_inventory.py dist
+          (cd dist && sha256sum -c SHA256SUMS)
           if [ "${SKIP_DESKTOP_PUBLISH:-}" = "true" ]; then
             echo "Desktop image registry push skipped (TROUBADOUR_SKIP_DESKTOP_PUBLISH=true)." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -363,6 +404,11 @@ jobs:
           trap 'rm -rf "$DOCKER_CONFIG"' EXIT
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           python3 scripts/release_desktop.py publish
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Require a complete inventory before signing
+        if: steps.existing.outputs.state != 'published'
+        run: |
+          python3 scripts/release_inventory.py dist
           (cd dist && sha256sum -c SHA256SUMS)
       - name: Sign the checksum manifest
         id: manifest
@@ -402,6 +448,8 @@ jobs:
           # an earlier failed attempt was never published and is replaced. Read the
           # state again: the build took minutes, and a release that became public
           # meanwhile, or a lookup that fails, must not reach the commands below.
+          python3 scripts/release_inventory.py dist --attested
+          (cd dist && sha256sum -c SHA256SUMS)
           state="$(python3 scripts/release_state.py --quick)"
           case "$state" in
             absent) ;;
@@ -412,6 +460,7 @@ jobs:
             --title "Troubadour $GITHUB_REF_NAME" --notes-file notes.md dist/*
           # What GitHub now holds is what was verified.
           gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/published"
+          python3 scripts/release_inventory.py "$RUNNER_TEMP/published" --attested
           cmp dist/SHA256SUMS "$RUNNER_TEMP/published/SHA256SUMS"
           (
             cd "$RUNNER_TEMP/published"
