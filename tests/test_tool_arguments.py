@@ -94,6 +94,38 @@ check("shell.readonly missing cmd is validated with no raw KeyError and no dispa
       not ok and "missing required argument 'cmd'" in out
       and "KeyError" not in out and not box.cmds, out)
 
+# A present but empty or non-string cmd is rejected pre-dispatch: empty
+# would run an empty command, non-string leaked AttributeError on
+# shell.readonly's .strip() and dispatched raw values on shell.
+for args in ({"cmd": ""}, {"cmd": "   "}, {"cmd": 42}):
+    ok, out, box = shell(args)
+    check(f"shell bad cmd {args!r} rejected as non-empty string, no dispatch",
+          not ok and "'cmd' must be a non-empty string" in out
+          and "KeyError" not in out and "AttributeError" not in out
+          and not box.cmds, out)
+
+for args in ({"cmd": ""}, {"cmd": 42}):
+    box = Box()
+    ok, out = tools.execute(1, "shell.readonly", args, None, box, {}, 1)
+    check(f"shell.readonly bad cmd {args!r} rejected, no AttributeError leak, no dispatch",
+          not ok and "'cmd' must be a non-empty string" in out
+          and "AttributeError" not in out and not box.cmds, out)
+
+for args in ({"id": "x", "cmd": ""}, {"id": "x", "cmd": 42}):
+    box = Box()
+    ok, out = tools.execute(1, "secret.exec", args, None, box, {}, 1)
+    check(f"secret.exec bad cmd {args!r} rejected pre-dispatch, no dispatch",
+          not ok and "'cmd' must be a non-empty string" in out
+          and not box.cmds, out)
+
+# A valid secret.exec call passes validation and reaches the handler
+# (which reports the missing vault without a configured one).
+box = Box()
+ok, out = tools.execute(1, "secret.exec", {"id": "x", "cmd": "echo"},
+                        None, box, {}, 1)
+check("valid secret.exec call passes validation to the handler",
+      not ok and out == "secret vault not configured" and not box.cmds, out)
+
 # node.exec top-level schema is satisfied; its own nested-cmd message is not
 # intercepted by generic validation.
 check("node.exec params without cmd passes generic validation to its handler",
