@@ -226,7 +226,12 @@ class Ctx:
     def shot(self, pg, note: str = "") -> str:
         SHOTS.mkdir(parents=True, exist_ok=True)
         name = f"{self.edge_id}-{self.vp}{'-' + note if note else ''}.png"
-        pg.screenshot(path=str(SHOTS / name))
+        try:
+            pg.screenshot(path=str(SHOTS / name))
+        except Exception:
+            # A transient capture protocol error is not a check failure;
+            # the screenshot is evidence, so retry once before propagating.
+            pg.screenshot(path=str(SHOTS / name))
         return name
 
     def close(self) -> None:

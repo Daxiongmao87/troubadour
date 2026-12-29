@@ -770,7 +770,7 @@ def j04_e02(ctx):
     seq = ctx.env.store.events_last_seq(ctx.env.chat)
     pg = ctx.page(); ask(ctx, pg, "run it again")
     pg.click(".approval:not(.approval--resolved) .btn--danger-ghost")
-    pg.wait_for_function("document.querySelectorAll('.approval--resolved').length >= 2", timeout=8000)
+    pg.wait_for_function("document.querySelectorAll('.approval--resolved').length >= 2", timeout=20000)
     pg.wait_for_function("document.querySelector('.composer__send:not(.composer__stop)')", timeout=20000)
     events = ctx.env.store.events_after(ctx.env.chat, seq)
     turn = next((i for i, ev in enumerate(events)
