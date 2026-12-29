@@ -72,7 +72,4 @@ without waiting for a release-path pull request.
 
 On a tag push, the separate read-only `archive-boot` job checks out the
 commit accepted by the gate and runs the same startup probes on its archive.
-It returns the archive digest only after both phases pass. Before pushing
-the desktop image or signing checksums, the publisher compares the rebuilt
-archive with that digest. A skipped or failed boot, missing digest or mismatch
-blocks publication. The privileged job never starts the packaged server.
+It returns the archive digest and uploads a four-line boot report only after both phases pass. Before pushing the desktop image or signing checksums, the publisher compares the rebuilt archive with that digest, downloads the exact same-run report artifact, and checks its digest, commit, archive and both success markers. The checksummed `release-boot.txt` is attached to new releases. An incomplete or mismatched inventory blocks publication before signing and again before draft promotion. A skipped or failed boot, missing digest or mismatch blocks publication. The privileged job never starts the packaged server. Previously published releases are not rewritten.
