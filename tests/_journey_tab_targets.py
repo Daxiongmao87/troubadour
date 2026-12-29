@@ -1,5 +1,7 @@
 """Geometry and hit-testing for the shell navigation accessibility edge."""
 
+from journey_kit import wait_sel
+
 
 def check_tab_targets(ctx, expected_count):
     mobile = ctx.vp == "m"
@@ -9,7 +11,7 @@ def check_tab_targets(ctx, expected_count):
     for dark in (False, True):
         theme = "dark" if dark else "light"
         pg = ctx.page(dark=dark)
-        pg.wait_for_selector(".composer__send")
+        wait_sel(pg, ".composer__send")
         pg.wait_for_function("dark => document.documentElement.classList.contains('dark') === dark",
                              arg=dark)
         m = pg.evaluate("""() => {

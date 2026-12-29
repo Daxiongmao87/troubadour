@@ -116,7 +116,10 @@ def open_chat(ctx, pg, title):
         # close it), then wait until the thread list is really on screen (#233)
         if not pg.evaluate("!!document.querySelector('.sidebar.open')"):
             pg.click(".hamburger")
-        wait_sel(pg, f".sidebar.open .thread__title:text-is('{title}')", state="visible", timeout=15000)
+        def reopen(pg):
+            if not pg.evaluate("!!document.querySelector('.sidebar.open')"):
+                pg.click(".hamburger")
+        wait_sel(pg, f".sidebar.open .thread__title:text-is('{title}')", state="visible", timeout=15000, on_retry=reopen)
     already = pg.evaluate(
         "(t) => { const c = (state.chats || []).find((x) => x.title === t);"
         " return !!(c && state.view === 'chat' && state.chatId === c.id); }",

@@ -24,7 +24,7 @@ import requests
 from PIL import Image
 from playwright.sync_api import expect
 
-from journey_kit import Env, free_port, install_journey_docker_stub
+from journey_kit import Env, free_port, install_journey_docker_stub, wait_sel
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -143,7 +143,7 @@ def onboarding(ctx):
                     ctx.shot(pg, step)
 
                 pg.goto(base)
-                pg.wait_for_selector("#setup-code")
+                wait_sel(pg, "#setup-code")
                 shot("claim")
                 pg.keyboard.press("Tab")
                 check("keyboard order",
@@ -161,10 +161,10 @@ def onboarding(ctx):
                       and pg.locator("#setup-base_url").count() == 0)
                 pg.fill("#setup-code", code)
                 pg.click("form .btn--primary")
-                pg.wait_for_selector("#setup-base_url")
+                wait_sel(pg, "#setup-base_url")
                 check("code not in URL", code not in pg.url)
                 pg.reload()
-                pg.wait_for_selector("#setup-base_url")
+                wait_sel(pg, "#setup-base_url")
                 check("reload resumes the model step",
                       pg.locator("#setup-base_url").is_visible())
                 shot("model")
@@ -193,10 +193,10 @@ def onboarding(ctx):
                 pg.get_by_text("Find available models").click()
                 expect(pg.locator("#setup-model")).to_have_value("demo")
                 pg.click("form .btn--primary")
-                pg.wait_for_selector("#setup-agent_name")
+                wait_sel(pg, "#setup-agent_name")
                 shot("profile")
                 pg.reload()
-                pg.wait_for_selector("#setup-agent_name")
+                wait_sel(pg, "#setup-agent_name")
                 check("reload resumes the profile step",
                       pg.locator("#setup-agent_name").is_visible())
 
@@ -207,8 +207,8 @@ def onboarding(ctx):
                     pg.fill("#setup-identity", "I help with notes.")
                     pg.fill("#setup-preferences", "Short answers.")
                     pg.click("form .btn--primary")
-                pg.wait_for_selector(".sidebar", state="attached")
-                pg.wait_for_selector(".composer__ta", timeout=10000)
+                wait_sel(pg, ".sidebar", state="attached")
+                wait_sel(pg, ".composer__ta", timeout=10000)
                 shot("ready", labels=False)
                 me = pg.request.get(base + "/api/me").json()
                 check("one owner and setup step cleared",
@@ -244,7 +244,7 @@ def restart_mid_turn(ctx):
     env = Env(steps=steps, stream_delay=0.1, chunk=4).start()
     try:
         pg = _page(ctx, env)
-        pg.wait_for_selector(".sidebar", state="attached")
+        wait_sel(pg, ".sidebar", state="attached")
         pg.fill(".composer__ta", "tell me the long story")
         pg.press(".composer__ta", "Enter")
         pg.wait_for_selector(".composer__stop", timeout=10000)
@@ -267,12 +267,12 @@ def restart_mid_turn(ctx):
             interrupted += [e for e in ev if e.get("type") == "interrupted"]
         api_one = len(interrupted) == 1
         pg.reload(wait_until="domcontentloaded")
-        pg.wait_for_selector(".sidebar", state="attached")
+        wait_sel(pg, ".sidebar", state="attached")
         pg.get_by_text("ended before it finished", exact=False).first.wait_for(
             timeout=15000)
         shown = pg.get_by_text("ended before it finished", exact=False).count()
         pg.reload(wait_until="domcontentloaded")
-        pg.wait_for_selector(".sidebar", state="attached")
+        wait_sel(pg, ".sidebar", state="attached")
         pg.get_by_text("ended before it finished", exact=False).first.wait_for(
             timeout=15000)
         again = pg.get_by_text("ended before it finished", exact=False).count()
@@ -304,7 +304,7 @@ def tool_expand(ctx):
     env = Env(seed=seed).start()
     try:
         pg = _page(ctx, env)
-        pg.wait_for_selector(".sidebar", state="attached")
+        wait_sel(pg, ".sidebar", state="attached")
         pg.locator(".actgroup > summary").first.press("Enter")
         pg.locator(".tool:has(.tool__more)").first.wait_for(timeout=10000)
         cards = pg.locator(".tool")
@@ -351,7 +351,7 @@ def progress_copy(ctx):
     env = Env(seed=seed, steps=steps, stream_delay=0.12, chunk=1).start()
     try:
         pg = _page(ctx, env)
-        pg.wait_for_selector(".composer__ta")
+        wait_sel(pg, ".composer__ta")
         pg.fill(".composer__ta", "Inspect")
         pg.press(".composer__ta", "Enter")
         pg.locator(".bubble--progress").first.wait_for(timeout=10000)
@@ -432,7 +432,7 @@ def frame_pixels(ctx):
         stub.write_text(_frame_env(miss, fix))
         stub.chmod(0o755)
         pg = _page(ctx, env)
-        pg.wait_for_selector(".sidebar", state="attached")
+        wait_sel(pg, ".sidebar", state="attached")
 
         def counts():
             return pg.locator('.chat__inner [data-metric="vision"]').all_text_contents()
@@ -469,7 +469,7 @@ def frame_pixels(ctx):
         ctx.shot(pg, "capture")
 
         pg.reload(wait_until="domcontentloaded")
-        pg.wait_for_selector(".sidebar", state="attached")
+        wait_sel(pg, ".sidebar", state="attached")
         pg.wait_for_function(
             "() => document.querySelector('[data-metric=vision]')"
             " && document.querySelector('[data-metric=vision]').textContent === '1'",
@@ -716,7 +716,7 @@ def image_replay(ctx):
                                 "url": base}])
                 pg = c.new_page()
                 pg.goto(base, wait_until="domcontentloaded")
-                pg.wait_for_selector(".composer__ta")
+                wait_sel(pg, ".composer__ta")
                 pg.fill(".composer__ta", "What colour was the first photo?")
                 pg.press(".composer__ta", "Enter")
                 pg.get_by_text("The earlier picture was red.", exact=False).wait_for(
