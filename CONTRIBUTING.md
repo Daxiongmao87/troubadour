@@ -631,6 +631,7 @@ Maintainers:
   `.github/release-known-failures.json` is well-formed - and it
   publishes nothing and can write nothing.
 
+  New tagged releases attach a checksummed `release-boot.txt` report from the read-only boot job; an incomplete asset inventory blocks publication.
   Both the dry run and the tag workflow boot the server archive twice with disposable storage
   (`scripts/release_smoke.py`), checking packaged assets, sign-in, session
   expiry and private-endpoint defaults. The tag workflow uses a read-only
