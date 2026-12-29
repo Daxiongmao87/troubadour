@@ -7,12 +7,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from playwright.sync_api import expect
 
+from journey_kit import wait_sel
+
 
 def _settings(ctx):
     page = ctx.page()
-    page.wait_for_selector(".composer__ta")
+    wait_sel(page, ".composer__ta")
     page.evaluate("nav('settings')")
-    page.wait_for_selector(".settings-priority")
+    wait_sel(page, ".settings-priority")
     return page
 
 
@@ -217,7 +219,7 @@ def project_route(ctx):
 
     def reopen():
         page.reload()
-        page.wait_for_selector(".settings-priority")
+        wait_sel(page, ".settings-priority")
 
     modes = section().locator(".project-routing option").evaluate_all("rows => rows.map(r => r.value)")
     assert modes == ["", "main", "subagent", "overflow", "fallback"], modes
@@ -274,7 +276,7 @@ def node_release(ctx):
     pg.context.route('**/api/nodes', lambda route: route.fulfill(json={'nodes': [node]}))
     pg.context.route('**/api/nodes/42/release', lambda route: route.fulfill(json={
         **node, 'update': dict(phase='installing', version='1.1.0')}))
-    pg.wait_for_selector(".sidebar", state="attached", timeout=10000)
+    wait_sel(pg, ".sidebar", state="attached", timeout=10000)
     pg.evaluate("nav('settings')")
     pg.wait_for_timeout(700)
     panel = pg.locator(".node-release")

@@ -8,7 +8,7 @@ from playwright.sync_api import expect
 import _journey_crons as crons
 import _journey_settings as settings
 from _journey_tab_targets import check_tab_targets
-from journey_kit import Env, edge, not_run, run
+from journey_kit import Env, edge, not_run, run, wait_sel
 
 TAB_VIEWS = ["chat", "feed", "ideas", "goals", "library", "approvals", "projects"]
 LONG200 = "L" * 200
@@ -86,7 +86,7 @@ def g(group):
 
 
 def go(ctx, pg, view):
-    pg.wait_for_selector(".sidebar", state="attached", timeout=10000)
+    wait_sel(pg, ".sidebar", timeout=10000, state="attached")
     if view == "settings":
         pg.evaluate("nav('settings')")
     else:

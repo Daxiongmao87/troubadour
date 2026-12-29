@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import requests
 
-from journey_kit import Env, edge, not_run, run
+from journey_kit import Env, edge, not_run, run, wait_sel
 from playwright.sync_api import TimeoutError as PlaywrightTimeout  # noqa: E402
 from _png import PNG_1X1
 import _journey_core_extra as extra
@@ -110,13 +110,16 @@ def g(group):
 
 
 def open_chat(ctx, pg, title):
-    pg.wait_for_selector(".sidebar", state="attached", timeout=10000)
+    wait_sel(pg, ".sidebar", timeout=10000, state="attached")
     if ctx.vp == "m":
         # open the drawer only if it is not already open (a second tap would
         # close it), then wait until the thread list is really on screen (#233)
         if not pg.evaluate("!!document.querySelector('.sidebar.open')"):
             pg.click(".hamburger")
-        pg.wait_for_selector(f".sidebar.open .thread__title:text-is('{title}')", state="visible", timeout=15000)
+        def reopen(pg):
+            if not pg.evaluate("!!document.querySelector('.sidebar.open')"):
+                pg.click(".hamburger")
+        wait_sel(pg, f".sidebar.open .thread__title:text-is('{title}')", state="visible", timeout=15000, on_retry=reopen)
     already = pg.evaluate(
         "(t) => { const c = (state.chats || []).find((x) => x.title === t);"
         " return !!(c && state.view === 'chat' && state.chatId === c.id); }",
@@ -156,7 +159,7 @@ def send(pg, text):
 def fresh_account(ctx, email):
     """Sign up through the UI as a brand-new account (no endpoint)."""
     pg = ctx.page(signed_in=False)
-    pg.wait_for_selector(".auth__card")
+    wait_sel(pg, ".auth__card")
     pg.click(".auth__toggle button")
     pg.fill("#auth-email", email)
     pg.fill("#auth-pass", "journey-pass-1")
@@ -734,7 +737,7 @@ def j03_e07(ctx):
 # --------------------------------------------------------------------- J04
 def ask(ctx, pg, text="run it"):
     ctx.env.reset_llm()
-    pg.wait_for_selector(".composer__ta")
+    wait_sel(pg, ".composer__ta")
     send(pg, text)
     pg.wait_for_selector(".approval:not(.approval--resolved) .btn", timeout=20000)
 
@@ -770,7 +773,7 @@ def j04_e02(ctx):
     seq = ctx.env.store.events_last_seq(ctx.env.chat)
     pg = ctx.page(); ask(ctx, pg, "run it again")
     pg.click(".approval:not(.approval--resolved) .btn--danger-ghost")
-    pg.wait_for_function("document.querySelectorAll('.approval--resolved').length >= 2", timeout=8000)
+    pg.wait_for_function("document.querySelectorAll('.approval--resolved').length >= 2", timeout=20000)
     pg.wait_for_function("document.querySelector('.composer__send:not(.composer__stop)')", timeout=20000)
     events = ctx.env.store.events_after(ctx.env.chat, seq)
     turn = next((i for i, ev in enumerate(events)

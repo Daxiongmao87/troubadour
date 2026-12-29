@@ -1,10 +1,12 @@
 """Browser steps for the J07 scheduled task journeys."""
 import time
 
+from journey_kit import wait_sel
+
 
 def settings(ctx):
     page = ctx.page()
-    page.wait_for_selector(".composer__ta")
+    wait_sel(page, ".composer__ta")
     page.evaluate("nav('settings')")
     return page
 
