@@ -130,7 +130,7 @@ def run_combo(browser, env, width, height, dark):
     errors = []
     probes = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.on("request", lambda r: probes.append(r.url) if "/desktop/vnc.html" in r.url else None)
+    page.on("request", lambda r: probes.append(r.url) if ("/desktop/vnc.html" in r.url or "/api/desktop/available" in r.url) else None)
     page.goto(env.base, wait_until="domcontentloaded")
     page.wait_for_selector(".composer__ta", timeout=30000)
     page.wait_for_timeout(650)
