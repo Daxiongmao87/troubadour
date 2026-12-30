@@ -5,6 +5,12 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Accessibility (patch)
+- The composer Send button stays visible in forced-colors (Windows High
+  Contrast) mode: it now gets a ButtonText border and its arrow is painted
+  in ButtonText instead of vanishing on the Canvas background. The active
+  thread title keeps a Highlight outline for the same reason.
+
 ### Research
 - **Speech recognition (#160).** Compare local CPU transcribers on the same
   recordings with one and two workers. Documentation only. No version bump.

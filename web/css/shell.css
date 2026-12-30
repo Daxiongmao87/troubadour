@@ -85,6 +85,13 @@ summary { min-height: var(--s6); }
 }
 .thread.is-active .thread__title { font-weight: 600; }
 .thread--unread .thread__title { font-weight: 650; }
+/* forced-colors (Windows High Contrast): the title is text, so it maps to
+   CanvasText on its own; keep the active row distinguishable, since its
+   primary-soft fill and accent bar are both remapped. */
+@media (forced-colors: active) {
+  .thread__title { color: CanvasText; }
+  .thread.is-active .thread__title { outline: 1px solid Highlight; outline-offset: -1px; }
+}
 .thread__unread {
   flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%;
   background: var(--primary); margin-right: var(--s1h);
