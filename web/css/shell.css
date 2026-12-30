@@ -89,6 +89,10 @@ summary { min-height: var(--s6); }
   flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%;
   background: var(--primary); margin-right: var(--s1h);
 }
+.thread__pending {
+  flex: 0 0 auto; font-size: var(--fs-xs); color: var(--muted);
+  white-space: nowrap;
+}
 .hamburger { position: relative; }
 .hamburger.has-unread::after {
   content: ""; position: absolute; top: 6px; right: 6px;

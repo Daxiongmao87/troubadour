@@ -376,7 +376,11 @@ NIGHTLY_ENABLED = _env("TROUBADOUR_NIGHTLY_ENABLED", "true") == "true"
 AUTO_TITLE_ENABLED = _env("TROUBADOUR_AUTO_TITLE_ENABLED", "true") == "true"
 AUTO_TITLE_MIN_CHARS = max(1, int(_env("TROUBADOUR_AUTO_TITLE_MIN_CHARS", "40")))
 #: Opt-in: stop retrying a chat's title after this many failures. 0 (default)
-#: never gives up; the backoff below only spaces the retries.
+#: never gives up; the backoff below only spaces the retries (capped at
+#: 86400s), so a title lost to a down subagent endpoint is retried once
+#: the endpoint recovers. No built-in ceiling is set: no requirement,
+#: documented behaviour or verified dependency justifies dropping a
+#: pending title, so operators opt in only if they want a bound.
 AUTO_TITLE_MAX_FAILURES = max(0, int(_env("TROUBADOUR_AUTO_TITLE_MAX_FAILURES", "0")))
 AUTO_TITLE_BACKOFF_S = max(1, int(_env("TROUBADOUR_AUTO_TITLE_BACKOFF_S", "300")))
 #: gh #67: the heartbeat's clock belongs to the server (HEARTBEAT.md
