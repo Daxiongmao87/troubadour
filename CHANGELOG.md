@@ -80,6 +80,9 @@ fix bumps the patch.
 ### Nodes (minor)
 - Optional standing screen approval for live chats, off by default and scoped to device, screen operation and provider; local permissions and confirmation remain in force.
 
+### Nodes (patch)
+- **Shell params shape (#720).** `node.exec` accepts a bare string as the command for `shell` and `shell.readonly`, and names the expected `params` object for any other non-object value instead of failing with "cmd is required". Patch.
+
 ## [1.2.0] - 2026-12-28
 
 ### Contributor checks
