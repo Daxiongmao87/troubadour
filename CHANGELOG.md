@@ -5,6 +5,74 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Research
+- **Speech recognition (#160).** Compare local CPU transcribers on the same
+  recordings with one and two workers. Documentation only. No version bump.
+### Extension development
+
+- **Worker boundary completion (#170).** The read-back now also refuses a record
+  carrying a control the worker never names - a host config mount, a
+  container-id file, a volume driver, a container link, published ports, extra
+  hosts, DNS servers, options or search domains, a sysctl, an ulimit, runtime
+  annotations, an injected init process, CPU shares, a CPU or memory node set,
+  real-time CPU scheduling, a memory reservation or any block IO control - each
+  of which a stock daemon records absent, null, empty or zero, so a value in it
+  means a client, a wrapper or an API default put it there. Removal is confirmed
+  by the daemon's own container list rather than by the exit code of
+  `docker rm -f`: a delete that failed over a container the daemon no longer
+  holds has stopped the package, so the result stands and the account is not left
+  suspended forever over a container that does not exist, while a container the
+  daemon still holds - or a daemon that cannot say what it holds - is still a
+  failed tool call that keeps the worker registered for a retry. Patch.
+
+- **Worker boundary completion (#170).** The worker now refuses a container
+  the daemon recorded with reach it never asked for - a host or container
+  namespace mode outside the private/empty spelling (process, IPC, hostname,
+  user or cgroup), a host device, device request or device cgroup rule, a
+  writable path, an added group, a restart policy, or a cgroup taken from
+  another container - and reports a container it could not delete (including a
+  missing Docker client) as a failed tool call naming the removal, keeping the
+  worker registered as active so suspension or grant removal retries the
+  deletion; an empty container ID from create is refused rather than wedging
+  the account. Checking only the limits one asked for would let a wrapper hand
+  over anything else. Patch.
+
+- **Worker limit confirmation (#170).** A package runs only after the Docker
+  worker has read its created container back from the daemon and confirmed
+  every boundary it asked for: no host files, a read-only root filesystem, no
+  network, all capabilities dropped and none added, no privilege escalation,
+  the unprivileged user, and the package's own CPU, memory, swap, process and
+  duration declarations. A control the host did not apply is a refusal that
+  names it; the container is removed, no package code runs, and the account
+  keeps its active version. A unit suite proves each refusal against a
+  stand-in daemon. Patch.
+
+- **Account tool lifecycle (#172).** Preview a package, approve an
+  isolated test and install it from chat. Restore an exact earlier
+  version after a passing retest. Minor.
+
+- **Extension management (#173).** Review staged versions, grant or
+  withdraw account tools and inspect saved charts in chat. Minor.
+
+- **Live account tools (#171).** Enable an approved package version through
+  the account API. The next inference sees the new tool set. Revocation
+  invalidates old calls and cancels the removed worker. Operator maxima
+  bound the package's declared CPU, memory, process and duration values. Minor.
+
+- **Extension Safe Mode (#169).** Pause from chat and resume in Settings
+  across the account, including in the Android web interface. Overlapping
+  changes are rejected while workers stop. Minor.
+- **Package SDK (#170).** Validate text packages and keep immutable versions
+  per account. No execution or activation. Minor.
+- **Isolated extension tests (#169, #170).** Verify approved account tools
+  in a disposable worker with persistent suspension and cancellation.
+  No new chat tools. Minor.
+### Agent skills
+- **Recorded attachments (#161).** Include a sandbox file reference on
+  audio-only and mixed turns and provide built-in audio guidance.
+  Inspect posted audio tracks with FFprobe in the sandbox. Transcribe
+  English speech locally with Moonshine Tiny in the updated sandbox image.
+  The configured model receives the transcript. Minor.
 ### Fixed
 - **Release boot evidence (#501).** Attach the verified read-only boot report to new releases and reject incomplete signed asset inventories before publication. Patch.
 - **Desktop probe console error (#300).** When the sandbox is reported running but the noVNC upstream is unreachable, the pane now checks availability server-side and shows the hint without fetching `/desktop/vnc.html` in the browser, so no 502 is logged. Patch.
