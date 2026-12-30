@@ -300,7 +300,8 @@ local user pause or stop the node, verify signed node releases before install
 with a per-node automatic policy that queues a check while busy or offline and
 installs when idle (`docs/node-updates.md`), and integrate with
 the managed sandbox under one explicit-target execution-environment surface
-(`env.list`, `node.exec`). Declarative chat cards
+(`env.list`, `node.exec`; `node.exec` takes a `params` object, and a bare
+string is accepted only as the command for `shell` ops). Declarative chat cards
 (`web/cards.schema.json`, `agentcore/cards.py`, `web/cards.js`,
 `server/card_routes.py`) support both display and interactive input components
 (`form`, `input`, `textarea`, `select`, `choice`, `checkbox`, `button` with

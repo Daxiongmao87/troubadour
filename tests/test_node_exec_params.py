@@ -9,7 +9,6 @@ Run alone: `python3 tests/test_node_exec_params.py`
 """
 from __future__ import annotations
 
-import json
 import os
 import sys
 
