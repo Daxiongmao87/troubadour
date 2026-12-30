@@ -37,7 +37,8 @@ SCHEMAS = [
             # timeout contract in one clause and docs/remote-nodes.md carries the
             # rest (#296: the number was inert, and nothing said so).
             "description": ("Run one op on an authorized remote node "
-                            "(sysinfo/fs/file/shell/app/desktop); params.timeout is the "
+                            "(sysinfo/fs/file/shell/app/desktop); params is an object, e.g. "
+                            "shell takes {cmd:'...'}; params.timeout is the "
                             "seconds it gets, up to env.list timeouts.max_timeout_s. "
                             "desktop.screenshot takes optional display; after observing "
                             "a control-enabled node, send one desktop.input {frame_id, "
@@ -198,6 +199,14 @@ def execute(name: str, args: dict, user_id: int, store, sandbox, cfg: dict) -> t
         return False, "node_id must be a positive integer"
     if op not in METHOD_CAPABILITY:
         return False, f"unsupported node op {op!r}"
+    # #308: models sometimes pass the shell command itself as `params`; the node
+    # then reports a bare "cmd is required". Accept the bare string for the shell
+    # ops and name the expected shape for anything else that is not an object.
+    raw = a.get("params")
+    if isinstance(raw, str) and op in ("shell", "shell.readonly"):
+        a = {**a, "params": {"cmd": raw}}
+    elif raw is not None and not isinstance(raw, dict):
+        return False, "params must be an object, e.g. {\"cmd\": \"ls\"} for op shell"
     holder = (cfg or {}).get("_desktop_holder") or (
         f"project:{cfg['_project']}" if (cfg or {}).get("_project") else f"chat:{user_id}"
     )
