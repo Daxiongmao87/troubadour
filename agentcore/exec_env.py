@@ -37,7 +37,8 @@ SCHEMAS = [
             # timeout contract in one clause and docs/remote-nodes.md carries the
             # rest (#296: the number was inert, and nothing said so).
             "description": ("Run one op on an authorized remote node "
-                            "(sysinfo/fs/file/shell/app/desktop); params.timeout is the "
+                            "(sysinfo/fs/file/shell/app/desktop); params is an object, e.g. "
+                            "shell takes {cmd:'...'}; params.timeout is the "
                             "seconds it gets, up to env.list timeouts.max_timeout_s. "
                             "desktop.screenshot takes optional display; after observing "
                             "a control-enabled node, send one desktop.input {frame_id, "
