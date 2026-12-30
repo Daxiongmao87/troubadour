@@ -188,8 +188,21 @@ function loadDesktopSessionFrame(forceReload) {
     desktopHint(frame, 'Could not reach the desktop. ', () => loadDesktopSessionFrame(true));
     setTimeout(refreshSandbox, 5000);
   }
-  fetch(viewerUrl, { signal: probe.signal })
+  /* Probe availability server-side first: fetching vnc.html directly
+     logs a browser console error on the 502 a dead upstream returns,
+     even though unavailable() handles it. The probe always answers
+     200 JSON, so a down sandbox shows the hint without a bad fetch. */
+  fetch('/api/desktop/available?session_id=' + encodeURIComponent(sid), { signal: probe.signal })
+    .then(async (r) => {
+      if (!current()) return;
+      if (!r.ok) throw Error();
+      const data = await r.json();
+      if (!current()) return;
+      if (!data || !data.available) throw Error();
+      return fetch(viewerUrl, { signal: probe.signal });
+    })
     .then((r) => {
+      if (!r) return;
       if (!current()) return;
       if (!r.ok) throw Error();
       frame.dataset.sessionSrc = target;

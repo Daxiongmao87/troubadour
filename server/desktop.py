@@ -172,7 +172,37 @@ def release_desktop_session(session_id: str, request: Request):
     return {"ok": True, "session": sess.to_public() if sess else None}
 
 
-# -- Authenticated session HTTP & WS proxy ------------------------------------
+def _upstream_available(base: str) -> bool:
+    """Server-side check that the noVNC upstream answers for ``vnc.html``.
+
+    The browser must not discover a dead upstream by fetching the viewer
+    itself: a 502 there is logged as a console error even though the pane
+    handles it. This probe keeps that failure server-side and always
+    answers 200 JSON, so the client can show the hint without a bad fetch.
+    """
+    try:
+        with requests.get(f"{base}/vnc.html", stream=True, timeout=3) as resp:
+            return resp.status_code < 400
+    except requests.RequestException:
+        return False
+
+
+@api_router.get("/desktop/available")
+def desktop_available(session_id: str = "primary", request: Request = None):
+    """Whether the desktop viewer upstream answers for ``session_id``.
+
+    Always 200 JSON (``{"available": bool}``): a sandbox that is reported
+    running but has no mapped noVNC port, or an unreachable upstream, is
+    ``available: false``, not an error response.
+    """
+    user = user_from_request(request)
+    try:
+        base = (_base(user["id"]) if session_id == PRIMARY_SESSION_ID
+                else _session_http_base(user["id"], session_id))
+    except (KeyError, LookupError):
+        return {"available": False}
+    return {"available": _upstream_available(base)}
+
 
 @router.websocket("/sessions/{session_id}/websockify")
 async def proxy_session_ws(ws: WebSocket, session_id: str):

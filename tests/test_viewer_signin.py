@@ -29,6 +29,11 @@ def run(browser, width):
     page.route("**/*", lambda route: route.fulfill(
         content_type="text/html",
         body=FORM if route.request.url != ORIGIN + "/" else '<iframe class="pane__frame"></iframe><div class="pane__hint"></div>'))
+    # loadDesktopSessionFrame probes availability server-side first.
+    # Registered after the catch-all so it wins; the viewer fetch below
+    # still falls through to the FORM fixture.
+    page.route("**/api/desktop/available*", lambda route: route.fulfill(
+        content_type="application/json", body='{"available": true}'))
     page.goto(ORIGIN)
     page.evaluate("""() => {
       window.$ = s => document.querySelector(s);
@@ -54,7 +59,7 @@ def run(browser, width):
       };
       holdProbe();
       state.sandboxStatus = 'stopped';
-      finishProbe({ok:true});
+      finishProbe({ok:true, json: async () => ({available:true})});
     }""")
     assert page.evaluate("!$('iframe').dataset.sessionSrc && !$('iframe').hasAttribute('src')")
     print('PASS', width, 'stopped viewer ignored late probe')
@@ -80,7 +85,7 @@ def run(browser, width):
       window.navigations = 0;
       new MutationObserver(records => navigations += records.length)
         .observe($('iframe'), {attributeFilter:['src']});
-      finishProbe({ok:true});
+      finishProbe({ok:true, json: async () => ({available:true})});
     }""")
     assert page.evaluate('navigations') == 0
     expect(dialog).to_have_attribute('data-result', 'connected')
