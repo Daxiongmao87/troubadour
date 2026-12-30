@@ -8,6 +8,11 @@ _ARGUMENT_SCHEMAS = None
 #: its own bounded ``Card rejected: ...`` message from inside dispatch.
 _LENIENT_UNKNOWN = {"card.emit"}
 
+#: Shell-family tools whose handler subscripts ``args["cmd"]``. A present but
+#: empty or non-string ``cmd`` would otherwise dispatch (or leak a raw
+#: AttributeError repr), so it is rejected here before dispatch.
+_CMD_TOOLS = {"shell", "shell.readonly", "secret.exec"}
+
 
 def _argument_schemas():
     """Lazy static name -> parameter schema map (tools imports this module)."""
@@ -46,6 +51,11 @@ def argument_error(name, args):
     unexpected = ([] if name in _LENIENT_UNKNOWN
                   else sorted(key for key in args if key not in props))
     if not missing and not unexpected:
+        if name in _CMD_TOOLS:
+            cmd = args.get("cmd")
+            if not isinstance(cmd, str) or not cmd.strip():
+                return (f"{name}: 'cmd' must be a non-empty string "
+                        f"(allowed: {allowed})")
         return None
     problems = []
     if missing:
