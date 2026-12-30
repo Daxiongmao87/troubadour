@@ -882,14 +882,9 @@ def j11_e04(ctx):
     pg = br.new_page(); pg.goto(ctx.env.base); pg.wait_for_selector(".composer__ta")
     m = pg.evaluate("""() => { const s = getComputedStyle(document.querySelector('.composer__box'));
       const t = getComputedStyle(document.querySelector('.sidebar__new'));
-      const send = document.querySelector('.composer__send');
-      const sendCs = getComputedStyle(send);
-      const glyph = getComputedStyle(send, '::before');
-      const title = document.querySelector('.thread__title');
+      const send = document.querySelector('.composer__send'), sendCs = getComputedStyle(send), glyph = getComputedStyle(send, '::before');
       return { box: s.borderTopStyle + ' ' + s.borderTopWidth, btn: t.borderTopStyle,
-        sendBorder: sendCs.borderTopStyle + ' ' + sendCs.borderTopWidth,
-        sendBg: sendCs.backgroundColor, glyphBg: glyph.backgroundColor,
-        titleColor: title ? getComputedStyle(title).color : null }; }""")
+        sendBorder: sendCs.borderTopStyle + ' ' + sendCs.borderTopWidth, sendBg: sendCs.backgroundColor, glyphBg: glyph.backgroundColor }; }""")
     pg.screenshot(path=str(__import__("journey_kit").SHOTS / "J11-E04-d.png"))
     br.close()
     return m["box"].startswith("solid") and m["btn"] != "none" \
