@@ -13,9 +13,7 @@ Script-style PASS/FAIL.
 """
 from __future__ import annotations
 
-import os
 import sys
-from pathlib import Path
 
 import requests  # noqa: E402
 from journey_kit import Env  # noqa: E402
