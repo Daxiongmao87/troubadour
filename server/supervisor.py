@@ -475,14 +475,19 @@ class ProjectSupervisor:
                                             "done", "review",
                                             "stakeholder_review"):
             return
-        spent, final = 0, ""
+        spent, final, saw_final = 0, "", False
         for ev in self.store.events_after(p0["chat_id"], seq0):
             pl = ev["payload"] or {}
             spent += _event_chars(ev["type"], pl)
-            if ev["type"] == "assistant_message" and not pl.get("harness"):
+            if ev["type"] == "assistant_message":
                 txt = str(pl.get("text") or "")
                 if txt:
-                    final = txt
+                    # Any assistant text (including a harness note such as
+                    # "Waiting for the project manager.") means the turn
+                    # produced output; only worker text sets the verdict.
+                    saw_final = True
+                    if not pl.get("harness"):
+                        final = txt
         m = _VERDICT.search(final)
         verdict = m.group(1) if m else "continue"
         report = final or (cur["last_report"] or "")
@@ -504,8 +509,13 @@ class ProjectSupervisor:
         elif verdict == "needs-input":
             review = "needs-input"
         else:
+            # A turn that produced no assistant text failed (endpoint down,
+            # cooling off, no content): re-checking on the next tick would
+            # re-emit the same error every PROJECT_TICK_S. Defer instead.
             fields.update({"status": "running",
-                           "next_check_at": time.time()})
+                           "next_check_at": time.time()
+                           + (0 if saw_final
+                              else config.BACKGROUND_BACKOFF_MAX_S)})
         if review:
             # "same report" is about the worker's own words: a stint where it
             # said nothing new (or nothing at all) is not evidence either way

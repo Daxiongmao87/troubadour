@@ -82,6 +82,7 @@ fix bumps the patch.
 ### Fixed
 - **Release boot evidence (#501).** Attach the verified read-only boot report to new releases and reject incomplete signed asset inventories before publication. Patch.
 - **Desktop probe console error (#300).** When the sandbox is reported running but the noVNC upstream is unreachable, the pane now checks availability server-side and shows the hint without fetching `/desktop/vnc.html` in the browser, so no 502 is logged. Patch.
+- **Supervision error flood (#727).** A supervision turn that produced no assistant text (endpoint down, cooling off) no longer re-emits the same error on every 15s tick: the next check is deferred by the existing background backoff ceiling, while turns with assistant text still re-check immediately. Patch.
 
 ### Nodes (minor)
 - Optional standing screen approval for live chats, off by default and scoped to device, screen operation and provider; local permissions and confirmation remain in force.
