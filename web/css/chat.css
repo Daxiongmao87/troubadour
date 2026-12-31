@@ -347,6 +347,13 @@ html.reduce-motion .bubble--stream .b__body::after { animation: none; }
 .composer__send:disabled { opacity: 0.4; cursor: not-allowed; }
 .composer__send.composer__stop, .composer__stop-extra { background: var(--danger-fill); }
 .composer__send.composer__stop--pending, .composer__stop-extra.composer__stop--pending { opacity: 0.6; cursor: progress; }
+/* forced-colors (Windows High Contrast): the send button's blue fill and
+   white glyph are both remapped to Canvas, so give it a ButtonText border
+   and paint the mask glyph in ButtonText too. */
+@media (forced-colors: active) {
+  .composer__send, .composer__stop-extra { border: 1px solid ButtonText; background: Canvas; color: ButtonText; }
+  .composer__send::before, .composer__stop-extra::before { background: ButtonText; }
+}
 .composer__hint { font-size: var(--fs-xs); color: var(--muted-2); margin: var(--s1h) 0 0; text-align: center; }
 /* Extension management is in Settings; chat only reports account state. */
 .extension-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }

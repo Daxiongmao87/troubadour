@@ -882,10 +882,13 @@ def j11_e04(ctx):
     pg = br.new_page(); pg.goto(ctx.env.base); pg.wait_for_selector(".composer__ta")
     m = pg.evaluate("""() => { const s = getComputedStyle(document.querySelector('.composer__box'));
       const t = getComputedStyle(document.querySelector('.sidebar__new'));
-      return { box: s.borderTopStyle + ' ' + s.borderTopWidth, btn: t.borderTopStyle }; }""")
+      const send = document.querySelector('.composer__send'), sendCs = getComputedStyle(send), glyph = getComputedStyle(send, '::before');
+      return { box: s.borderTopStyle + ' ' + s.borderTopWidth, btn: t.borderTopStyle,
+        sendBorder: sendCs.borderTopStyle + ' ' + sendCs.borderTopWidth, sendBg: sendCs.backgroundColor, glyphBg: glyph.backgroundColor }; }""")
     pg.screenshot(path=str(__import__("journey_kit").SHOTS / "J11-E04-d.png"))
     br.close()
-    return m["box"].startswith("solid") and m["btn"] != "none", json.dumps(m)
+    return m["box"].startswith("solid") and m["btn"] != "none" \
+        and m["sendBorder"].startswith("solid") and m["glyphBg"] not in (m["sendBg"], "transparent", "rgba(0, 0, 0, 0)"), json.dumps(m)
 
 
 @edge("J11-E05", vps=("d",))

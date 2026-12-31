@@ -58,7 +58,7 @@
    "from": "J11-V01",
    "to": "J11-V01",
    "trigger": "forced-colors: active",
-   "expected_before_capture": "controls stay distinguishable",
+   "expected_before_capture": "controls stay distinguishable, including the composer Send button border and arrow",
    "oracle": [
     "pixel"
    ],
