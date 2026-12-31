@@ -645,6 +645,17 @@ function threadRow(c, anchored) {
     state.chatId = c.id; state.view = 'chat'; markChatRead(c.id); connectWs(); draw();
   });
   row.appendChild(title);
+  if (!anchored && c.title_pending) {
+    /* #309: a side chat still waiting on its contextual title says so,
+       instead of showing a bare first-message title with no indication.
+       Sibling of the title button, so the button's text stays exact. */
+    const pending = el('span', 'thread__pending', 'Title pending');
+    pending.title = 'Auto-title pending';
+    /* The badge sits where the row's centre click lands in a narrow
+       sidebar, so it must open the chat too, not swallow the click. */
+    pending.onclick = () => title.click();
+    row.appendChild(pending);
+  }
   if (unread) {
     const dot = el('span', 'thread__unread');
     dot.title = 'Unread agent response';
@@ -775,13 +786,17 @@ function updateChatTitleInSidebar(chatId, newTitle) {
   const title = String(newTitle || '').trim();
   if (!id || !title) return;
   const c = state.chats.find((x) => x.id === id);
-  if (c && c.kind !== 'assistant') c.title = title;
+  if (c && c.kind !== 'assistant') {
+    c.title = title;
+    c.title_pending = false;
+  }
   const list = draw._list;
   if (!list) return;
   const row = list.querySelector(`.thread[data-chat-id="${id}"]`);
   if (!row) return;
   const btn = row.querySelector('.thread__title');
   if (btn && (!c || c.kind !== 'assistant')) btn.textContent = title;
+  row.querySelector('.thread__pending')?.remove();
 }
 
 async function loadChats() {

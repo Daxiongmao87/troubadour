@@ -58,6 +58,18 @@ class ChatsMixin:
                 (last_agent_seq > last_read_seq)
                 or (last_agent_at > 0 and last_agent_at > last_read_at)
             )
+            # Visible state for the idle auto-title chore (#309): a side
+            # chat still waiting on its contextual title, whether the
+            # model has not run yet or every attempt so far failed.
+            # Derived from the same eligibility fields as
+            # chats_pending_auto_title, minus context/backoff, so the
+            # sidebar can say "pending" instead of showing a bare
+            # first-message title with no indication.
+            d["title_pending"] = bool(
+                d.get("kind") == "side"
+                and d.get("title_source") in ("default", "first_message")
+                and not d.get("auto_titled_at")
+            )
             out.append(d)
         return out
 

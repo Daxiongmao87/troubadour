@@ -225,6 +225,112 @@ def test_failures_and_backoff():
           f"n3={n3} r3={r3}")
 
 
+def test_title_pending_and_recovery():
+    """#309: with the default (0 = unlimited) a chat that keeps failing
+    past 10 attempts stays pending and visible, and is still titled once
+    the endpoint recovers. No built-in ceiling drops it."""
+    _, store, uid, eng = make_env("pending")
+    old_max = chat_titles.config.AUTO_TITLE_MAX_FAILURES
+    chat_titles.config.AUTO_TITLE_MAX_FAILURES = 0
+    try:
+        cid = store.chat_create(uid, "New chat")["id"]
+        store.chat_set_title_if_default(uid, cid, "Pending First Message")
+        seed_context(store, cid,
+                     "Pending First Message about configuring WireGuard peers on Linux.",
+                     "Here is how to configure AllowedIPs and PersistentKeepalive.")
+
+        def boom(cfg, messages, tools=None, on_delta=None, max_tokens=None):
+            raise RuntimeError("endpoint offline")
+
+        now = 1000.0
+        for _ in range(12):
+            chat_titles.run_for_user(store, eng, uid, now=now, chat_fn=boom)
+            now = float(store.chat_get(uid, cid)["title_retry_after"])
+        row = store.chat_get(uid, cid)
+        pending = [c for c in store.chats_list(uid) if c["id"] == cid]
+        pending_ids = [r["id"] for r in
+                       store.chats_pending_auto_title(uid, now, max_failures=0)]
+        check("12a default 0: 12 failures stay pending and still eligible",
+              row["title_failures"] == 12
+              and row["title"] == "Pending First Message"
+              and row["title_source"] == "first_message"
+              and pending and pending[0].get("title_pending") is True
+              and cid in pending_ids,
+              f"row={row} list={pending} pending_ids={pending_ids}")
+
+        def ok(cfg, messages, tools=None, on_delta=None, max_tokens=None):
+            return {"content": json.dumps({"title": "WireGuard Peer Setup"})}
+
+        n = chat_titles.run_for_user(store, eng, uid, now=now, chat_fn=ok)
+        row2 = store.chat_get(uid, cid)
+        after = [c for c in store.chats_list(uid) if c["id"] == cid]
+        check("12b recovery: a later success titles a chat past 10 failures and clears pending",
+              n == 1 and row2["title"] == "WireGuard Peer Setup"
+              and row2["title_source"] == "auto" and row2["title_failures"] == 0
+              and after and after[0].get("title_pending") is False,
+              f"n={n} row2={row2} after={after}")
+
+        # A manually renamed chat is never pending.
+        manual = store.chat_create(uid, "Manual Chat")["id"]
+        manual_row = [c for c in store.chats_list(uid) if c["id"] == manual]
+        check("12c manual title is not pending",
+              manual_row and manual_row[0].get("title_pending") is False,
+              f"manual={manual_row}")
+    finally:
+        chat_titles.config.AUTO_TITLE_MAX_FAILURES = old_max
+
+
+def test_failure_ceiling_opt_in():
+    """#309: an operator-set ceiling (>0) stops retrying and keeps the
+    first-message title; a chat still under it can still succeed."""
+    _, store, uid, eng = make_env("ceiling")
+    old_max = chat_titles.config.AUTO_TITLE_MAX_FAILURES
+    chat_titles.config.AUTO_TITLE_MAX_FAILURES = 3
+    try:
+        cid = store.chat_create(uid, "New chat")["id"]
+        store.chat_set_title_if_default(uid, cid, "Ceiling First Message")
+        seed_context(store, cid,
+                     "Ceiling First Message about configuring WireGuard peers on Linux.",
+                     "Here is how to configure AllowedIPs and PersistentKeepalive.")
+
+        def boom(cfg, messages, tools=None, on_delta=None, max_tokens=None):
+            raise RuntimeError("endpoint offline")
+
+        for now in (1000.0, 1300.0, 1900.0):
+            chat_titles.run_for_user(store, eng, uid, now=now, chat_fn=boom)
+        r = store.chat_get(uid, cid)
+        calls = [0]
+
+        def spy_llm(cfg, messages, tools=None, on_delta=None, max_tokens=None):
+            calls[0] += 1
+            return {"content": json.dumps({"title": "WireGuard Peer Setup"})}
+
+        n_at_ceiling = chat_titles.run_for_user(store, eng, uid, now=10000.0,
+                                                chat_fn=spy_llm)
+        r2 = store.chat_get(uid, cid)
+        check("13a chat at operator ceiling is not retried and keeps first-message title",
+              r["title_failures"] == 3 and n_at_ceiling == 0 and calls[0] == 0
+              and r2["title"] == "Ceiling First Message"
+              and r2["title_source"] == "first_message"
+              and r2["title_failures"] == 3 and r2["auto_titled_at"] == 0,
+              f"fails={r['title_failures']} n={n_at_ceiling} calls={calls[0]} r2={r2}")
+
+        cid2 = store.chat_create(uid, "New chat")["id"]
+        store.chat_set_title_if_default(uid, cid2, "Under Ceiling First Message")
+        seed_context(store, cid2,
+                     "Under Ceiling First Message about configuring WireGuard peers on Linux.",
+                     "Here is how to configure AllowedIPs and PersistentKeepalive.")
+        chat_titles.run_for_user(store, eng, uid, now=2000.0, chat_fn=boom)
+        n_ok = chat_titles.run_for_user(store, eng, uid, now=2300.0, chat_fn=spy_llm)
+        r_ok = store.chat_get(uid, cid2)
+        check("13b chat under operator ceiling still gets auto-title after a failure",
+              n_ok == 1 and r_ok["title"] == "WireGuard Peer Setup"
+              and r_ok["title_source"] == "auto" and r_ok["title_failures"] == 0,
+              f"n={n_ok} r={r_ok}")
+    finally:
+        chat_titles.config.AUTO_TITLE_MAX_FAILURES = old_max
+
+
 def test_legacy_migration_conservative():
     tmp = Path(tempfile.mkdtemp(prefix="tb41-legacy-"))
     db_path = str(tmp / "legacy.db")
@@ -526,6 +632,8 @@ def test_review_regressions():
 def main() -> int:
     test_lifecycle_races_and_restart()
     test_failures_and_backoff()
+    test_title_pending_and_recovery()
+    test_failure_ceiling_opt_in()
     test_legacy_migration_conservative()
     test_live_sidebar_ui()
     test_review_regressions()
