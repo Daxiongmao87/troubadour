@@ -675,8 +675,7 @@ function shortcutsOverlay() {
   [['Esc / Ctrl+.', 'Stop a running agent turn'],
     ['Alt+A', 'Open or close every activity group'],
     ['Ctrl/Cmd+Z', 'Undo a deleted chat while its Undo toast is showing'],
-    ['Up arrow', 'In an empty message box: edit and resend your last message'],
-    ['Esc', 'Cancel an edit and put your draft back']].forEach(([key, what]) => {
+    ['Up arrow', 'In an empty message box: recall your last message']].forEach(([key, what]) => {
     list.appendChild(el('dt')).appendChild(el('kbd', null, key));
     list.appendChild(el('dd', null, what));
   });

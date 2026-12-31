@@ -366,7 +366,6 @@ function drawChat(root) {
       stopBtn.remove();
       if (hadFocus && ta.isConnected) ta.focus({ preventScroll: true });
     }
-    rewindSync(chat);   /* #259: no Edit/Regenerate while a turn runs */
   };
   state.refreshSend = refreshSend;
   state.composer = { ta, pending, renderTray };   /* #259: chat-rewind.js */
@@ -451,15 +450,7 @@ function drawChat(root) {
     /* gh #74: never a silent no-op. With the socket down the message
        goes to the outbox: kept on this device, shown as waiting, and
        sent by itself, in order, when the connection returns. */
-    if (rewindEditing()) {
-      /* #259: an open edit sends through POST /rewind; a refusal keeps the text. */
-      /* The answer clears the composer, so nothing may be attached or recorded meanwhile. */
-      clip.disabled = mic.disabled = tray.inert = true;
-      let sent = false;
-      try { sent = await rewindSubmit(text, attachments); }
-      finally { clip.disabled = tray.inert = false; mic.disabled = !panel.hidden; }
-      if (!sent || !here()) return;
-    } else if (!sendFrame(text, attachments)) {
+    if (!sendFrame(text, attachments)) {
       outboxAdd(chatId, text, attachments);
       reconnectNow();      /* the row says it is waiting; the line, the socket */
     }
@@ -474,15 +465,14 @@ function drawChat(root) {
     // Enter confirms an input-method candidate before it can send a message.
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); return; }
-    /* #259: Esc leaves an edit; Up on an empty composer recalls the last message.
+    /* Up on an empty composer recalls the last message.
        A message still queued is recalled first (#246). */
-    if (e.key === 'Escape' && rewindCancel()) { e.preventDefault(); return; }
     if (e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
         && !ta.value && !pending.length && !recording.file) {
       const mine = state.queued.filter((x) => (!x.chat || x.chat === state.chatId) && !x.sending);
       const last = mine[mine.length - 1];
       if (last) { e.preventDefault(); recallQueuedItem(last); }
-      else if (rewindRecall()) e.preventDefault();
+      else if (recallLastTyped()) e.preventDefault();
     }
   };
   send.onclick = () => {
@@ -736,7 +726,7 @@ function renderChat(done) {
   renderQueued();
   const evs = state.events.filter((e) => e.chat_id === state.chatId)
     .sort((a, b) => a.seq - b.seq);
-  const rw = rewindPlan(evs);   /* #259: withdrawn rows go behind a stub */
+  const rw = rewindPlan(evs);   /* legacy rewinds: withdrawn rows go behind a stub */
   const ins = (node) => insertAboveQueued(inner, node);
   let i = 0;
   const step = () => {
@@ -750,7 +740,6 @@ function renderChat(done) {
             node.dataset.eventSeq = evs[i].seq;
             insertAboveQueued(inner, node);
             recordExchangeRow(evs[i], node);
-            rewindDecorate(evs[i], node);
           }
         }
       } catch (e) {
@@ -824,7 +813,7 @@ function appendEvent(ev) {
   const inner = $('.chat__inner');
   const sc = $('.content');
   if (!inner) return;
-  /* #259: a rewind changes rows already painted; the fill owns that. */
+  /* A legacy rewind changes rows already painted; the fill owns that. */
   if (filling || ev.type === 'rewind') { renderChat(); return; }
   const wasBottom = atBottom(sc);
   const ins = (node) => insertAboveQueued(inner, node);
@@ -838,7 +827,6 @@ function appendEvent(ev) {
       node.dataset.eventSeq = ev.seq;
       insertAboveQueued(inner, node);
       recordExchangeRow(ev, node);
-      rewindDecorate(ev, node);
     }
   }
   markStalePictures();

@@ -480,8 +480,8 @@
    "id": "J03-E30",
    "from": "J03-V02",
    "to": "J03-V02",
-   "trigger": "press Edit & resend on an older message, change the text and send",
-   "expected_before_capture": "The text and a banner naming how many later messages go appear in the composer; sending leaves one stub for the replaced messages and the edited text once; a second device and a reload agree.",
+   "trigger": "open a chat that has user messages and replies",
+   "expected_before_capture": "No Edit & resend or Regenerate control appears on any message; the Copy buttons still show.",
    "oracle": [
     "structural",
     "pixel"
@@ -496,8 +496,8 @@
    "id": "J03-E31",
    "from": "J03-V02",
    "to": "J03-V02",
-   "trigger": "press Regenerate on a reply (keyboard)",
-   "expected_before_capture": "No dialog; the controls go and Send becomes Stop while the turn runs; one stub reads \"1 message replaced — side effects were not undone\"; focus lands on the new reply; a second device agrees.",
+   "trigger": "press Up arrow in the empty composer, then Esc, then send the recalled text",
+   "expected_before_capture": "The last typed message loads in the composer with no edit banner; Esc leaves it; Up does nothing while a draft is present; sending stores no rewind event and the text appears once more as an ordinary message.",
    "oracle": [
     "structural",
     "pixel"
@@ -512,8 +512,8 @@
    "id": "J03-E32",
    "from": "J03-V02",
    "to": "J03-V02",
-   "trigger": "press Up arrow in the empty composer, then Esc",
-   "expected_before_capture": "The last typed message loads with an edit banner; Esc restores the empty draft; Up does nothing while a draft is present.",
+   "trigger": "open a chat that already holds a stored rewind event from the removed controls",
+   "expected_before_capture": "Replaced messages show as one closed stub reading \"2 messages replaced \u2014 side effects were not undone\", openable by keyboard, with no controls inside; a second device and a reload agree.",
    "oracle": [
     "structural",
     "pixel"
@@ -528,8 +528,8 @@
    "id": "J03-E33",
    "from": "J03-V03",
    "to": "J03-V03",
-   "trigger": "send an edit while a turn is running",
-   "expected_before_capture": "The refusal (409) is an inline alert offering Stop the turn; the turn keeps running, nothing is written or stopped, and the text stays in the composer until Stop is pressed.",
+   "trigger": "recall with Up arrow while a turn is running, then send",
+   "expected_before_capture": "The last typed message loads in the composer with no edit banner and no /rewind request; the send queues as an ordinary message and nothing is withdrawn; Stop ends the turn.",
    "oracle": [
     "structural",
     "pixel"
@@ -544,8 +544,8 @@
    "id": "J03-E34",
    "from": "J03-V02",
    "to": "J03-V02",
-   "trigger": "reload the chat, or open it on a second device, after a rewind",
-   "expected_before_capture": "Replaced messages show as one closed stub with the count, openable by keyboard, with no controls inside, and the main column shows no duplicates.",
+   "trigger": "POST to /api/chats/{id}/rewind directly",
+   "expected_before_capture": "The route answers 405 (the static mount; 404 would also do): no POST handler for rewind events remains, and the chat is unchanged.",
    "oracle": [
     "structural",
     "pixel"

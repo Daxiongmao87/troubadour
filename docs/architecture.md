@@ -112,7 +112,9 @@ status message and a failed tool result.
    when the budget requires it. If the remaining protected request cannot
    fit, the transcript says so and the endpoint may reject it.
    A `rewind` event withdraws a chat's tail from the same replay without
-   deleting it, for edit and regenerate ([chat rewind](chat-rewind.md)).
+   deleting it; only events stored by the removed Edit & resend /
+   Regenerate controls remain, and are still honoured
+   ([chat rewind](chat-rewind.md)).
    A context-overflow refusal (including llama.cpp's message and
    `exceed_context_size_error` type) triggers one forced compaction and
    smaller resend when compaction is enabled. A second context overflow

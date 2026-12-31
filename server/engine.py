@@ -21,7 +21,7 @@ from . import uploads
 from .db import StoreError, WriteFencedError
 from .engine_cron import EngineCronMixin
 from .engine_events import EngineEventsMixin
-from .engine_rewind import EngineRewindMixin
+from .engine_attachments import EngineAttachmentsMixin
 from .streams import ChatStreams
 from .feed import feed_post
 from .notify_verdict import NOTE as _NOTIFY_NOTE
@@ -36,7 +36,7 @@ log = logging.getLogger("troubadour.engine")
 _GATE_POLL_S = 0.25
 
 
-class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin, EngineRewindMixin):
+class Engine(ProjectSupervisor, EngineEventsMixin, EngineCronMixin, EngineAttachmentsMixin):
     def __init__(self, store, manager, hub, vault=None):
         self.store = store
         self.manager = manager
