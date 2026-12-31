@@ -239,6 +239,30 @@ r = subprocess.run([sys.executable, "-c",
     cwd=str(Path(__file__).resolve().parent.parent), capture_output=True, text=True, timeout=30)
 check("7. project.stop requires a reason", "reason" in r.stdout, r.stdout.strip() + r.stderr[-80:])
 
+# #310: a supervision turn that produced no assistant text (endpoint down)
+# must defer the next check instead of re-emitting an error every tick.
+eta = new_project(title="eta")
+store.project_set(eta["id"], {"status": "running", "next_check_at": 0})
+seq0 = store.events_last_seq(eta["chat_id"])
+store.events_append(eta["chat_id"], "error", {"text": "endpoint down, cooling off"})
+eng._finish_project(store.project_get(eta["id"]), seq0, threading.Event())
+eta_row = store.project_get(eta["id"])
+check("8. #310 failed supervision turn (no assistant text) defers next check",
+      eta_row["status"] == "running"
+      and eta_row["next_check_at"] > time.time() + 60,
+      f"next_check_at-now={eta_row['next_check_at'] - time.time():.0f}s")
+theta = new_project(title="theta")
+store.project_set(theta["id"], {"status": "running", "next_check_at": 0})
+seq0 = store.events_last_seq(theta["chat_id"])
+store.events_append(theta["chat_id"], "assistant_message",
+                    {"text": "Made progress. [project: continue]"})
+eng._finish_project(store.project_get(theta["id"]), seq0, threading.Event())
+theta_row = store.project_get(theta["id"])
+check("9. #310 successful supervision turn still re-checks immediately",
+      theta_row["status"] == "running"
+      and theta_row["next_check_at"] <= time.time() + 1,
+      f"next_check_at-now={theta_row['next_check_at'] - time.time():.0f}s")
+
 import threading  # noqa: E402,F811
 failed = [n for n, ok in RESULTS if not ok]
 print(f"TOTAL {len(RESULTS)} FAIL {len(failed)}")
