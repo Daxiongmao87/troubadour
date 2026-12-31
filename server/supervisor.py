@@ -479,11 +479,15 @@ class ProjectSupervisor:
         for ev in self.store.events_after(p0["chat_id"], seq0):
             pl = ev["payload"] or {}
             spent += _event_chars(ev["type"], pl)
-            if ev["type"] == "assistant_message" and not pl.get("harness"):
+            if ev["type"] == "assistant_message":
                 txt = str(pl.get("text") or "")
                 if txt:
-                    final = txt
+                    # Any assistant text (including a harness note such as
+                    # "Waiting for the project manager.") means the turn
+                    # produced output; only worker text sets the verdict.
                     saw_final = True
+                    if not pl.get("harness"):
+                        final = txt
         m = _VERDICT.search(final)
         verdict = m.group(1) if m else "continue"
         report = final or (cur["last_report"] or "")
