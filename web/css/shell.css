@@ -91,7 +91,7 @@ summary { min-height: var(--s6); }
 }
 .thread__pending {
   flex: 0 0 auto; font-size: var(--fs-xs); color: var(--muted);
-  white-space: nowrap;
+  white-space: nowrap; cursor: pointer;
 }
 .hamburger { position: relative; }
 .hamburger.has-unread::after {

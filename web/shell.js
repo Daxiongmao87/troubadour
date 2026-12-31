@@ -651,6 +651,9 @@ function threadRow(c, anchored) {
        Sibling of the title button, so the button's text stays exact. */
     const pending = el('span', 'thread__pending', 'Title pending');
     pending.title = 'Auto-title pending';
+    /* The badge sits where the row's centre click lands in a narrow
+       sidebar, so it must open the chat too, not swallow the click. */
+    pending.onclick = () => title.click();
     row.appendChild(pending);
   }
   if (unread) {
