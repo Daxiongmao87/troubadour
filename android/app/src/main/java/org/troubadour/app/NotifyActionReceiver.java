@@ -50,6 +50,7 @@ public class NotifyActionReceiver extends BroadcastReceiver {
         }
         String tag = intent.getStringExtra(KEY_TAG);
         int id = intent.getIntExtra(KEY_ID, 100);
+        final String replyText = text;
         Thread worker = new Thread(() -> {
             try {
                 SharedPreferences p = context.getSharedPreferences(Notify.PREFS, Context.MODE_PRIVATE);
@@ -58,7 +59,7 @@ public class NotifyActionReceiver extends BroadcastReceiver {
                 if (cookie == null || server == null) return;
                 if (ACTION_REPLY.equals(action)) {
                     JSONObject body = new JSONObject();
-                    body.put("text", text);
+                    body.put("text", replyText);
                     post(context, server, cookie, "/api/chats/" + chatId + "/messages", body.toString());
                 } else {
                     post(context, server, cookie, "/api/chats/" + chatId + "/read", "{}");
