@@ -795,18 +795,13 @@ channels and project transcripts never do either (gh #38). The deep link is
 that chat, and the trailing id keeps two replies in one chat apart, since
 Android dedups a poll batch on `(category, title, target)` (`Notify.java`).
 
-Reply alerts carry the reply's own body text, truncated to the notification
-API's 280-character cap. Chat-reply notifications also carry Reply and
-Mark as read actions, handled by `NotifyActionReceiver` without opening the
-app: Reply (inline `RemoteInput`) posts to `POST /api/chats/{chat_id}/messages`
-(the web UI sends over a WebSocket, which the background receiver has no
-access to) and Mark as read reuses `POST /api/chats/{chat_id}/read`; the
-receiver cancels the notification once the action lands. The app resolves
-the global event ID to a sequence within the target chat and focuses the
-matching message if present.
-The server checks read acknowledgments before returning a reply. Foreground
-status alone only suppresses ordinary Feed alerts. Android posts direct replies
-individually, even in a large batch, with stable notification IDs on retry.
+Reply alerts carry the reply's own body text (280-character cap). Chat-reply notifications also carry Reply and Mark as
+read actions, handled by `NotifyActionReceiver` without opening the app: Reply posts to
+`POST /api/chats/{chat_id}/messages` (the web UI sends over a WebSocket) and
+Mark as read reuses `POST /api/chats/{chat_id}/read`; the receiver cancels
+the notification once the action lands. The app resolves the global event ID to a sequence within the target chat and focuses the matching message if present.
+The server checks read acknowledgments before returning a reply. Foreground status alone only suppresses ordinary Feed alerts.
+Android posts direct replies individually, even in a large batch, with stable notification IDs on retry.
 
 The notification API returns `more`, `next_since` and `after_id` for paged
 responses. The Feed security setting `TROUBADOUR_FEED_MAX_PAGE` also bounds
