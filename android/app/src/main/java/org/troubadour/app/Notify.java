@@ -326,7 +326,7 @@ final class Notify {
                     .putExtra(NotifyActionReceiver.KEY_TAG, tag)
                     .putExtra(NotifyActionReceiver.KEY_ID, id);
             PendingIntent replyPi = PendingIntent.getBroadcast(c, (int) (chatId * 31L + id),
-                    replyIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                    replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             builder.addAction(new Notification.Action.Builder(null,
                     c.getString(R.string.notify_reply), replyPi).addRemoteInput(replyInput).build());
             Intent readIntent = new Intent(c, NotifyActionReceiver.class)
