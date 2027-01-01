@@ -76,3 +76,13 @@ abort screenshot, launch result and filtered device log for the cause.
 
 Run `python3 tests/test_android_handoff_target.py` from the project root
 for the coordinate cases. This does not exercise Android intent delivery.
+
+## Reply notifications (J13-E28, J13-E29)
+
+`reply_notice.py` sends a direct message over the chat socket while the app
+is in the background, runs the notification job, and checks that the posted
+alert shows the reply body itself. It then taps the alert and checks focus on
+the closing message. The Reply and Mark as read actions on chat-reply alerts
+are posted by `Notify.java` and handled by `NotifyActionReceiver` without
+opening the app; the E28 body check is the on-device proof for the server
+body, and action delivery is covered by the Android rule test.

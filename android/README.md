@@ -34,6 +34,8 @@ One interface, several shells. The app is a thin native shell around the
   Notifications** filter before dispatch on the server and mirror locally on
   device, with direct links into Android's per-channel system settings via
   `TroubadourNotify`. Tapping an alert opens the exact tab, chat, or project.
+  Chat-reply alerts carry the reply text itself plus Reply and Mark as read
+  actions, so you can answer or clear the unread state without opening the app.
 - **It never runs an old interface against a new server**, and it is only
   offered an update that can actually install (one signed with the same key).
 - **Everything else is the web UI.** Features are built once, in `web/`.
@@ -158,7 +160,7 @@ not encrypted. Android 8.0 or newer.
 | `.../AppUpdater.java`, `UpdateInstallReceiver.java` | verified in-app APK download, permission resume, and native `PackageInstaller` handoff |
 | `.../WebBundle.java` | serves the bundled `web/` under the chosen server's origin |
 | `.../ApiCache.java` | the saved copy of the server's answers (offline on `http` and `https`) |
-| `.../Notify.java`, `NotifyJob.java` | the 15-minute Feed check and its notifications |
+| `.../Notify.java`, `NotifyJob.java`, `.../NotifyActionReceiver.java` | the 15-minute Feed check, its notifications, and the Reply / Mark as read actions |
 | `.../Instance.java` | the `web/` build id and page policy from the build, the address from the person |
 | `.../Signer.java` | full SHA-256 signing-certificate matching so only compatible signed APKs can install |
 | `build.Dockerfile` | the pinned toolchain |
@@ -173,7 +175,7 @@ The app has no library dependencies: plain Java against the Android SDK.
 J13-E28 sends a direct message over the chat socket while the app is in the
 background. The scripted model answers without tools. The test checks the
 notification API before repeating the announcement, then runs the Android job
-and checks that the lock screen text stays generic. J13-E29 taps that notification
+and checks that the notification shows the reply body. J13-E29 taps that notification
 and checks focus on the closing message by its sequence and text.
 
 ### Microphone permission
