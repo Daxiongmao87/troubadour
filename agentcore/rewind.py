@@ -10,10 +10,11 @@ nothing more than the union already does (it was written before the
 later rewind, so its range ends inside it or before it).
 
 This module is the one owner of that rule. The model replay and the
-compaction read (agentcore/fold.py), the agent's own history tools
-(agentcore/tools.py) and the rewind endpoint (server/engine_rewind.py)
-all call :func:`drop_rewound`; readers that keep the full log on purpose
-are listed in docs/chat-rewind.md.
+compaction read (agentcore/fold.py) and the agent's own history tools
+(agentcore/tools.py) call :func:`drop_rewound`; readers that keep the
+full log on purpose are listed in docs/chat-rewind.md. No UI creates
+rewind events any more (#313): only events stored by the removed
+Edit & resend / Regenerate controls are honoured.
 """
 from __future__ import annotations
 

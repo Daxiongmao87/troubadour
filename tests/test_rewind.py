@@ -1,4 +1,4 @@
-"""#258: rewinding a chat for Edit & resend / Regenerate.
+"""#258/#313: stored rewind events (Edit & resend / Regenerate, since removed).
 
 Expected values, written before running:
 
@@ -15,19 +15,9 @@ B. fold._replay (the model view every turn is built from)
      replay (the older summary, or none, does);
   6. the compaction read honours the same skip (fold.py uses
      drop_rewound there too) -- checked by source, not by a fold run.
-C. Engine.rewind (real Engine, real Store, run_turn replaced by a probe
-   that records the replay the model would receive and answers)
-  7. mode=edit: one rewind row {from_seq: to_seq-1}, then the new
-     user_message; the model view has the new text, not the old text
-     nor the old reply, and the note;
-  8. mode=regen: rewind {from_seq: to_seq}, NO second user_message row
-     for the kept text; the model view ends with exactly one copy of
-     the kept user message (then the note), without the old reply;
-  9. refusals, nothing written: another user's chat (LookupError), a seq
-     that is an assistant row (LookupError), busy chat (409), queued
-     message (409), paused agent (409), target at or before the newest
-     summary's covers_to (409), empty edit (400), foreign attachment
-     (400), bad mode (400).
+C. Creation removed (#313): no Engine.rewind and no POST /rewind route;
+   the span rule above is read-side only, over events the old controls
+   stored. The send path still shares own_attachments (9l/9m).
 D. agentcore/tools.py chat.read / chat.recall / chat.read_at
   10. withdrawn rows are not returned; kept rows and the cursor still are;
       a withdrawn chat.read_at handle reads like a missing one; chat.recall
@@ -35,8 +25,7 @@ D. agentcore/tools.py chat.read / chat.recall / chat.read_at
       pages that hit the size cap show each kept row once (10f/10g, #280).
 E. server/acceptance.py turn_events
   11. after a regen it holds the new turn's rows, not the withdrawn turn's.
-  (9j/9k: a non-string text or non-list attachments answers 400.
-   9l/9m: an attachment id must be an integer, on a rewind and a send.)
+  (9l/9m: an attachment id must be an integer, on a send.)
 Script-style PASS/FAIL, exit non-zero on any FAIL.
 """
 from __future__ import annotations
@@ -57,7 +46,6 @@ from agentcore.rewind import REWIND_NOTE, drop_rewound  # noqa: E402
 from server.bus import Hub  # noqa: E402
 from server.db import Store  # noqa: E402
 from server.engine import Engine  # noqa: E402
-from server.engine_rewind import RewindRefused  # noqa: E402
 
 RESULTS: list[tuple[str, bool]] = []
 
@@ -161,101 +149,16 @@ src = open(os.path.join(ROOT, "agentcore", "fold.py")).read()
 check("6 the compaction read uses drop_rewound too",
       "drop_rewound(store.events_after(chat_id, covers))" in src)
 
-# --- C: edit --------------------------------------------------------------------
-cid = chat_with(2)
-s2 = seq_of(cid, "user_message", "question 2")
-seen.clear()
-out = eng.rewind(uid, cid, s2, "edit", text="question 2, fixed")
-until(lambda: not eng.is_busy(cid))
-rows_ = store.events_after(cid, 0)
-types = [(e["type"], e["payload"].get("text")) for e in rows_ if e["seq"] > s2 + 1]
-rw = [e for e in rows_ if e["type"] == "rewind"]
-c = contents(seen[0]) if seen else []
-check("7a edit stores one rewind {from_seq: to_seq-1} and the new user message",
-      len(rw) == 1 and rw[0]["payload"]["from_seq"] == s2 - 1 and out["mode"] == "edit"
-      and ("user_message", "question 2, fixed") in types, types)
-check("7b edit: the model view has the new text, not the old text or reply, plus the note",
-      "question 2, fixed" in c and "question 2" not in c and "reply 2" not in c
-      and REWIND_NOTE in c and "question 1" in c, c)
-check("7c edit: nothing was deleted (old rows still stored)",
-      any(e["payload"].get("text") == "reply 2" for e in rows_))
+# --- C: creation removed (#313) --------------------------------------------
+check("7 Engine has no rewind method and routes has no /rewind",
+      not hasattr(Engine, "rewind")
+      and "/rewind" not in open(os.path.join(ROOT, "server", "routes.py")).read())
+check("8 own_attachments still resolves the send path's ids",
+      callable(getattr(Engine, "own_attachments", None)))
 
-# --- C: regen -------------------------------------------------------------------
-cid = chat_with(2)
-s2 = seq_of(cid, "user_message", "question 2")
-seen.clear()
-eng.rewind(uid, cid, s2, "regen")
-until(lambda: not eng.is_busy(cid))
-rows_ = store.events_after(cid, 0)
-users = [e for e in rows_ if e["type"] == "user_message" and e["payload"].get("text") == "question 2"]
-rw = [e for e in rows_ if e["type"] == "rewind"]
-c = contents(seen[0]) if seen else []
-check("8a regen stores rewind {from_seq: to_seq} and no second user_message row",
-      len(rw) == 1 and rw[0]["payload"]["from_seq"] == s2 and len(users) == 1, (rw, len(users)))
-check("8b regen: one copy of the kept message, then the note, no old reply",
-      c.count("question 2") == 1 and c[-2:] == ["question 2", REWIND_NOTE] and "reply 2" not in c, c)
-check("8c regen: the new answer is stored after the rewind",
-      rows_[-1]["type"] == "assistant_message" and rows_[-1]["seq"] > rw[0]["seq"], rows_[-1])
-
-
-# --- C: refusals ----------------------------------------------------------------
-def refused(fn, want):
-    cid_ = fn.__defaults__[0] if fn.__defaults__ else None
-    before = len(store.events_after(cid_, 0)) if cid_ else None
-    try:
-        fn()
-    except LookupError:
-        got = "lookup"
-    except RewindRefused as exc:
-        got = exc.status
-    else:
-        got = "accepted"
-    after = len(store.events_after(cid_, 0)) if cid_ else None
-    return got == want and before == after, (got, before, after)
-
-
-cid = chat_with(2)
-s2 = seq_of(cid, "user_message", "question 2")
-a2 = seq_of(cid, "assistant_message", "reply 2")
-ok, d = refused(lambda c=cid: eng.rewind(other, c, s2, "regen"), "lookup")
-check("9a another user's chat is refused, nothing written", ok, d)
-ok, d = refused(lambda c=cid: eng.rewind(uid, c, a2, "regen"), "lookup")
-check("9b an assistant row is not a rewind target", ok, d)
-ok, d = refused(lambda c=cid: eng.rewind(uid, c, s2, "sideways"), 400)
-check("9c a bad mode is refused", ok, d)
-ok, d = refused(lambda c=cid: eng.rewind(uid, c, s2, "edit", text="   "), 400)
-check("9d an empty edit is refused", ok, d)
-foreign = store.attachment_add(other, store.assistant_chat(other), "x.txt", "text/plain", 1, "x.txt")
-ok, d = refused(lambda c=cid: eng.rewind(uid, c, s2, "edit", text="hi", attachments=[foreign["id"]]), 400)
-check("9e another user's attachment is refused", ok, d)
-with eng._lock:
-    eng._busy.add(cid)
-ok, d = refused(lambda c=cid: eng.rewind(uid, c, s2, "regen"), 409)
-with eng._lock:
-    eng._busy.discard(cid)
-check("9f a busy chat is refused with 409 (the turn is not stopped)", ok, d)
-with eng._lock:
-    eng._queue[cid] = [{"qid": 1, "user_id": uid, "text": "later"}]
-ok, d = refused(lambda c=cid: eng.rewind(uid, c, s2, "regen"), 409)
-with eng._lock:
-    eng._queue.pop(cid, None)
-check("9g a chat with queued messages is refused with 409", ok, d)
-store.events_append(cid, "summary", {"text": "S", "covers_to": s2})
-ok, d = refused(lambda c=cid: eng.rewind(uid, c, s2, "regen"), 409)
-check("9h a message already summarised cannot be rewound", ok, d)
-cid = chat_with(1)
-s1 = seq_of(cid, "user_message", "question 1")
-store.settings_put(uid, {"paused": True})
-ok, d = refused(lambda c=cid: eng.rewind(uid, c, s1, "regen"), 409)
-check("9i a paused agent is refused", ok and store.paused(uid), d)
-store.settings_put(uid, {"paused": False})
-cid = chat_with(1)
-s1 = seq_of(cid, "user_message", "question 1")
-ok, d = refused(lambda c=cid: eng.rewind(uid, c, s1, "edit", text=5), 400)
-check("9j a non-string edit text is refused with 400, nothing written", ok and cid not in eng._busy, d)
-ok, d = refused(lambda c=cid: eng.rewind(uid, c, s1, "edit", text="x", attachments=7), 400)
-check("9k a non-list attachments value is refused with 400", ok and cid not in eng._busy, d)
 # gh #660: the id check a normal send shares with a rewind
+cid = chat_with(1)
+s1 = seq_of(cid, "user_message", "question 1")
 mine = store.attachment_add(uid, cid, "m.txt", "text/plain", 1, "m.txt")["id"]
 got = {repr(a): eng.own_attachments(uid, [a]) for a in (mine, True, mine + 0.9, str(mine), 10 ** 30)}
 check("9l own_attachments takes an integer id and no look-alike of it",

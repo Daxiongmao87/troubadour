@@ -66,8 +66,10 @@ network except the calls you configure.
   checkboxes, buttons, charts, tables, and saved templates with server-validated
   submission and replay preservation), image attachments (downscaled before they
   reach the model and available to reopen later in the same chat), and replay-exact resume after a reload or a dropped
-  connection. **Edit & resend** on your own messages (or the Up arrow in an empty
-  message box) and **Regenerate** on a reply rewind the chat and ask again; see
+  connection. The Up arrow in an empty message box recalls your last
+  message into the composer (sending it is an ordinary new message).
+  Chats already holding a `rewind` event from the removed Edit & resend /
+  Regenerate controls still display its replaced rows behind a stub; see
   `docs/chat-rewind.md`. Paste or drop images and files into the chat to
   attach them. `Esc` or `Ctrl/Cmd+.` stops a running turn. A message sent
   mid-turn reaches the model at its next request, a queued message can be

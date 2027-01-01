@@ -5,6 +5,14 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Removed
+- **Edit & resend and Regenerate removed (#313).** Editing or regenerating
+  message text does not undo what an agentic turn did, so the two chat
+  controls and `POST /api/chats/{id}/rewind` are gone. The Up arrow still
+  recalls the last typed message into the composer as a plain new message.
+  Chats already holding a stored `rewind` event keep showing its replaced
+  rows behind a stub, and the model replay still honours stored rewinds.
+
 ### Accessibility (patch)
 - The composer Send button stays visible in forced-colors (Windows High
   Contrast) mode: it now gets a ButtonText border and its arrow is painted

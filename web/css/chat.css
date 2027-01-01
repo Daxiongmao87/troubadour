@@ -36,12 +36,12 @@ html.dark .chat.chat--drop::after { color: var(--accent-ink); }
 .bubble--agent .b__body > :last-child { margin-bottom: 0; }
 .b__meta { font-size: var(--fs-xs); color: var(--muted-2); padding: 0 var(--s1h);
   display: flex; align-items: center; gap: var(--s2); min-height: 20px; }
-.copybtn, .rwbtn { height: 22px; min-height: var(--s6); padding: 0 var(--s2); font-size: var(--fs-xs); font-weight: 600;
+.copybtn { height: 22px; min-height: var(--s6); padding: 0 var(--s2); font-size: var(--fs-xs); font-weight: 600;
   border-radius: var(--radius-xs); color: var(--muted); }
-.copybtn:hover, .rwbtn:hover { color: var(--text); }
-.b__meta .copybtn, .b__meta .rwbtn { padding: 0 var(--s1h); height: 20px; border-color: transparent;
+.copybtn:hover { color: var(--text); }
+.b__meta .copybtn { padding: 0 var(--s1h); height: 20px; border-color: transparent;
   background: transparent; color: var(--muted); }
-.b__meta .copybtn:hover, .b__meta .rwbtn:hover { color: var(--text); background: var(--surface-2); }
+.b__meta .copybtn:hover { color: var(--text); background: var(--surface-2); }
 .b__meta.b__meta--on-demand { visibility: hidden; justify-content: center; }
 .bubble:hover > .b__meta--on-demand, .bubble:focus-within > .b__meta--on-demand {
   visibility: visible;
@@ -209,16 +209,7 @@ html.dark .entity-ref--resolved { color: var(--accent-ink); }
 /* #259: rows a rewind replaced, behind one disclosure; the rule marks them as set aside */
 .rewound__body { display: flex; flex-direction: column; gap: var(--s3);
   border-left: 2px solid var(--border); padding-left: var(--s3); }
-/* #259: Edit & resend / Regenerate sit beside Copy; shown with keyboard focus anywhere
-   in the bubble, and gone while a turn runs (the server refuses a rewind then) */
-.bubble:focus-within .copybtn, .bubble:focus-within .rwbtn { opacity: 1; }
-.chat--busy .rwbtn { display: none; }
-.rw-edit, .rw-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2);
-  font-size: var(--fs-sm); color: var(--text); background: var(--surface-2);
-  border: 1px solid var(--border); border-radius: var(--radius-sm);
-  padding: var(--s2) var(--s3); margin-bottom: var(--s2); }
-.rw-edit__text, .rw-note__text { flex: 1 1 200px; min-width: 0; }
-.rw-note { border-color: var(--danger, var(--border)); }
+.bubble:focus-within .copybtn { opacity: 1; }
 .bubble--summary .b__body { background: var(--surface-2); color: var(--text);
   border-radius: var(--radius-sm); padding: var(--s3) var(--s4); font-size: var(--fs-sm);
   text-align: left; border: none; box-shadow: none; overflow-wrap: anywhere; }
