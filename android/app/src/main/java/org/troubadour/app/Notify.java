@@ -243,7 +243,7 @@ final class Notify {
             NotificationPoll.dispatch(cat, target, MainActivity.foreground,
                     () -> postRow(c, rowId, it.getString("title"),
                             it.optString("body", ""), destination, CH_CHAT_REPLY,
-                            it.optLong("chat_id", 0)),
+                            null, it.optLong("chat_id", 0)),
                     () -> items.add(it));
         }
         Log.i(TAG, "check: " + items.size() + " new, app in front: " + MainActivity.foreground);
@@ -253,7 +253,8 @@ final class Notify {
             String channelId = normalizeChannel(it.optString("channel_id", CH_FEED_ITEMS));
             postRow(c, it.getLong("id"), it.getString("title"),
                     it.optString("body", ""), target, channelId,
-                    grouped ? NotificationPoll.GROUP_ORDINARY : null);
+                    grouped ? NotificationPoll.GROUP_ORDINARY : null,
+                    it.optLong("chat_id", 0));
         }, () -> {
             String summaryTarget = "chat";
             String firstView = items.get(0).optString("view", "chat");
@@ -276,10 +277,10 @@ final class Notify {
     }
 
     private static void postRow(Context c, long rowId, String title, String body,
-                                String view, String channelId, long chatId) {
+                                String view, String channelId, String groupKey, long chatId) {
         post(c, NotificationPoll.rowTag(rowId), NOTIFY_ROW_ID,
                 NotificationPoll.rowIntentUri(rowId),
-                title, body, view, channelId, null, chatId, false);
+                title, body, view, channelId, groupKey, chatId, false);
     }
 
     private static void post(Context c, int id, String title, String body,
