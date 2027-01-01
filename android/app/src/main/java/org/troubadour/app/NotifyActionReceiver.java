@@ -51,6 +51,7 @@ public class NotifyActionReceiver extends BroadcastReceiver {
         String tag = intent.getStringExtra(KEY_TAG);
         int id = intent.getIntExtra(KEY_ID, 100);
         final String replyText = text;
+        final PendingResult pending = goAsync();
         Thread worker = new Thread(() -> {
             try {
                 SharedPreferences p = context.getSharedPreferences(Notify.PREFS, Context.MODE_PRIVATE);
@@ -68,6 +69,8 @@ public class NotifyActionReceiver extends BroadcastReceiver {
                 if (nm != null) nm.cancel(tag, id);
             } catch (Exception e) {
                 Log.i(TAG, "action failed: " + e);
+            } finally {
+                pending.finish();
             }
         }, "tb-notify-action");
         worker.start();
@@ -86,7 +89,13 @@ public class NotifyActionReceiver extends BroadcastReceiver {
         }
         int code = conn.getResponseCode();
         try (InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream()) {
-            if (in != null) in.readAllBytes();
+            // minSdk is 26: drain with a buffer loop, not InputStream.readAllBytes().
+            if (in != null) {
+                byte[] buf = new byte[4096];
+                while (in.read(buf) != -1) {
+                    // discard: the response body carries nothing the action needs
+                }
+            }
         } finally {
             conn.disconnect();
         }

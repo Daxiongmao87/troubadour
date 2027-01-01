@@ -272,7 +272,7 @@ final class Notify {
             String summaryChannel = sameChannel ? firstChannel : CH_FEED_ITEMS;
             post(c, null, 2, null, c.getString(R.string.more_title, items.size()),
                     c.getString(R.string.more_body), summaryTarget, summaryChannel,
-                    NotificationPoll.GROUP_ORDINARY, 0, true);
+                    NotificationPoll.GROUP_ORDINARY, 0, true, 0);
         });
     }
 
@@ -280,17 +280,17 @@ final class Notify {
                                 String view, String channelId, String groupKey, long chatId) {
         post(c, NotificationPoll.rowTag(rowId), NOTIFY_ROW_ID,
                 NotificationPoll.rowIntentUri(rowId),
-                title, body, view, channelId, groupKey, chatId, false);
+                title, body, view, channelId, groupKey, chatId, false, rowId);
     }
 
     private static void post(Context c, int id, String title, String body,
                              String view, String channelId) {
-        post(c, null, id, null, title, body, view, channelId, null, 0, false);
+        post(c, null, id, null, title, body, view, channelId, null, 0, false, 0);
     }
 
     private static void post(Context c, String tag, int id, String intentUri,
                              String title, String body, String view, String channelId,
-                             String groupKey, long chatId, boolean groupSummary) {
+                             String groupKey, long chatId, boolean groupSummary, long rowId) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) throw new IllegalStateException("Notification service unavailable");
         ensureChannels(c);
@@ -325,7 +325,7 @@ final class Notify {
                     .putExtra(NotifyActionReceiver.KEY_CHAT_ID, chatId)
                     .putExtra(NotifyActionReceiver.KEY_TAG, tag)
                     .putExtra(NotifyActionReceiver.KEY_ID, id);
-            PendingIntent replyPi = PendingIntent.getBroadcast(c, (int) (chatId * 31L + id),
+            PendingIntent replyPi = PendingIntent.getBroadcast(c, (int) (chatId * 31L + rowId),
                     replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             builder.addAction(new Notification.Action.Builder(null,
                     c.getString(R.string.notify_reply), replyPi).addRemoteInput(replyInput).build());
@@ -334,7 +334,7 @@ final class Notify {
                     .putExtra(NotifyActionReceiver.KEY_CHAT_ID, chatId)
                     .putExtra(NotifyActionReceiver.KEY_TAG, tag)
                     .putExtra(NotifyActionReceiver.KEY_ID, id);
-            PendingIntent readPi = PendingIntent.getBroadcast(c, (int) (chatId * 31L + id + 1),
+            PendingIntent readPi = PendingIntent.getBroadcast(c, (int) (chatId * 31L + rowId + 1),
                     readIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             builder.addAction(new Notification.Action.Builder(null,
                     c.getString(R.string.notify_mark_read), readPi).build());
