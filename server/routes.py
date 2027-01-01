@@ -355,6 +355,23 @@ def chat_rename(chat_id: int, body: dict, request: Request):
         return _err_or_raise(exc, 404)
 
 
+@router.post("/chats/{chat_id}/messages")
+def chat_send_message(chat_id: int, body: dict, request: Request):
+    """Send a user message over HTTP (Android notification Reply).
+
+    The web UI uses the WebSocket; the background notification receiver has
+    no socket, so it posts here. Runs now or queues if a turn is running,
+    exactly like a WS frame."""
+    user = user_from_request(request)
+    if store.chat_get(user["id"], chat_id) is None:
+        return _err(404, "chat not found")
+    text = str(body.get("text") or "").strip()
+    if not text:
+        return _err(400, "text required")
+    engine.submit_user_message(user["id"], chat_id, text)
+    return {"ok": True}
+
+
 @router.post("/chats/{chat_id}/stop")
 def chat_stop(chat_id: int, request: Request):
     user = user_from_request(request)

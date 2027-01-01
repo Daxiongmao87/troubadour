@@ -43,8 +43,12 @@ def main() -> int:
     check("commit cursor only after delivery",
           src.index("deliver(c, p, d)") < src.index("putLong(SINCE")
           and ".putLong(AFTER_ID, nextId)" in src)
-    check("private body and stable retry alerts",
-          "R.string.reply_body" in src and ".setOnlyAlertOnce(true)" in src)
+    check("reply body from server and stable retry alerts",
+          'it.optString("body", "")' in src and ".setOnlyAlertOnce(true)" in src)
+    check("reply and mark-as-read actions",
+          "NotifyActionReceiver.ACTION_REPLY" in src
+          and "NotifyActionReceiver.ACTION_MARK_READ" in src
+          and "addRemoteInput" in src)
     check("64-bit row tags and intent URIs avoid int overflow",
           "NotificationPoll.rowTag(rowId)" in src
           and "NotificationPoll.rowIntentUri(rowId)" in src

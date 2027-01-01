@@ -358,8 +358,9 @@ def test_turn(store, uid: int, sess) -> None:
               and it["target"] == f"chat/{chat['id']}/{final['id']}"
               and it.get("ref_id") == final["id"],
               str([it.get("target"), it.get("ref_id"), final["id"]]))
-        check("the alert hides the reply",
-              it["body"] == "Open Troubadour to read your reply.", str(it.get("body")))
+        check("the alert shows the reply text (#315)",
+              bool(it["body"]) and it["body"] != "Open Troubadour to read your reply."
+              and "Reply" in it["title"], str(it.get("body")))
         check("one notice carries one chat_reply channel",
               it["channel_id"] == "tb_chat_reply", str(it.get("channel_id")))
         check("a reply notice never becomes a Feed item (#40/#61)",

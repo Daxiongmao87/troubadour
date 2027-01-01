@@ -80,7 +80,7 @@ def send_reply(env, uid, chat_id):
         assert final["payload"]["text"] == "Lima."
         assert len(items) == 1 and items[0]["category"] == "chat_reply"
         assert items[0]["target"] == f"chat/{chat_id}/{final['id']}"
-        assert items[0]["body"] == "Open Troubadour to read your reply."
+        assert items[0]["body"], "reply notification must carry the message body (#315)"
         from server.reply_surface import surface_reply
         surface_reply(env.store, uid, chat_id)
         assert notices() == items, "a second announcement changed the notice"
@@ -102,8 +102,8 @@ def run(harness) -> None:
     run_job(harness["adb"], harness["pkg"])
     titles = notif_titles(harness["adb"])
     dump = harness["adb"]("shell", "dumpsys", "notification", "--noredact")
-    private = "Open Troubadour to read your reply." in dump and "Lima." not in dump
-    edge("E28", titles.count(REPLY_TITLE) == 1 and private, f"private={private} titles={titles}")
+    shows_body = "Lima." in dump
+    edge("E28", titles.count(REPLY_TITLE) == 1 and shows_body, f"shows_body={shows_body} titles={titles}")
     harness["adb"]("shell", "cmd", "statusbar", "expand-notifications")
     time.sleep(2)
     harness["shot"]("E28_reply_notification")
