@@ -358,8 +358,9 @@ def test_turn(store, uid: int, sess) -> None:
               and it["target"] == f"chat/{chat['id']}/{final['id']}"
               and it.get("ref_id") == final["id"],
               str([it.get("target"), it.get("ref_id"), final["id"]]))
-        check("the alert hides the reply",
-              it["body"] == "Open Troubadour to read your reply.", str(it.get("body")))
+        check("the alert shows the reply text (#315)",
+              bool(it["body"]) and it["body"] != "Open Troubadour to read your reply."
+              and "Reply" in it["title"], str(it.get("body")))
         check("one notice carries one chat_reply channel",
               it["channel_id"] == "tb_chat_reply", str(it.get("channel_id")))
         check("a reply notice never becomes a Feed item (#40/#61)",
@@ -596,6 +597,48 @@ def test_turn(store, uid: int, sess) -> None:
             category_off_keeps_transcript)
 
 
+def test_chat_messages_endpoint(store, uid: int, sess) -> None:
+    """POST /api/chats/{id}/messages: the Android notification Reply path.
+
+    The web UI sends over a WebSocket; the background receiver has no socket,
+    so this HTTP endpoint is the auth-sensitive surface of #315.
+    """
+    chat = store.chat_create(uid, "Reply via HTTP endpoint")
+    before = len(store.events_after(chat["id"], 0))
+    r = sess.post(f"{BASE}/api/chats/{chat['id']}/messages",
+                  json={"text": "hello from the notification"}, timeout=10)
+    check("valid text posts 200", r.status_code == 200, f"{r.status_code} {r.text[:80]}")
+    submitted = [e for e in store.events_after(chat["id"], 0)
+                 if e["type"] == "user_message"
+                 and e["payload"].get("text") == "hello from the notification"]
+    check("valid text is submitted to the right chat",
+          len(store.events_after(chat["id"], 0)) > before and len(submitted) == 1,
+          str([e["payload"] for e in submitted])[:120])
+    r = sess.post(f"{BASE}/api/chats/{chat['id']}/messages",
+                  json={"text": "   "}, timeout=10)
+    check("empty text posts 400", r.status_code == 400, f"{r.status_code}")
+    r = sess.post(f"{BASE}/api/chats/{chat['id']}/messages",
+                  json={}, timeout=10)
+    check("missing text posts 400", r.status_code == 400, f"{r.status_code}")
+    r = sess.post(f"{BASE}/api/chats/999999999/messages",
+                  json={"text": "nobody home"}, timeout=10)
+    check("nonexistent chat posts 404", r.status_code == 404, f"{r.status_code}")
+    other = requests.Session()
+    r2 = other.post(f"{BASE}/api/register",
+                    json={"email": "second-" + EMAIL, "password": PASSWORD}, timeout=10)
+    check("second user registers for foreign-chat check", r2.status_code == 201,
+          r2.text[:80])
+    if r2.status_code == 201:
+        r = other.post(f"{BASE}/api/chats/{chat['id']}/messages",
+                       json={"text": "not yours"}, timeout=10)
+        check("foreign chat posts 404 and nothing submitted",
+              r.status_code == 404
+              and not any(e["type"] == "user_message"
+                          and e["payload"].get("text") == "not yours"
+                          for e in store.events_after(chat["id"], 0)),
+              f"{r.status_code}")
+
+
 def test_deeplink_parser() -> None:
     """The shipped deep-link parser must still land on the chat.
 
@@ -728,6 +771,7 @@ def main() -> int:
         test_rule()
         test_store(store)
         test_turn(store, uid, sess)
+        test_chat_messages_endpoint(store, uid, sess)
         test_deeplink_parser()
         test_docs()
     finally:

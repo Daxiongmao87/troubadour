@@ -329,8 +329,7 @@ def notifications(request: Request, since: float = 0, limit: int = 20, after_id:
             "category": cat,
             "channel_id": ch["channel_id"],
             "title": r["title"] or "Troubadour",
-            "body": ("Open Troubadour to read your reply." if is_reply_notice(r)
-                     else (r["body"] or "")[:NOTIFY_BODY_MAX]),
+            "body": (r["body"] or "")[:NOTIFY_BODY_MAX],
             "important": bool(r["important"]),
             "chat_id": r["chat_id"],
             # gh #70: the row's own identity, so a client can dedupe retries

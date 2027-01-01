@@ -68,5 +68,9 @@
         <receiver
             android:name=".UpdateInstallReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".NotifyActionReceiver"
+            android:exported="false" />
     </application>
 </manifest>
