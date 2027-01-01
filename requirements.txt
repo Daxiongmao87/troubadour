@@ -11,7 +11,7 @@
 # starlette: pinned because FastAPI accepts a wide range and releases before 1.1
 # carry published advisories (pip-audit); the suites run on this version.
 starlette==1.11.2
-fastapi==0.168.4
+fastapi==0.170.1
 uvicorn==0.58.0
 websockets==17.4
 requests==2.34.2
