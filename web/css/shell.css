@@ -63,7 +63,7 @@ summary { min-height: var(--s6); }
    both stay reachable while a query replaces the grouped list. */
 .sidebar__search {
   margin: 0 var(--s3) var(--s3);
-  height: 38px; padding: 0 var(--s3);
+  height: 40px; padding: 0 var(--s3);
   border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--bg); color: var(--text); font: inherit;
 }
