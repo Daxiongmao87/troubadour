@@ -5,6 +5,14 @@ while it is pre-1.0 a new capability or contract bumps the minor version and a
 fix bumps the patch.
 ## [Unreleased]
 
+### Added
+- **Sidebar chat search (#732).** The sidebar now has a search box that
+  matches chat titles and message contents across all visible chats,
+  newest match first, each result showing its chat, a snippet around
+  the match and when it happened. Opening a result lands in that chat
+  at the matching message; clearing the box restores the grouped list.
+  Content search reuses the owner-scoped `events_recall` store scan.
+
 ### Removed
 - **Edit & resend and Regenerate removed (#313).** Editing or regenerating
   message text does not undo what an agentic turn did, so the two chat

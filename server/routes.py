@@ -294,6 +294,66 @@ def chats_list(request: Request, include_internal: int = 0):
     return chats
 
 
+@router.get("/chats/search")
+def chats_search(request: Request, q: str = ""):
+    """Sidebar search (#732): title and message-content matches in one
+    newest-first list, owner-scoped through ``events_recall``. Title
+    matches carry the chat's ``updated_at`` as their recency, content
+    matches the event's ``created_at``; merging on that one clock keeps
+    the order honest across the two sources. Declared before the
+    ``/chats/{chat_id}`` routes so ``search`` is never read as an id."""
+    user = user_from_request(request)
+    query = q.strip()
+    if not query:
+        return []
+    like = (query.replace("\\", "\\\\").replace("%", "\\%")
+            .replace("_", "\\_"))
+    results = []
+    for row in store.events_recall(user["id"], like=like, descending=True):
+        text = row["payload"].get("text") or ""
+        if not isinstance(text, str) or not text:
+            text = str(row["payload"])
+        results.append({
+            "chat_id": row["chat_id"],
+            "seq": row["seq"],
+            "event_id": row["id"],
+            "kind": row.get("chat_kind") or "side",
+            "title": row.get("chat_title") or "Chat",
+            "match": "content",
+            "snippet": _search_snippet(text, query),
+            "created_at": row.get("created_at") or 0,
+            "_sort": (row.get("created_at") or 0, row["id"]),
+        })
+    needle = query.lower()
+    for chat in store.chats_list(user["id"]):
+        if needle in str(chat.get("title") or "").lower():
+            results.append({
+                "chat_id": chat["id"],
+                "seq": None,
+                "event_id": None,
+                "kind": chat.get("kind") or "side",
+                "title": chat.get("title") or "Chat",
+                "match": "title",
+                "snippet": "",
+                "created_at": chat.get("updated_at") or 0,
+                "_sort": (chat.get("updated_at") or 0, chat["id"]),
+            })
+    results.sort(key=lambda r: r.pop("_sort"), reverse=True)
+    return results
+
+
+def _search_snippet(text: str, query: str, window: int = 60) -> str:
+    """Whitespace-collapsed excerpt centred on the first case-insensitive
+    match, with ``…`` marking a cut on either side."""
+    flat = " ".join(str(text).split())
+    idx = flat.lower().find(query.lower())
+    if idx < 0:
+        return flat[:2 * window + len(query)] + ("…" if len(flat) > 2 * window + len(query) else "")
+    start = max(0, idx - window)
+    end = min(len(flat), idx + len(query) + window)
+    return ("…" if start else "") + flat[start:end] + ("…" if end < len(flat) else "")
+
+
 @router.post("/chats/{chat_id}/read")
 def chat_mark_read(chat_id: int, request: Request, through: int | None = None):
     user = user_from_request(request)
