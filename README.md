@@ -74,6 +74,11 @@ network except the calls you configure.
   attach them. `Esc` or `Ctrl/Cmd+.` stops a running turn. A message sent
   mid-turn reaches the model at its next request, a queued message can be
   recalled to the composer, and unsent drafts are kept per chat.
+- **Sidebar chat search.** Type in the sidebar search box to find chats by
+  title or by the contents of their messages, newest match first, with a
+  snippet and timestamp for each result. Opening a result lands in that
+  chat at the matching message; clearing the box restores the grouped
+  chat list.
 - **Audio attachments.** In a secure browser, tap the microphone to start
   recording immediately (Voice by default). Change the browser-local profile
   to General audio in Settings → Recording if desired. Stop to listen, delete or
