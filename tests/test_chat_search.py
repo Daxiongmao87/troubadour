@@ -115,6 +115,18 @@ rows = r.json()
 check("LIKE % in query is literal",
       len(rows) == 1 and "100% sure" in rows[0]["snippet"], rows)
 
+# Internal chats and non-message events stay out of content search.
+internal = store.internal_channel(uid_a)
+store.events_append(internal, "user_message", {"text": "needle in internal channel"})
+tool_chat = store.chat_create(uid_a, "Tool chat", "side")["id"]
+store.events_append(tool_chat, "tool_call", {"text": "needle in a tool payload"})
+r = a.get("/api/chats/search", params={"q": "needle"})
+rows = r.json()
+check("internal chat content does not appear in search",
+      all(x["chat_id"] != internal for x in rows), rows)
+check("non-message events do not appear in search",
+      all(x["chat_id"] != tool_chat for x in rows), rows)
+
 failed = [name for name, ok in RESULTS if not ok]
 print(f"TOTAL {len(RESULTS)} FAIL {len(failed)}")
 sys.exit(1 if failed else 0)

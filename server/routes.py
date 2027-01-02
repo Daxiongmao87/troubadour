@@ -309,7 +309,10 @@ def chats_search(request: Request, q: str = ""):
     like = (query.replace("\\", "\\\\").replace("%", "\\%")
             .replace("_", "\\_"))
     results = []
-    for row in store.events_recall(user["id"], like=like, descending=True):
+    for row in store.events_recall(user["id"], like=like, descending=True,
+                                    types=("user_message",
+                                           "assistant_message", "system"),
+                                    exclude_internal=True):
         text = row["payload"].get("text") or ""
         if not isinstance(text, str) or not text:
             text = str(row["payload"])

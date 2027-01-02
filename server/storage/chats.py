@@ -454,7 +454,8 @@ class ChatsMixin:
         return [dict(r, payload=json.loads(r["payload"])) for r in rows]
 
     def events_recall(self, user_id, like=None, chat_id=None,
-                      types=None, after_id=0, limit=200, descending=False):
+                      types=None, after_id=0, limit=200, descending=False,
+                      exclude_internal=False):
         """gh #71: owner-scoped search over stored event payloads.
         The owner predicate joins through chats.user_id inside the
         WHERE clause -- filtering a cross-user scan afterwards
@@ -474,6 +475,8 @@ class ChatsMixin:
         if chat_id is not None:
             sql += " AND e.chat_id = ?"
             args.append(int(chat_id))
+        if exclude_internal:
+            sql += " AND COALESCE(c.internal, 0) = 0"
         if types:
             sql += (" AND e.type IN ("
                     + ",".join("?" * len(types)) + ")")

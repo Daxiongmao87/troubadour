@@ -50,6 +50,7 @@ async function renderSearchResults(list) {
     row.onclick = () => {
       state.chatId = r.chat_id; state.view = 'chat';
       if (r.seq != null) state.evidenceSeq = r.seq;
+      else state.evidenceSeq = null;
       /* Back to the grouped list so the opened chat shows as active;
          the query is spent once its result has been chosen. */
       chatSearchQuery = '';
