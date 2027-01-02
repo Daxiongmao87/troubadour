@@ -89,6 +89,14 @@ function paintAgentIdentity(name, avatarId) {
 const TAB_ICONS = { chat: 'chat', feed: 'feed', ideas: 'bulb', goals: 'target',
   library: 'folder', approvals: 'shield', projects: 'layers' };
 
+/* Sidebar chat search (#732): the query that switches the list from its
+   kind groups to merged title/content results. Lives outside renderShell
+   so a loadChats() refresh re-renders the active search instead of
+   dropping it; the request counter drops stale responses when typing
+   outruns the server. */
+let chatSearchQuery = '';
+let chatSearchRequest = 0;
+
 /* First in the signed-in shell's tab order, but only when both targets
    exist. Keep app deep links and browser history unchanged. */
 function chatSkipLinks() {
@@ -155,6 +163,20 @@ async function renderShell(draft = null) {
     await loadChats(); state.chatId = c.id; state.view = 'chat'; connectWs(); draw();
   });
   side.appendChild(newBtn);
+  /* #732: sidebar search over titles and message contents. The input
+     lives outside the list so loadChats() re-renders never lose the
+     query, and New chat stays visible above it in every state. */
+  const search = el('input', 'sidebar__search');
+  search.type = 'search';
+  search.placeholder = 'Search chats…';
+  search.setAttribute('aria-label', 'Search chats by title or message');
+  search.autocomplete = 'off';
+  search.value = chatSearchQuery;
+  search.addEventListener('input', () => {
+    chatSearchQuery = search.value;
+    renderChatList();
+  });
+  side.appendChild(search);
   const list = el('nav', 'sidebar__list');
   list.setAttribute('aria-label', 'Chat list');
   side.appendChild(list);
@@ -809,69 +831,7 @@ async function loadChats() {
   state.busy = Object.fromEntries(state.chats.map((c) => [c.id, !!c.busy]));
   state.refreshSend?.();
   if (typeof syncWorkingIndicator === 'function') syncWorkingIndicator();
-  const list = draw._list;
-  if (!list) return;
-  const active = document.activeElement;
-  const activeRow = active && list.contains(active)
-    ? active.closest('.thread[data-chat-id]') : null;
-  const keepCls = active && typeof active.className === 'string'
-    ? active.className.split(' ')[0] : '';
-  const keepFocus = activeRow && keepCls
-    ? { id: activeRow.dataset.chatId, cls: keepCls } : null;
-  list.textContent = '';
-  /* gh #48: the anchored main thread leads, fixed, with no heading.
-     gh #64: the taxonomy is assistant / side / agent. The pre-#48
-     ``main`` fossil is migrated away at boot, so it earns no group and
-     no heading; the section that hides behind the toggle is the
-     agent's own transcripts, never the user's side threads. */
-  const groups = [['assistant', null], ['side', 'Side chats'],
-    ['agent', 'Agent chats']];
-  for (const [kind, label] of groups) {
-    const rows = state.chats.filter((c) => (c.kind || 'side') === kind);
-    if (!rows.length) continue;
-    if (kind === 'agent') {
-      const open = state.agentOpen || state.showAgent;
-      const head = el('button', 'thread-group' + (open ? ' is-open' : ''));
-      head.type = 'button';
-      head.setAttribute('aria-expanded', String(open));
-      head.textContent = `${label} (${rows.length})`;
-      head.title = "Show or hide the agent's own transcripts";
-      head.onclick = () => {
-        const next = !open;
-        const hadFocus = document.activeElement === head;
-        state.agentOpen = next;
-        try { localStorage.setItem('tb-agent-open', next ? '1' : '0'); } catch (e) { /* ignore */ }
-        if (!next && state.showAgent) {
-          state.showAgent = false;
-          try { localStorage.setItem('tb-showside', '0'); } catch (e) { /* ignore */ }
-          const agBtn = $('.sidebar__toggle');
-          if (agBtn) {
-            agBtn.setAttribute('aria-pressed', 'false');
-            const sp = agBtn.querySelector('span');
-            if (sp) sp.textContent = 'agent chats: hidden';
-          }
-        }
-        loadChats().then(() => {
-          /* The rebuild removes the focused button; keep keyboard focus on
-             the new toggle (and inside the mobile drawer, so Escape works). */
-          if (!hadFocus || document.activeElement !== document.body) return;
-          const again = list.querySelector('.thread-group:not(.is-static)');
-          if (again) again.focus({ preventScroll: true });
-        });
-      };
-      list.appendChild(head);
-      if (!open) continue;
-    } else if (label) {
-      list.appendChild(el('div', 'thread-group is-static', label));
-    }
-    rows.forEach((c) => list.appendChild(threadRow(c, kind === 'assistant')));
-  }
-  if (keepFocus) {
-    const row = list.querySelector(`.thread[data-chat-id="${keepFocus.id}"]`);
-    const control = row && row.querySelector(`.${keepFocus.cls}`);
-    if (control) control.focus({ preventScroll: true });
-  }
-  syncUnreadChrome();
+  await renderChatList();
 }
 
 function draw() {

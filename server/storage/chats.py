@@ -454,7 +454,8 @@ class ChatsMixin:
         return [dict(r, payload=json.loads(r["payload"])) for r in rows]
 
     def events_recall(self, user_id, like=None, chat_id=None,
-                      types=None, after_id=0, limit=200):
+                      types=None, after_id=0, limit=200, descending=False,
+                      exclude_internal=False):
         """gh #71: owner-scoped search over stored event payloads.
         The owner predicate joins through chats.user_id inside the
         WHERE clause -- filtering a cross-user scan afterwards
@@ -462,14 +463,20 @@ class ChatsMixin:
         users' chats. LIKE over the JSON payload scans; at this
         table's size that is the honest first step (FTS5 is the
         documented follow-up on the issue). `like` arrives with
-        the caller's LIKE metacharacters already escaped."""
-        sql = ("SELECT e.id, e.chat_id, e.seq, e.type, e.payload "
+        the caller's LIKE metacharacters already escaped.
+        ``descending`` (gh #732 sidebar search) reverses the scan
+        so the most recent match comes first; the default keeps
+        the oldest-first paging ``chat.recall`` has always used."""
+        sql = ("SELECT e.id, e.chat_id, e.seq, e.type, e.payload, "
+               "e.created_at, c.title AS chat_title, c.kind AS chat_kind "
                "FROM events e JOIN chats c ON c.id = e.chat_id "
                "WHERE c.user_id = ? AND e.id > ?")
         args = [user_id, int(after_id)]
         if chat_id is not None:
             sql += " AND e.chat_id = ?"
             args.append(int(chat_id))
+        if exclude_internal:
+            sql += " AND COALESCE(c.internal, 0) = 0"
         if types:
             sql += (" AND e.type IN ("
                     + ",".join("?" * len(types)) + ")")
@@ -477,7 +484,7 @@ class ChatsMixin:
         if like:
             sql += " AND e.payload LIKE ? ESCAPE '\\'"
             args.append(f"%{like}%")
-        sql += " ORDER BY e.id ASC LIMIT ?"
+        sql += " ORDER BY e.id " + ("DESC" if descending else "ASC") + " LIMIT ?"
         args.append(int(limit))
         rows = self._conn.execute(sql, args).fetchall()
         out = []
